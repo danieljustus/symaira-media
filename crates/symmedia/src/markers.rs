@@ -144,40 +144,71 @@ pub struct Print {
     pub loud: Vec<bool>,
 }
 
-/// In-place radix-2 FFT of `re`/`im` (length a power of two).
-fn fft(re: &mut [f64], im: &mut [f64]) {
-    let n = re.len();
-    let mut j = 0;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
+/// In-place radix-2 FFT of one length (a power of two). The bit reversal and the twiddles
+/// are worked out once, not again for every frame of a fingerprint.
+struct Fft {
+    swaps: Vec<(usize, usize)>,
+    /// The twiddles of stage `len` at `len / 2 - 1..len - 1`.
+    twiddles: Vec<(f64, f64)>,
+}
+
+impl Fft {
+    fn new(n: usize) -> Self {
+        let mut swaps = Vec::new();
+        let mut j = 0;
+        for i in 1..n {
+            let mut bit = n >> 1;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j |= bit;
+            if i < j {
+                swaps.push((i, j));
+            }
         }
-        j |= bit;
-        if i < j {
+        let mut twiddles = Vec::with_capacity(n);
+        let mut len = 2;
+        while len <= n {
+            let angle = -2.0 * std::f64::consts::PI / len as f64;
+            let (w_re, w_im) = (angle.cos(), angle.sin());
+            // The rotation each frame used to repeat, so every print stays the same bit for bit.
+            let (mut c_re, mut c_im) = (1.0, 0.0);
+            for _ in 0..len / 2 {
+                twiddles.push((c_re, c_im));
+                (c_re, c_im) = (c_re * w_re - c_im * w_im, c_re * w_im + c_im * w_re);
+            }
+            len <<= 1;
+        }
+        Self { swaps, twiddles }
+    }
+
+    /// Transforms `re`/`im` of the length given to [`Fft::new`].
+    fn run(&self, re: &mut [f64], im: &mut [f64]) {
+        for &(i, j) in &self.swaps {
             re.swap(i, j);
             im.swap(i, j);
         }
-    }
-    let mut len = 2;
-    while len <= n {
-        let angle = -2.0 * std::f64::consts::PI / len as f64;
-        let (w_re, w_im) = (angle.cos(), angle.sin());
-        for start in (0..n).step_by(len) {
-            let (mut c_re, mut c_im) = (1.0, 0.0);
-            for k in 0..len / 2 {
-                let (a, b) = (start + k, start + k + len / 2);
-                let t_re = re[b] * c_re - im[b] * c_im;
-                let t_im = re[b] * c_im + im[b] * c_re;
-                re[b] = re[a] - t_re;
-                im[b] = im[a] - t_im;
-                re[a] += t_re;
-                im[a] += t_im;
-                (c_re, c_im) = (c_re * w_re - c_im * w_im, c_re * w_im + c_im * w_re);
+        let n = re.len();
+        let mut len = 2;
+        while len <= n {
+            let half = len / 2;
+            let twiddles = &self.twiddles[half - 1..len - 1];
+            for (re, im) in re.chunks_exact_mut(len).zip(im.chunks_exact_mut(len)) {
+                let (a_re, b_re) = re.split_at_mut(half);
+                let (a_im, b_im) = im.split_at_mut(half);
+                let pairs = a_re.iter_mut().zip(a_im).zip(b_re.iter_mut().zip(b_im));
+                for (((a_re, a_im), (b_re, b_im)), &(c_re, c_im)) in pairs.zip(twiddles) {
+                    let t_re = *b_re * c_re - *b_im * c_im;
+                    let t_im = *b_re * c_im + *b_im * c_re;
+                    *b_re = *a_re - t_re;
+                    *b_im = *a_im - t_im;
+                    *a_re += t_re;
+                    *a_im += t_im;
+                }
             }
+            len <<= 1;
         }
-        len <<= 1;
     }
 }
 
@@ -198,6 +229,7 @@ pub fn fingerprint(samples: &[i16]) -> Print {
         bits: Vec::with_capacity(frames),
         loud: Vec::with_capacity(frames),
     };
+    let fft = Fft::new(FRAME);
     let (mut re, mut im) = (vec![0.0; FRAME], vec![0.0; FRAME]);
     let mut previous = [0.0f64; BANDS];
     for n in 0..frames {
@@ -209,7 +241,7 @@ pub fn fingerprint(samples: &[i16]) -> Print {
             re[i] = s * window[i];
             im[i] = 0.0;
         }
-        fft(&mut re, &mut im);
+        fft.run(&mut re, &mut im);
         let mut energy = [0.0f64; BANDS];
         for (b, e) in energy.iter_mut().enumerate() {
             *e = (edges[b]..edges[b + 1].max(edges[b] + 1))
@@ -274,18 +306,18 @@ pub fn longest_shared(a: &Print, b: &Print, min: usize, max: usize) -> Option<Sh
         if i1 <= i0 + min {
             continue;
         }
-        let mut votes = 0usize;
-        let mut loud = 0usize;
-        for i in i0..i1 {
-            let j = (i as isize - d) as usize;
-            if a.loud[i] && b.loud[j] {
-                loud += 1;
-                if (a.bits[i] ^ b.bits[j]).count_ones() <= VOTE_BITS {
-                    votes += 1;
-                }
-            }
+        // Counted without branches over zipped slices: this loop runs for every offset of
+        // every pair and is most of the matching time.
+        let j0 = (i0 as isize - d) as usize;
+        let j1 = j0 + (i1 - i0);
+        let (mut votes, mut loud) = (0u32, 0u32);
+        let frames = a.bits[i0..i1].iter().zip(&a.loud[i0..i1]);
+        for ((x, x_loud), (y, y_loud)) in frames.zip(b.bits[j0..j1].iter().zip(&b.loud[j0..j1])) {
+            let both = u32::from(*x_loud & *y_loud);
+            loud += both;
+            votes += both & u32::from((x ^ y).count_ones() <= VOTE_BITS);
         }
-        scored.push((votes as f64 - chance * loud as f64, d));
+        scored.push((f64::from(votes) - chance * f64::from(loud), d));
     }
     scored.sort_by(|x, y| y.0.total_cmp(&x.0));
     let mut picked: Vec<isize> = Vec::new();
@@ -873,7 +905,7 @@ mod tests {
             .map(|i| (2.0 * std::f64::consts::PI * 37.0 * i as f64 / n as f64).sin())
             .collect();
         let mut im = vec![0.0; n];
-        fft(&mut re, &mut im);
+        Fft::new(n).run(&mut re, &mut im);
         let peak = (0..n / 2)
             .max_by(|&a, &b| (re[a].hypot(im[a])).total_cmp(&re[b].hypot(im[b])))
             .unwrap();
@@ -1333,6 +1365,80 @@ mod tests {
                     }
                 );
             }
+        }
+    }
+
+    /// Speed of the analysis of one season (not in `make check`): four 45-minute episodes of
+    /// synthetic sound, decoded from memory, so only fingerprints and matching count.
+    /// `cargo test --release -p symmedia --lib markers::tests::analysis_speed -- --ignored --nocapture`
+    /// prints the milliseconds of each timed run after one warm-up (`SYMMEDIA_BENCH_RUNS`, 3).
+    #[test]
+    #[ignore = "benchmark"]
+    fn analysis_speed() {
+        let runs: usize = std::env::var("SYMMEDIA_BENCH_RUNS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3);
+        let (length, intro, credits) = (2700.0, noise(21, 60.0), noise(22, 60.0));
+        let colds = [90.0, 120.0, 45.0, 200.0];
+        let audio: HashMap<i64, Vec<i16>> = (1..=4u64)
+            .map(|n| {
+                let cold = colds[n as usize - 1];
+                let samples = [
+                    noise(100 + n, cold),
+                    degraded(&intro, n),
+                    noise(200 + n, length - cold - 120.0),
+                    degraded(&credits, n + 50),
+                ]
+                .concat();
+                (n as i64, samples)
+            })
+            .collect();
+        let files: Vec<AnalysisFile> = (1..=4)
+            .map(|id| AnalysisFile {
+                id,
+                path: PathBuf::from(format!("/media/{id}.mkv")),
+                size: 1,
+                mtime: 1,
+                duration: length,
+                audio: Some(1),
+                episode: Some((1, id as u32)),
+            })
+            .collect();
+        let decode =
+            |path: &Path, _: Option<u32>, start: f64, len: f64| -> Result<Vec<i16>, String> {
+                let id: i64 = path.file_stem().unwrap().to_str().unwrap().parse().unwrap();
+                let samples = &audio[&id];
+                let from = (start * f64::from(RATE)) as usize;
+                let to = ((start + len) * f64::from(RATE)) as usize;
+                Ok(samples[from.min(samples.len())..to.min(samples.len())].to_vec())
+            };
+        let expected = analyse(&files, &|_| Vec::new(), &decode);
+        for (id, markers) in &expected {
+            let cold = colds[*id as usize - 1];
+            let intro = markers
+                .iter()
+                .find(|m| m.kind == MarkerKind::Intro)
+                .unwrap();
+            assert!((intro.start - cold).abs() < 1.0, "{id}: {markers:?}");
+        }
+        // Bit-exact digest of every print, so a faster version can prove it changed nothing.
+        let mut digest = 0xcbf2_9ce4_8422_2325u64;
+        for samples in audio.iter().collect::<BTreeMap<_, _>>().values() {
+            let print = fingerprint(samples);
+            for (bits, loud) in print.bits.iter().zip(&print.loud) {
+                digest = (digest ^ u64::from(*bits) ^ (u64::from(*loud) << 32))
+                    .wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        println!("print_digest={digest:016x}");
+        println!("markers={expected:?}");
+        for _ in 0..runs {
+            let started = Instant::now();
+            let result = analyse(&files, &|_| Vec::new(), &decode);
+            let ms = started.elapsed().as_secs_f64() * 1000.0;
+            assert_eq!(result, expected);
+            println!("analysis_ms={ms:.1}");
         }
     }
 
