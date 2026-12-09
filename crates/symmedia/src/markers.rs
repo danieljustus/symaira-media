@@ -31,7 +31,7 @@ use crate::store::{Store, StoreError};
 use symmedia_domain::permissions::PermissionSet;
 
 /// Raised whenever the analysis changes, so every file is looked at again.
-pub const VERSION: i64 = 1;
+pub const VERSION: i64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -488,9 +488,17 @@ pub fn analyse(
                 }
             };
             // Each episode against the next two: one partner may lack the opening (a double
-            // episode, a special cold open) or have a poorer encode.
-            let pairs = (0..episodes.len()).flat_map(|k| [(k, k + 1), (k, k + 2)]);
-            for (k, l) in pairs.filter(|&(_, l)| l < episodes.len()) {
+            // episode, a special cold open) or have a poorer encode. Another version of the
+            // same episode is no partner: it shares all of its sound, so the whole window
+            // would pass for the opening.
+            let list = &episodes;
+            let pairs = (0..list.len()).flat_map(|k| {
+                (k + 1..list.len())
+                    .filter(move |&l| list[l].episode != list[k].episode)
+                    .take(2)
+                    .map(move |l| (k, l))
+            });
+            for (k, l) in pairs {
                 let (Some((a_at, a)), Some((b_at, b))) = (&prints[k], &prints[l]) else {
                     continue;
                 };
@@ -1041,6 +1049,72 @@ mod tests {
             "{three:?}"
         );
         assert!(result[&4].is_empty(), "no episode, no partner");
+    }
+
+    /// Two versions of one episode (another encode) share all of their sound: they are never
+    /// each other's partner, or the whole window would pass for the opening and the credits.
+    #[test]
+    fn two_versions_of_an_episode_are_not_partners() {
+        let intro = noise(21, 30.0);
+        let credits = noise(22, 25.0);
+        let episode = |n: u64| -> Vec<i16> {
+            [
+                noise(100 + n, 20.0),
+                degraded(&intro, n),
+                noise(200 + n, 225.0),
+                degraded(&credits, n + 50),
+            ]
+            .concat()
+        };
+        let first = episode(1);
+        let audio: HashMap<i64, Vec<i16>> = [
+            (1, first.clone()),
+            (5, degraded(&first, 9)),
+            (2, episode(2)),
+            (3, episode(3)),
+        ]
+        .into_iter()
+        .collect();
+        let file = |id: i64, episode: (u32, u32)| AnalysisFile {
+            id,
+            path: PathBuf::from(format!("/media/{id}.mkv")),
+            size: 1,
+            mtime: 1,
+            duration: 300.0,
+            audio: Some(1),
+            episode: Some(episode),
+        };
+        let files = [
+            file(1, (1, 1)),
+            file(5, (1, 1)),
+            file(2, (1, 2)),
+            file(3, (1, 3)),
+        ];
+        let decode =
+            |path: &Path, _: Option<u32>, start: f64, len: f64| -> Result<Vec<i16>, String> {
+                let id: i64 = path.file_stem().unwrap().to_str().unwrap().parse().unwrap();
+                let samples = audio.get(&id).ok_or("no audio")?;
+                let from = (start * f64::from(RATE)) as usize;
+                let to = ((start + len) * f64::from(RATE)) as usize;
+                Ok(samples[from.min(samples.len())..to.min(samples.len())].to_vec())
+            };
+        let result: HashMap<i64, Vec<Marker>> = analyse(&files, &|_| Vec::new(), &decode)
+            .into_iter()
+            .collect();
+        let near = |m: &Marker, kind: MarkerKind, start: f64, end: f64| {
+            m.kind == kind && (m.start - start).abs() < 1.0 && (m.end - end).abs() < 1.5
+        };
+        for id in [1, 5, 2, 3] {
+            let markers = &result[&id];
+            assert!(
+                near(&markers[0], MarkerKind::Intro, 20.0, 50.0),
+                "{id}: {markers:?}"
+            );
+            assert!(
+                near(&markers[1], MarkerKind::Credits, 275.0, 300.0),
+                "{id}: {markers:?}"
+            );
+        }
     }
 
     /// The API: markers on the title page and in the playback answer, stale ones left out,
