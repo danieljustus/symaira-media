@@ -1,0 +1,621 @@
+import SwiftUI
+import SymairaTheme
+import SymmediaKit
+
+// MARK: - Media search with scope (D63, D66, D95)
+
+/// Search belonging to a media page (or all visible media from Home): one field, scope toggle
+/// "My Library" / "Also New" (shown only with wish rights for the kind and outside child
+/// profiles). Library hits always stay on top and are never pushed down (D66).
+struct MediaSearchPage: View {
+    enum Scope: Hashable {
+        case library
+        case alsoNew
+    }
+
+    /// The media area this search was opened from; nil when opened from Home.
+    let shelf: HomeShelf?
+    @Environment(AppModel.self) private var model
+    @State private var query = ""
+    @State private var scope: Scope = .library
+    @State private var library: SymairaPageLoadState<[TitleSummary]> = .idle
+    @State private var hits: SymairaPageLoadState<[DiscoverHit]> = .idle
+    @FocusState private var focused: Bool
+
+    private var canSearchNew: Bool { model.canRequest(shelf: shelf) }
+
+    private var effectiveScope: Scope { canSearchNew ? scope : .library }
+
+    private var booksOnly: Bool { shelf == .books || shelf == .audiobooks }
+
+    var body: some View {
+        SymairaPage(
+            title: shelf.map { String(format: L("Search %@"), $0.label) } ?? L("Search"),
+            subtitle: canSearchNew
+                ? L("Search your library or request titles you do not have yet.")
+                : L("Search the titles on this server."),
+            scrolls: PageWidth.scrolls,
+            maxWidth: PageWidth.standard
+        ) {
+            VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
+                TextField(
+                    booksOnly ? L("Title or author, for example Kafka") : L("Title, for example Arrival"),
+                    text: $query
+                )
+                .mediaTextField()
+                .focused($focused)
+                .frame(maxWidth: 420 * SymairaMetrics.platformScale)
+                .accessibilityLabel(L("Search"))
+
+                if canSearchNew {
+                    SymairaSegmentedControl(L("Scope"), selection: $scope, options: [
+                        (value: Scope.library, label: L("My Library")),
+                        (value: Scope.alsoNew, label: L("Also New")),
+                    ])
+                    .frame(maxWidth: 360 * SymairaMetrics.platformScale)
+                }
+
+                if query.trimmingCharacters(in: .whitespaces).count < 2 {
+                    SymairaPageEmpty(
+                        icon: .search,
+                        title: effectiveScope == .alsoNew ? L("Search and Request") : L("Search Your Library"),
+                        message: booksOnly
+                            ? L("Type at least two letters of a title or an author.")
+                            : L("Type at least two letters of a title.")
+                    )
+                } else {
+                    results
+                }
+            }
+        }
+        .task(id: "\(query)|\(effectiveScope)|\(shelf?.rawValue ?? "all")") { await search() }
+        .onAppear {
+            if model.discoverSeed == nil { focused = true }
+        }
+        .onChange(of: model.discoverSeed, initial: true) { _, seed in
+            guard let seed else { return }
+            model.discoverSeed = nil
+            if canSearchNew { scope = .alsoNew }
+            query = seed.name
+        }
+        #if os(tvOS)
+        .onExitCommand { model.searching = false }
+        #endif
+    }
+
+    @ViewBuilder private var results: some View {
+        VStack(alignment: .leading, spacing: SymairaSpacing.large) {
+            Text(L("IN YOUR LIBRARY")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
+            SymairaPageState(state: library, loading: L("Searching…"), retry: { Task { await search() } }) { titles in
+                if titles.isEmpty {
+                    Text(L("Nothing in the library matches.")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+                } else {
+                    TitleGrid(titles: titles)
+                }
+            }
+            if effectiveScope == .alsoNew {
+                Text(L("NOT HERE YET")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
+                SymairaPageState(state: hits, loading: L("Searching…"), retry: { Task { await search() } }) { found in
+                    let rows = found.filter { DiscoverRow.hasAction($0, shelf: shelf, visibleShelves: model.mediaShelves) }
+                    if rows.isEmpty {
+                        Text(booksOnly
+                             ? L("Nothing found by title or author. Books Wikidata does not list cannot be requested.")
+                             : L("Nothing else found. Try the original title or the year."))
+                            .symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+                            .tvFocusStop()
+                    } else {
+                        VStack(spacing: SymairaSpacing.small) {
+                            ForEach(rows) { hit in DiscoverRow(hit: hit, shelf: shelf) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func search() async {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard text.count >= 2 else { return }
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        library = .loading
+        let targetShelf = shelf
+        let visible = model.mediaShelves
+        do {
+            let found = try await model.call { try await $0.titles(query: text, kind: targetShelf?.titleKind) }
+            guard !Task.isCancelled else { return }
+            let filtered = found.filter { title in
+                if let targetShelf { return targetShelf.contains(title) }
+                return visible.contains { $0.contains(title) }
+            }
+            library = .loaded(filtered)
+        } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            library = .failed(model.message(for: error))
+        }
+
+        guard effectiveScope == .alsoNew else { return }
+        hits = .loading
+        // The server searches films only when no kind is given, so the search from Home asks
+        // once per requestable kind (TestFlight feedback AJRkXoywzZeRuF_bdzd8weU).
+        let kinds = Self.discoverKinds(shelf: targetShelf, visible: visible) { model.canRequest(shelf: $0) }
+        let model = model
+        let results = await withTaskGroup(of: (Int, Result<[DiscoverHit], Error>).self) { group in
+            for (index, kind) in kinds.enumerated() {
+                group.addTask {
+                    do { return (index, .success(try await model.call { try await $0.discover(query: text, kind: kind) })) }
+                    catch { return (index, .failure(error)) }
+                }
+            }
+            var all: [(Int, Result<[DiscoverHit], Error>)] = []
+            for await result in group { all.append(result) }
+            return all.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        guard !Task.isCancelled else { return }
+        var found: [DiscoverHit] = []
+        var failure: Error?
+        for result in results {
+            switch result {
+            case let .success(more): found += more.filter { hit in !found.contains { $0.id == hit.id } }
+            case let .failure(error): failure = failure ?? error
+            }
+        }
+        if let failure, found.isEmpty {
+            guard !(failure is CancellationError) else { return }
+            hits = .failed(model.message(for: failure))
+        } else {
+            hits = .loaded(found)
+        }
+    }
+
+    /// The kinds "Also New" asks the server for: the area's kind, or from Home every visible kind
+    /// the profile may request, in the areas' order (books and audiobooks share one search).
+    static func discoverKinds(shelf: HomeShelf?, visible: [HomeShelf], canRequest: (HomeShelf) -> Bool) -> [TitleKind] {
+        if let shelf { return [shelf.titleKind] }
+        var kinds: [TitleKind] = []
+        for area in visible where canRequest(area) && !kinds.contains(area.titleKind) {
+            kinds.append(area.titleKind)
+        }
+        return kinds
+    }
+}
+
+/// A title that is not (fully) here: cover, kind and year or authors, scores and age rating,
+/// and what can be done with it (D63: only "Request", no prices, no sources).
+struct DiscoverRow: View {
+    let hit: DiscoverHit
+    var shelf: HomeShelf? = nil
+    var onRequested: () -> Void = {}
+    @Environment(AppModel.self) private var model
+    @State private var working = false
+    @State private var done = false
+    @State private var seen = false
+    @State private var failure: String?
+    @State private var showsPreview = false
+
+    /// Rows worth showing below the library: films and series not here, works with a format
+    /// that is still missing in the active shelf (or any visible shelf).
+    static func hasAction(_ hit: DiscoverHit, shelf: HomeShelf?, visibleShelves: [HomeShelf]) -> Bool {
+        if let shelf, !shelf.contains(hit) { return false }
+        guard hit.kind == .book else { return hit.titleId == nil }
+        let allowedFormats: (BookFormat) -> Bool = { format in
+            if let shelf { return shelf.contains(format) }
+            return visibleShelves.contains { $0.contains(format) }
+        }
+        let missing = (hit.formats ?? []).contains { allowedFormats($0.format) && $0.status != "present" }
+        return hit.titleId == nil || missing
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: SymairaSpacing.medium) {
+            Button(action: openDetails) {
+                CoverArt(path: hit.poster, aspect: 2 / 3, icon: icon, slot: nil)
+                    .frame(width: 64 * SymairaMetrics.platformScale)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(hit.name)
+            .accessibilityHint(L("Shows the title's details"))
+            VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
+                Button(action: openDetails) {
+                    Text(hit.name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink).multilineTextAlignment(.leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(L("Shows the title's details"))
+                Text(caption).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+                if !(hit.scores ?? []).isEmpty || hit.age != nil {
+                    HStack(spacing: SymairaSpacing.small) {
+                        ScoreMarks(scores: hit.scores ?? [])
+                        if let age = hit.age {
+                            Text(String(format: L("from age %d"), age)).symairaText(.caption).foregroundStyle(SymairaTokens.ink2)
+                        }
+                    }
+                }
+                // Side by side only when the buttons fit: two book formats ("Request E-Book",
+                // "Request Audiobook") from Home made the page wider than an iPhone.
+                Group {
+                    if actionCount > 2 {
+                        VStack(alignment: .leading, spacing: SymairaSpacing.small) { actions }
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: SymairaSpacing.small) { actions }
+                            VStack(alignment: .leading, spacing: SymairaSpacing.small) { actions }
+                        }
+                    }
+                }
+                .padding(.top, SymairaSpacing.xSmall)
+                if hit.kind == .series, let id = hit.tvmazeId, model.me?.permissions.has(.requestSeries) == true {
+                    SeriesWishOptions(tvmazeId: id)
+                }
+                if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(SymairaSpacing.medium)
+        .symairaCard()
+        .sheet(isPresented: $showsPreview) { DiscoverPreview(hit: hit, shelf: shelf) }
+    }
+
+    private func openDetails() {
+        if let titleId = hit.titleId { model.openTitle = titleId } else { showsPreview = true }
+    }
+
+    private var icon: SymairaIcon {
+        switch hit.kind {
+        case .movie: .video
+        case .series: .stack
+        case .book: .bookmark
+        }
+    }
+
+    private var formats: [FormatStatus] {
+        (hit.formats ?? []).filter { status in
+            if let shelf { return shelf.contains(status.format) }
+            return model.mediaShelves.contains { $0.contains(status.format) }
+        }
+    }
+
+    private var actionCount: Int {
+        if hit.kind == .book { return (hit.titleId == nil ? 0 : 1) + (hit.wikidataId == nil ? 0 : formats.count) }
+        return 1 + (hit.titleId == nil && !model.isDemo ? 1 : 0)
+    }
+
+    @ViewBuilder private var actions: some View {
+        if hit.kind == .book {
+            if let titleId = hit.titleId {
+                Button(L("Open Title")) { model.openTitle = titleId }.symairaButtonStyle(.secondary).fixedSize()
+            }
+            if let qid = hit.wikidataId {
+                ForEach(formats, id: \.format) { format in
+                    FormatWishButton(wikidataId: qid, format: format, onRequested: onRequested)
+                }
+            }
+        } else if let titleId = hit.titleId {
+            Button(L("Open Title")) { model.openTitle = titleId }.symairaButtonStyle(.secondary).fixedSize()
+        } else if done || hit.status == "requested" || hit.status == "wanted" {
+            SymairaBadge(L("Requested"), tone: .informative)
+        } else {
+            Button(working ? L("Requesting…") : L("Request")) { Task { await request() } }
+                .symairaButtonStyle(.secondary)
+                .fixedSize()
+                .disabled(working)
+        }
+        if hit.titleId == nil && !model.isDemo && hit.kind != .book {
+            if seen {
+                SymairaBadge(L("Seen Elsewhere"), tone: .positive)
+            } else {
+                Button(L("Seen")) { Task { await markSeen() } }
+                    .symairaButtonStyle(.secondary)
+                    .fixedSize()
+                    .disabled(working)
+                    .accessibilityLabel(L("Mark as Seen Elsewhere"))
+            }
+        }
+    }
+
+    private var caption: String {
+        guard hit.kind == .book else { return Format.kindAndYear(hit.kind, hit.year) }
+        return ([(hit.authors ?? []).joined(separator: ", ")] + [hit.year.map(String.init)].compactMap { $0 })
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+
+    private func markSeen() async {
+        working = true
+        defer { working = false }
+        do {
+            _ = try await model.call { [hit] in
+                try await $0.markSeen(titleId: nil, kind: hit.kind, wikidataId: hit.wikidataId, tvmazeId: hit.tvmazeId)
+            }
+            seen = true
+        } catch {
+            failure = model.message(for: error)
+        }
+    }
+
+    private func request() async {
+        working = true
+        defer { working = false }
+        do {
+            _ = try await model.call { [hit] in
+                try await $0.request(kind: hit.kind, wikidataId: hit.wikidataId, tvmazeId: hit.tvmazeId, format: nil, note: "")
+            }
+            done = true
+            onRequested()
+        } catch {
+            failure = model.message(for: error)
+        }
+    }
+}
+
+/// Preview of a title not in the library yet: cover, kind, year, scores, request status and facts.
+struct DiscoverPreview: View {
+    let hit: DiscoverHit
+    var shelf: HomeShelf?
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var facts: TitleFacts?
+    @State private var loaded = false
+    @State private var request: WishRequest?
+    @State private var working = false
+    @State private var failure: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: SymairaSpacing.xLarge) {
+                    header
+                    if let request { requestCard(request) } else { actions }
+                    if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
+                    if let facts {
+                        TitleFactsSections(detail: .preview(hit, facts: facts), mainFile: nil)
+                    } else if loaded {
+                        Text(L("Wikidata names nothing more about this title.")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+                    } else {
+                        ProgressView(L("Loading the title…")).symairaText(.secondary)
+                    }
+                }
+                .padding(SymairaSpacing.xLarge)
+                .frame(maxWidth: 820 * SymairaMetrics.platformScale, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(SymairaTokens.canvas)
+            .navigationTitle(hit.name)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { dismiss() } }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 560, idealWidth: 680, minHeight: 560, idealHeight: 760)
+        #endif
+        .task { await load() }
+    }
+
+    private var icon: SymairaIcon {
+        switch hit.kind {
+        case .movie: .video
+        case .series: .stack
+        case .book: .bookmark
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
+            HStack(alignment: .top, spacing: SymairaSpacing.large) {
+                CoverArt(path: hit.poster, aspect: 2 / 3, icon: icon, name: hit.name, slot: nil)
+                    .frame(width: 140 * SymairaMetrics.platformScale)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: SymairaSpacing.small) {
+                    Text(hit.name).symairaText(.title).foregroundStyle(SymairaTokens.ink).accessibilityAddTraits(.isHeader)
+                    Text(caption).symairaText(.secondary).foregroundStyle(SymairaTokens.ink2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if !(hit.scores ?? []).isEmpty || hit.age != nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: SymairaSpacing.small) { marks }
+                    VStack(alignment: .leading, spacing: SymairaSpacing.small) { marks }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var marks: some View {
+        ScoreMarks(scores: hit.scores ?? [])
+        if let age = hit.age {
+            SymairaBadge(String(format: L("from age %d"), age), tone: .neutral)
+        }
+    }
+
+    private var caption: String {
+        let base = hit.kind == .book
+            ? ([(hit.authors ?? []).joined(separator: ", ")] + [hit.year.map(String.init)].compactMap { $0 }).filter { !$0.isEmpty }.joined(separator: " · ")
+            : Format.kindAndYear(hit.kind, hit.year)
+        let genres = (facts?.genres ?? []).prefix(3).map(TitleFormat.capitalized)
+        return ([base] + genres).joined(separator: " · ")
+    }
+
+    private func requestCard(_ request: WishRequest) -> some View {
+        let stage = Format.requestStage(request)
+        return VStack(alignment: .leading, spacing: SymairaSpacing.small) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(String(format: L("Requested on %@"), Format.dateTime(request.createdAt))).symairaText(.bodyEmphasized)
+                Spacer(minLength: SymairaSpacing.small)
+                SymairaBadge(stage.text, tone: stage.tone)
+            }
+            if let why = Format.requestExplanation(request) {
+                Text(why).symairaText(.caption).foregroundStyle(SymairaTokens.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if Format.inShadowMode(request), let url = model.webURL(.acquisition) {
+                WebPageButton(title: forDevice(tv: L("Show Address…"), other: L("Open Acquisition…")), url: url)
+                    .symairaButtonStyle(.secondary)
+            }
+        }
+        .padding(SymairaSpacing.medium)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .symairaCard()
+        .tvFocusStop()
+    }
+
+    @ViewBuilder private var actions: some View {
+        if hit.kind == .book, let qid = hit.wikidataId {
+            HStack(spacing: SymairaSpacing.small) {
+                ForEach((hit.formats ?? []).filter { status in
+                    if let shelf { return shelf.contains(status.format) }
+                    return model.mediaShelves.contains { $0.contains(status.format) }
+                }, id: \.format) { format in
+                    FormatWishButton(wikidataId: qid, format: format) { Task { await loadRequest() } }
+                }
+            }
+        } else if hit.kind != .book {
+            VStack(alignment: .leading, spacing: SymairaSpacing.small) {
+                if hit.status == "requested" || hit.status == "wanted" {
+                    SymairaBadge(L("Requested"), tone: .informative)
+                } else if (hit.kind == .movie && model.canRequest) || (hit.kind == .series && model.me?.permissions.has(.requestSeries) == true) {
+                    Button(working ? L("Requesting…") : L("Request")) { Task { await requestTitle() } }
+                        .symairaButtonStyle(.primary)
+                        .disabled(working)
+                }
+                if hit.kind == .series, let id = hit.tvmazeId, model.me?.permissions.has(.requestSeries) == true {
+                    SeriesWishOptions(tvmazeId: id)
+                }
+            }
+        }
+    }
+
+    private func load() async {
+        await loadRequest()
+        if let qid = hit.wikidataId {
+            facts = try? await model.call { [kind = hit.kind] in try await $0.discoverFacts(kind: kind, wikidataId: qid) }
+        }
+        loaded = true
+    }
+
+    private func loadRequest() async {
+        guard let list = try? await model.call({ try await $0.requests() }) else { return }
+        request = list.filter { r in
+            (hit.wikidataId != nil && r.title.wikidataId == hit.wikidataId) || (hit.tvmazeId != nil && r.title.tvmazeId == hit.tvmazeId)
+        }
+        .max { $0.createdAt < $1.createdAt }
+    }
+
+    private func requestTitle() async {
+        working = true
+        defer { working = false }
+        do {
+            _ = try await model.call { [hit] in
+                try await $0.request(kind: hit.kind, wikidataId: hit.wikidataId, tvmazeId: hit.tvmazeId, format: nil, note: "")
+            }
+            await loadRequest()
+        } catch {
+            failure = model.message(for: error)
+        }
+    }
+}
+
+struct SeriesWishOptions: View {
+    let tvmazeId: Int
+    var known: [SeriesEpisodeChoice]? = nil
+    @Environment(AppModel.self) private var model
+    @State private var shown = false
+    @State private var choices: [SeriesEpisodeChoice]?
+    @State private var working = false
+    @State private var failure: String?
+    @State private var submitted = Set<String>()
+
+    var body: some View {
+        Button(L("Request Seasons and Episodes")) { shown = true }
+            .symairaButtonStyle(.secondary)
+            .sheet(isPresented: $shown) {
+                NavigationStack {
+                    List {
+                        if let failure { Text(failure).tvFocusStop() }
+                        if let episodes = known ?? choices {
+                            if episodes.isEmpty { Text(L("No Episodes Available")).tvFocusStop() }
+                            ForEach(Array(Set(episodes.map(\.season))).sorted(), id: \.self) { season in
+                                Section(String(format: L("Season %lld"), Int64(season))) {
+                                    choice(L("Request Missing Episodes in This Season"), season: season, episode: nil)
+                                    ForEach(episodes.filter { $0.season == season }) { episode in
+                                        choice(Format.episode(season: season, number: episode.number, name: episode.name) ?? String(episode.number),
+                                               season: season, episode: episode.number)
+                                    }
+                                }
+                            }
+                        } else if failure == nil {
+                            ProgressView(L("Opening…"))
+                        }
+                    }
+                    .navigationTitle(L("Request Seasons and Episodes"))
+                    .toolbar { Button(L("Done")) { shown = false } }
+                }
+                .task {
+                    guard known == nil else { return }
+                    failure = nil
+                    do { choices = try await model.call { [tvmazeId] in try await $0.seriesEpisodes(tvmazeId: tvmazeId) } }
+                    catch { if !Task.isCancelled { failure = model.message(for: error) } }
+                }
+            }
+    }
+
+    private func choice(_ label: String, season: Int, episode: Int?) -> some View {
+        let key = "\(season):\(episode.map(String.init) ?? "*")"
+        return Button(submitted.contains(key) ? "\(label) · \(L("Requested"))" : label) {
+            Task {
+                working = true
+                defer { working = false }
+                failure = nil
+                do {
+                    _ = try await model.call { [tvmazeId] in
+                        try await $0.requestEpisode(tvmazeId: tvmazeId, season: season, episode: episode)
+                    }
+                    submitted.insert(key)
+                } catch { failure = model.message(for: error) }
+            }
+        }
+        .disabled(working || submitted.contains(key))
+    }
+}
+
+/// Requests one format of a work (D64), or says why it cannot be requested.
+struct FormatWishButton: View {
+    let wikidataId: String
+    let format: FormatStatus
+    var onRequested: () -> Void = {}
+    @Environment(AppModel.self) private var model
+    @State private var working = false
+    @State private var done = false
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
+            if let status = done ? "requested" : format.status {
+                SymairaBadge("\(Format.bookFormat(format.format)): \(Format.wishStatus(status))", tone: status == "present" ? .positive : .informative)
+            } else {
+                Button(working ? L("Requesting…") : (format.format == .ebook ? L("Request E-Book") : L("Request Audiobook"))) {
+                    Task { await request() }
+                }
+                .symairaButtonStyle(.secondary)
+                .fixedSize()
+                .disabled(working)
+            }
+            if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
+        }
+    }
+
+    private func request() async {
+        working = true
+        defer { working = false }
+        do {
+            _ = try await model.call { [wikidataId, format] in
+                try await $0.request(kind: .book, wikidataId: wikidataId, tvmazeId: nil, format: format.format, note: "")
+            }
+            done = true
+            onRequested()
+        } catch {
+            failure = model.message(for: error)
+        }
+    }
+}

@@ -1,0 +1,6606 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ free": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ frei"
+          }
+        }
+      }
+    },
+    "%@ free of %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ frei von %@"
+          }
+        }
+      }
+    },
+    "%@ of 5 stars": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ von 5 Sternen"
+          }
+        }
+      }
+    },
+    "%@ used": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ belegt"
+          }
+        }
+      }
+    },
+    "%@ used on this device": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ auf diesem Gerät belegt"
+          }
+        }
+      }
+    },
+    "%@ · %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "%@, child profile": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, Kinderprofil"
+          }
+        }
+      }
+    },
+    "%@: %d of %d left in %d days": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: %d von %d frei in %d Tagen"
+          }
+        }
+      }
+    },
+    "%d chapters": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d Kapitel"
+          }
+        }
+      }
+    },
+    "%d episodes": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d Folgen"
+          }
+        }
+      }
+    },
+    "%d h %d min": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d Std. %d Min."
+          }
+        }
+      }
+    },
+    "%d min": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d Min."
+          }
+        }
+      }
+    },
+    "%d of 5 stars": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d von 5 Sternen"
+          }
+        }
+      }
+    },
+    "%d pages left in this chapter": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch %d Seiten im Kapitel"
+          }
+        }
+      }
+    },
+    "%d percent": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d %%"
+          }
+        }
+      }
+    },
+    "%d percent done": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d Prozent geschafft"
+          }
+        }
+      }
+    },
+    "%d percent downloaded": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d Prozent geladen"
+          }
+        }
+      }
+    },
+    "%d percent watched": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d Prozent gesehen"
+          }
+        }
+      }
+    },
+    "%d s": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d Sek."
+          }
+        }
+      }
+    },
+    "%d times": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d-mal"
+          }
+        }
+      }
+    },
+    "%d titles": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d Titel"
+          }
+        }
+      }
+    },
+    "%d titles · %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d Titel · %@"
+          }
+        }
+      }
+    },
+    "1 episode": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 Folge"
+          }
+        }
+      }
+    },
+    "1 page left in this chapter": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch 1 Seite im Kapitel"
+          }
+        }
+      }
+    },
+    "123456": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "123456"
+          }
+        }
+      }
+    },
+    "192.168.1.20:8484": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "192.168.1.20:8484"
+          }
+        }
+      }
+    },
+    "A book is already being added. Wait until it opens.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Es wird schon ein Buch hinzugefügt. Warte, bis es sich öffnet."
+          }
+        }
+      }
+    },
+    "A child profile cannot watch together for other profiles.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Kinderprofil kann keine weiteren Profile eintragen."
+          }
+        }
+      }
+    },
+    "A different server answers at this address than the link named. Check the address.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unter dieser Adresse antwortet ein anderer Server als im Link genannt. Prüfe die Adresse."
+          }
+        }
+      }
+    },
+    "AUTHORS": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AUTOREN"
+          }
+        }
+      }
+    },
+    "About": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Über"
+          }
+        }
+      }
+    },
+    "About %@ remaining": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch ca. %@"
+          }
+        }
+      }
+    },
+    "Accept Invitation": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einladung annehmen"
+          }
+        }
+      }
+    },
+    "Accepted": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angenommen"
+          }
+        }
+      }
+    },
+    "Accepting…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird angenommen …"
+          }
+        }
+      }
+    },
+    "Account": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto"
+          }
+        }
+      }
+    },
+    "Accounts, libraries and settings in the web interface": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konten, Bibliotheken und Einstellungen in der Weboberfläche"
+          }
+        }
+      }
+    },
+    "Active": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktiv"
+          }
+        }
+      }
+    },
+    "Activity": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktivität"
+          }
+        }
+      }
+    },
+    "Add Book": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buch hinzufügen"
+          }
+        }
+      }
+    },
+    "Add Bookmark": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lesezeichen setzen"
+          }
+        }
+      }
+    },
+    "Add Note": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notiz"
+          }
+        }
+      }
+    },
+    "Add a Library…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bibliothek hinzufügen …"
+          }
+        }
+      }
+    },
+    "Add an EPUB or PDF to your library and read it on all your devices": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "EPUB oder PDF zur Bibliothek hinzufügen und auf allen Geräten lesen"
+          }
+        }
+      }
+    },
+    "Add files to your media folder on the server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leg Dateien in deinen Medienordner auf dem Server."
+          }
+        }
+      }
+    },
+    "Add files to your media folder or search to request new titles.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leg Dateien in deinen Medienordner oder such nach neuen Titeln zum Anfragen."
+          }
+        }
+      }
+    },
+    "Add to Watchlist": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf die Merkliste"
+          }
+        }
+      }
+    },
+    "Adding “%@” to your library…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%@“ wird zur Bibliothek hinzugefügt …"
+          }
+        }
+      }
+    },
+    "Address": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adresse"
+          }
+        }
+      }
+    },
+    "Address and one-time code from the web.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adresse und Einmalcode aus dem Web."
+          }
+        }
+      }
+    },
+    "Advanced": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erweitert"
+          }
+        }
+      }
+    },
+    "After Watching": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nach dem Ansehen"
+          }
+        }
+      }
+    },
+    "All": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle"
+          }
+        }
+      }
+    },
+    "All %@, %d titles": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle %@, %d Titel"
+          }
+        }
+      }
+    },
+    "All Titles": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Titel"
+          }
+        }
+      }
+    },
+    "All genres": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Genres"
+          }
+        }
+      }
+    },
+    "Also New": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auch Neues"
+          }
+        }
+      }
+    },
+    "Another device is at %d percent.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf einem anderen Gerät bist du bei %d %%."
+          }
+        }
+      }
+    },
+    "Appearance": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erscheinungsbild"
+          }
+        }
+      }
+    },
+    "Applies to this Mac.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gilt für diesen Mac."
+          }
+        }
+      }
+    },
+    "Applies to this device.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gilt für dieses Gerät."
+          }
+        }
+      }
+    },
+    "Areas": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bereiche"
+          }
+        }
+      }
+    },
+    "Ask for a Rating": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nach einer Bewertung fragen"
+          }
+        }
+      }
+    },
+    "At %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bei %@"
+          }
+        }
+      }
+    },
+    "At least eight characters. You can delete the account in this app at any time.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mindestens acht Zeichen. Du kannst das Konto jederzeit in dieser App löschen."
+          }
+        }
+      }
+    },
+    "At the End of the Chapter": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Am Ende des Kapitels"
+          }
+        }
+      }
+    },
+    "Audience: Everyone": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zielgruppe: Alle"
+          }
+        }
+      }
+    },
+    "Audience: Family": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zielgruppe: Familie"
+          }
+        }
+      }
+    },
+    "Audience: Kids": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zielgruppe: Kinder"
+          }
+        }
+      }
+    },
+    "Audio": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio"
+          }
+        }
+      }
+    },
+    "Audiobook": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hörbuch"
+          }
+        }
+      }
+    },
+    "Audiobooks": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hörbücher"
+          }
+        }
+      }
+    },
+    "Authenticator Code": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code der Authenticator-App"
+          }
+        }
+      }
+    },
+    "Authors": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autoren"
+          }
+        }
+      }
+    },
+    "Automatic": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatisch"
+          }
+        }
+      }
+    },
+    "Back": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zurück"
+          }
+        }
+      }
+    },
+    "Back 30 Seconds": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 Sekunden zurück"
+          }
+        }
+      }
+    },
+    "Based on your history": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aus deinem Verlauf"
+          }
+        }
+      }
+    },
+    "Because you watched %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weil du %@ gesehen hast"
+          }
+        }
+      }
+    },
+    "Blue": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blau"
+          }
+        }
+      }
+    },
+    "Book": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buch"
+          }
+        }
+      }
+    },
+    "Book's Font": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schrift des Buchs"
+          }
+        }
+      }
+    },
+    "Bookmark": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lesezeichen"
+          }
+        }
+      }
+    },
+    "Bookmark removed.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lesezeichen entfernt."
+          }
+        }
+      }
+    },
+    "Bookmarked Page": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seite mit Lesezeichen"
+          }
+        }
+      }
+    },
+    "Bookmarks": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lesezeichen"
+          }
+        }
+      }
+    },
+    "Books": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bücher"
+          }
+        }
+      }
+    },
+    "Books you start appear here until you finish them.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bücher und Hörbücher, die du anfängst, erscheinen hier, bis du sie beendet hast."
+          }
+        }
+      }
+    },
+    "CAST AND CREW": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "BESETZUNG UND CREW"
+          }
+        }
+      }
+    },
+    "CHAPTERS": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KAPITEL"
+          }
+        }
+      }
+    },
+    "CONTINUE": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WEITER"
+          }
+        }
+      }
+    },
+    "CONTINUE LISTENING": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WEITERHÖREN"
+          }
+        }
+      }
+    },
+    "CONTINUE READING": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WEITERLESEN"
+          }
+        }
+      }
+    },
+    "CONTINUE READING AND LISTENING": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WEITERLESEN UND WEITERHÖREN"
+          }
+        }
+      }
+    },
+    "CONTINUE WATCHING": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WEITERSCHAUEN"
+          }
+        }
+      }
+    },
+    "Cancel": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abbrechen"
+          }
+        }
+      }
+    },
+    "Cancel Download": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download abbrechen"
+          }
+        }
+      }
+    },
+    "Cancelled": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abgebrochen"
+          }
+        }
+      }
+    },
+    "Chapters": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kapitel"
+          }
+        }
+      }
+    },
+    "Child": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kind"
+          }
+        }
+      }
+    },
+    "Choose your server. You then confirm this TV on your phone.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle deinen Server. Danach bestätigst du diesen Fernseher auf deinem Telefon."
+          }
+        }
+      }
+    },
+    "Clips in the Demo": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clips in der Demo"
+          }
+        }
+      }
+    },
+    "Close": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schließen"
+          }
+        }
+      }
+    },
+    "Close Player": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Player schließen"
+          }
+        }
+      }
+    },
+    "Code": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code"
+          }
+        }
+      }
+    },
+    "Code from the Web": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code aus dem Web"
+          }
+        }
+      }
+    },
+    "Collapse Section": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abschnitt zuklappen"
+          }
+        }
+      }
+    },
+    "Compact": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eng"
+          }
+        }
+      }
+    },
+    "Connect": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinden"
+          }
+        }
+      }
+    },
+    "Connect again with a new code or your password.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinde dich danach neu mit einem Code oder deinem Passwort."
+          }
+        }
+      }
+    },
+    "Connect to Your Server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mit deinem Server verbinden"
+          }
+        }
+      }
+    },
+    "Connect to your server in the main window first.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinde dich zuerst im Hauptfenster mit deinem Server."
+          }
+        }
+      }
+    },
+    "Connect to your server to add books. The demo cannot keep them.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinde dich mit deinem Server, um Bücher hinzuzufügen. Die Demo kann sie nicht behalten."
+          }
+        }
+      }
+    },
+    "Connected": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbunden"
+          }
+        }
+      }
+    },
+    "Connecting…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinde …"
+          }
+        }
+      }
+    },
+    "Content from the app, no server connected.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inhalte aus der App, kein Server verbunden."
+          }
+        }
+      }
+    },
+    "Contents": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inhalt"
+          }
+        }
+      }
+    },
+    "Contents and Notes": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inhalt und Notizen"
+          }
+        }
+      }
+    },
+    "Continue": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weiter"
+          }
+        }
+      }
+    },
+    "Continue Listening": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weiterhören"
+          }
+        }
+      }
+    },
+    "Continue Reading": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weiterlesen"
+          }
+        }
+      }
+    },
+    "Continue Watching": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weiterschauen"
+          }
+        }
+      }
+    },
+    "Continue from “%@”": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weiter ab „%@“"
+          }
+        }
+      }
+    },
+    "Continue where you stopped.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weiter, wo du aufgehört hast."
+          }
+        }
+      }
+    },
+    "Copied": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiert"
+          }
+        }
+      }
+    },
+    "Copy": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopieren"
+          }
+        }
+      }
+    },
+    "Copy Code": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code kopieren"
+          }
+        }
+      }
+    },
+    "Copy Protected": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiergeschützt"
+          }
+        }
+      }
+    },
+    "Countries of Origin": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Herkunftsländer"
+          }
+        }
+      }
+    },
+    "Dark": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dunkel"
+          }
+        }
+      }
+    },
+    "Declined": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abgelehnt"
+          }
+        }
+      }
+    },
+    "Delete": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Löschen"
+          }
+        }
+      }
+    },
+    "Delete Account": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto löschen"
+          }
+        }
+      }
+    },
+    "Delete Account…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto löschen …"
+          }
+        }
+      }
+    },
+    "Delete Episode from Disk": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folge von der Festplatte löschen"
+          }
+        }
+      }
+    },
+    "Delete Series from Disk": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serie von der Festplatte löschen"
+          }
+        }
+      }
+    },
+    "Delete from Disk": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Von der Festplatte löschen"
+          }
+        }
+      }
+    },
+    "Delete this episode of “%@” from the disk?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Folge von „%@“ von der Festplatte löschen?"
+          }
+        }
+      }
+    },
+    "Delete your account?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Konto löschen?"
+          }
+        }
+      }
+    },
+    "Delete “%@” from the disk?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%@“ von der Festplatte löschen?"
+          }
+        }
+      }
+    },
+    "Deleting the account removes your profiles, history, requests and devices from the server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Löschen entfernt der Server deine Profile, deinen Verlauf, deine Anfragen und Geräte."
+          }
+        }
+      }
+    },
+    "Demo": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo"
+          }
+        }
+      }
+    },
+    "Demo Mode": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo-Modus"
+          }
+        }
+      }
+    },
+    "Demo clip of %@ · © %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo-Clip aus %@ · © %@"
+          }
+        }
+      }
+    },
+    "Demo without a server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo ohne Server"
+          }
+        }
+      }
+    },
+    "Device disconnected": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gerät getrennt"
+          }
+        }
+      }
+    },
+    "Device disconnected: %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gerät getrennt: %@"
+          }
+        }
+      }
+    },
+    "Different Cut": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Andere Fassung"
+          }
+        }
+      }
+    },
+    "Different Version in Your Library": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Andere Fassung in deiner Bibliothek"
+          }
+        }
+      }
+    },
+    "Director": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regie"
+          }
+        }
+      }
+    },
+    "Discover": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entdecken"
+          }
+        }
+      }
+    },
+    "Done": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fertig"
+          }
+        }
+      }
+    },
+    "Download": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laden"
+          }
+        }
+      }
+    },
+    "Download %d More": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d weitere laden"
+          }
+        }
+      }
+    },
+    "Download Season": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Staffel laden"
+          }
+        }
+      }
+    },
+    "Download films, episodes and books on their page to watch, read or listen without a connection, for example on a plane.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lade Filme, Folgen und Bücher auf ihrer Seite, um sie ohne Verbindung zu schauen, zu lesen oder zu hören, zum Beispiel im Flugzeug."
+          }
+        }
+      }
+    },
+    "Downloaded": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geladen"
+          }
+        }
+      }
+    },
+    "Downloading": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lädt"
+          }
+        }
+      }
+    },
+    "Downloading %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lädt %@"
+          }
+        }
+      }
+    },
+    "Downloads": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloads"
+          }
+        }
+      }
+    },
+    "Drop to Read": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loslassen zum Lesen"
+          }
+        }
+      }
+    },
+    "Duration": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dauer"
+          }
+        }
+      }
+    },
+    "E-Book": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-Book"
+          }
+        }
+      }
+    },
+    "Edit Note": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notiz bearbeiten"
+          }
+        }
+      }
+    },
+    "Eight characters, for example K7QD-2MXA.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acht Zeichen, zum Beispiel K7QD-2MXA."
+          }
+        }
+      }
+    },
+    "Elsewhere": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Woanders"
+          }
+        }
+      }
+    },
+    "End Demo": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo beenden"
+          }
+        }
+      }
+    },
+    "End Session": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sitzung beenden"
+          }
+        }
+      }
+    },
+    "End of the book": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ende des Buchs"
+          }
+        }
+      }
+    },
+    "Enter name and password.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib Name und Passwort ein."
+          }
+        }
+      }
+    },
+    "Enter the code from the web interface.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib den Code aus der Weboberfläche ein."
+          }
+        }
+      }
+    },
+    "Enter the code from your authenticator app.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib den Code aus deiner Authenticator-App ein."
+          }
+        }
+      }
+    },
+    "Episode": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folge"
+          }
+        }
+      }
+    },
+    "Everyone": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle"
+          }
+        }
+      }
+    },
+    "Everything in the demo stays on this Mac and ends with it. Nothing is sent to a server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alles in der Demo bleibt auf diesem Mac und endet mit ihr. Nichts geht an einen Server."
+          }
+        }
+      }
+    },
+    "Everything in the demo stays on this device and ends with it. Nothing is sent to a server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alles in der Demo bleibt auf diesem Gerät und endet mit ihr. Nichts geht an einen Server."
+          }
+        }
+      }
+    },
+    "Everything in the library has been seen or is not allowed for one of you.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alles aus der Bibliothek ist schon gesehen oder für jemanden von euch nicht freigegeben."
+          }
+        }
+      }
+    },
+    "Expand Section": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abschnitt aufklappen"
+          }
+        }
+      }
+    },
+    "FOR YOU": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FÜR DICH"
+          }
+        }
+      }
+    },
+    "Failed": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fehlgeschlagen"
+          }
+        }
+      }
+    },
+    "Family": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Familie"
+          }
+        }
+      }
+    },
+    "Filter": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter"
+          }
+        }
+      }
+    },
+    "Finding something for you…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suche etwas für euch …"
+          }
+        }
+      }
+    },
+    "Font": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schrift"
+          }
+        }
+      }
+    },
+    "For services without a fetchable history, such as Disney+ or the cinema.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für Dienste ohne abrufbaren Verlauf, etwa Disney+ oder Kino."
+          }
+        }
+      }
+    },
+    "Forward 30 Seconds": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 Sekunden vor"
+          }
+        }
+      }
+    },
+    "Free space unknown": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Freier Platz unbekannt"
+          }
+        }
+      }
+    },
+    "From %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Von %@"
+          }
+        }
+      }
+    },
+    "From Wikipedia, CC BY-SA": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aus Wikipedia, CC BY-SA"
+          }
+        }
+      }
+    },
+    "Genre %@, %d titles": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Genre %@, %d Titel"
+          }
+        }
+      }
+    },
+    "Genres": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Genres"
+          }
+        }
+      }
+    },
+    "Go There": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dorthin"
+          }
+        }
+      }
+    },
+    "Go to Episode": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zur Folge"
+          }
+        }
+      }
+    },
+    "Go to Series": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zur Serie"
+          }
+        }
+      }
+    },
+    "Green": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grün"
+          }
+        }
+      }
+    },
+    "Guest Join Code": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gast-Beitrittscode"
+          }
+        }
+      }
+    },
+    "Guests": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gäste"
+          }
+        }
+      }
+    },
+    "HISTORY": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verlauf"
+          }
+        }
+      }
+    },
+    "Heard": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gehört"
+          }
+        }
+      }
+    },
+    "Here": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vorhanden"
+          }
+        }
+      }
+    },
+    "Highlight": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markieren"
+          }
+        }
+      }
+    },
+    "Highlight removed.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markierung entfernt."
+          }
+        }
+      }
+    },
+    "History": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verlauf"
+          }
+        }
+      }
+    },
+    "Home": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start"
+          }
+        }
+      }
+    },
+    "Household Join Code": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Haushalt-Beitrittscode"
+          }
+        }
+      }
+    },
+    "How did you like the film?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wie fandest du den Film?"
+          }
+        }
+      }
+    },
+    "IN YOUR LIBRARY": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IN DEINER BIBLIOTHEK"
+          }
+        }
+      }
+    },
+    "INFORMATION": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "INFORMATIONEN"
+          }
+        }
+      }
+    },
+    "Ignore": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignorieren"
+          }
+        }
+      }
+    },
+    "Importing": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird importiert"
+          }
+        }
+      }
+    },
+    "In %d Minutes": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In %d Minuten"
+          }
+        }
+      }
+    },
+    "In the Library": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In der Bibliothek"
+          }
+        }
+      }
+    },
+    "In the demo nothing is stored, so this only ends the demo. On a server it cannot be undone.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In der Demo ist nichts gespeichert, darum endet nur die Demo. Auf einem Server lässt sich das nicht rückgängig machen."
+          }
+        }
+      }
+    },
+    "In the demo, requests stay on this Mac and nobody receives them.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In der Demo bleiben Anfragen auf diesem Mac, niemand erhält sie."
+          }
+        }
+      }
+    },
+    "In the demo, requests stay on this device and nobody receives them.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In der Demo bleiben Anfragen auf diesem Gerät, niemand erhält sie."
+          }
+        }
+      }
+    },
+    "In the web interface turn on the advanced view under Settings, then Devices, Pair a Device. The code is valid for five minutes and works once.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schalte im Web unter Einstellungen die erweiterte Ansicht ein, dann Geräte, Gerät koppeln. Der Code gilt fünf Minuten und nur einmal."
+          }
+        }
+      }
+    },
+    "In this network": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In diesem Netzwerk"
+          }
+        }
+      }
+    },
+    "Invitation": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einladung"
+          }
+        }
+      }
+    },
+    "Invite Guests": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gäste einladen"
+          }
+        }
+      }
+    },
+    "Join": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beitreten"
+          }
+        }
+      }
+    },
+    "Join Watch Session": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemeinsam schauen beitreten"
+          }
+        }
+      }
+    },
+    "Join as Guest": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Als Gast beitreten"
+          }
+        }
+      }
+    },
+    "Joining…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tritt bei…"
+          }
+        }
+      }
+    },
+    "Just me": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur ich"
+          }
+        }
+      }
+    },
+    "Justify Text": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blocksatz"
+          }
+        }
+      }
+    },
+    "Keep it on this device to play it without a connection.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf diesem Gerät behalten, um es ohne Verbindung abzuspielen."
+          }
+        }
+      }
+    },
+    "Kids": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kinder"
+          }
+        }
+      }
+    },
+    "LANGUAGES": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SPRACHEN"
+          }
+        }
+      }
+    },
+    "Larger Text": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schrift größer"
+          }
+        }
+      }
+    },
+    "Layout": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anordnung"
+          }
+        }
+      }
+    },
+    "Leave Session": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sitzung verlassen"
+          }
+        }
+      }
+    },
+    "Leaving the child profile needs the PIN of the profile you switch to.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um das Kinderprofil zu verlassen, gib die PIN des Profils ein, zu dem du wechselst."
+          }
+        }
+      }
+    },
+    "Leaving the child profile needs the password of the account, because this profile has no PIN.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um das Kinderprofil zu verlassen, gib das Passwort des Kontos ein, weil dieses Profil keine PIN hat."
+          }
+        }
+      }
+    },
+    "Less": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weniger"
+          }
+        }
+      }
+    },
+    "Library": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bibliothek"
+          }
+        }
+      }
+    },
+    "Library, playback, profiles and requests with demo content.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bibliothek, Wiedergabe, Profile und Anfragen mit Demo-Inhalten."
+          }
+        }
+      }
+    },
+    "Light": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hell"
+          }
+        }
+      }
+    },
+    "Line Spacing": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zeilenabstand"
+          }
+        }
+      }
+    },
+    "Listen": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hören"
+          }
+        }
+      }
+    },
+    "Loading audiobooks…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hörbücher werden geladen …"
+          }
+        }
+      }
+    },
+    "Loading books…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bücher werden geladen …"
+          }
+        }
+      }
+    },
+    "Loading invitation…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einladung wird geladen …"
+          }
+        }
+      }
+    },
+    "Loading movies…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filme werden geladen …"
+          }
+        }
+      }
+    },
+    "Loading requests…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lade Anfragen…"
+          }
+        }
+      }
+    },
+    "Loading series…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serien werden geladen …"
+          }
+        }
+      }
+    },
+    "Loading the history…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verlauf wird geladen …"
+          }
+        }
+      }
+    },
+    "Loading the library…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bibliothek wird geladen …"
+          }
+        }
+      }
+    },
+    "Loading the titles…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel werden geladen …"
+          }
+        }
+      }
+    },
+    "Loading the title…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel wird geladen …"
+          }
+        }
+      }
+    },
+    "Loading the watchlist…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merkliste wird geladen …"
+          }
+        }
+      }
+    },
+    "Loading what you watched…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Verlauf wird geladen …"
+          }
+        }
+      }
+    },
+    "Local network access is off.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Zugriff aufs lokale Netzwerk ist aus."
+          }
+        }
+      }
+    },
+    "Local network access is off. Allow it in System Settings, Privacy & Security, Local Network.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Zugriff auf das lokale Netzwerk ist aus. Erlaube ihn in den Systemeinstellungen unter Datenschutz & Sicherheit, Lokales Netzwerk."
+          }
+        }
+      }
+    },
+    "Looking it up": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird gesucht"
+          }
+        }
+      }
+    },
+    "MORE FORMATS": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WEITERE FORMATE"
+          }
+        }
+      }
+    },
+    "Manage Server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server verwalten"
+          }
+        }
+      }
+    },
+    "Mark as Read": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Als gelesen markieren"
+          }
+        }
+      }
+    },
+    "Mark as Seen Elsewhere": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Als woanders gesehen markieren"
+          }
+        }
+      }
+    },
+    "Match": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zuordnen"
+          }
+        }
+      }
+    },
+    "Media Areas": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medienbereiche"
+          }
+        }
+      }
+    },
+    "Method": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weg"
+          }
+        }
+      }
+    },
+    "More": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mehr"
+          }
+        }
+      }
+    },
+    "Move %@ down": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ nach unten"
+          }
+        }
+      }
+    },
+    "Move %@ up": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ nach oben"
+          }
+        }
+      }
+    },
+    "Movie": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Film"
+          }
+        }
+      }
+    },
+    "Movies": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filme"
+          }
+        }
+      }
+    },
+    "Movies and Series": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filme und Serien"
+          }
+        }
+      }
+    },
+    "My Library": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meine Bibliothek"
+          }
+        }
+      }
+    },
+    "NEWLY ADDED": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NEU DABEI"
+          }
+        }
+      }
+    },
+    "NOT HERE YET": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NOCH NICHT DA"
+          }
+        }
+      }
+    },
+    "NOT MATCHED YET": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NOCH NICHT ZUGEORDNET"
+          }
+        }
+      }
+    },
+    "Name": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
+          }
+        }
+      }
+    },
+    "Name and Password": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name und Passwort"
+          }
+        }
+      }
+    },
+    "Name or password is wrong.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name oder Passwort stimmt nicht."
+          }
+        }
+      }
+    },
+    "New Account": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neues Konto"
+          }
+        }
+      }
+    },
+    "New Code": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neuer Code"
+          }
+        }
+      }
+    },
+    "New Guest Code": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neuer Gast-Code"
+          }
+        }
+      }
+    },
+    "New in the library": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neu in der Bibliothek"
+          }
+        }
+      }
+    },
+    "Newly added": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neu dabei"
+          }
+        }
+      }
+    },
+    "Next Chapter": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nächstes Kapitel"
+          }
+        }
+      }
+    },
+    "Next Episode": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nächste Folge"
+          }
+        }
+      }
+    },
+    "Next Episode (%d)": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nächste Folge (%d)"
+          }
+        }
+      }
+    },
+    "Next request possible on %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nächste Anfrage ab %@"
+          }
+        }
+      }
+    },
+    "No Bookmarks": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Lesezeichen"
+          }
+        }
+      }
+    },
+    "No Contents": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein Inhaltsverzeichnis"
+          }
+        }
+      }
+    },
+    "No Downloads": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Downloads"
+          }
+        }
+      }
+    },
+    "No Episodes Available": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Folgen verfügbar"
+          }
+        }
+      }
+    },
+    "No File to Play": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Datei zum Abspielen"
+          }
+        }
+      }
+    },
+    "No Highlights or Notes": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Markierungen oder Notizen"
+          }
+        }
+      }
+    },
+    "No Server Yet?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch kein Server?"
+          }
+        }
+      }
+    },
+    "No Titles Known": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Titel bekannt"
+          }
+        }
+      }
+    },
+    "No Titles Yet": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch keine Titel"
+          }
+        }
+      }
+    },
+    "No title here matches the chosen genre and audience.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein Titel passt zu Genre und Zielgruppe."
+          }
+        }
+      }
+    },
+    "No title here matches the search and the filter.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein Titel passt zur Suche und zum Filter."
+          }
+        }
+      }
+    },
+    "No.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nein."
+          }
+        }
+      }
+    },
+    "Nobody has seen it yet": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch von niemandem gesehen"
+          }
+        }
+      }
+    },
+    "Normal": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Normal"
+          }
+        }
+      }
+    },
+    "Not in Your Library": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht in deiner Bibliothek"
+          }
+        }
+      }
+    },
+    "Not in the Library": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht in der Bibliothek"
+          }
+        }
+      }
+    },
+    "Not rated": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Bewertung"
+          }
+        }
+      }
+    },
+    "Note": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notiz"
+          }
+        }
+      }
+    },
+    "Notes": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notizen"
+          }
+        }
+      }
+    },
+    "Nothing Finished Yet": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch nichts beendet"
+          }
+        }
+      }
+    },
+    "Nothing Found": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nichts gefunden"
+          }
+        }
+      }
+    },
+    "Nothing Matches": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nichts passt"
+          }
+        }
+      }
+    },
+    "Nothing Playing": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nichts läuft"
+          }
+        }
+      }
+    },
+    "Nothing Watched Yet": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch nichts gesehen"
+          }
+        }
+      }
+    },
+    "Nothing else found. Try the original title or the year.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sonst nichts gefunden. Versuch den Originaltitel oder das Jahr."
+          }
+        }
+      }
+    },
+    "Nothing found by title or author. Books Wikidata does not list cannot be requested.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nichts zu Titel oder Autor gefunden. Bücher, die Wikidata nicht kennt, lassen sich nicht anfragen."
+          }
+        }
+      }
+    },
+    "Nothing in the library matches.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In der Bibliothek passt nichts."
+          }
+        }
+      }
+    },
+    "Nothing matches the name. All titles of this kind:": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zum Namen passt nichts. Alle Titel dieser Art:"
+          }
+        }
+      }
+    },
+    "Nothing of this kind is in the library.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Davon ist nichts in der Bibliothek."
+          }
+        }
+      }
+    },
+    "Nothing to Continue": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nichts zum Weiterschauen"
+          }
+        }
+      }
+    },
+    "Nothing to Read or Listen To": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch nichts angefangen"
+          }
+        }
+      }
+    },
+    "Nothing yet; the owner grants rights later.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch nichts; Rechte vergibt der Eigentümer später."
+          }
+        }
+      }
+    },
+    "OK": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        }
+      }
+    },
+    "ON THIS DEVICE": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AUF DIESEM GERÄT"
+          }
+        }
+      }
+    },
+    "OTHER FILES": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WEITERE DATEIEN"
+          }
+        }
+      }
+    },
+    "On a server this deletes your profiles, history, requests and devices. In the demo it ends the demo.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf einem Server löscht das deine Profile, deinen Verlauf, deine Anfragen und Geräte. In der Demo endet damit die Demo."
+          }
+        }
+      }
+    },
+    "On the Watchlist": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf der Merkliste"
+          }
+        }
+      }
+    },
+    "On the watchlist of %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf der Merkliste von %@"
+          }
+        }
+      }
+    },
+    "Only EPUB and PDF books can be opened.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Bücher als EPUB oder PDF lassen sich öffnen."
+          }
+        }
+      }
+    },
+    "Only needed when the server is not listed.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur nötig, wenn der Server nicht erscheint."
+          }
+        }
+      }
+    },
+    "Only with your consent.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur mit deiner Zustimmung."
+          }
+        }
+      }
+    },
+    "Open Acquisition…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erwerb öffnen …"
+          }
+        }
+      }
+    },
+    "Open Book…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buch öffnen …"
+          }
+        }
+      }
+    },
+    "Open Library": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bibliothek öffnen"
+          }
+        }
+      }
+    },
+    "Open Title": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel öffnen"
+          }
+        }
+      }
+    },
+    "Open Watchlist": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merkliste öffnen"
+          }
+        }
+      }
+    },
+    "Opening the book…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buch wird geöffnet …"
+          }
+        }
+      }
+    },
+    "Opening…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird geöffnet …"
+          }
+        }
+      }
+    },
+    "Opens Wikipedia": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffnet Wikipedia"
+          }
+        }
+      }
+    },
+    "Opens YouTube": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffnet YouTube"
+          }
+        }
+      }
+    },
+    "Opens downloaded titles on this device": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffnet geladene Titel auf diesem Gerät"
+          }
+        }
+      }
+    },
+    "Opens the player": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffnet den Player"
+          }
+        }
+      }
+    },
+    "Opens the title": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffnet den Titel"
+          }
+        }
+      }
+    },
+    "Open…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffnen …"
+          }
+        }
+      }
+    },
+    "Or open %@ and type this code:": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oder öffne %@ und gib diesen Code ein:"
+          }
+        }
+      }
+    },
+    "Or open this address in a browser:": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oder öffne diese Adresse in einem Browser:"
+          }
+        }
+      }
+    },
+    "Or type the address, for example 192.168.1.20:8484.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oder gib die Adresse ein, zum Beispiel 192.168.1.20:8484."
+          }
+        }
+      }
+    },
+    "Order and visibility apply to the chosen profile on this Mac.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reihenfolge und Sichtbarkeit gelten für das gewählte Profil auf diesem Mac."
+          }
+        }
+      }
+    },
+    "Order and visibility apply to the chosen profile on this Mac. The first area opens first.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reihenfolge und Sichtbarkeit gelten für das gewählte Profil auf diesem Mac. Der erste Bereich öffnet zuerst."
+          }
+        }
+      }
+    },
+    "Order and visibility apply to the chosen profile on this device.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reihenfolge und Sichtbarkeit gelten für das gewählte Profil auf diesem Gerät."
+          }
+        }
+      }
+    },
+    "Order and visibility apply to the chosen profile on this device. The first area opens first.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reihenfolge und Sichtbarkeit gelten für das gewählte Profil auf diesem Gerät. Der erste Bereich öffnet zuerst."
+          }
+        }
+      }
+    },
+    "Owner": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eigentümer"
+          }
+        }
+      }
+    },
+    "PIN": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PIN"
+          }
+        }
+      }
+    },
+    "POPULAR NOW": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GERADE BELIEBT"
+          }
+        }
+      }
+    },
+    "Page %d of %d": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seite %d von %d"
+          }
+        }
+      }
+    },
+    "Pages": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seiten"
+          }
+        }
+      }
+    },
+    "Pages turn with a tap at the edge, a swipe or the arrow keys.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Umblättern mit Tippen am Rand, Wischen oder den Pfeiltasten."
+          }
+        }
+      }
+    },
+    "Pairing code": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopplungscode"
+          }
+        }
+      }
+    },
+    "Parents set the areas of this profile from their own profile.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Bereiche dieses Profils stellen Eltern in ihrem eigenen Profil ein."
+          }
+        }
+      }
+    },
+    "Password": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passwort"
+          }
+        }
+      }
+    },
+    "Pause": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause"
+          }
+        }
+      }
+    },
+    "Paused": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pausiert"
+          }
+        }
+      }
+    },
+    "Pink": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rosa"
+          }
+        }
+      }
+    },
+    "Play": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abspielen"
+          }
+        }
+      }
+    },
+    "Play Again": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneut abspielen"
+          }
+        }
+      }
+    },
+    "Player": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wiedergabe"
+          }
+        }
+      }
+    },
+    "Popular in your household": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bei euch beliebt"
+          }
+        }
+      }
+    },
+    "Position": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Position"
+          }
+        }
+      }
+    },
+    "Position in the Book": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stelle im Buch"
+          }
+        }
+      }
+    },
+    "Previous Chapter": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vorheriges Kapitel"
+          }
+        }
+      }
+    },
+    "Profile": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profil"
+          }
+        }
+      }
+    },
+    "Purple": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lila"
+          }
+        }
+      }
+    },
+    "Put a title on the watchlist from its page.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Setze einen Titel auf seiner Seite auf die Merkliste."
+          }
+        }
+      }
+    },
+    "QR code for guest join": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QR-Code für Gast-Beitritt"
+          }
+        }
+      }
+    },
+    "QR code to join this watch session": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QR-Code zum Beitreten dieser Sitzung"
+          }
+        }
+      }
+    },
+    "QR code to sign in this TV": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QR-Code zum Anmelden dieses Fernsehers"
+          }
+        }
+      }
+    },
+    "QR code with the address of the web interface": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QR-Code mit der Adresse der Weboberfläche"
+          }
+        }
+      }
+    },
+    "Queued": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In der Warteschlange"
+          }
+        }
+      }
+    },
+    "RATINGS": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "BEWERTUNGEN"
+          }
+        }
+      }
+    },
+    "REQUESTED": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ANGEFRAGT"
+          }
+        }
+      }
+    },
+    "REQUESTS LEFT": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VERFÜGBARE ANFRAGEN"
+          }
+        }
+      }
+    },
+    "Rated": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Freigegeben"
+          }
+        }
+      }
+    },
+    "Rated %@ of 5": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bewertet mit %@ von 5"
+          }
+        }
+      }
+    },
+    "Read": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lesen"
+          }
+        }
+      }
+    },
+    "Read or Heard": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gelesen oder gehört"
+          }
+        }
+      }
+    },
+    "Reader": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leser"
+          }
+        }
+      }
+    },
+    "Recently Added": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zuletzt hinzugefügt"
+          }
+        }
+      }
+    },
+    "Relaxed": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weit"
+          }
+        }
+      }
+    },
+    "Release Year": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erscheinungsjahr"
+          }
+        }
+      }
+    },
+    "Released": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erschienen"
+          }
+        }
+      }
+    },
+    "Reload": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neu laden"
+          }
+        }
+      }
+    },
+    "Remove": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entfernen"
+          }
+        }
+      }
+    },
+    "Remove All Downloads": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Downloads entfernen"
+          }
+        }
+      }
+    },
+    "Remove Bookmark": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lesezeichen entfernen"
+          }
+        }
+      }
+    },
+    "Remove Completely": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Komplett entfernen"
+          }
+        }
+      }
+    },
+    "Remove Download": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download entfernen"
+          }
+        }
+      }
+    },
+    "Remove Highlight": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markierung entfernen"
+          }
+        }
+      }
+    },
+    "Remove Series Completely": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serie komplett entfernen"
+          }
+        }
+      }
+    },
+    "Remove all downloads from this device?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Downloads von diesem Gerät entfernen?"
+          }
+        }
+      }
+    },
+    "Remove from Server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vom Server entfernen"
+          }
+        }
+      }
+    },
+    "Remove the download from this device?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download von diesem Gerät entfernen?"
+          }
+        }
+      }
+    },
+    "Remove “%@” completely?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%@“ komplett entfernen?"
+          }
+        }
+      }
+    },
+    "Removed from the server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vom Server entfernt"
+          }
+        }
+      }
+    },
+    "Removes the download from this device.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entfernt den Download von diesem Gerät."
+          }
+        }
+      }
+    },
+    "Removing…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird entfernt …"
+          }
+        }
+      }
+    },
+    "Request": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anfragen"
+          }
+        }
+      }
+    },
+    "Request Audiobook": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hörbuch anfragen"
+          }
+        }
+      }
+    },
+    "Request E-Book": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-Book anfragen"
+          }
+        }
+      }
+    },
+    "Request Missing Episodes in This Season": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fehlende Folgen dieser Staffel anfragen"
+          }
+        }
+      }
+    },
+    "Request Seasons and Episodes": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Staffeln und Folgen anfragen"
+          }
+        }
+      }
+    },
+    "Request titles that are not here yet": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel anfragen, die noch nicht da sind"
+          }
+        }
+      }
+    },
+    "Requested": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angefragt"
+          }
+        }
+      }
+    },
+    "Requested on %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angefragt am %@"
+          }
+        }
+      }
+    },
+    "Requesting…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird angefragt …"
+          }
+        }
+      }
+    },
+    "Requests you make appear here with their state.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Anfragen erscheinen hier mit ihrem Stand."
+          }
+        }
+      }
+    },
+    "Resume": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortsetzen"
+          }
+        }
+      }
+    },
+    "Resume Here": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hier fortsetzen"
+          }
+        }
+      }
+    },
+    "Resume at %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortsetzen bei %@"
+          }
+        }
+      }
+    },
+    "Retry Download": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneut laden"
+          }
+        }
+      }
+    },
+    "Roles as far as Wikidata names them.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rollen, soweit Wikidata sie nennt."
+          }
+        }
+      }
+    },
+    "Running streams": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laufende Wiedergaben"
+          }
+        }
+      }
+    },
+    "S%dE%d": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "S%dE%d"
+          }
+        }
+      }
+    },
+    "SEASON %d": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "STAFFEL %d"
+          }
+        }
+      }
+    },
+    "STORAGE": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SPEICHERPLATZ"
+          }
+        }
+      }
+    },
+    "Save Note": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notiz sichern"
+          }
+        }
+      }
+    },
+    "Scan the code with your phone": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scanne den Code mit deinem Telefon"
+          }
+        }
+      }
+    },
+    "Scope": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Umfang"
+          }
+        }
+      }
+    },
+    "Scrolling": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scrollen"
+          }
+        }
+      }
+    },
+    "Search": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suche"
+          }
+        }
+      }
+    },
+    "Search %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ durchsuchen"
+          }
+        }
+      }
+    },
+    "Search & Request": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suchen & wünschen"
+          }
+        }
+      }
+    },
+    "Search Your Library": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bibliothek durchsuchen"
+          }
+        }
+      }
+    },
+    "Search and Request": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suchen und anfragen"
+          }
+        }
+      }
+    },
+    "Search only": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Suche, kein Download"
+          }
+        }
+      }
+    },
+    "Search the titles on this server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Durchsuche die Titel auf diesem Server."
+          }
+        }
+      }
+    },
+    "Search your library and request what is missing.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Durchsuche die Bibliothek und frag an, was fehlt."
+          }
+        }
+      }
+    },
+    "Search your library or request titles you do not have yet.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Such in deiner Bibliothek oder frag Titel an, die noch fehlen."
+          }
+        }
+      }
+    },
+    "Searching": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird gesucht"
+          }
+        }
+      }
+    },
+    "Searching, not Downloading": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sucht, lädt nicht"
+          }
+        }
+      }
+    },
+    "Searching…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suche läuft …"
+          }
+        }
+      }
+    },
+    "Season %lld": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Staffel %lld"
+          }
+        }
+      }
+    },
+    "Season Downloaded": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Staffel geladen"
+          }
+        }
+      }
+    },
+    "Seasons": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Staffeln"
+          }
+        }
+      }
+    },
+    "Section": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bereich"
+          }
+        }
+      }
+    },
+    "Seen": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gesehen"
+          }
+        }
+      }
+    },
+    "Seen Elsewhere": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Woanders gesehen"
+          }
+        }
+      }
+    },
+    "Seen Elsewhere on %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Woanders gesehen am %@"
+          }
+        }
+      }
+    },
+    "Seen on %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gesehen am %@"
+          }
+        }
+      }
+    },
+    "Select": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auswählen"
+          }
+        }
+      }
+    },
+    "Select a server or type its address.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle einen Server oder gib seine Adresse ein."
+          }
+        }
+      }
+    },
+    "Select text on a page and choose Highlight or Add Note.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle auf einer Seite Text aus und tippe auf „Markieren“ oder „Notiz“."
+          }
+        }
+      }
+    },
+    "Selected": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ausgewählt"
+          }
+        }
+      }
+    },
+    "Sepia": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sepia"
+          }
+        }
+      }
+    },
+    "Series": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serien"
+          }
+        }
+      }
+    },
+    "Server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server"
+          }
+        }
+      }
+    },
+    "Server address": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveradresse"
+          }
+        }
+      }
+    },
+    "Server unreachable": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server nicht erreichbar"
+          }
+        }
+      }
+    },
+    "Servers in this network appear on their own. Otherwise type the address, for example 192.168.1.20:8484.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server in diesem Netzwerk erscheinen von selbst. Sonst gib die Adresse ein, zum Beispiel 192.168.1.20:8484."
+          }
+        }
+      }
+    },
+    "Settings": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einstellungen"
+          }
+        }
+      }
+    },
+    "Shadow Mode Is On": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schattenbetrieb ist an"
+          }
+        }
+      }
+    },
+    "Share": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teilen"
+          }
+        }
+      }
+    },
+    "Share Notes": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notizen teilen"
+          }
+        }
+      }
+    },
+    "Short excerpts of open films, used under their Creative Commons license, and a public-domain book.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kurze Ausschnitte aus offenen Filmen, genutzt unter ihrer Creative-Commons-Lizenz, dazu ein gemeinfreies Buch."
+          }
+        }
+      }
+    },
+    "Show": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zeigen"
+          }
+        }
+      }
+    },
+    "Show %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ zeigen"
+          }
+        }
+      }
+    },
+    "Show Address…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adresse anzeigen …"
+          }
+        }
+      }
+    },
+    "Show All": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle zeigen"
+          }
+        }
+      }
+    },
+    "Showing the newest 2000 titles. Use Search to find older ones.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gezeigt werden die neuesten 2000 Titel. Ältere findest du über die Suche."
+          }
+        }
+      }
+    },
+    "Shows the person's titles": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zeigt die Titel der Person"
+          }
+        }
+      }
+    },
+    "Shows the title in Discover": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zeigt den Titel in Entdecken"
+          }
+        }
+      }
+    },
+    "Shows the title's details": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zeigt Infos zum Titel und den Stand der Anfrage"
+          }
+        }
+      }
+    },
+    "Sign In": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anmelden"
+          }
+        }
+      }
+    },
+    "Sign In with Phone": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mit Telefon anmelden"
+          }
+        }
+      }
+    },
+    "Sign Out": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abmelden"
+          }
+        }
+      }
+    },
+    "Sign Out…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abmelden …"
+          }
+        }
+      }
+    },
+    "Sign out this Mac?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diesen Mac abmelden?"
+          }
+        }
+      }
+    },
+    "Sign out this device?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Gerät abmelden?"
+          }
+        }
+      }
+    },
+    "Signing out removes this Mac from your devices on the server. Your history stays.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Abmelden verschwindet dieser Mac aus deinen Geräten auf dem Server. Dein Verlauf bleibt."
+          }
+        }
+      }
+    },
+    "Signing out removes this device from your devices on the server. Your history stays.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Abmelden verschwindet dieses Gerät aus deinen Geräten auf dem Server. Dein Verlauf bleibt."
+          }
+        }
+      }
+    },
+    "Six digits from your authenticator app.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sechs Ziffern aus deiner Authenticator-App."
+          }
+        }
+      }
+    },
+    "Size": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Größe"
+          }
+        }
+      }
+    },
+    "Skip Intro": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Intro überspringen"
+          }
+        }
+      }
+    },
+    "Sleep Timer": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schlaf-Timer"
+          }
+        }
+      }
+    },
+    "Smaller Text": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schrift kleiner"
+          }
+        }
+      }
+    },
+    "Something went wrong. Try again.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Etwas ist schiefgegangen. Versuch es noch einmal."
+          }
+        }
+      }
+    },
+    "Sort": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sortierung"
+          }
+        }
+      }
+    },
+    "Sort: %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sortierung: %@"
+          }
+        }
+      }
+    },
+    "Speed": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geschwindigkeit"
+          }
+        }
+      }
+    },
+    "Start Demo": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo starten"
+          }
+        }
+      }
+    },
+    "Start an audiobook from its title page.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starte ein Hörbuch auf seiner Titelseite."
+          }
+        }
+      }
+    },
+    "Starting watch session…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sitzung wird gestartet…"
+          }
+        }
+      }
+    },
+    "Stay Here": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hier bleiben"
+          }
+        }
+      }
+    },
+    "Stops After the Chapter": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stoppt nach dem Kapitel"
+          }
+        }
+      }
+    },
+    "Stops at %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stoppt um %@"
+          }
+        }
+      }
+    },
+    "Studio": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Studio"
+          }
+        }
+      }
+    },
+    "Subtitles": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Untertitel"
+          }
+        }
+      }
+    },
+    "Switch": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wechseln"
+          }
+        }
+      }
+    },
+    "Switch Profile": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profil wechseln"
+          }
+        }
+      }
+    },
+    "Switch to %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu %@ wechseln"
+          }
+        }
+      }
+    },
+    "Switching failed": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wechsel fehlgeschlagen"
+          }
+        }
+      }
+    },
+    "Symaira Media": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Symaira Media"
+          }
+        }
+      }
+    },
+    "Symaira Media plays what your own server holds.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Symaira Media spielt ab, was dein eigener Server bereithält."
+          }
+        }
+      }
+    },
+    "System, light or dark": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System, hell oder dunkel"
+          }
+        }
+      }
+    },
+    "TODAY": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HEUTE"
+          }
+        }
+      }
+    },
+    "TRAILER": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TRAILER"
+          }
+        }
+      }
+    },
+    "TV Show": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serie"
+          }
+        }
+      }
+    },
+    "Tap again to remove the rating": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch einmal tippen entfernt die Wertung"
+          }
+        }
+      }
+    },
+    "Tap the bookmark button to keep a page.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tippe auf das Lesezeichen, um dir eine Seite zu merken."
+          }
+        }
+      }
+    },
+    "Text": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text"
+          }
+        }
+      }
+    },
+    "The Owner Sees": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Eigentümer sieht"
+          }
+        }
+      }
+    },
+    "The PIN is wrong.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die PIN stimmt nicht."
+          }
+        }
+      }
+    },
+    "The Watchlist Is Empty": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Merkliste ist leer"
+          }
+        }
+      }
+    },
+    "The audiobook could not be loaded.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Hörbuch konnte nicht geladen werden."
+          }
+        }
+      }
+    },
+    "The book could not be opened.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Buch konnte nicht geöffnet werden."
+          }
+        }
+      }
+    },
+    "The book could not be unpacked.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Buch konnte nicht entpackt werden."
+          }
+        }
+      }
+    },
+    "The code is wrong, used or expired, or this title is above your profile's age limit.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Code ist falsch, verbraucht oder abgelaufen, oder dieser Titel liegt über der Altersgrenze deines Profils."
+          }
+        }
+      }
+    },
+    "The code is wrong, used or expired. Create a new one in the web interface.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Code stimmt nicht, wurde schon benutzt oder ist abgelaufen. Erzeuge in der Weboberfläche einen neuen."
+          }
+        }
+      }
+    },
+    "The demo plays short clips of open Blender films. It needs no server and sends nothing.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Demo spielt kurze Clips aus offenen Blender-Filmen. Sie braucht keinen Server und sendet nichts."
+          }
+        }
+      }
+    },
+    "The device token could not be stored in the Keychain. You will have to connect again next time.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Geräteschlüssel ließ sich nicht im Schlüsselbund speichern. Beim nächsten Start musst du dich neu verbinden."
+          }
+        }
+      }
+    },
+    "The download could not be saved.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Download konnte nicht gespeichert werden."
+          }
+        }
+      }
+    },
+    "The download failed.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Download ist fehlgeschlagen."
+          }
+        }
+      }
+    },
+    "The download stopped. Check the connection and try again.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Download ist abgebrochen. Prüf die Verbindung und versuch es noch einmal."
+          }
+        }
+      }
+    },
+    "The download was interrupted.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Download wurde unterbrochen."
+          }
+        }
+      }
+    },
+    "The files go to the server's trash. The title stays in your history with your rating.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Dateien kommen in den Papierkorb des Servers. Der Titel bleibt mit deiner Bewertung in deinem Verlauf."
+          }
+        }
+      }
+    },
+    "The files go to the server's trash. Your history, rating, progress and watchlist entry of this profile are deleted; other profiles keep theirs.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Dateien kommen in den Papierkorb des Servers. Verlauf, Bewertung, Fortschritt und Merkliste dieses Profils werden gelöscht; andere Profile behalten ihre."
+          }
+        }
+      }
+    },
+    "The host ended the watch session.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Gastgeber hat die Sitzung beendet."
+          }
+        }
+      }
+    },
+    "The owner's account belongs to the server and is deleted with it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Konto des Eigentümers gehört zum Server und endet mit ihm."
+          }
+        }
+      }
+    },
+    "The password is wrong.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Passwort stimmt nicht."
+          }
+        }
+      }
+    },
+    "The profile decides the audio language, the age limit and what continues on Home.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Profil bestimmt Tonsprache, Altersgrenze und was auf Start weiterläuft."
+          }
+        }
+      }
+    },
+    "The same name and password as in the web interface.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Derselbe Name und dasselbe Passwort wie in der Weboberfläche."
+          }
+        }
+      }
+    },
+    "The server cannot be reached.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server ist nicht erreichbar."
+          }
+        }
+      }
+    },
+    "The server cannot be reached. Check that it is running and that this Mac is in the same network.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server ist nicht erreichbar. Prüfe, ob er läuft und dieser Mac im selben Netzwerk ist."
+          }
+        }
+      }
+    },
+    "The server cannot be reached. Check that it is running and that this device is in the same network.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server ist nicht erreichbar. Prüfe, ob er läuft und dieses Gerät im selben Netzwerk ist."
+          }
+        }
+      }
+    },
+    "The server cannot be reached. Downloaded titles still play; your progress is sent when the server is back.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server ist nicht erreichbar. Geladene Titel spielen trotzdem; dein Fortschritt geht an den Server, sobald er wieder da ist."
+          }
+        }
+      }
+    },
+    "The server could not be found in the network. Type its address instead.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server war im Netzwerk nicht auffindbar. Gib stattdessen seine Adresse ein."
+          }
+        }
+      }
+    },
+    "The server has no book library yet. Add one in the web interface.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server hat noch keine Buchbibliothek. Lege eine in der Weboberfläche an."
+          }
+        }
+      }
+    },
+    "The server is converting as many streams as it can. Try again in a moment.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server wandelt gerade so viele Videos um, wie er kann. Versuch es gleich noch einmal."
+          }
+        }
+      }
+    },
+    "The server is looking for a fitting release; the download starts once it finds one.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server sucht eine passende Veröffentlichung; der Download beginnt, sobald er eine findet."
+          }
+        }
+      }
+    },
+    "The server refused this. Try again later.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server hat das abgelehnt. Versuch es später noch einmal."
+          }
+        }
+      }
+    },
+    "The server searches but downloads nothing: shadow mode is on.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server sucht, lädt aber nichts herunter: Der Schattenbetrieb ist an."
+          }
+        }
+      }
+    },
+    "The server searches for requests and decides, but downloads nothing until someone with the right turns shadow mode off in the web interface under Acquisition.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server sucht Anfragen und entscheidet, lädt aber nichts herunter, bis jemand mit dem Recht dazu den Schattenbetrieb in der Weboberfläche unter Erwerb ausschaltet."
+          }
+        }
+      }
+    },
+    "The server sent an answer this app does not understand. Update the app or the server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server hat eine Antwort geschickt, die diese App nicht versteht. Aktualisiere App oder Server."
+          }
+        }
+      }
+    },
+    "The sign-in was refused on the phone.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Anmeldung wurde auf dem Telefon abgelehnt."
+          }
+        }
+      }
+    },
+    "The video could not be played. Try again; if it keeps failing, tell the server owner.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Video ließ sich nicht abspielen. Versuch es noch einmal; klappt es weiter nicht, sag dem Eigentümer des Servers Bescheid."
+          }
+        }
+      }
+    },
+    "Theme": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thema"
+          }
+        }
+      }
+    },
+    "These entries come from a provider. Pick the title they belong to, or ignore them.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Einträge stammen von einem Anbieter. Wähle den passenden Titel oder ignoriere sie."
+          }
+        }
+      }
+    },
+    "This Device": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Gerät"
+          }
+        }
+      }
+    },
+    "This Mac": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Mac"
+          }
+        }
+      }
+    },
+    "This Mac is already connected. Sign out in Settings to connect to another server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Mac ist schon verbunden. Melde ihn in den Einstellungen ab, um einen anderen Server zu verbinden."
+          }
+        }
+      }
+    },
+    "This Mac is connected with another account. Sign out in Settings to accept the invitation.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Mac ist mit einem anderen Konto verbunden. Melde ihn in den Einstellungen ab, um die Einladung anzunehmen."
+          }
+        }
+      }
+    },
+    "This Mac stops playing from your server until you connect again.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Mac spielt nichts mehr von deinem Server ab, bis du ihn neu verbindest."
+          }
+        }
+      }
+    },
+    "This account uses a second factor. Sign in with your phone instead.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Konto nutzt einen zweiten Faktor. Melde dich stattdessen mit dem Telefon an."
+          }
+        }
+      }
+    },
+    "This book has no table of contents. Use the slider to move through it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Buch hat kein Inhaltsverzeichnis. Mit dem Schieberegler bewegst du dich durchs Buch."
+          }
+        }
+      }
+    },
+    "This book is copy protected and cannot be opened here.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Buch ist kopiergeschützt und lässt sich hier nicht öffnen."
+          }
+        }
+      }
+    },
+    "This device is already connected. Sign out in Settings to connect to another server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Gerät ist schon verbunden. Melde es in den Einstellungen ab, um einen anderen Server zu verbinden."
+          }
+        }
+      }
+    },
+    "This device is connected with another account. Sign out in Settings to accept the invitation.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Gerät ist mit einem anderen Konto verbunden. Melde es in den Einstellungen ab, um die Einladung anzunehmen."
+          }
+        }
+      }
+    },
+    "This device is no longer signed in.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Gerät ist nicht mehr angemeldet."
+          }
+        }
+      }
+    },
+    "This device stops playing from your server until you connect again.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Gerät spielt nichts mehr von deinem Server ab, bis du es neu verbindest."
+          }
+        }
+      }
+    },
+    "This device was signed out on the server. Connect again to keep watching.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Gerät wurde auf dem Server abgemeldet. Verbinde es neu, um weiterzuschauen."
+          }
+        }
+      }
+    },
+    "This file cannot be played on this Mac.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Datei lässt sich auf diesem Mac nicht abspielen."
+          }
+        }
+      }
+    },
+    "This file cannot be played on this device.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Datei lässt sich auf diesem Gerät nicht abspielen."
+          }
+        }
+      }
+    },
+    "This file is copy protected and cannot be opened here.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Datei ist kopiergeschützt und kann hier nicht geöffnet werden."
+          }
+        }
+      }
+    },
+    "This file is not a readable EPUB or PDF.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Datei ist kein lesbares EPUB oder PDF."
+          }
+        }
+      }
+    },
+    "This invitation is no longer valid. Ask for a new one.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Einladung gilt nicht mehr. Bitte um eine neue."
+          }
+        }
+      }
+    },
+    "This link cannot be opened. Ask for a new one in the web interface.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Link lässt sich nicht öffnen. Lass dir in der Weboberfläche einen neuen geben."
+          }
+        }
+      }
+    },
+    "This profile is protected with a PIN.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Profil ist mit einer PIN geschützt."
+          }
+        }
+      }
+    },
+    "This server is not set up yet. Finish the setup in its web interface first.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Server ist noch nicht eingerichtet. Schließ zuerst die Einrichtung in seiner Weboberfläche ab."
+          }
+        }
+      }
+    },
+    "This title has no playable file on the server right now.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu diesem Titel liegt gerade keine abspielbare Datei auf dem Server."
+          }
+        }
+      }
+    },
+    "This title is above the age limit of one of the watching profiles.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Titel liegt über der Altersgrenze eines mitsehenden Profils."
+          }
+        }
+      }
+    },
+    "This title is already in the library.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Titel ist schon in der Bibliothek."
+          }
+        }
+      }
+    },
+    "This title is no longer on the server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Titel ist nicht mehr auf dem Server."
+          }
+        }
+      }
+    },
+    "This title is not in your library. Files are never copied across servers.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Titel ist nicht in deiner Bibliothek. Dateien werden nie zwischen Servern kopiert."
+          }
+        }
+      }
+    },
+    "This title is not in your library. Media files are never copied from another server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Titel ist nicht in deiner Bibliothek. Mediendateien werden nie von einem anderen Server kopiert."
+          }
+        }
+      }
+    },
+    "This title was already requested.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Titel wurde schon angefragt."
+          }
+        }
+      }
+    },
+    "This watch session belongs to another server. Connect to that server to join.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Sitzung gehört zu einem anderen Server. Verbinde dich mit diesem Server, um beizutreten."
+          }
+        }
+      }
+    },
+    "Title in your library": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel in deiner Bibliothek"
+          }
+        }
+      }
+    },
+    "Title or author": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel oder Autor"
+          }
+        }
+      }
+    },
+    "Title or author, for example Kafka": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel oder Autor, zum Beispiel Kafka"
+          }
+        }
+      }
+    },
+    "Title, for example Arrival": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel, zum Beispiel Arrival"
+          }
+        }
+      }
+    },
+    "Title, for example Sintel": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel, zum Beispiel Sintel"
+          }
+        }
+      }
+    },
+    "Titles": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel"
+          }
+        }
+      }
+    },
+    "Titles appear here once the server owner adds a library in the web interface.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel erscheinen hier, sobald der Eigentümer in der Weboberfläche eine Bibliothek anlegt."
+          }
+        }
+      }
+    },
+    "Titles appear here once you have watched them to the end.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel erscheinen hier, sobald du sie zu Ende geschaut hast."
+          }
+        }
+      }
+    },
+    "Titles appear here once you have watched, read or heard them to the end.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel erscheinen hier, sobald du sie zu Ende gesehen, gelesen oder gehört hast."
+          }
+        }
+      }
+    },
+    "Titles on this Mac, ready without a connection.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel auf diesem Mac, bereit ohne Verbindung."
+          }
+        }
+      }
+    },
+    "Titles on this device, ready without a connection.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel auf diesem Gerät, bereit ohne Verbindung."
+          }
+        }
+      }
+    },
+    "Titles up to age %d": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel bis %d Jahre"
+          }
+        }
+      }
+    },
+    "Titles with %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel mit %@"
+          }
+        }
+      }
+    },
+    "Titles you do not have yet. Request what you want.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel, die du noch nicht hast. Frag an, was du willst."
+          }
+        }
+      }
+    },
+    "Titles you saved for later.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel, die du dir gemerkt hast."
+          }
+        }
+      }
+    },
+    "Titles you start appear here until you have watched them.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel, die du anfängst, erscheinen hier, bis du sie gesehen hast."
+          }
+        }
+      }
+    },
+    "Together with %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zusammen mit %@"
+          }
+        }
+      }
+    },
+    "Too many wrong codes. Wait five minutes and create a new code in the web interface.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu viele falsche Codes. Warte fünf Minuten und erzeuge dann in der Weboberfläche einen neuen."
+          }
+        }
+      }
+    },
+    "Try Again": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneut versuchen"
+          }
+        }
+      }
+    },
+    "Try Without a Server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ohne Server ausprobieren"
+          }
+        }
+      }
+    },
+    "Turn Off": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ausschalten"
+          }
+        }
+      }
+    },
+    "Type at least two letters of a title or an author.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib mindestens zwei Buchstaben eines Titels oder Autors ein."
+          }
+        }
+      }
+    },
+    "Type at least two letters of a title.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib mindestens zwei Buchstaben eines Titels ein."
+          }
+        }
+      }
+    },
+    "Type the 6-character code shown on the other device.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib den 6-stelligen Code ein, der auf dem anderen Gerät angezeigt wird."
+          }
+        }
+      }
+    },
+    "Type the 6-character code shown on the other device. Your watch history stays on this server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib den 6-stelligen Code ein, der auf dem anderen Gerät angezeigt wird. Dein Verlauf bleibt auf diesem Server."
+          }
+        }
+      }
+    },
+    "Undo": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Widerrufen"
+          }
+        }
+      }
+    },
+    "Unreachable": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht erreichbar"
+          }
+        }
+      }
+    },
+    "Until %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bis %@"
+          }
+        }
+      }
+    },
+    "Up to %d streams at once": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bis zu %d Wiedergaben gleichzeitig"
+          }
+        }
+      }
+    },
+    "Upload": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hochladen"
+          }
+        }
+      }
+    },
+    "VERSIONS": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FASSUNGEN"
+          }
+        }
+      }
+    },
+    "Valid for 10 minutes and works once. Devices in your household account join with this code.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "10 Minuten gültig und einmalig nutzbar. Geräte deines Haushaltskontos treten mit diesem Code bei."
+          }
+        }
+      }
+    },
+    "Version": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version"
+          }
+        }
+      }
+    },
+    "Version %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version %@"
+          }
+        }
+      }
+    },
+    "WATCHED": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GESEHEN"
+          }
+        }
+      }
+    },
+    "WATCHED AT OTHERS'": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "BEI ANDEREN GESEHEN"
+          }
+        }
+      }
+    },
+    "WATCHLIST": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MERKLISTE"
+          }
+        }
+      }
+    },
+    "WHAT CRITICS SAY": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WAS KRITIKER SAGEN"
+          }
+        }
+      }
+    },
+    "WHAT SHALL WE WATCH TONIGHT?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WAS GUCKEN WIR HEUTE?"
+          }
+        }
+      }
+    },
+    "Waiting for approval": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wartet auf Freigabe"
+          }
+        }
+      }
+    },
+    "Waiting for confirmation on %@ …": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warte auf Bestätigung bei %@ …"
+          }
+        }
+      }
+    },
+    "Waits until someone with the right approves it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wartet, bis jemand mit dem Recht dazu sie freigibt."
+          }
+        }
+      }
+    },
+    "Watch Credits": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abspann ansehen"
+          }
+        }
+      }
+    },
+    "Watch Together": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zusammen schauen"
+          }
+        }
+      }
+    },
+    "Watch With": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mit wem schauen"
+          }
+        }
+      }
+    },
+    "Watch away from home": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unterwegs schauen"
+          }
+        }
+      }
+    },
+    "Watch history": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verlauf"
+          }
+        }
+      }
+    },
+    "Watch movies and series": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filme und Serien schauen"
+          }
+        }
+      }
+    },
+    "Watch the Trailer": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trailer ansehen"
+          }
+        }
+      }
+    },
+    "Watched": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gesehen"
+          }
+        }
+      }
+    },
+    "Watched at %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bei %@ gesehen"
+          }
+        }
+      }
+    },
+    "Watched at %@ until %@, resume here?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bei %@ bis %@ gesehen, hier fortsetzen?"
+          }
+        }
+      }
+    },
+    "Watched together": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zusammen gesehen"
+          }
+        }
+      }
+    },
+    "Watching along": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schaut mit"
+          }
+        }
+      }
+    },
+    "Watching with?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mit wem?"
+          }
+        }
+      }
+    },
+    "Watchlist": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merkliste"
+          }
+        }
+      }
+    },
+    "What you watched, read and heard.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Was du gesehen, gelesen und gehört hast."
+          }
+        }
+      }
+    },
+    "When a film ends, the app asks for stars and offers to remove it from the server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wenn ein Film zu Ende ist, fragt die App nach Sternen und bietet an, ihn vom Server zu entfernen."
+          }
+        }
+      }
+    },
+    "Where you stopped listening": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wo du mit Hören aufgehört hast"
+          }
+        }
+      }
+    },
+    "Where you stopped reading": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wo du mit Lesen aufgehört hast"
+          }
+        }
+      }
+    },
+    "Which title is “%@”?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Welcher Titel ist „%@“?"
+          }
+        }
+      }
+    },
+    "Who is here?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wer ist dabei?"
+          }
+        }
+      }
+    },
+    "Who is watching along?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wer schaut mit?"
+          }
+        }
+      }
+    },
+    "Who is watching?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wer schaut mit?"
+          }
+        }
+      }
+    },
+    "Who's watching?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wer schaut?"
+          }
+        }
+      }
+    },
+    "Wikidata lists no works of this person.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wikidata nennt keine Werke dieser Person."
+          }
+        }
+      }
+    },
+    "Wikidata names nothing more about this title.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wikidata nennt zu diesem Titel nichts weiter."
+          }
+        }
+      }
+    },
+    "Wished": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gewünscht"
+          }
+        }
+      }
+    },
+    "XXXX-XXXX": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "XXXX-XXXX"
+          }
+        }
+      }
+    },
+    "YESTERDAY": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GESTERN"
+          }
+        }
+      }
+    },
+    "YOUR REQUESTS": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DEINE ANFRAGEN"
+          }
+        }
+      }
+    },
+    "Yellow": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gelb"
+          }
+        }
+      }
+    },
+    "Yes, while you watch.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ja, während du schaust."
+          }
+        }
+      }
+    },
+    "You finished this book.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du hast das Buch beendet."
+          }
+        }
+      }
+    },
+    "You have used all your requests for now.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du hast deine Anfragen für diesen Zeitraum aufgebraucht."
+          }
+        }
+      }
+    },
+    "Your Account May": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Konto darf"
+          }
+        }
+      }
+    },
+    "Your account is already playing as many streams as it may. Stop one first.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Konto spielt schon so viele Videos ab, wie es darf. Beende zuerst eins."
+          }
+        }
+      }
+    },
+    "Your account is not allowed to do this. Ask the server owner.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Konto darf das nicht. Frag den Eigentümer des Servers."
+          }
+        }
+      }
+    },
+    "Your account may not add books. Ask the server owner.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Konto darf keine Bücher hinzufügen. Frag den Besitzer des Servers."
+          }
+        }
+      }
+    },
+    "Your copy has a different length (%@ instead of %@), so the timestamp from %@ was not applied.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Kopie hat eine andere Länge (%@ statt %@), daher wurde die Stelle von %@ nicht übernommen."
+          }
+        }
+      }
+    },
+    "Your own library progress for this title will be updated to this timestamp.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein eigener Fortschritt für diesen Titel wird auf diese Stelle gesetzt."
+          }
+        }
+      }
+    },
+    "Your profiles, history, requests and devices are deleted on the server. This cannot be undone.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Profile, dein Verlauf, deine Anfragen und Geräte werden auf dem Server gelöscht. Das lässt sich nicht rückgängig machen."
+          }
+        }
+      }
+    },
+    "Your rating": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Wertung"
+          }
+        }
+      }
+    },
+    "Your requests, their stage and what is left.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Anfragen, ihr Stand und was noch frei ist."
+          }
+        }
+      }
+    },
+    "Your requests, what you watched, read and heard.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Anfragen und was du gesehen, gelesen und gehört hast."
+          }
+        }
+      }
+    },
+    "Your server cannot take books from the app yet. Update the server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Server kann noch keine Bücher aus der App annehmen. Aktualisiere den Server."
+          }
+        }
+      }
+    },
+    "Your watch history stays on this server. Guests need an account on this server and must be in this network or reach it via remote access.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Verlauf bleibt auf diesem Server. Gäste brauchen ein Konto auf diesem Server und müssen in diesem Netz sein oder ihn per Fernzugriff erreichen."
+          }
+        }
+      }
+    },
+    "from age %d": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ab %d Jahren"
+          }
+        }
+      }
+    },
+    "this title": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "diesen Titel"
+          }
+        }
+      }
+    },
+    "up to age %d": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "bis %d Jahre"
+          }
+        }
+      }
+    },
+    "watched %d times": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d-mal gesehen"
+          }
+        }
+      }
+    },
+    "© %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "© %@"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

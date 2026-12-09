@@ -1,0 +1,53 @@
+{
+ "body": {
+  "device": {
+   "created_at": 1796120829,
+   "id": 2,
+   "last_seen_at": 1796120829,
+   "name": "Wohnzimmer",
+   "platform": "tvos"
+  },
+  "me": {
+   "account": {
+    "advanced_ui": false,
+    "id": 1,
+    "kind": "owner",
+    "name": "Daniel"
+   },
+   "permissions": {
+    "bitrate_remote_max_kbps": null,
+    "libraries": {
+     "mode": "all"
+    },
+    "max_age": null,
+    "quotas": [],
+    "rights": [
+     "play",
+     "play.transcode",
+     "discover",
+     "request.movie",
+     "request.series",
+     "request.auto.movie",
+     "request.auto.series",
+     "request.book",
+     "request.auto.book",
+     "request.uhd",
+     "approve",
+     "library.edit",
+     "library.delete",
+     "acquisition.manage",
+     "users.manage",
+     "server.manage",
+     "profiles.manage"
+    ],
+    "streams_max": null
+   },
+   "profile_id": 1
+  },
+  "schema_version": 1,
+  "server_id": "9d1d53406cd286172a90f9061df1e3c6",
+  "state": "approved",
+  "token": "smd_<tv-device-token>"
+ },
+ "status": 200
+}

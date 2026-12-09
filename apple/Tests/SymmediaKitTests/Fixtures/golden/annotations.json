@@ -1,0 +1,28 @@
+{
+  "body": {
+    "annotations": [
+      {
+        "chapter": 0,
+        "color": "yellow",
+        "created_at": 1767225600,
+        "deleted": false,
+        "file_id": 4,
+        "id": "00000000-0000-4000-8000-000000000001",
+        "kind": "highlight",
+        "locator": {
+          "end": 180,
+          "spine": 0,
+          "start": 120
+        },
+        "note": "Notiz",
+        "quote": "Ein Ungetüm",
+        "updated_at": 1767225600
+      }
+    ],
+    "schema_version": 1
+  },
+  "method": "GET",
+  "path": "/api/v1/titles/4/annotations",
+  "route": "/api/v1/titles/{key}/annotations",
+  "status": 200
+}

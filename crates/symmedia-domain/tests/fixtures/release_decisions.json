@@ -1,0 +1,983 @@
+{
+ "_about": "Decision table for M2a phase 3 (R04, R37, D29). Release names are real: predb.club API (names only, no content) and real VVC files. Expectations were written by hand from scene naming conventions before running the parser; profile: German required, German and English preferred, H.264 and HEVC from the device profiles, 720p to 2160p, 1080p preferred.",
+ "rules": {
+  "required_languages": [
+   "ger"
+  ],
+  "preferred_languages": [
+   "ger",
+   "eng"
+  ],
+  "codecs": [
+   "h264",
+   "hevc"
+  ]
+ },
+ "cases": [
+  {
+   "name": "German.Horror.Story.2025.German.DL.1080p.BluRay.x264-TM",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.1080p.BluRay.x264",
+    "pre_at": 1791265531
+   },
+   "target": {
+    "names": [
+     "German Horror Story"
+    ],
+    "year": 2025
+   },
+   "expect": []
+  },
+  {
+   "name": "Nightborn.2026.German.DL.1080p.BluRay.x264-TM",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.1080p.BluRay.x264",
+    "pre_at": 1794224010
+   },
+   "target": {
+    "names": [
+     "Nightborn"
+    ],
+    "year": 2026
+   },
+   "expect": []
+  },
+  {
+   "name": "Ein.guter.Anwalt.2026.GERMAN.DL.1080p.WEB.h264-SAUERKRAUT",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.1080p.WEB.H264",
+    "pre_at": 1794211274
+   },
+   "target": {
+    "names": [
+     "Ein guter Anwalt"
+    ],
+    "year": 2026
+   },
+   "expect": []
+  },
+  {
+   "name": "Ein.guter.Anwalt.2026.GERMAN.DL.HDR.2160p.WEB.h265-SAUERKRAUT",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.HDR",
+    "pre_at": 1794211431
+   },
+   "target": {
+    "names": [
+     "Ein guter Anwalt"
+    ],
+    "year": 2026
+   },
+   "expect": []
+  },
+  {
+   "name": "Ein.guter.Anwalt.2026.GERMAN.DL.DV.2160p.WEB.h265-SAUERKRAUT",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.DV.2160p",
+    "pre_at": 1794212414
+   },
+   "target": {
+    "names": [
+     "Ein guter Anwalt"
+    ],
+    "year": 2026
+   },
+   "expect": []
+  },
+  {
+   "name": "Ein.guter.Anwalt.2026.GERMAN.DL.720p.WEB.h264-SAUERKRAUT",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.720p",
+    "pre_at": 1794211209
+   },
+   "target": {
+    "names": [
+     "Ein guter Anwalt"
+    ],
+    "year": 2026
+   },
+   "expect": []
+  },
+  {
+   "name": "Ein.guter.Anwalt.2026.GERMAN.DL.1080p.WEB.h264-SAUERKRAUT",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.1080p.WEB.H264",
+    "pre_at": 1794211274
+   },
+   "target": {
+    "names": [
+     "Possible Love"
+    ],
+    "year": 2026
+   },
+   "expect": [
+    "title_mismatch"
+   ]
+  },
+  {
+   "name": "Backrooms.2026.GERMAN.DL.1080p.WEB.H265.iNTERNAL.REPACK-MGE",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.1080p.WEB.x265",
+    "pre_at": 1787842686
+   },
+   "target": {
+    "names": [
+     "Backrooms"
+    ],
+    "year": 2026
+   },
+   "expect": []
+  },
+  {
+   "name": "Dolly.2025.German.DL.2160p.UHD.BluRay.HEVC-TM",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "HEVC-",
+    "pre_at": 1794114963
+   },
+   "target": {
+    "names": [
+     "Dolly"
+    ],
+    "year": 2025
+   },
+   "expect": []
+  },
+  {
+   "name": "Dolly.2026.1080p.WEB-DL.HEVC.10bit.AAC5.1-LuCY",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "10bit.x265",
+    "pre_at": 1778794410
+   },
+   "target": {
+    "names": [
+     "Dolly"
+    ],
+    "year": 2026
+   },
+   "expect": [
+    "language_missing"
+   ]
+  },
+  {
+   "name": "Beast.2026.1080p.WEB-DL.HEVC.10bit.AAC5.1-LuCY",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "10bit.x265",
+    "pre_at": 1778795587
+   },
+   "target": {
+    "names": [
+     "Beast"
+    ],
+    "year": 2026
+   },
+   "expect": [
+    "language_missing"
+   ]
+  },
+  {
+   "name": "BHZ.Uncut.3.0.2023.German.2160p.WEB.AV1-RAiNDEER",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "GERMAN.DL.AV1",
+    "pre_at": 1793398804
+   },
+   "target": {
+    "names": [
+     "BHZ Uncut 3.0"
+    ],
+    "year": 2023
+   },
+   "expect": [
+    "codec_excluded"
+   ]
+  },
+  {
+   "name": "Ormageddon.The.Video.2016.1080p.WEB.AV1-VANDALS",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "WEB.AV1",
+    "pre_at": 1773778104
+   },
+   "target": {
+    "names": [
+     "Ormageddon The Video"
+    ],
+    "year": 2016
+   },
+   "expect": [
+    "codec_excluded",
+    "language_missing"
+   ]
+  },
+  {
+   "name": "Mississippi.Burning.1988.GERMAN.DL.2160P.UHD.BLURAY.X264-WATCHABLE",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.2160p.UHD.BluRay",
+    "pre_at": 1726928640
+   },
+   "target": {
+    "names": [
+     "Mississippi Burning"
+    ],
+    "year": 1988
+   },
+   "expect": []
+  },
+  {
+   "name": "Domino.2005.German.DL.AC3.1080p.BluRay.x265-FuN",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.AC3.1080p",
+    "pre_at": 1613647518
+   },
+   "target": {
+    "names": [
+     "Domino"
+    ],
+    "year": 2005
+   },
+   "expect": []
+  },
+  {
+   "name": "Juno.2007.German.AC3.DUBBED.DL.BlueRay.x264-AC3HD",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.AC3.Dubbed",
+    "pre_at": 1213118065
+   },
+   "target": {
+    "names": [
+     "Juno"
+    ],
+    "year": 2007
+   },
+   "expect": []
+  },
+  {
+   "name": "King.Kong.2005.German.AC3.DUBBED.DL.1080p.HDDVD.x264-AC3HD",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.AC3.Dubbed",
+    "pre_at": 1195503551
+   },
+   "target": {
+    "names": [
+     "King Kong"
+    ],
+    "year": 2005
+   },
+   "expect": []
+  },
+  {
+   "name": "The.Matrix.1999.German.AC3.Dubbed.720p.HDTV.XviD-SATTELiTE",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.AC3.Dubbed",
+    "pre_at": 1123692997
+   },
+   "target": {
+    "names": [
+     "The Matrix"
+    ],
+    "year": 1999
+   },
+   "expect": [
+    "codec_unsupported"
+   ]
+  },
+  {
+   "name": "Hulk.German.TS.LD.XViD-PDD",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.TS",
+    "pre_at": 1057816400
+   },
+   "target": {
+    "names": [
+     "Hulk"
+    ],
+    "year": 2003
+   },
+   "expect": [
+    "codec_unsupported",
+    "poor_dub",
+    "resolution_too_low",
+    "source_forbidden"
+   ]
+  },
+  {
+   "name": "Slender.Man.2018.GERMAN.TS.LD.x264-CARTEL",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.TS",
+    "pre_at": 1536775693
+   },
+   "target": {
+    "names": [
+     "Slender Man"
+    ],
+    "year": 2018
+   },
+   "expect": [
+    "poor_dub",
+    "resolution_too_low",
+    "source_forbidden"
+   ]
+  },
+  {
+   "name": "Verschwoerung.2018.GERMAN.TS.MD.x264-CARTEL",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.TS",
+    "pre_at": 1547320146
+   },
+   "target": {
+    "names": [
+     "Verschwörung"
+    ],
+    "year": 2018
+   },
+   "expect": [
+    "poor_dub",
+    "resolution_too_low",
+    "source_forbidden"
+   ]
+  },
+  {
+   "name": "The.Unholy.2021.720p.HDCAM-C1NEM4",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "HDCAM",
+    "pre_at": 1617535268
+   },
+   "target": {
+    "names": [
+     "The Unholy"
+    ],
+    "year": 2021
+   },
+   "expect": [
+    "language_missing",
+    "source_forbidden"
+   ]
+  },
+  {
+   "name": "Feuchtgebiete.TELESYNC.German.x264-PsO",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "TELESYNC",
+    "pre_at": 1378124203
+   },
+   "target": {
+    "names": [
+     "Feuchtgebiete"
+    ],
+    "year": 2013
+   },
+   "expect": [
+    "resolution_too_low",
+    "source_forbidden"
+   ]
+  },
+  {
+   "name": "Hulk.German.XviD.DVDRiP-GWL",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.XviD",
+    "pre_at": 1069192800
+   },
+   "target": {
+    "names": [
+     "Hulk"
+    ],
+    "year": 2003
+   },
+   "expect": [
+    "codec_unsupported",
+    "resolution_too_low"
+   ]
+  },
+  {
+   "name": "Paranormal.Activity.2007.German.DL.COMPLETE.BDR-DARM",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.COMPLETE.BLURAY",
+    "pre_at": 1271836478
+   },
+   "target": {
+    "names": [
+     "Paranormal Activity"
+    ],
+    "year": 2007
+   },
+   "expect": [
+    "disc_image"
+   ]
+  },
+  {
+   "name": "Irreversibel.GERMAN.SUBBED.2002.DVDRiP.SVCD-SiECHTUM",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.Subbed",
+    "pre_at": 1078153007
+   },
+   "target": {
+    "names": [
+     "Irreversibel"
+    ],
+    "year": 2002
+   },
+   "expect": [
+    "codec_unsupported",
+    "disc_image",
+    "language_missing",
+    "resolution_too_low"
+   ]
+  },
+  {
+   "name": "Jesus.Christus.Vampirjaeger.2001.GERMAN.SUBBED.1080P.BLURAY.AVC-UNDERTAKERS",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.Subbed",
+    "pre_at": 1793873895
+   },
+   "target": {
+    "names": [
+     "Jesus Christus Vampirjäger"
+    ],
+    "year": 2001
+   },
+   "expect": [
+    "language_missing"
+   ]
+  },
+  {
+   "name": "Shanghai.Fiction.2009.GERMAN.SUBBED.DOKU.1080p.WEB.h264-TMSF",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.Subbed",
+    "pre_at": 1794164515
+   },
+   "target": {
+    "names": [
+     "Shanghai Fiction"
+    ],
+    "year": 2009
+   },
+   "expect": [
+    "language_missing"
+   ]
+  },
+  {
+   "name": "Zum.Vergleich.2009.GERMAN.DOKU.1080p.WEB.h264-TMSF",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DOKU.1080p",
+    "pre_at": 1794158757
+   },
+   "target": {
+    "names": [
+     "Zum Vergleich"
+    ],
+    "year": 2009
+   },
+   "expect": []
+  },
+  {
+   "name": "Charlottes.Web.2006.DUTCH.1080p.WEB.h264-TRIPEL",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "1080p.WEB.H264",
+    "pre_at": 1792152324
+   },
+   "target": {
+    "names": [
+     "Charlottes Web"
+    ],
+    "year": 2006
+   },
+   "expect": [
+    "language_missing"
+   ]
+  },
+  {
+   "name": "Possible.Love.2026.German.DL.1080p.WEB.H264-DMPD",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.1080p.WEB.H264",
+    "pre_at": 1793967630
+   },
+   "target": {
+    "names": [
+     "Possible Love"
+    ],
+    "year": 2026
+   },
+   "expect": []
+  },
+  {
+   "name": "Cell.213.2011.GERMAN.DL.720p.WEB.H264.iNTERNAL-SunDry",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.720p",
+    "pre_at": 1793986526
+   },
+   "target": {
+    "names": [
+     "Cell 213"
+    ],
+    "year": 2011
+   },
+   "expect": []
+  },
+  {
+   "name": "Test.Screening.2024.GERMAN.DL.1080p.WEB.H264-MGE",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.1080p.WEB.H264",
+    "pre_at": 1793921552
+   },
+   "target": {
+    "names": [
+     "Test Screening"
+    ],
+    "year": 2024
+   },
+   "expect": []
+  },
+  {
+   "name": "The.Black.Phone.2021.German.DL.1080p.WEB.H265-CODY",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.1080p.WEB.x265",
+    "pre_at": 1659696631
+   },
+   "target": {
+    "names": [
+     "The Black Phone"
+    ],
+    "year": 2025
+   },
+   "expect": [
+    "year_mismatch"
+   ]
+  },
+  {
+   "name": "A.Fucking.Cruel.Nightmare.2010.REDUX.CUT.German.1080P.BluRay.AVC-MRW",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.1080p.BluRay.AVC.REMUX",
+    "pre_at": 1789643705
+   },
+   "target": {
+    "names": [
+     "A Fucking Cruel Nightmare"
+    ],
+    "year": 2010
+   },
+   "expect": []
+  },
+  {
+   "name": "Aladdin.1992.NORDIC.DTS-HD.DT.AC3.MULTISUBS.1080p.BluRay.x2664.HQ-TUSAHD",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "x266",
+    "pre_at": 1381826068
+   },
+   "target": {
+    "names": [
+     "Aladdin"
+    ],
+    "year": 1992
+   },
+   "expect": [
+    "language_missing"
+   ]
+  },
+  {
+   "name": "Wrong.Turn.AC3.Dubbed.German.DL.PROPER.READ.NFO.DVDR-BALTHAZAR",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.PROPER",
+    "pre_at": 1065001859
+   },
+   "target": {
+    "names": [
+     "Wrong Turn"
+    ],
+    "year": 2003
+   },
+   "expect": [
+    "disc_image",
+    "resolution_too_low"
+   ]
+  },
+  {
+   "name": "Chernobyl.S01E01.German.DL.2160p.UHD.BluRay.x265-iNTENTiON",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "S01E01.German.DL",
+    "pre_at": 1793879772
+   },
+   "target": {
+    "names": [
+     "Chernobyl"
+    ],
+    "series": true,
+    "season": 1,
+    "episode": 1
+   },
+   "expect": []
+  },
+  {
+   "name": "Chernobyl.S01E02.German.DL.2160p.UHD.BluRay.x265-iNTENTiON",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "2160p.UHD.BluRay.x265",
+    "pre_at": 1794201588
+   },
+   "target": {
+    "names": [
+     "Chernobyl"
+    ],
+    "series": true,
+    "season": 1,
+    "episode": 1
+   },
+   "expect": [
+    "episode_mismatch"
+   ]
+  },
+  {
+   "name": "Chernobyl.S01E01.German.DL.2160p.UHD.BluRay.x265-iNTENTiON",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "S01E01.German.DL",
+    "pre_at": 1793879772
+   },
+   "target": {
+    "names": [
+     "Chernobyl"
+    ],
+    "year": 2019
+   },
+   "expect": [
+    "episode_mismatch"
+   ]
+  },
+  {
+   "name": "The.Gilded.Age.S04E02.GERMAN.DL.2160p.WEB.h265-SAUERKRAUT",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.DL.2160p.WEB.H265",
+    "pre_at": 1794191418
+   },
+   "target": {
+    "names": [
+     "The Gilded Age"
+    ],
+    "series": true,
+    "season": 4,
+    "episode": 2
+   },
+   "expect": []
+  },
+  {
+   "name": "The.Gilded.Age.S04E02.MULTI.1080p.WEB.H264-BAWLS",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "MULTi.1080p",
+    "pre_at": 1794192522
+   },
+   "target": {
+    "names": [
+     "The Gilded Age"
+    ],
+    "series": true,
+    "season": 4,
+    "episode": 2
+   },
+   "expect": []
+  },
+  {
+   "name": "Chicago.Fire.S14E13.GERMAN.WEBRiP.x264-AVTOMAT",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.Webrip",
+    "pre_at": 1790420115
+   },
+   "target": {
+    "names": [
+     "Chicago Fire"
+    ],
+    "series": true,
+    "season": 14,
+    "episode": 13
+   },
+   "expect": []
+  },
+  {
+   "name": "Die.Pfefferkoerner.S22E05.Nachwirkungen.GERMAN.720p.HDTV.x264-FieTe",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.720p.HDTV",
+    "pre_at": 1793719071
+   },
+   "target": {
+    "names": [
+     "Die Pfefferkörner"
+    ],
+    "series": true,
+    "season": 22,
+    "episode": 5
+   },
+   "expect": []
+  },
+  {
+   "name": "Clash.S01E41.FRENCH.1080p.WEB.H264-BAWLS",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "FRENCH.1080p",
+    "pre_at": 1794222852
+   },
+   "target": {
+    "names": [
+     "Clash"
+    ],
+    "series": true,
+    "season": 1,
+    "episode": 41
+   },
+   "expect": [
+    "language_missing"
+   ]
+  },
+  {
+   "name": "Tuerkisch.fuer.Anfaenger.2006.S02.DVD4.GERMAN.COMPLETE.PAL.DVD9-iNRi",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "S02.COMPLETE.German",
+    "pre_at": 1787596512
+   },
+   "target": {
+    "names": [
+     "Türkisch für Anfänger"
+    ],
+    "series": true,
+    "season": 2
+   },
+   "expect": [
+    "disc_image",
+    "resolution_too_low"
+   ]
+  },
+  {
+   "name": "Betaeubt.S01E01.GERMAN.DL.1080p.WEB.h264-SAUERKRAUT",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "S01E01.German.DL",
+    "pre_at": 1793779214
+   },
+   "target": {
+    "names": [
+     "Betäubt"
+    ],
+    "series": true,
+    "season": 1,
+    "episode": 1
+   },
+   "expect": []
+  },
+  {
+   "name": "Mexico.by.Cargo.Train.S01E04.2160p.WEB.AV1-13",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "WEB.AV1",
+    "pre_at": 1791901186
+   },
+   "target": {
+    "names": [
+     "Mexico by Cargo Train"
+    ],
+    "series": true,
+    "season": 1,
+    "episode": 4
+   },
+   "expect": [
+    "codec_excluded",
+    "language_missing"
+   ]
+  },
+  {
+   "name": "Landman.S02E10.FiNAL.MULTi.1080p.BluRay.x264-SODAPOP",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "1080p.BluRay.x264",
+    "pre_at": 1793830905
+   },
+   "target": {
+    "names": [
+     "Landman"
+    ],
+    "series": true,
+    "season": 2,
+    "episode": 10
+   },
+   "expect": []
+  },
+  {
+   "name": "BLACK.TORCH.S01E09.DUBBED.1080p.WEB.H264-SKYANiME",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "DUBBED.1080p",
+    "pre_at": 1788194474
+   },
+   "target": {
+    "names": [
+     "Black Torch"
+    ],
+    "series": true,
+    "season": 1,
+    "episode": 9
+   },
+   "expect": [
+    "language_missing"
+   ]
+  },
+  {
+   "name": "Fallout.S02E08.REPACK.2160p.UHD.BluRay.x265-BROADCAST",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "2160p.UHD.BluRay.x265",
+    "pre_at": 1787311015
+   },
+   "target": {
+    "names": [
+     "Fallout"
+    ],
+    "series": true,
+    "season": 2,
+    "episode": 8
+   },
+   "expect": [
+    "language_missing"
+   ]
+  },
+  {
+   "name": "1983.S01E06.Subversion.POLISH.720p.10bit.WEBRip.2CH.x265.HEVC-PSA",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "10bit.x265",
+    "pre_at": 1544307528
+   },
+   "target": {
+    "names": [
+     "1983"
+    ],
+    "series": true,
+    "season": 1,
+    "episode": 6
+   },
+   "expect": [
+    "language_missing"
+   ]
+  },
+  {
+   "name": "Tatort.E1342.Unter.Freunden.GERMAN.720p.HDTV.x264-ACED",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "German.720p.HDTV",
+    "pre_at": 1792608045
+   },
+   "target": {
+    "names": [
+     "Tatort"
+    ],
+    "series": true
+   },
+   "expect": []
+  },
+  {
+   "name": "Dark.Web.Exposed.S02E06.Misinformation.Superhighway.1080p.WEB.H264-CurrentState",
+   "source": {
+    "db": "https://predb.club/api/v1/",
+    "query": "1080p.WEB.H264",
+    "pre_at": 1784166488
+   },
+   "target": {
+    "names": [
+     "Dark Web Exposed"
+    ],
+    "series": true,
+    "season": 2,
+    "episode": 6
+   },
+   "expect": [
+    "language_missing"
+   ]
+  },
+  {
+   "name": "The.Last.of.Us.S02E01.German.1080p.HDR.UHD.WEBRip.h266-266ers",
+   "source": {
+    "db": "echte VVC-Dateien (ffprobe: Videocodec vvc)"
+   },
+   "target": {
+    "names": [
+     "The Last of Us"
+    ],
+    "series": true,
+    "season": 2,
+    "episode": 1
+   },
+   "expect": [
+    "codec_excluded"
+   ]
+  },
+  {
+   "name": "The.Last.of.Us.S02E02.German.1080p.HDR.UHD.WEBRip.h266-266ers",
+   "source": {
+    "db": "echte VVC-Dateien (ffprobe: Videocodec vvc)"
+   },
+   "target": {
+    "names": [
+     "The Last of Us"
+    ],
+    "series": true,
+    "season": 2,
+    "episode": 2
+   },
+   "expect": [
+    "codec_excluded"
+   ]
+  },
+  {
+   "name": "The.Last.of.Us.S02E03.German.1080p.HDR.UHD.WEBRip.h266-266ers",
+   "source": {
+    "db": "echte VVC-Dateien (ffprobe: Videocodec vvc)"
+   },
+   "target": {
+    "names": [
+     "The Last of Us"
+    ],
+    "series": true,
+    "season": 2,
+    "episode": 3
+   },
+   "expect": [
+    "codec_excluded"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,32 @@
+import XCTest
+
+/// TestFlight feedback build 17: the title page like the Apple TV app, and the long press that
+/// always reaches the title.
+final class FeedbackTitleTests: FeedbackTestCase {
+    func testTitlePageShowsFactsLikeTheTVApp() {
+        shelf("Filme")
+        let film = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sintel,'")).firstMatch
+        XCTAssertTrue(film.waitForExistence(timeout: 10))
+        film.tap()
+        XCTAssertTrue(app.buttons["Abspielen"].firstMatch.waitForExistence(timeout: 10))
+        attach("feedback-title-top")
+        let information = app.staticTexts["INFORMATIONEN"]
+        for _ in 0..<6 where !information.isHittable { app.swipeUp() }
+        XCTAssertTrue(information.exists, "information section")
+        XCTAssertTrue(app.staticTexts["Colin Levy"].exists, "director from the facts")
+        attach("feedback-title-facts")
+    }
+
+    func testLongPressOpensTheTitle() {
+        let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sintel,'")).firstMatch
+        for _ in 0..<6 where !tile.isHittable { app.swipeUp() }
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        tile.press(forDuration: 1.2)
+        let open = app.buttons["Titel öffnen"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        attach("feedback-long-press")
+        XCTAssertFalse(app.buttons["Von der Festplatte löschen"].exists, "the demo cannot delete")
+        open.tap()
+        XCTAssertTrue(app.buttons["Abspielen"].firstMatch.waitForExistence(timeout: 10))
+    }
+}

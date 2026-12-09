@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Symaira Media: Variante C mit Werkseite</title>
+<style>
+  /* Symaira Liquid Topography, Dunkel-Rollen (symaira-appkit design/liquid-topography/DESIGN.md) */
+  .phone { --canvas:#1C1C1B; --surface:#141413; --raised:#2B2B2A; --line:#30302E; --ink:#EEEDEA; --ink2:#B0AEA9; --ink3:#97958F;
+    --primary:#E0D2BA; --onprimary:#1A1814; --positive:#93C49F; --warning:#E9BC73; }
+  * { box-sizing:border-box; }
+  .wrap { display:flex; gap:28px; align-items:flex-start; flex-wrap:wrap; padding:4px 0 12px; }
+  .demo { font-size:11px; color:var(--muted-foreground); margin-top:8px; max-width:360px; }
+  .phone { width:360px; height:740px; border-radius:46px; background:var(--canvas); color:var(--ink); border:10px solid #0b0b0a;
+    position:relative; overflow:hidden; flex:0 0 auto; font-family:-apple-system, BlinkMacSystemFont, "Inter", sans-serif; }
+  .status { height:34px; display:flex; justify-content:space-between; align-items:center; padding:0 26px; font-size:12px; font-weight:600; }
+  .screen { position:absolute; inset:34px 0 0 0; display:flex; flex-direction:column; }
+  .head { padding:2px 18px 0; display:flex; justify-content:space-between; align-items:center; }
+  .eyebrow { font-size:12px; color:var(--ink3); font-weight:600; letter-spacing:.04em; text-transform:uppercase; }
+  .avatar { width:30px; height:30px; border-radius:50%; background:var(--raised); display:grid; place-items:center; font-size:12px; color:var(--ink2); border:1px solid var(--line); }
+  .bigtabs { display:flex; gap:18px; padding:2px 18px 6px; overflow-x:auto; scrollbar-width:none; }
+  .bigtabs::-webkit-scrollbar { display:none; }
+  .bigtab { flex:0 0 auto; font:inherit; font-size:24px; font-weight:700; letter-spacing:-0.02em; color:var(--ink3); background:none; border:0; padding:0; cursor:pointer; }
+  .bigtab.on { color:var(--ink); }
+  .dots { display:flex; gap:5px; justify-content:center; padding-bottom:6px; }
+  .dots i { width:6px; height:6px; border-radius:50%; background:var(--line); }
+  .dots i.on { background:var(--ink); }
+  .pager { flex:1; display:flex; overflow-x:auto; overflow-y:hidden; scroll-snap-type:x mandatory; scrollbar-width:none; }
+  .pager::-webkit-scrollbar { display:none; }
+  .page { flex:0 0 100%; scroll-snap-align:start; overflow-y:auto; padding-bottom:150px; scrollbar-width:none; }
+  .page::-webkit-scrollbar { display:none; }
+  .sec { padding:4px 0 10px; }
+  .sec h2 { font-size:15px; margin:6px 18px 8px; display:flex; justify-content:space-between; align-items:baseline; }
+  .sec h2 small { font-size:11px; color:var(--ink3); font-weight:500; }
+  .shelf { display:flex; gap:10px; overflow-x:auto; padding:0 18px; scrollbar-width:none; }
+  .shelf::-webkit-scrollbar { display:none; }
+  .tile { flex:0 0 auto; width:104px; cursor:pointer; }
+  .tile.wide { width:168px; }
+  .art { border-radius:10px; height:150px; display:flex; align-items:flex-end; padding:8px; font-size:12px; font-weight:650; color:#141413; position:relative; }
+  .tile.wide .art { height:96px; }
+  .tile.square .art { height:104px; }
+  .tile.book .art { border-radius:4px 10px 10px 4px; }
+  .meta { font-size:11px; color:var(--ink3); margin-top:5px; line-height:1.3; }
+  .fmts { display:flex; gap:3px; flex-wrap:wrap; margin-top:4px; }
+  .fmt { font-size:9.5px; padding:1px 5px; border-radius:4px; border:1px solid var(--line); color:var(--ink2); }
+  .bar { position:absolute; left:8px; right:8px; bottom:6px; height:3px; border-radius:2px; background:rgba(20,20,19,.25); }
+  .bar b { display:block; height:100%; border-radius:2px; background:#141413; }
+  .badge { position:absolute; top:6px; right:6px; font-size:10px; padding:2px 6px; border-radius:999px; background:rgba(20,20,19,.78); color:var(--ink); font-weight:600; }
+  .badge.req { color:var(--warning); }
+  .mini { position:absolute; left:10px; right:10px; bottom:84px; height:52px; border-radius:14px; background:var(--raised); border:1px solid var(--line);
+    display:flex; align-items:center; gap:10px; padding:0 10px; font-size:12px; z-index:3; }
+  .mini .cv { width:34px; height:34px; border-radius:6px; background:#A9B4C2; }
+  .mini .t { flex:1; line-height:1.25; }
+  .mini .t span { color:var(--ink3); font-size:11px; }
+  .mini button { background:none; border:0; color:var(--ink); font-size:18px; cursor:pointer; }
+  .tabbar { position:absolute; left:0; right:0; bottom:0; height:80px; background:rgba(20,20,19,.94); border-top:1px solid var(--line);
+    display:flex; justify-content:space-around; padding-top:8px; z-index:3; }
+  .tab { background:none; border:0; color:var(--ink3); font:inherit; font-size:10px; display:flex; flex-direction:column; align-items:center; gap:3px; cursor:pointer; width:72px; }
+  .tab svg { width:22px; height:22px; }
+  .tab.on { color:var(--ink); }
+
+  /* Werkseite */
+  .work { position:absolute; inset:34px 0 0 0; background:var(--canvas); overflow-y:auto; padding-bottom:150px; display:none; z-index:2; scrollbar-width:none; }
+  .work.open { display:block; }
+  .back { background:none; border:0; color:var(--ink2); font:inherit; font-size:14px; padding:6px 14px; cursor:pointer; }
+  .hero { display:flex; gap:14px; padding:6px 18px 12px; align-items:flex-end; }
+  .hero .art { width:96px; height:140px; flex:0 0 auto; border-radius:4px 10px 10px 4px; }
+  .hero h3 { margin:0 0 4px; font-size:21px; letter-spacing:-0.02em; line-height:1.15; }
+  .hero .by { font-size:12px; color:var(--ink3); }
+  .label { font-size:12px; color:var(--ink3); font-weight:600; letter-spacing:.04em; text-transform:uppercase; margin:12px 18px 6px; }
+  .row { display:flex; align-items:center; gap:12px; margin:0 18px 8px; padding:11px 12px; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
+  .row .k { font-size:14px; font-weight:600; }
+  .row .s { font-size:11.5px; color:var(--ink3); margin-top:2px; }
+  .row .grow { flex:1; }
+  .act { font:inherit; font-size:13px; font-weight:650; padding:7px 13px; border-radius:999px; cursor:pointer; border:1px solid var(--line); background:var(--raised); color:var(--ink); }
+  .act.main { background:var(--primary); color:var(--onprimary); border-color:var(--primary); }
+  .act.req { color:var(--warning); }
+  .sync { margin:4px 18px 10px; padding:11px 12px; border-radius:12px; background:var(--raised); font-size:12.5px; line-height:1.4; }
+  .sync b { color:var(--ink); }
+  .sync .btns { display:flex; gap:8px; margin-top:9px; }
+  .note { font-size:11px; color:var(--ink3); margin:2px 18px 8px; line-height:1.4; }
+  .toast { position:absolute; left:50%; top:52px; transform:translateX(-50%); background:var(--raised); border:1px solid var(--line);
+    padding:8px 14px; border-radius:999px; font-size:12px; display:none; white-space:nowrap; z-index:5; }
+  .toast.show { display:block; }
+  .sbox { margin:0 18px 8px; display:none; }
+  .sbox.on { display:block; }
+  .sbox input { width:100%; font:inherit; font-size:15px; padding:9px 12px; border-radius:12px; border:1px solid var(--line); background:var(--raised); color:var(--ink); outline:none; }
+  .sbox input:focus { border-color:var(--ink3); }
+  .srow { display:flex; align-items:center; gap:11px; padding:8px 18px; cursor:pointer; }
+  .srow .th { width:38px; height:54px; border-radius:6px; flex:0 0 auto; }
+  .srow .th.round { width:44px; height:44px; border-radius:50%; background:var(--raised); display:grid; place-items:center; font-size:13px; color:var(--ink2); }
+  .srow .grow { flex:1; min-width:0; }
+  .srow .k { font-size:14px; font-weight:600; }
+  .srow .s { font-size:11.5px; color:var(--ink3); margin-top:2px; }
+  .glabel { font-size:12px; color:var(--ink3); font-weight:600; letter-spacing:.04em; text-transform:uppercase; margin:10px 18px 2px; display:flex; justify-content:space-between; }
+  .glabel span { text-transform:none; letter-spacing:0; font-weight:500; }
+  .pills { display:flex; gap:6px; flex-wrap:wrap; padding:4px 18px 8px; }
+  .pill { font:inherit; font-size:13px; padding:6px 11px; border-radius:999px; border:1px solid var(--line); background:transparent; color:var(--ink2); cursor:pointer; }
+  .loading { font-size:12px; color:var(--ink3); padding:6px 18px; }
+  .settings { position:absolute; inset:34px 0 0 0; background:var(--canvas); z-index:4; display:none; overflow-y:auto; padding-bottom:40px; }
+  .settings.open { display:block; }
+  .settings h3 { font-size:22px; margin:4px 18px 4px; letter-spacing:-0.02em; }
+  .arow { display:flex; align-items:center; gap:10px; margin:0 18px; padding:10px 4px; border-bottom:1px solid var(--line); font-size:15px; }
+  .arow .nm { flex:1; }
+  .arow.off .nm { color:var(--ink3); }
+  .mv { background:none; border:1px solid var(--line); color:var(--ink2); border-radius:8px; width:30px; height:28px; cursor:pointer; font-size:13px; }
+  .mv:disabled { opacity:.3; cursor:default; }
+  .sw { width:44px; height:26px; border-radius:13px; background:var(--line); border:0; position:relative; cursor:pointer; flex:0 0 auto; }
+  .sw::after { content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:var(--ink3); transition:left .15s; }
+  .sw[aria-checked="true"] { background:var(--positive); }
+  .sw[aria-checked="true"]::after { left:21px; background:#141413; }
+  @media (prefers-reduced-motion: reduce) { .sw::after { transition:none; } }
+  .notes { max-width:350px; font-size:13px; line-height:1.5; color:var(--foreground); }
+  .notes h4 { margin:0 0 6px; font-size:15px; }
+  .notes ul { margin:0 0 12px; padding-left:18px; }
+  .notes .muted { color:var(--muted-foreground); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <div class="phone">
+      <div class="status"><span>9:41</span><span>●●● 100 %</span></div>
+      <div class="screen">
+        <div class="head"><span class="eyebrow" id="eyebrow">Start</span><button class="avatar" id="avatar" aria-label="Profil und Einstellungen" style="cursor:pointer">AB</button></div>
+        <div class="bigtabs" id="bigtabs"></div>
+        <div class="dots" id="dots"></div>
+        <div class="sbox" id="sbox"><input id="q" type="search" placeholder="Titel, Person, Figur" aria-label="Suche" autocomplete="off"></div>
+        <div class="pager" id="pager"></div>
+      </div>
+      <div class="work" id="work"></div>
+      <div class="settings" id="settings" role="dialog" aria-label="Bereiche"></div>
+      <div class="mini" aria-label="Läuft gerade">
+        <div class="cv"></div>
+        <div class="t">Der Hobbit, Kapitel 7<br><span>Hörbuch · noch 4 Std. 12 Min.</span></div>
+        <button aria-label="Pause">❚❚</button>
+      </div>
+      <nav class="tabbar" id="tabbar"></nav>
+      <div class="toast" id="toast" role="status"></div>
+    </div>
+    <div class="demo">Nicht normativ: Umsetzung nach AppKit (Tokens, Google Sans Flex und Inter, SymairaIcon, D71). Demo-Inhalte. Tippe auf „Der Hobbit“, „Der Report der Magd“ oder „Shōgun“ für die Werkseite. Oben wischen oder Bereich antippen.</div>
+  </div>
+  <div class="notes">
+    <h4>C · Aussehen von A, Aufbau von B</h4>
+    <ul>
+      <li>Große Bereichstitel oben, wisch- und antippbar wie in A.</li>
+      <li>Unten die Aufgaben wie in B: Start, Entdecken, Bibliothek, Suche.</li>
+      <li>„Alle“ zeigt jedes <b>Werk</b> einmal, mit seinen Formaten als kleine Marken.</li>
+    </ul>
+    <h4>Werkseite</h4>
+    <ul>
+      <li><b>Formate</b>: E-Book, Hörbuch, später Vorlese-Hörbuch (D57). Fehlt eins, steht dort „Anfragen“.</li>
+      <li><b>Fortschritt</b>: Liest du weiter, wo du gehört hast? Kapitelgenau zuerst, satzgenau später.</li>
+      <li><b>Verfilmungen</b> sind eigene Werke mit „basiert auf“. Kein gemeinsamer Fortschritt, aber gegenseitig verlinkt.</li>
+    </ul>
+    <h4>Suche (Tab unten rechts)</h4>
+    <ul>
+      <li>Ein Feld, Bereich oben gilt als Filter. Probier „tolkien“, „shogun“ oder „handmaid“.</li>
+      <li>Bibliothek sofort, Entdecken kommt verzögert über den eigenen Server.</li>
+    </ul>
+    <h4>Bereiche anpassen (Profilbild oben rechts)</h4>
+    <ul>
+      <li>Reihenfolge ändern, Bereiche ausschalten. Der erste ist der Start.</li>
+      <li>Schalte Filme und Musik aus und öffne „Der Hobbit“: Verfilmungen sind weg.</li>
+    </ul>
+    <h4 class="muted">Grenze</h4>
+    <ul class="muted">
+      <li>Eine Verfilmung erscheint nur, wenn das Profil sie sehen darf. Sonst fehlt sie ganz, ohne Hinweis.</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+// Demo data only; all strings are static and escaped before insertion.
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const $ = id => document.getElementById(id);
+
+const WORKS = {
+  hobbit: { title:"Der Hobbit", by:"J. R. R. Tolkien · 1937", color:"#A9B4C2",
+    formats:[ {k:"E-Book", s:"Kapitel 5 · Seite 88 von 310", have:true, verb:"Lesen", pos:5},
+              {k:"Hörbuch", s:"Kapitel 7 · noch 4 Std. 12 Min.", have:true, verb:"Hören", pos:7, main:true},
+              {k:"Vorlese-Hörbuch", s:"aus dem E-Book erzeugt (D57, später)", have:false, verb:"Erzeugen", later:true} ],
+    sync:{ from:"Hörbuch", fromPos:"Kapitel 7", to:"E-Book", toPos:"Kapitel 5" },
+    adapt:[ {t:"Der Hobbit: Eine unerwartete Reise", s:"Film · 2012 · FSK 12", have:true},
+            {t:"Der Hobbit: Smaugs Einöde", s:"Film · 2013 · FSK 12", have:false},
+            {t:"Der Hobbit: Die Schlacht der fünf Heere", s:"Film · 2014 · FSK 12", have:false} ] },
+  magd: { title:"Der Report der Magd", by:"Margaret Atwood · 1985", color:"#C9B79A",
+    formats:[ {k:"E-Book", s:"Kapitel 21 · Seite 212 von 395", have:true, verb:"Lesen", main:true},
+              {k:"Hörbuch", s:"nicht in der Bibliothek", have:false, verb:"Anfragen"} ],
+    adapt:[ {t:"The Handmaid's Tale", s:"Serie · 6 Staffeln · FSK 16", have:true} ] },
+  shogun: { title:"Shōgun", by:"James Clavell · 1975", color:"#B7A2A8",
+    formats:[ {k:"E-Book", s:"nicht in der Bibliothek", have:false, verb:"Anfragen"},
+              {k:"Hörbuch", s:"nicht in der Bibliothek", have:false, verb:"Anfragen"} ],
+    adapt:[ {t:"Shōgun", s:"Serie · 2024 · 1 Staffel · FSK 16", have:true, main:true} ] }
+};
+
+// Library items. work: links to WORKS; fmts: formats present for the work.
+const ITEMS = {
+  video: { name:"Filme & Serien", shape:"wide",
+    cont:[{t:"Severance", s:"S2 · F4", p:62}, {t:"The Handmaid's Tale", s:"S3 · F2", p:30, work:"magd", fmts:["Serie","Buch"]}],
+    lib:[{t:"Shōgun", s:"Serie · 1 Staffel", work:"shogun", fmts:["Serie","Buchvorlage"]}, {t:"Andor", s:"Serie · 2 Staffeln"}, {t:"Der Hobbit: Eine unerwartete Reise", s:"Film · 2012", work:"hobbit", fmts:["Film","Buch","Hörbuch"]}],
+    disc:[{t:"The Bear", s:"Serie · S4 neu"}, {t:"Slow Horses", s:"Serie · 5 Staffeln"}] },
+  books: { name:"Bücher", shape:"book",
+    cont:[{t:"Der Report der Magd", s:"Seite 212 von 395", p:54, work:"magd", fmts:["Buch","Serie"]}],
+    lib:[{t:"Der Hobbit", s:"Kapitel 5", work:"hobbit", fmts:["Buch","Hörbuch","Film"]}, {t:"Middlemarch", s:"George Eliot"}, {t:"Der Steppenwolf", s:"Hermann Hesse"}],
+    disc:[{t:"Shōgun", s:"Buchvorlage der Serie", work:"shogun"}, {t:"Effi Briest", s:"Fontane · gemeinfrei"}] },
+  audio: { name:"Hörbücher", shape:"square",
+    cont:[{t:"Der Hobbit", s:"Kap. 7 · 4 Std. übrig", p:35, work:"hobbit", fmts:["Hörbuch","Buch","Film"]}],
+    lib:[{t:"Sapiens", s:"15 Std."}, {t:"Momo", s:"6 Std."}],
+    disc:[{t:"Der Report der Magd", s:"Hörbuch fehlt", work:"magd"}] },
+  music: { name:"Musik", shape:"square",
+    cont:[], lib:[{t:"Blue", s:"Joni Mitchell"}, {t:"Kind of Blue", s:"Miles Davis"}], disc:[{t:"GNX", s:"Kendrick Lamar · 2024"}] }
+};
+// Profile preference (demo): order and visibility of areas. Effective = server has it ∩ rights ∩ profile.
+let ORDER = ["all","video","books","audio","music"];
+const ON = new Set(ORDER);
+const MEDIA = () => ORDER.filter(k => k !== "all" && ON.has(k));
+let KEYS = [];
+function computeKeys() { const m = MEDIA(); KEYS = ORDER.filter(k => k === "all" ? (ON.has("all") && m.length >= 2) : ON.has(k)); if (!KEYS.length) KEYS = m; }
+const FMT_AREA = { "Buch":"books", "Buchvorlage":"books", "E-Book":"books", "Hörbuch":"audio", "Vorlese-Hörbuch":"audio", "Film":"video", "Serie":"video", "Album":"music" };
+const fmtOn = f => ON.has(FMT_AREA[f] || "video");
+const NAMES = { all:"Alle", video:"Filme & Serien", books:"Bücher", audio:"Hörbücher", music:"Musik" };
+const COLORS = ["#9FB3A6","#C4A98A","#B9B38F","#A7A29A","#C2B0C7","#A9B4C2"];
+let tab = "home", ci = 0;
+const requested = new Set();
+
+function tile(it, shape, disc) {
+  const color = it.work ? WORKS[it.work].color : COLORS[(ci++) % COLORS.length];
+  const badge = disc ? (requested.has(it.t) ? '<span class="badge req">Angefragt</span>' : '<span class="badge">Anfragen</span>') : "";
+  const fm = it.fmts ? `<div class="fmts">${it.fmts.filter(fmtOn).map(f => `<span class="fmt">${esc(f)}</span>`).join("")}</div>` : "";
+  const attr = it.work ? `data-work="${it.work}"` : (disc ? `data-req="${esc(it.t)}"` : "");
+  return `<div class="tile ${shape}" ${attr} tabindex="0" role="button" aria-label="${esc(it.t)}">
+    <div class="art" style="background:${color}">${esc(it.t)}${badge}${it.p ? `<div class="bar"><b style="width:${it.p}%"></b></div>` : ""}</div>
+    <div class="meta">${esc(it.s)}</div>${fm}</div>`;
+}
+const shelf = (h, small, tiles) => tiles.length ? `<div class="sec"><h2>${esc(h)}<small>${esc(small||"")}</small></h2><div class="shelf">${tiles.join("")}</div></div>` : "";
+
+function page(k) {
+  ci = 0;
+  const keys = k === "all" ? MEDIA() : [k];
+  if (tab === "home") {
+    let cont = keys.flatMap(x => ITEMS[x].cont.map(it => ({it, shape:ITEMS[x].shape})));
+    if (k === "all") { const seen = new Set(); cont = cont.filter(c => !c.it.work || (!seen.has(c.it.work) && seen.add(c.it.work))); }
+    const lib = keys.flatMap(x => ITEMS[x].lib.slice(0,3).map(it => tile(it, ITEMS[x].shape)));
+    return `<div class="page">${shelf("Weiter", k==="all" ? "ein Werk, ein Platz" : "", cont.map(c => tile(c.it, c.shape)))}${shelf("In deiner Bibliothek", "", lib)}</div>`;
+  }
+  if (tab === "disc") return `<div class="page">${keys.map(x => shelf(k==="all" ? ITEMS[x].name : "Beliebt", "", ITEMS[x].disc.map(it => tile(it, ITEMS[x].shape, true)))).join("")}</div>`;
+  if (tab === "lib") return `<div class="page">${keys.map(x => shelf(ITEMS[x].name, "", ITEMS[x].lib.map(it => tile(it, ITEMS[x].shape)))).join("")}</div>`;
+  return searchPage(k);
+}
+
+// ---- Suche (Demo) ----
+const norm = x => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const LIB = [
+  {t:"Der Hobbit", alt:["The Hobbit"], area:["books","audio","video"], work:"hobbit", fmts:["Buch","Hörbuch","Film"], s:"J. R. R. Tolkien · 1937"},
+  {t:"Der Report der Magd", alt:["The Handmaid's Tale"], area:["books","video"], work:"magd", fmts:["Buch","Serie"], s:"Margaret Atwood · 1985"},
+  {t:"Shōgun", alt:["Shogun"], area:["video"], work:"shogun", fmts:["Serie"], s:"Serie · 2024"},
+  {t:"Severance", alt:["Schwerelos"], area:["video"], fmts:["Serie"], s:"Serie · 2 Staffeln"},
+  {t:"Sapiens", alt:[], area:["audio"], fmts:["Hörbuch"], s:"Yuval Noah Harari"},
+  {t:"Kind of Blue", alt:[], area:["music"], fmts:["Album"], s:"Miles Davis · 1959"}];
+const PEOPLE = [
+  {n:"J. R. R. Tolkien", s:"Autor · 1 Werk in der Bibliothek, 4 Verfilmungen bekannt", area:["books","audio","video"]},
+  {n:"Margaret Atwood", s:"Autorin · 1 Werk in der Bibliothek", area:["books","audio"]},
+  {n:"Elisabeth Moss", s:"Darstellerin · The Handmaid's Tale", area:["video"]},
+  {n:"Miles Davis", s:"Musiker · 1 Album", area:["music"]}];
+const DISC = [
+  {t:"Der Herr der Ringe", s:"Tolkien · Buch, Hörbuch", area:["books","audio"]},
+  {t:"Der Herr der Ringe: Die Gefährten", s:"Film · 2001 · FSK 12", area:["video"]},
+  {t:"Das Silmarillion", s:"Tolkien · Buch", area:["books"]},
+  {t:"Die Zeuginnen", s:"Atwood · Fortsetzung, Buch", area:["books","audio"]},
+  {t:"Shōgun", s:"Clavell · Buchvorlage", area:["books"]},
+  {t:"Slow Horses", s:"Serie · 5 Staffeln", area:["video"]},
+  {t:"Blue Train", s:"John Coltrane · 1957", area:["music"]}];
+const RECENT = ["Tolkien", "Shogun", "Handmaid"];
+let q = "", discReady = false, discTimer = null;
+const inArea = (x, k) => k === "all" ? x.area.some(a => ON.has(a)) : x.area.includes(k);
+const hit = (x, terms) => terms.every(t => norm([x.t || x.n, ...(x.alt || []), x.s].join(" ")).includes(t));
+
+function searchPage(k) {
+  if (!q.trim()) {
+    return `<div class="page"><div class="glabel">Zuletzt gesucht</div><div class="pills">${RECENT.map(r => `<button class="pill" data-q="${esc(r)}">${esc(r)}</button>`).join("")}</div>
+      <div class="glabel">Stöbern</div><div class="pills">${["Krimi","Fantasy","Dokumentation","Kinder","Klassiker","Jazz"].map(g => `<button class="pill">${g}</button>`).join("")}</div></div>`;
+  }
+  const terms = norm(q).split(/\s+/).filter(Boolean);
+  const lib = LIB.filter(x => inArea(x,k) && hit(x,terms));
+  const ppl = PEOPLE.filter(x => inArea(x,k) && hit(x,terms));
+  // Entdecken-Treffer: auch über Personen (Tolkien → seine Werke)
+  const pplTerms = ppl.map(p => norm(p.n.split(" ").pop()));
+  const disc = DISC.filter(x => inArea(x,k) && (hit(x,terms) || pplTerms.some(t => norm(x.s).includes(t))));
+  const libRows = lib.map(x => `<div class="srow" ${x.work ? `data-work="${x.work}"` : ""}><div class="th" style="background:${x.work ? WORKS[x.work].color : "#A7A29A"}"></div>
+     <div class="grow"><div class="k">${esc(x.t)}</div><div class="s">${esc(x.s)}</div><div class="fmts">${x.fmts.filter(fmtOn).map(f => `<span class="fmt">${f}</span>`).join("")}</div></div></div>`).join("");
+  const pplRows = ppl.map(x => `<div class="srow"><div class="th round">${esc(x.n.split(" ").map(w => w[0]).slice(-2).join(""))}</div><div class="grow"><div class="k">${esc(x.n)}</div><div class="s">${esc(x.s)}</div></div></div>`).join("");
+  const discRows = disc.map(x => `<div class="srow"><div class="th" style="background:#3a3936"></div><div class="grow"><div class="k">${esc(x.t)}</div><div class="s">${esc(x.s)}</div></div>
+     <button class="act req" data-req="${esc(x.t)}">${requested.has(x.t) ? "Angefragt" : "Anfragen"}</button></div>`).join("");
+  const none = !lib.length && !ppl.length;
+  return `<div class="page">
+    ${lib.length ? `<div class="glabel">In deiner Bibliothek<span>${lib.length}</span></div>${libRows}` : ""}
+    ${ppl.length ? `<div class="glabel">Personen</div>${pplRows}` : ""}
+    ${none ? `<div class="loading">Nichts in deiner Bibliothek${k === "all" ? "" : " in diesem Bereich"}.</div>` : ""}
+    <div class="glabel">Entdecken<span>noch nicht da</span></div>
+    ${discReady ? (discRows || '<div class="loading">Auch dort nichts gefunden.</div>') : '<div class="loading">Sucht über deinen Server …</div>'}
+  </div>`;
+}
+
+const ICON = { home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  disc:'<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
+  lib:'<path d="M5 4v16M10 4v16M15 5l4 15"/>', search:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>' };
+const TABS = [["home","Start"],["disc","Entdecken"],["lib","Bibliothek"],["search","Suche"]];
+
+function render(keep) {
+  computeKeys();
+  const p = $("pager"), prev = p.scrollLeft;
+  $("eyebrow").textContent = TABS.find(t => t[0] === tab)[1];
+  $("bigtabs").innerHTML = KEYS.map((k,i) => `<button class="bigtab" data-i="${i}">${NAMES[k]}</button>`).join("");
+  $("dots").innerHTML = KEYS.map(() => "<i></i>").join("");
+  p.innerHTML = KEYS.map(page).join("");
+  $("tabbar").innerHTML = TABS.map(([id,l]) => `<button class="tab ${id===tab?"on":""}" data-tab="${id}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">${ICON[id]}</svg>${l}</button>`).join("");
+  $("sbox").classList.toggle("on", tab === "search");
+  p.scrollLeft = keep ? prev : 0; sync();
+}
+function sync() {
+  const p = $("pager"), i = Math.round(p.scrollLeft / p.clientWidth);
+  document.querySelectorAll(".bigtab").forEach((b,j) => b.classList.toggle("on", j===i));
+  document.querySelectorAll("#dots i").forEach((d,j) => d.classList.toggle("on", j===i));
+  const on = document.querySelector(".bigtab.on"); if (on) on.scrollIntoView({block:"nearest", inline:"nearest"});
+}
+const reduce = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+function goTo(i) { const p = $("pager"); p.scrollTo({left:i*p.clientWidth, behavior: reduce() ? "auto" : "smooth"}); }
+
+function openWork(id) {
+  const w = WORKS[id];
+  const fmtRows = w.formats.map((f,i) => [f,i]).filter(([f]) => fmtOn(f.k)).map(([f,i]) => {
+    const req = !f.have && !f.later;
+    const label = req && requested.has(w.title + f.k) ? "Angefragt" : f.verb;
+    return `<div class="row"><div class="grow"><div class="k">${esc(f.k)}</div><div class="s">${esc(f.s)}</div></div>
+      <button class="act ${f.main ? "main" : ""} ${req ? "req" : ""}" data-fa="${id}|${i}" ${f.later ? "disabled" : ""}>${esc(f.later ? "Später" : label)}</button></div>`;
+  }).join("");
+  const sync = w.sync && ON.has("books") && ON.has("audio") ? `<div class="sync">Im <b>${w.sync.from}</b> bist du bei <b>${w.sync.fromPos}</b>, im ${w.sync.to} bei ${w.sync.toPos}.
+      <div class="btns"><button class="act main" data-sync="1">Lesen ab ${w.sync.fromPos}</button><button class="act" data-sync="0">Bei ${w.sync.toPos} bleiben</button></div></div>` : "";
+  const adapt = !ON.has("video") ? "" : w.adapt.map((a,i) => {
+    const label = a.have ? "Ansehen" : (requested.has(a.t) ? "Angefragt" : "Anfragen");
+    return `<div class="row"><div class="grow"><div class="k">${esc(a.t)}</div><div class="s">${esc(a.s)}</div></div><button class="act ${a.main ? "main" : ""} ${a.have ? "" : "req"}" data-aa="${id}|${i}">${label}</button></div>`;
+  }).join("");
+  $("work").innerHTML = `<button class="back" id="backBtn">‹ Zurück</button>
+    <div class="hero"><div class="art" style="background:${w.color}"></div><div><h3>${esc(w.title)}</h3><div class="by">${esc(w.by)}</div></div></div>
+    <div class="label">Formate</div>${fmtRows}${sync}
+    ${adapt ? `<div class="label">Verfilmungen</div>${adapt}` : ""}
+    <div class="note">Basiert auf Wikidata „basiert auf“ (P144) und „Ausgabe von“ (P629). Verfilmungen über der Altersgrenze des Profils erscheinen nicht.</div>`;
+  $("work").classList.add("open"); $("work").scrollTop = 0; $("backBtn").focus();
+}
+function toast(m) { const t = $("toast"); t.textContent = m; t.classList.add("show"); clearTimeout(window._tt); window._tt = setTimeout(() => t.classList.remove("show"), 1800); }
+
+$("pager").addEventListener("scroll", () => { clearTimeout(window._t); window._t = setTimeout(sync, 60); });
+document.addEventListener("click", e => {
+  const b = e.target.closest(".bigtab"); if (b) return goTo(+b.dataset.i);
+  const t = e.target.closest(".tab"); if (t) { $("work").classList.remove("open"); tab = t.dataset.tab; return render(true); }
+  if (e.target.id === "backBtn") return $("work").classList.remove("open");
+  const w = e.target.closest("[data-work]"); if (w) return openWork(w.dataset.work);
+  const r = e.target.closest("[data-req]"); if (r) { requested.has(r.dataset.req) ? requested.delete(r.dataset.req) : requested.add(r.dataset.req); toast(requested.has(r.dataset.req) ? "Angefragt · wartet auf Freigabe" : "Wunsch zurückgezogen"); return render(true); }
+  const fa = e.target.closest("[data-fa]");
+  if (fa) { const [id,i] = fa.dataset.fa.split("|"); const f = WORKS[id].formats[i];
+    if (f.have) return toast(`${f.verb}: ${WORKS[id].title}`);
+    const key = WORKS[id].title + f.k; requested.has(key) ? requested.delete(key) : requested.add(key);
+    toast(requested.has(key) ? `${f.k} angefragt` : "Wunsch zurückgezogen"); return openWork(id); }
+  const aa = e.target.closest("[data-aa]");
+  if (aa) { const [id,i] = aa.dataset.aa.split("|"); const a = WORKS[id].adapt[i];
+    if (a.have) return toast(`Ansehen: ${a.t}`);
+    requested.has(a.t) ? requested.delete(a.t) : requested.add(a.t); toast(requested.has(a.t) ? "Verfilmung angefragt" : "Wunsch zurückgezogen"); return openWork(id); }
+  const s = e.target.closest("[data-sync]"); if (s) return toast(s.dataset.sync === "1" ? "E-Book springt zu Kapitel 7" : "E-Book bleibt bei Kapitel 5");
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") $("work").classList.remove("open");
+  if (e.key === "Enter" && e.target.matches("[data-work],[data-req]")) e.target.click();
+});
+function openSettings() {
+  const m = MEDIA();
+  const rows = ORDER.map((k,i) => {
+    const on = ON.has(k);
+    return `<div class="arow ${on ? "" : "off"}"><button class="mv" data-mv="${i}|-1" ${i===0?"disabled":""} aria-label="${NAMES[k]} nach oben">▲</button><button class="mv" data-mv="${i}|1" ${i===ORDER.length-1?"disabled":""} aria-label="${NAMES[k]} nach unten">▼</button>
+      <span class="nm">${NAMES[k]}</span><button class="sw" role="switch" aria-checked="${on}" aria-label="${NAMES[k]} anzeigen" data-sw="${k}"></button></div>`;
+  }).join("");
+  const hint = m.length < 2 ? "„Alle“ erscheint erst ab zwei Bereichen." : (ON.has("all") ? "„Alle“ enthält nur die eingeschalteten Bereiche." : "");
+  $("settings").innerHTML = `<button class="back" id="setBack">‹ Fertig</button><h3>Bereiche</h3>
+    <div class="note" style="font-size:12px;margin-bottom:10px">Gilt auf diesem Gerät, je Profil (D68). Der erste Bereich ist dein Start.</div>${rows}
+    <div class="note" style="margin-top:10px">${hint} Ausgeblendet heißt überall weg: Bereiche, Alle, Weiter, Suche, Entdecken, Werkseiten. Das ist eine Ansichtssache, kein Recht. Im Kinderprofil nur mit Kindersperre änderbar (D69).</div>
+    <div class="note">In der echten App: Ziehen zum Sortieren, ▲▼ bleibt für VoiceOver und Apple TV.</div>`;
+  $("settings").classList.add("open");
+}
+document.addEventListener("click", e => {
+  if (e.target.closest("#avatar")) return openSettings();
+  if (e.target.id === "setBack") { $("settings").classList.remove("open"); return render(false); }
+  const mv = e.target.closest("[data-mv]");
+  if (mv) { const [i,d] = mv.dataset.mv.split("|").map(Number); const j = i + d; [ORDER[i], ORDER[j]] = [ORDER[j], ORDER[i]]; return openSettings(); }
+  const sw = e.target.closest("[data-sw]");
+  if (sw) { const k = sw.dataset.sw; if (ON.has(k)) { if (k !== "all" && MEDIA().length === 1) return toast("Mindestens ein Bereich bleibt an"); ON.delete(k); } else ON.add(k); return openSettings(); }
+});
+function runSearch(v) {
+  q = v; discReady = false; render(true);
+  clearTimeout(discTimer);
+  if (q.trim().length >= 2) discTimer = setTimeout(() => { discReady = true; render(true); }, 600); // simulated server round trip
+}
+$("q").addEventListener("input", e => runSearch(e.target.value));
+document.addEventListener("click", e => { const pl = e.target.closest("[data-q]"); if (pl) { $("q").value = pl.dataset.q; runSearch(pl.dataset.q); } });
+render(false);
+if (location.hash === "#settings") openSettings();
+if (location.hash === "#only-books") { ["all","video","music"].forEach(k => ON.delete(k)); ORDER = ["books","audio","all","video","music"]; render(false); }
+if (location.hash === "#only-books-work") { ["all","video","music"].forEach(k => ON.delete(k)); ORDER = ["books","audio","all","video","music"]; render(false); openWork("hobbit"); }
+const sq = location.hash.match(/^#search(?:-(.+))?$/);
+if (sq) { tab = "search"; render(false); if (sq[1]) { $("q").value = decodeURIComponent(sq[1]); q = $("q").value; discReady = true; render(false); } }
+if (location.hash.startsWith("#work-")) openWork(location.hash.slice(6));
+</script>
+</body>
+</html>

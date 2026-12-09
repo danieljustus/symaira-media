@@ -1,0 +1,24 @@
+{
+  "body": {
+    "offers": [],
+    "progress": [
+      {
+        "chapter": 0,
+        "file_id": 4,
+        "finished": false,
+        "format": "ebook",
+        "fraction": 0.25,
+        "locator": {
+          "fraction": 0.25,
+          "spine": 0
+        },
+        "updated_at": 1767225600
+      }
+    ],
+    "schema_version": 1
+  },
+  "method": "GET",
+  "path": "/api/v1/titles/4/reading",
+  "route": "/api/v1/titles/{key}/reading",
+  "status": 200
+}

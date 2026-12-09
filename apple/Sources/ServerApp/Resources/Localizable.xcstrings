@@ -1,0 +1,276 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ is running · version %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ läuft · Version %@"
+          }
+        }
+      }
+    },
+    "Addresses for Other Devices": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adressen für andere Geräte"
+          }
+        }
+      }
+    },
+    "Advanced": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erweitert"
+          }
+        }
+      }
+    },
+    "Check for Updates": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nach Updates suchen"
+          }
+        }
+      }
+    },
+    "Check for Updates Automatically": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatisch nach Updates suchen"
+          }
+        }
+      }
+    },
+    "Copy %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ kopieren"
+          }
+        }
+      }
+    },
+    "Finish Setup in the Browser…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einrichtung im Browser abschließen …"
+          }
+        }
+      }
+    },
+    "Open Media Folder": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medienordner öffnen"
+          }
+        }
+      }
+    },
+    "Open Symaira Media…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Symaira Media öffnen …"
+          }
+        }
+      }
+    },
+    "Ports %d to %d are used by other programs.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Ports %d bis %d belegen andere Programme."
+          }
+        }
+      }
+    },
+    "Quit Symaira Media Server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Symaira Media Server beenden"
+          }
+        }
+      }
+    },
+    "Restart Server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server neu starten"
+          }
+        }
+      }
+    },
+    "Server starting…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server startet …"
+          }
+        }
+      }
+    },
+    "Server stopped": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server gestoppt"
+          }
+        }
+      }
+    },
+    "Server stopped: %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server gestoppt: %@"
+          }
+        }
+      }
+    },
+    "Show Log in Finder": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Protokoll im Finder zeigen"
+          }
+        }
+      }
+    },
+    "Start Server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server starten"
+          }
+        }
+      }
+    },
+    "Start at Login": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Anmelden starten"
+          }
+        }
+      }
+    },
+    "Symaira Media Server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Symaira Media Server"
+          }
+        }
+      }
+    },
+    "The data folder cannot be created: %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Datenordner lässt sich nicht anlegen: %@"
+          }
+        }
+      }
+    },
+    "The key of the secret store could not be read from the keychain.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Schlüssel des Geheimnisspeichers ließ sich nicht aus dem Schlüsselbund lesen."
+          }
+        }
+      }
+    },
+    "The server did not answer within 30 seconds.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server hat nicht innerhalb von 30 Sekunden geantwortet."
+          }
+        }
+      }
+    },
+    "The server program is missing from the app. Download the app again.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Serverprogramm fehlt in der App. Lade die App neu herunter."
+          }
+        }
+      }
+    },
+    "The server stopped.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server wurde beendet."
+          }
+        }
+      }
+    },
+    "Up to Date · Check Again": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktuell · Erneut prüfen"
+          }
+        }
+      }
+    },
+    "Update Check Failed · Try Again": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update-Prüfung fehlgeschlagen · Erneut versuchen"
+          }
+        }
+      }
+    },
+    "Version %@ Available…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version %@ verfügbar …"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

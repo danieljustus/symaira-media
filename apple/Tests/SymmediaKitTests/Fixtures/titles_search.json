@@ -1,0 +1,17 @@
+{
+ "body": {
+  "schema_version": 1,
+  "titles": [
+   {
+    "added_at": 1796120817,
+    "file_count": 1,
+    "id": 4,
+    "kind": "movie",
+    "name": "Sintel",
+    "original_name": null,
+    "year": 2010
+   }
+  ]
+ },
+ "status": 200
+}

@@ -1,0 +1,56 @@
+# Dependabot pull requests are checked and landed from a local checkout, which
+# also syncs pins Dependabot cannot edit (apple/project.yml).
+version: 2
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    # CoreKit is our own library: land a release without the cooldown.
+    cooldown:
+      exclude:
+        - "symaira-core-*"
+    groups:
+      # All four workspace crates share one Git tag; bump them together.
+      # Dependabot only moves `tag = "vX.Y.Z"` pins, never `rev` or `branch`.
+      symaira-corekit:
+        patterns:
+          - "symaira-core-*"
+      cargo-dependencies:
+        # A broader group would swallow the CoreKit crates and drop the tag bump.
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "symaira-core-*"
+
+  # The Swift package lives in apple/; project.yml is not a Dependabot pin.
+  - package-ecosystem: "swift"
+    directory: "/apple"
+    schedule:
+      interval: "daily"
+    cooldown:
+      exclude:
+        - "*symaira-corekit*"
+    groups:
+      symaira-corekit:
+        patterns:
+          - "*symaira-corekit*"
+      swift-dependencies:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "*symaira-corekit*"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      symaira-corekit:
+        patterns:
+          - "danieljustus/symaira-corekit*"
+      actions-dependencies:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "danieljustus/symaira-corekit*"

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Mac App Store client (M3): sandboxed, network client only. -->
+    <key>com.apple.security.app-sandbox</key><true/>
+    <key>com.apple.security.network.client</key><true/>
+    <!-- Books picked in the open dialog or dropped on the window (D91). -->
+    <key>com.apple.security.files.user-selected.read-only</key><true/>
+    <!-- Device token in the data-protection keychain (SymairaKeychain). -->
+    <key>keychain-access-groups</key>
+    <array><string>$(AppIdentifierPrefix)com.symaira.media</string></array>
+</dict>
+</plist>

@@ -1,0 +1,13 @@
+{
+ "body": {
+  "container": "mov,mp4,m4a,3gp,3g2,mj2",
+  "epub": null,
+  "file_id": 2,
+  "format": "audiobook",
+  "schema_version": 1,
+  "title_id": 1,
+  "token": "<book_open_audio-token>",
+  "url": "/api/v1/book/<book_open_audio-token>/file"
+ },
+ "status": 201
+}

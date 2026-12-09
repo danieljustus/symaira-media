@@ -1,0 +1,6 @@
+target
+.git
+research
+docs
+**/*.png
+**/.DS_Store

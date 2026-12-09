@@ -1,0 +1,46 @@
+{
+ "body": {
+  "admin_visibility": {
+   "active_sessions": true,
+   "usage_amounts": true,
+   "watch_history": "only_with_your_consent"
+  },
+  "expires_at": 1796725619,
+  "kind": "guest",
+  "permissions": {
+   "bitrate_remote_max_kbps": null,
+   "libraries": {
+    "mode": "all"
+   },
+   "max_age": null,
+   "quotas": [
+    {
+     "count": 5,
+     "kind": "movie",
+     "period_days": 7
+    },
+    {
+     "count": 2,
+     "kind": "series",
+     "period_days": 7
+    },
+    {
+     "count": 5,
+     "kind": "book",
+     "period_days": 7
+    }
+   ],
+   "rights": [
+    "play",
+    "remote",
+    "discover",
+    "request.movie",
+    "request.series",
+    "request.book"
+   ],
+   "streams_max": 2
+  },
+  "schema_version": 1
+ },
+ "status": 200
+}

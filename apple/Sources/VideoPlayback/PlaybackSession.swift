@@ -1,0 +1,378 @@
+import AVFoundation
+import Foundation
+import Observation
+import SymmediaKit
+
+/// One playback of one file (R09, R12): asks the server for its decision, plays the stream with
+/// AVPlayer, picks the profile's audio language, resumes, and reports progress every 10 seconds,
+/// on pause and at the end (04a "Wiedergabe in der App").
+@MainActor
+@Observable
+public final class PlaybackSession {
+    public enum State: Equatable, Sendable {
+        case idle
+        case loading
+        case ready
+        case playing
+        case paused
+        case ended
+        case failed(code: String, message: String)
+    }
+
+    public private(set) var state: State = .idle
+    public private(set) var decision: PlaybackDecision?
+    public private(set) var player: AVPlayer?
+    /// Language actually selected by AVFoundation (BCP 47), when the asset offers a choice.
+    public private(set) var selectedAudio: String?
+    /// Seconds the Apple TV spent switching the screen to the stream's mode ("Match Content").
+    public private(set) var displaySwitch: Double = 0
+
+    public let file: MediaFile
+    /// Length the progress reports name: the decision's, or the file's for a download.
+    public private(set) var duration: Double?
+    /// Profiles of the same account watching together on this device (issue #77).
+    public var profileIds: [Int]
+    /// Optional watch session id for shared stream counting across devices (issue #78).
+    public var watchSessionId: Int?
+    /// Incremented on user-initiated seeks (not programmatic `seek(to:)`) so watch sessions push scrubs.
+    public private(set) var seekRevision = 0
+    /// "Skip Intro" or "Next Episode" right now (D96), looked at twice a second.
+    public private(set) var prompt: PlayerPrompt?
+    /// Seconds before "Next Episode" plays the next episode by itself; counts only while the
+    /// picture plays or the file has ended, so a pause stops it.
+    public private(set) var countdown = PlayerPrompt.countdown
+    /// File of the episode "Next Episode" plays: the server's choice, or set by the app for a
+    /// download. Watch sessions never offer it (the host decides what plays).
+    public var nextFileId: Int? {
+        didSet { updatePrompt() }
+    }
+    /// Runs when the countdown is over.
+    @ObservationIgnored public var onCountdownEnd: (@MainActor () -> Void)?
+    @ObservationIgnored private var creditsDismissed = false
+    @ObservationIgnored private var promptObserver: Any?
+    @ObservationIgnored private var countdownTask: Task<Void, Never>?
+    private let service: MediaService
+    private let local: Local?
+    private let preferredLanguages: [String]
+    private let capabilities: DeviceCapabilities
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var jumpObserver: NSObjectProtocol?
+    @ObservationIgnored private var programmaticSeek = false
+    @ObservationIgnored private var lastSaved: Double = -1
+
+    public static let progressInterval: Double = 10
+
+    /// A download on this device (R31): no server decision and no playback slot; progress goes
+    /// to `report`, which keeps it on the device until the server takes it.
+    public struct Local: Sendable {
+        public var url: URL
+        public var resume: Double?
+        public var report: @MainActor @Sendable (_ position: Double, _ duration: Double?) async -> Void
+
+        public init(url: URL, resume: Double?, report: @escaping @MainActor @Sendable (Double, Double?) async -> Void) {
+            self.url = url
+            self.resume = resume
+            self.report = report
+        }
+    }
+
+    public init(
+        service: MediaService, file: MediaFile, preferredLanguages: [String],
+        capabilities: DeviceCapabilities, local: Local? = nil,
+        profileIds: [Int] = [], watchSessionId: Int? = nil
+    ) {
+        self.service = service
+        self.file = file
+        self.preferredLanguages = preferredLanguages
+        self.capabilities = capabilities
+        self.local = local
+        self.profileIds = profileIds
+        self.watchSessionId = watchSessionId
+    }
+
+    public var item: AVPlayerItem? { player?.currentItem }
+
+    /// Current playback position in seconds, or 0 if not loaded yet.
+    public var currentPosition: Double {
+        let secs = player?.currentTime().seconds ?? 0
+        return secs.isFinite && secs >= 0 ? secs : 0
+    }
+
+    /// True while the player is actively advancing.
+    public var isPlaying: Bool { state == .playing }
+
+    /// Decision, player item ready to play, audio language and resume position. Does not start.
+    public func prepare() async {
+        guard state == .idle else { return }
+        state = .loading
+        do {
+            let language = AudioLanguage.choose(preferred: preferredLanguages, available: file.audioLanguages)
+            let asset: AVURLAsset
+            let resume: Double?
+            if let local {
+                asset = AVURLAsset(url: local.url)
+                resume = local.resume
+                duration = file.duration
+            } else {
+                let decision = try await service.startPlayback(
+                    fileId: file.id, capabilities: capabilities, audioLanguage: language,
+                    profileIds: profileIds.isEmpty ? nil : profileIds, watchSessionId: watchSessionId
+                )
+                self.decision = decision
+                if nextFileId == nil { nextFileId = decision.next?.fileId }
+                asset = AVURLAsset(url: try service.streamURL(for: decision))
+                resume = decision.resumePosition
+                duration = decision.duration
+            }
+            #if os(tvOS)
+            displaySwitch = await DisplayMatching.apply(for: asset)
+            #endif
+            let item = AVPlayerItem(asset: asset)
+            #if os(iOS) || os(tvOS)
+            // Plays with the ring/silent switch off and keeps playing in Picture in Picture; on the
+            // Apple TV the movie mode lets the system pick the surround route.
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+            try? AVAudioSession.sharedInstance().setActive(true)
+            #endif
+            let player = AVPlayer(playerItem: item)
+            if let resume, watchSessionId == nil { Self.start(player, at: resume) }
+            self.player = player
+            try await waitUntilReady(item)
+            selectedAudio = await selectAudio(item: item, language: language)
+            observe(player: player, item: item)
+            state = .ready
+        } catch let error as APIError {
+            fail(error)
+        } catch {
+            state = .failed(code: "playback_failed", message: Self.describe(error))
+        }
+        #if os(tvOS)
+        if case .failed = state { DisplayMatching.reset() }
+        #endif
+    }
+
+    /// Resume position asked for before the item is ready: AVPlayer then loads only the segment
+    /// there. Seeking after `readyToPlay` loaded the beginning first, one more server cut and
+    /// download before the picture came (measured against a local server, 2026-11-19). The plain
+    /// seek without a completion handler is the one allowed before the item is ready.
+    private static func start(_ player: AVPlayer, at seconds: Double) {
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    /// `domain code: description` down the chain of underlying errors, for diagnosis.
+    static func describe(_ error: Error) -> String {
+        var parts: [String] = []
+        var current: NSError? = error as NSError
+        while let ns = current, parts.count < 4 {
+            parts.append("\(ns.domain) \(ns.code): \(ns.localizedDescription)")
+            current = ns.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return parts.joined(separator: " <- ")
+    }
+
+    public func play() {
+        player?.play()
+    }
+
+    public func pause() {
+        player?.pause()
+    }
+
+    /// Longest a seek may take before it is given up; a transcoded 4K HDR segment takes about
+    /// 10 s, AVPlayer's own request timeout is shorter.
+    public static let seekTimeout: Duration = .seconds(30)
+
+    /// Exact seek. `false` when it was interrupted, failed or ran into `seekTimeout`: AVPlayer
+    /// sometimes never completes a seek on a stream that stalls (M3 phase 4, 4K HDR transcode),
+    /// and an endless `await` would freeze every caller.
+    @discardableResult
+    public func seek(to seconds: Double) async -> Bool {
+        guard let player, let item = player.currentItem else { return false }
+        programmaticSeek = true
+        defer { programmaticSeek = false }
+        let watchdog = Task { @MainActor in
+            try await Task.sleep(for: Self.seekTimeout)
+            // Calls the pending completion handler with `false`.
+            item.cancelPendingSeeks()
+        }
+        defer { watchdog.cancel() }
+        return await withCheckedContinuation { continuation in
+            player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero,
+                        toleranceAfter: .zero) { finished in
+                continuation.resume(returning: finished)
+            }
+        }
+    }
+
+    /// Jumps over the opening ("Skip Intro"); watch sessions pass it on like a scrub.
+    public func skip(to seconds: Double) async {
+        await seek(to: seconds)
+        seekRevision += 1
+        updatePrompt()
+    }
+
+    /// "Watch Credits": no "Next Episode" before the end of the file.
+    public func watchCredits() {
+        creditsDismissed = true
+        updatePrompt()
+    }
+
+    /// Saves the position, frees the server's playback slot and the player. `finished` saves
+    /// the file as watched to the end, for "Next Episode" during the credits.
+    public func stop(finished: Bool = false) async {
+        guard let player else { return }
+        player.pause()
+        countdownTask?.cancel()
+        if finished { state = .ended }
+        await saveProgress(force: true)
+        if let decision { try? await service.stopPlayback(decision.playback) }
+        if let timeObserver { player.removeTimeObserver(timeObserver) }
+        if let promptObserver { player.removeTimeObserver(promptObserver) }
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        if let jumpObserver { NotificationCenter.default.removeObserver(jumpObserver) }
+        observations.removeAll()
+        timeObserver = nil
+        promptObserver = nil
+        prompt = nil
+        endObserver = nil
+        jumpObserver = nil
+        player.replaceCurrentItem(with: nil)
+        self.player = nil
+        #if os(tvOS)
+        DisplayMatching.reset()
+        #endif
+        if case .failed = state {} else { state = .idle }
+    }
+
+    private func waitUntilReady(_ item: AVPlayerItem) async throws {
+        let deadline = Date().addingTimeInterval(30)
+        while item.status == .unknown, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        switch item.status {
+        case .readyToPlay:
+            return
+        case .failed:
+            throw item.error ?? APIError.transport("player failed")
+        default:
+            throw APIError.transport("player did not get ready")
+        }
+    }
+
+    /// HLS from the server carries exactly the track it chose by `audio_language`; a direct file
+    /// may carry several, then AVFoundation's selection follows the profile.
+    private func selectAudio(item: AVPlayerItem, language: String?) async -> String? {
+        guard let group = try? await item.asset.loadMediaSelectionGroup(for: .audible), group.options.count > 1 else {
+            return (decision?.audioLanguage ?? (local != nil ? language : nil)).flatMap(AudioLanguage.bcp47)
+        }
+        if let language, let wanted = AudioLanguage.bcp47(language),
+           let option = group.options.first(where: { $0.locale?.language.languageCode?.identifier == wanted }) {
+            item.select(option, in: group)
+        }
+        return item.currentMediaSelection.selectedMediaOption(in: group)?.locale?.language.languageCode?.identifier
+    }
+
+    private func observe(player: AVPlayer, item: AVPlayerItem) {
+        let interval = CMTime(seconds: Self.progressInterval, preferredTimescale: 1)
+        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.state == .playing else { return }
+                Task { await self.saveProgress(force: false) }
+            }
+        }
+        promptObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(value: 1, timescale: 2), queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updatePrompt() }
+        }
+        observations.append(player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+            let status = player.timeControlStatus
+            Task { @MainActor in self?.statusChanged(status) }
+        })
+        endObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.state = .ended
+                self.updatePrompt()
+                Task { await self.saveProgress(force: true) }
+            }
+        }
+        jumpObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.timeJumpedNotification, object: item, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.programmaticSeek else { return }
+                self.seekRevision += 1
+            }
+        }
+    }
+
+    private func updatePrompt() {
+        guard player != nil else { return }
+        let next = PlayerPrompt.current(
+            position: currentPosition, markers: file.markers ?? [],
+            hasNext: nextFileId != nil && watchSessionId == nil, ended: state == .ended,
+            creditsDismissed: creditsDismissed
+        )
+        guard next != prompt else { return }
+        prompt = next
+        countdownTask?.cancel()
+        countdown = PlayerPrompt.countdown
+        guard next == .nextEpisode else { return }
+        countdownTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled else { return }
+                guard self.state == .playing || self.state == .ended else { continue }
+                self.countdown -= 1
+                if self.countdown <= 0 {
+                    self.onCountdownEnd?()
+                    return
+                }
+            }
+        }
+    }
+
+    private func statusChanged(_ status: AVPlayer.TimeControlStatus) {
+        switch status {
+        case .playing:
+            state = .playing
+        case .paused:
+            guard state == .playing else { return }
+            state = .paused
+            Task { await saveProgress(force: true) }
+        default:
+            break
+        }
+    }
+
+    private func saveProgress(force: Bool) async {
+        // Inside a watch session, PUT /api/v1/watch-sessions/{id} is the sole writer so guest
+        // visits stay in foreign_view without silently overwriting local progress (issue #79).
+        guard watchSessionId == nil, let player, local != nil || decision != nil else { return }
+        let position = state == .ended ? (duration ?? player.currentTime().seconds) : player.currentTime().seconds
+        guard position.isFinite, position >= 0, force || abs(position - lastSaved) >= 1 else { return }
+        lastSaved = position
+        if let local {
+            await local.report(position, duration)
+        } else {
+            try? await service.saveProgress(
+                fileId: file.id, position: position, duration: duration,
+                profileIds: profileIds.isEmpty ? nil : profileIds
+            )
+        }
+    }
+
+    private func fail(_ error: APIError) {
+        switch error {
+        case let .server(_, code, message):
+            state = .failed(code: code, message: message)
+        default:
+            state = .failed(code: "playback_failed", message: "\(error)")
+        }
+    }
+}

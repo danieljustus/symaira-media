@@ -1,0 +1,13 @@
+{
+ "body": {
+  "code": "QQKR-EC2E",
+  "expires_in": 600,
+  "id": 1,
+  "interval": 3,
+  "schema_version": 1,
+  "secret": "<device-request-secret>",
+  "verification_url": "http://127.0.0.1:18731/link",
+  "verification_url_complete": "http://127.0.0.1:18731/link?code=QQKR-EC2E"
+ },
+ "status": 201
+}

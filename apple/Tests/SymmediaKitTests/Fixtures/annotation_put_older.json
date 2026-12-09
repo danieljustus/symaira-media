@@ -1,0 +1,21 @@
+{
+ "body": {
+  "chapter": 1,
+  "color": "green",
+  "created_at": 1764590000000,
+  "deleted": false,
+  "file_id": 1,
+  "id": "0f8f2b8e-6a51-4c3b-9b39-2f1e0c9d7a11",
+  "kind": "highlight",
+  "locator": {
+   "end": 42,
+   "spine": 1,
+   "start": 10
+  },
+  "note": "Fixture-Notiz",
+  "quote": "Als Gregor Samsa eines Morgens",
+  "schema_version": 1,
+  "updated_at": 1764590000500
+ },
+ "status": 200
+}

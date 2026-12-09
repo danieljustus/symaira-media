@@ -1,0 +1,45 @@
+{
+ "libraries": [
+  {
+   "id": "ac8476c8-1db0-4004-8573-e53d8d006d05",
+   "name": "Hörbücher",
+   "folders": [
+    {
+     "id": "e12b42d8-478a-4089-98c4-4952a17f6bbc",
+     "fullPath": "/audiobooks",
+     "libraryId": "ac8476c8-1db0-4004-8573-e53d8d006d05",
+     "addedAt": 1794591851287
+    }
+   ],
+   "displayOrder": 1,
+   "icon": "database",
+   "mediaType": "book",
+   "provider": "audible",
+   "settings": {
+    "coverAspectRatio": 1,
+    "disableWatcher": false,
+    "autoScanCronExpression": null,
+    "skipMatchingMediaWithAsin": false,
+    "skipMatchingMediaWithIsbn": false,
+    "audiobooksOnly": false,
+    "epubsAllowScriptedContent": false,
+    "hideSingleBookSeries": false,
+    "onlyShowLaterBooksInContinueSeries": false,
+    "metadataPrecedence": [
+     "folderStructure",
+     "audioMetatags",
+     "nfoFile",
+     "txtFiles",
+     "opfFile",
+     "absMetadata"
+    ],
+    "markAsFinishedPercentComplete": null,
+    "markAsFinishedTimeRemaining": 10
+   },
+   "lastScan": 1794591851462,
+   "lastScanVersion": "2.37.2",
+   "createdAt": 1794591851281,
+   "lastUpdate": 1794591851462
+  }
+ ]
+}

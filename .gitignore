@@ -1,0 +1,22 @@
+# macOS
+.DS_Store
+
+# Rust
+/target
+
+# Spike raw output (kept outside the repo, D55)
+research/spikes/*/out/
+
+# Xcode (the project is generated from apple/project.yml)
+xcuserdata/
+DerivedData/
+apple/*.xcodeproj/
+apple/App/*/Info.plist
+
+# Local config and secrets
+.env
+*.local
+
+# Python bytecode
+__pycache__/
+*.pyc

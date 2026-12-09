@@ -1,0 +1,318 @@
+{
+ "body": {
+  "results": [
+   {
+    "authors": [
+     "Franz Kafka"
+    ],
+    "formats": [
+     {
+      "format": "ebook",
+      "status": "present"
+     },
+     {
+      "format": "audiobook",
+      "status": "present"
+     }
+    ],
+    "kind": "book",
+    "name": "Die Verwandlung",
+    "poster": "/api/v1/discover/artwork/book/OL498556W",
+    "status": "present",
+    "title_id": 1,
+    "tvmaze_id": null,
+    "wikidata_id": "Q184222",
+    "year": 1915
+   },
+   {
+    "authors": [
+     "Karl Gustav Brinckmann"
+    ],
+    "formats": [
+     {
+      "format": "ebook",
+      "status": null
+     },
+     {
+      "format": "audiobook",
+      "status": null
+     }
+    ],
+    "kind": "book",
+    "name": "Die Verwandlung",
+    "status": null,
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q19180865",
+    "year": 1798
+   },
+   {
+    "authors": [
+     "Johann Gottfried Herder"
+    ],
+    "formats": [
+     {
+      "format": "ebook",
+      "status": null
+     },
+     {
+      "format": "audiobook",
+      "status": null
+     }
+    ],
+    "kind": "book",
+    "name": "Die Verwandlung",
+    "status": null,
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q19180860",
+    "year": 1785
+   },
+   {
+    "authors": [
+     "Susanne von Bandemer"
+    ],
+    "formats": [
+     {
+      "format": "ebook",
+      "status": null
+     },
+     {
+      "format": "audiobook",
+      "status": null
+     }
+    ],
+    "kind": "book",
+    "name": "Die Verwandlung",
+    "status": null,
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q19180863",
+    "year": 1802
+   },
+   {
+    "authors": [
+     "Alfred Döblin"
+    ],
+    "formats": [
+     {
+      "format": "ebook",
+      "status": null
+     },
+     {
+      "format": "audiobook",
+      "status": null
+     }
+    ],
+    "kind": "book",
+    "name": "Die Verwandlung",
+    "status": null,
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q108629028",
+    "year": 1910
+   },
+   {
+    "authors": [
+     "Emil Adolf Roßmäßler"
+    ],
+    "formats": [
+     {
+      "format": "ebook",
+      "status": null
+     },
+     {
+      "format": "audiobook",
+      "status": null
+     }
+    ],
+    "kind": "book",
+    "name": "Die Insekten-Verwandlung",
+    "status": null,
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q19176582",
+    "year": 1854
+   },
+   {
+    "authors": [
+     "Richard Dehmel"
+    ],
+    "formats": [
+     {
+      "format": "ebook",
+      "status": null
+     },
+     {
+      "format": "audiobook",
+      "status": null
+     }
+    ],
+    "kind": "book",
+    "name": "Die Verwandlungen der Venus",
+    "status": null,
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q108613421",
+    "year": 1907
+   },
+   {
+    "authors": [
+     "Charles Brockden Brown"
+    ],
+    "formats": [
+     {
+      "format": "ebook",
+      "status": null
+     },
+     {
+      "format": "audiobook",
+      "status": null
+     }
+    ],
+    "kind": "book",
+    "name": "Wieland oder die Verwandlung",
+    "status": null,
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q7998930",
+    "year": 1798
+   },
+   {
+    "authors": [
+     "Jurij Brězan"
+    ],
+    "formats": [
+     {
+      "format": "ebook",
+      "status": null
+     },
+     {
+      "format": "audiobook",
+      "status": null
+     }
+    ],
+    "kind": "book",
+    "name": "Krabat oder Die Verwandlung der Welt",
+    "status": null,
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q1785912",
+    "year": 1976
+   },
+   {
+    "authors": [
+     "Wilhelm Ludwig Ewald Schmidt"
+    ],
+    "formats": [
+     {
+      "format": "ebook",
+      "status": null
+     },
+     {
+      "format": "audiobook",
+      "status": null
+     }
+    ],
+    "kind": "book",
+    "name": "Die Verwandlungsgeschichte des Lixus gemellatus Schönh",
+    "status": null,
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q107080620",
+    "year": 1842
+   },
+   {
+    "authors": [
+     "Jürgen Osterhammel"
+    ],
+    "formats": [
+     {
+      "format": "ebook",
+      "status": null
+     },
+     {
+      "format": "audiobook",
+      "status": null
+     }
+    ],
+    "kind": "book",
+    "name": "Die Verwandlung der Welt. Eine Geschichte des 19. Jahrhunderts",
+    "poster": "/api/v1/discover/artwork/book/OL9059399W",
+    "status": null,
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q97219963",
+    "year": 2009
+   },
+   {
+    "authors": [
+     "Albert Einstein"
+    ],
+    "formats": [
+     {
+      "format": "ebook",
+      "status": null
+     },
+     {
+      "format": "audiobook",
+      "status": null
+     }
+    ],
+    "kind": "book",
+    "name": "Über einen die Erzeugung und Verwandlung des Lichtes betreffenden heuristischen Gesichtspunkt",
+    "status": null,
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q29037366",
+    "year": 1905
+   },
+   {
+    "authors": [
+     "Andrea Behrends"
+    ],
+    "formats": [
+     {
+      "format": "ebook",
+      "status": null
+     },
+     {
+      "format": "audiobook",
+      "status": null
+     }
+    ],
+    "kind": "book",
+    "name": "Die Verwandlung von sudanesischen Geflüchteten in tschadische Flüchtlingsbürger:innen: Eine bürokratische Statuspassage",
+    "status": null,
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q141739082",
+    "year": 2021
+   },
+   {
+    "authors": [
+     "Al-Hariri"
+    ],
+    "formats": [
+     {
+      "format": "ebook",
+      "status": null
+     },
+     {
+      "format": "audiobook",
+      "status": null
+     }
+    ],
+    "kind": "book",
+    "name": "Makamen des Hariri",
+    "status": null,
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q12244584",
+    "year": null
+   }
+  ],
+  "schema_version": 1
+ },
+ "status": 200
+}

@@ -1,0 +1,123 @@
+{
+ "body": {
+  "age": null,
+  "episodes": [],
+  "facts": {
+   "cast": [],
+   "countries": [
+    "Niederlande"
+   ],
+   "directed_by": [
+    {
+     "name": "Sacha Goedegebure",
+     "photo": null,
+     "qid": "Q114935101",
+     "role": null
+    }
+   ],
+   "directors": [
+    "Sacha Goedegebure"
+   ],
+   "genres": [
+    "Stummfilm",
+    "Animationsfilm"
+   ],
+   "scores": [],
+   "studios": [
+    "Blender Institute"
+   ],
+   "trailer": {
+    "url": "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+    "youtube_id": "aqz-KE-bpKQ"
+   },
+   "version": 2
+  },
+  "files": [
+   {
+    "container": "matroska,webm",
+    "duration": 60.023,
+    "episode_id": null,
+    "id": 3,
+    "library_id": 5,
+    "rel_path": "Big Buck Bunny (2008)/Big Buck Bunny (2008).mkv",
+    "streams": [
+     {
+      "codec": "h264",
+      "default": false,
+      "frame_rate": 25.0,
+      "height": 720,
+      "index": 0,
+      "kind": "video",
+      "level": 31,
+      "pix_fmt": "yuv420p",
+      "profile": "High",
+      "width": 1280
+     },
+     {
+      "channels": 2,
+      "codec": "aac",
+      "default": true,
+      "index": 1,
+      "kind": "audio",
+      "language": "ger",
+      "profile": "LC",
+      "sample_rate": 44100
+     },
+     {
+      "channels": 2,
+      "codec": "aac",
+      "default": false,
+      "index": 2,
+      "kind": "audio",
+      "language": "eng",
+      "profile": "LC",
+      "sample_rate": 44100
+     }
+    ]
+   }
+  ],
+  "formats": [],
+  "on_watchlist": false,
+  "progress": [
+   {
+    "duration": 60.0,
+    "file_id": 3,
+    "position": 21.5,
+    "updated_at": 1796120823,
+    "watched": false
+   }
+  ],
+  "ratings": [
+   {
+    "country": "RU",
+    "label": "0+",
+    "min_age": 0,
+    "system": "rars-rating",
+    "value": "Q23308560"
+   }
+  ],
+  "schema_version": 1,
+  "seen_elsewhere": false,
+  "stars": 4,
+  "title": {
+   "added_at": 1796120813,
+   "file_count": 1,
+   "id": 2,
+   "imdb_id": "tt1254207",
+   "kind": "movie",
+   "name": "Big Buck Bunny",
+   "original_name": null,
+   "sources": {
+    "imdb_id": "wikidata",
+    "name": "wikidata",
+    "ratings": "wikidata",
+    "wikidata_id": "wikidata",
+    "year": "wikidata"
+   },
+   "tvmaze_id": null,
+   "wikidata_id": "Q282456",
+   "year": 2008
+  }
+ },
+ "status": 200
+}

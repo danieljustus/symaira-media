@@ -1,0 +1,19 @@
+[package]
+name = "s9-engine"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "Spike S9: throwaway librqbit embedding with ratio and seed-time limits and interface binding"
+
+# Not part of the product workspace.
+[workspace]
+
+[dependencies]
+librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+serde_json = "1"
+anyhow = "1"
+
+[profile.release]
+debug = false

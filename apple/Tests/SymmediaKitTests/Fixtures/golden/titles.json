@@ -1,0 +1,53 @@
+{
+  "body": {
+    "schema_version": 1,
+    "titles": [
+      {
+        "added_at": 1767225600,
+        "file_count": 1,
+        "id": 1,
+        "kind": "movie",
+        "name": "Big Buck Bunny",
+        "original_name": "Big Buck Bunny",
+        "year": 2008
+      },
+      {
+        "added_at": 1767225600,
+        "authors": [
+          "Franz Kafka"
+        ],
+        "file_count": 1,
+        "formats": [
+          "ebook"
+        ],
+        "id": 4,
+        "kind": "book",
+        "name": "Die Verwandlung",
+        "original_name": null,
+        "year": 1915
+      },
+      {
+        "added_at": 1767225600,
+        "file_count": 1,
+        "id": 2,
+        "kind": "movie",
+        "name": "Sintel",
+        "original_name": "Sintel",
+        "year": 2010
+      },
+      {
+        "added_at": 1767225600,
+        "file_count": 1,
+        "id": 3,
+        "kind": "series",
+        "name": "Tears of Steel",
+        "original_name": "Tears of Steel",
+        "year": 2012
+      }
+    ]
+  },
+  "method": "GET",
+  "path": "/api/v1/titles",
+  "route": "/api/v1/titles",
+  "status": 200
+}

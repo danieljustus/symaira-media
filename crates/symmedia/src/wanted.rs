@@ -1,0 +1,2445 @@
+//! Wishes and requests (M2a phase 2; R01, R52, D63; ADR 0003). A wish is a command of kind
+//! `wanted`: members propose it, an account with `approve` decides, and accounts with the auto
+//! right for the kind skip the approval. Executing it creates a `wanted` row; only then does
+//! acquisition watch for the title. Every wish counts against the account's quota (rolling
+//! window) unless it was rejected.
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use symmedia_domain::books::BookFormat;
+use symmedia_domain::permissions::{Libraries, Permission, PermissionSet, RequestKind};
+
+use crate::accounts::Caller;
+use crate::api::{self, ApiError, JsonBody};
+use crate::auth;
+use crate::metadata::{Catalog, Kind, MetaError, TitleInfo};
+use crate::replacement::Replacement;
+use crate::server::AppState;
+use crate::store::{Store, StoreError};
+use crate::wanted_scope::{SeriesScope, json_column};
+
+pub(crate) const DEFAULT_DOWNLOAD_HEIGHT: &str = "download.default_height";
+pub(crate) const DOWNLOAD_HEIGHTS: [u32; 3] = [720, 1080, 2160];
+
+impl Store {
+    pub(crate) fn default_download_height(&self) -> Result<Option<u32>, StoreError> {
+        Ok(self
+            .setting(DEFAULT_DOWNLOAD_HEIGHT)?
+            .and_then(|s| s.parse().ok())
+            .filter(|h| DOWNLOAD_HEIGHTS.contains(h)))
+    }
+}
+
+/// What the server knows about a wished title; ids come from the open sources, never the client.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WishTitle {
+    pub kind: RequestKind,
+    pub name: String,
+    pub year: Option<i32>,
+    pub wikidata_id: Option<String>,
+    pub tvmaze_id: Option<i64>,
+    pub imdb_id: Option<String>,
+    /// Books: the wished format; a work's E-Book and audiobook are separate wishes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<BookFormat>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality_height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<SeriesScope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<Replacement>,
+}
+
+impl WishTitle {
+    fn from_info(kind: RequestKind, info: TitleInfo) -> Self {
+        Self {
+            kind,
+            name: info.name,
+            year: info.year,
+            wikidata_id: info.wikidata_id,
+            tvmaze_id: info.tvmaze_id,
+            imdb_id: info.imdb_id,
+            format: None,
+            authors: Vec::new(),
+            quality_height: None,
+            scope: None,
+            replacement: None,
+        }
+    }
+
+    fn format_str(&self) -> &'static str {
+        self.format.map_or("", BookFormat::as_str)
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Wanted {
+    pub id: i64,
+    pub kind: String,
+    pub name: String,
+    pub year: Option<i32>,
+    pub wikidata_id: Option<String>,
+    pub tvmaze_id: Option<i64>,
+    pub state: String,
+    pub requested_by: Option<String>,
+    pub title_id: Option<i64>,
+    pub created_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<SeriesScope>,
+    /// When acquisition last searched for this wish, how many releases it found and how many of
+    /// them the rules accepted (#91); none until the first search ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_search_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_search_candidates: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_search_accepted: Option<i64>,
+}
+
+/// A wish as a request: the command plus the title it names.
+#[derive(Debug, Serialize)]
+pub struct WishRequest {
+    pub id: i64,
+    pub state: String,
+    pub title: Value,
+    pub note: String,
+    pub requested_by: Option<String>,
+    pub via_agent: bool,
+    pub created_at: i64,
+    pub decided_by: Option<String>,
+    pub decided_at: Option<i64>,
+    pub result: Option<Value>,
+    /// What acquisition does with an accepted wish: `monitored`, `downloading`, `available`,
+    /// `cancelled`; none before it is accepted.
+    pub wanted_state: Option<String>,
+    /// Progress (0 to 1) of the running download while `downloading`; no release names, so
+    /// the apps can show it (D34).
+    pub progress: Option<f64>,
+    pub download_state: Option<String>,
+    pub eta_seconds: Option<i64>,
+    #[serde(skip)]
+    pub(crate) active_download_id: Option<i64>,
+    /// The catalog title once the wish is in the library, so the apps can open it.
+    pub title_id: Option<i64>,
+}
+
+/// Why a wish cannot be made; the code goes to the client.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Conflict {
+    /// The title is already in the catalog.
+    Present,
+    /// Acquisition already watches for it.
+    Wanted,
+    /// An open request names it.
+    Requested,
+    TargetChanged,
+}
+
+impl Conflict {
+    pub(crate) fn error(&self) -> ApiError {
+        match self {
+            Self::Present => ApiError::conflict("already_present", "this title is already here"),
+            Self::Wanted => ApiError::conflict("already_wanted", "this title is already wished"),
+            Self::TargetChanged => ApiError::conflict(
+                "replacement_changed",
+                "the original file no longer matches the request",
+            ),
+            Self::Requested => {
+                ApiError::conflict("already_requested", "a request for this title is open")
+            }
+        }
+    }
+}
+
+fn kind_str(kind: RequestKind) -> &'static str {
+    match kind {
+        RequestKind::Movie => "movie",
+        RequestKind::Series => "series",
+        RequestKind::Book => "book",
+    }
+}
+
+const WANTED_COLUMNS: &str = "w.id, w.kind, w.name, w.year, w.wikidata_id, w.tvmaze_id, w.state,
+    a.name, w.title_id, w.created_at, w.format, w.authors, w.scope, w.last_search_at,
+    w.last_search_candidates, w.last_search_accepted";
+
+fn wanted_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Wanted> {
+    Ok(Wanted {
+        id: r.get(0)?,
+        kind: r.get(1)?,
+        name: r.get(2)?,
+        year: r.get(3)?,
+        wikidata_id: r.get(4)?,
+        tvmaze_id: r.get(5)?,
+        state: r.get(6)?,
+        requested_by: r.get(7)?,
+        title_id: r.get(8)?,
+        created_at: r.get(9)?,
+        format: r.get(10)?,
+        authors: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
+        scope: json_column(r, 12)?,
+        last_search_at: r.get(13)?,
+        last_search_candidates: r.get(14)?,
+        last_search_accepted: r.get(15)?,
+    })
+}
+
+impl Store {
+    /// The first reason that blocks a new wish for these ids, if any. Book wishes count per
+    /// format: an E-Book in the library does not block the audiobook (D64).
+    pub fn wish_conflict(&self, title: &WishTitle) -> Result<Option<Conflict>, StoreError> {
+        if let Some(original) = &title.replacement {
+            if original.current(self)?.is_none() {
+                return Ok(Some(Conflict::TargetChanged));
+            }
+            let active: bool = self.conn().query_row(
+                "SELECT EXISTS(SELECT 1 FROM wanted WHERE state IN ('monitored', 'downloading')
+                 AND json_extract(replacement, '$.file_id') = ?1)",
+                [original.file_id],
+                |r| r.get(0),
+            )?;
+            if active {
+                return Ok(Some(Conflict::Wanted));
+            }
+            let pending: bool = self.conn().query_row(
+                "SELECT EXISTS(SELECT 1 FROM command WHERE kind = 'wanted' AND state = 'proposed'
+                 AND json_extract(payload, '$.replacement.file_id') = ?1)",
+                [original.file_id],
+                |r| r.get(0),
+            )?;
+            return Ok(pending.then_some(Conflict::Requested));
+        }
+        let (wd, mz, fmt) = (
+            title.wikidata_id.as_deref(),
+            title.tvmaze_id,
+            title.format_str(),
+        );
+        let present = match &title.scope {
+            Some(scope) => scope.missing(self, mz)?.is_empty(),
+            None => self.conn().query_row(
+                "SELECT EXISTS (SELECT 1 FROM title t JOIN media_file f ON f.title_id = t.id
+                 WHERE (t.wikidata_id = ?1 OR t.tvmaze_id = ?2)
+                   AND (?3 = '' OR json_extract(f.book, '$.format') = ?3))",
+                params![wd, mz, fmt],
+                |r| r.get(0),
+            )?,
+        };
+        let (season, episode, library) = title.scope.as_ref().map_or((None, None, None), |scope| {
+            (Some(scope.season), scope.episode, scope.library_id)
+        });
+        let default_library = if season.is_some() {
+            self.first_series_library(&Libraries::All)?
+        } else {
+            None
+        };
+        let library = library.or(default_library);
+        let hit = |sql: &str| -> Result<bool, StoreError> {
+            Ok(self.conn().query_row(
+                sql,
+                params![wd, mz, fmt, season, episode, library, default_library],
+                |r| r.get(0),
+            )?)
+        };
+        if present {
+            return Ok(Some(Conflict::Present));
+        }
+        if hit(
+            "SELECT EXISTS (SELECT 1 FROM wanted WHERE state <> 'cancelled'
+             AND (wikidata_id = ?1 OR tvmaze_id = ?2) AND coalesce(format, '') = ?3
+             AND replacement IS NULL AND (state <> 'available' OR (?4 IS NULL AND scope IS NULL))
+             AND (?6 IS NULL OR coalesce(json_extract(scope, '$.library_id'), ?7) = ?6)
+             AND (?4 IS NULL OR scope IS NULL OR (json_extract(scope, '$.season') = ?4 AND
+                 (?5 IS NULL OR json_extract(scope, '$.episode') IS NULL OR json_extract(scope, '$.episode') = ?5))))",
+        )? {
+            return Ok(Some(Conflict::Wanted));
+        }
+        if hit("SELECT EXISTS (SELECT 1 FROM command WHERE kind = 'wanted'
+             AND state IN ('proposed', 'running')
+             AND (json_extract(payload, '$.wikidata_id') = ?1
+                  OR json_extract(payload, '$.tvmaze_id') = ?2)
+             AND json_extract(payload, '$.replacement') IS NULL
+             AND coalesce(json_extract(payload, '$.format'), '') = ?3
+             AND (?6 IS NULL OR coalesce(json_extract(payload, '$.scope.library_id'), ?7) = ?6)
+             AND (?4 IS NULL OR json_extract(payload, '$.scope') IS NULL OR
+                 (json_extract(payload, '$.scope.season') = ?4 AND (?5 IS NULL OR
+                  json_extract(payload, '$.scope.episode') IS NULL OR json_extract(payload, '$.scope.episode') = ?5))))")?
+        {
+            return Ok(Some(Conflict::Requested));
+        }
+        Ok(None)
+    }
+
+    /// Wishes of an account and kind since `since` that count against its quota, and the
+    /// time of the oldest of them.
+    pub fn quota_usage(
+        &self,
+        account_id: i64,
+        kind: RequestKind,
+        since: i64,
+    ) -> Result<(u32, Option<i64>), StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*), MIN(created_at) FROM command
+             WHERE kind = 'wanted' AND account_id = ?1 AND created_at >= ?3
+               AND json_extract(payload, '$.kind') = ?2 AND state <> 'rejected'",
+            params![account_id, kind_str(kind), since],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
+    fn insert_wanted(
+        &self,
+        title: &WishTitle,
+        account_id: Option<i64>,
+        command_id: i64,
+    ) -> Result<i64, StoreError> {
+        let now = auth::now();
+        self.conn().execute(
+            "INSERT INTO wanted (kind, wikidata_id, tvmaze_id, imdb_id, name, year, account_id,
+                command_id, created_at, updated_at, format, authors, scope, replacement, title_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13, ?14)",
+            params![
+                kind_str(title.kind),
+                title.wikidata_id,
+                title.tvmaze_id,
+                title.imdb_id,
+                title.name,
+                title.year,
+                account_id,
+                command_id,
+                now,
+                title.format.map(BookFormat::as_str),
+                serde_json::to_string(&title.authors)?,
+                title
+                    .scope
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()?,
+                title
+                    .replacement
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()?,
+                title.replacement.as_ref().map(|r| r.title_id),
+            ],
+        )?;
+        Ok(self.conn().last_insert_rowid())
+    }
+
+    /// Records a wish; with `auto` it is approved by its author at once. Returns the command
+    /// id and, if approved, the wanted id. The conflict check and the insert share one
+    /// transaction, so two identical wishes cannot both pass.
+    pub fn create_wish(
+        &self,
+        title: &WishTitle,
+        note: &str,
+        account_id: i64,
+        auto: bool,
+        agent_key: Option<i64>,
+    ) -> Result<Result<(i64, Option<i64>), Conflict>, StoreError> {
+        let tx = self.conn().unchecked_transaction()?;
+        if let Some(conflict) = self.wish_conflict(title)? {
+            return Ok(Err(conflict));
+        }
+        let payload = serde_json::to_value(title)?;
+        let command = self.propose("wanted", &payload, note, account_id, agent_key)?;
+        let wanted = if auto {
+            let id = self.insert_wanted(title, Some(account_id), command)?;
+            self.transition(
+                command,
+                "proposed",
+                "executed",
+                account_id,
+                Some(&json!({ "wanted_id": id, "auto": true })),
+            )?;
+            Some(id)
+        } else {
+            None
+        };
+        tx.commit()?;
+        Ok(Ok((command, wanted)))
+    }
+
+    /// Approves an open request: creates the wanted row, or fails it if the title arrived or
+    /// was wished meanwhile. `None` if the request is not open (any more).
+    pub fn approve_wish(
+        &self,
+        command_id: i64,
+        approver: i64,
+    ) -> Result<Option<Result<i64, Conflict>>, StoreError> {
+        let tx = self.conn().unchecked_transaction()?;
+        let row: Option<(String, Option<i64>)> = self
+            .conn()
+            .query_row(
+                "SELECT payload, account_id FROM command
+                 WHERE id = ?1 AND kind = 'wanted' AND state = 'proposed'",
+                [command_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((payload, account_id)) = row else {
+            return Ok(None);
+        };
+        let mut title: WishTitle = serde_json::from_str(&payload)?;
+        // Persist the same default destination used by the decision permission check.
+        if let Some(scope) = &mut title.scope
+            && scope.library_id.is_none()
+        {
+            scope.library_id = self.first_series_library(&Libraries::All)?;
+        }
+        // The request itself is open, so look for other reasons only.
+        let conflict = match self.wish_conflict(&title)? {
+            Some(Conflict::Requested) | None => None,
+            Some(other) => Some(other),
+        };
+        let outcome = match conflict {
+            Some(c) => {
+                self.transition(
+                    command_id,
+                    "proposed",
+                    "failed",
+                    approver,
+                    Some(&json!({ "code": c.error().code() })),
+                )?;
+                Err(c)
+            }
+            None => {
+                let id = self.insert_wanted(&title, account_id, command_id)?;
+                self.transition(
+                    command_id,
+                    "proposed",
+                    "executed",
+                    approver,
+                    Some(&json!({ "wanted_id": id })),
+                )?;
+                Ok(id)
+            }
+        };
+        tx.commit()?;
+        Ok(Some(outcome))
+    }
+
+    pub(crate) fn check_wish_decision_scope(
+        &self,
+        id: i64,
+        caller: &Caller,
+    ) -> Result<(), ApiError> {
+        let target: (Option<i64>, Option<i64>, bool) = self.conn().query_row(
+            "SELECT json_extract(payload, '$.replacement.title_id'), coalesce(
+                json_extract(payload, '$.replacement.library_id'), json_extract(payload, '$.scope.library_id')),
+                json_type(payload, '$.scope') IS 'object'
+             FROM command WHERE id = ?1 AND kind = 'wanted'",
+            [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).optional().map_err(ApiError::internal)?.unwrap_or_default();
+        if let Libraries::Only(_) = &caller.effective.libraries {
+            let library = match target {
+                (_, Some(id), _) => Some(id),
+                (_, None, true) => Some(
+                    self.first_series_library(&Libraries::All)
+                        .map_err(ApiError::internal)?
+                        .ok_or_else(ApiError::forbidden)?,
+                ),
+                _ => None,
+            };
+            if library.is_some_and(|id| !caller.effective.libraries.allows(id)) {
+                return Err(ApiError::forbidden());
+            }
+        }
+        if let Some(title) = target.0 {
+            if !caller.effective.has(Permission::LibraryDelete) {
+                return Err(ApiError::forbidden());
+            }
+            if self
+                .title(title, &caller.effective)
+                .map_err(ApiError::internal)?
+                .is_none()
+            {
+                return Err(ApiError::not_found());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn approve_wish_for(
+        &self,
+        id: i64,
+        caller: &Caller,
+    ) -> Result<Option<Result<i64, Conflict>>, ApiError> {
+        self.check_wish_decision_scope(id, caller)?;
+        self.approve_wish(id, caller.account.id)
+            .map_err(ApiError::internal)
+    }
+
+    /// Wanted titles, all or those of one account.
+    pub fn wanted_list(&self, account_id: Option<i64>) -> Result<Vec<Wanted>, StoreError> {
+        let mut stmt = self.conn().prepare(&format!(
+            "SELECT {WANTED_COLUMNS} FROM wanted w LEFT JOIN account a ON a.id = w.account_id
+             WHERE ?1 IS NULL OR w.account_id = ?1 ORDER BY w.id DESC LIMIT 500"
+        ))?;
+        let rows = stmt.query_map([account_id], wanted_from_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Wish requests, all or those of one account, optionally in one state.
+    pub fn wish_requests(
+        &self,
+        account_id: Option<i64>,
+        state: Option<&str>,
+    ) -> Result<Vec<WishRequest>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT c.id, c.state, c.payload, c.reason, a.name, c.agent_key_name IS NOT NULL,
+                c.created_at, d.name, c.decided_at, c.result,
+                w.state,
+                active.progress,
+                COALESCE(
+                  w.title_id,
+                  (SELECT t.id FROM title t
+                    WHERE t.wikidata_id = json_extract(c.payload, '$.wikidata_id')),
+                  (SELECT t.id FROM title t
+                    WHERE t.tvmaze_id = json_extract(c.payload, '$.tvmaze_id'))),
+                CASE WHEN active.paused THEN 'paused'
+                     WHEN w.state = 'monitored' AND ?3 THEN 'shadow'
+                     ELSE active.state END,
+                CASE WHEN active.updated_at >= unixepoch() - 30 AND NOT active.paused
+                     THEN active.eta_seconds END,
+                CASE WHEN active.state IN ('queued', 'downloading') THEN active.id END
+             FROM command c LEFT JOIN account a ON a.id = c.account_id
+             LEFT JOIN account d ON d.id = c.decided_by
+             LEFT JOIN wanted w ON w.id = (SELECT MAX(id) FROM wanted WHERE command_id = c.id)
+             LEFT JOIN download active ON active.id = (
+                 SELECT dl.id FROM download dl
+                 WHERE dl.wanted_id = w.id AND dl.state IN ('queued', 'downloading', 'completed')
+                 ORDER BY dl.paused, dl.state = 'completed', dl.progress, dl.id LIMIT 1
+             )
+             WHERE c.kind = 'wanted' AND (?1 IS NULL OR c.account_id = ?1)
+               AND (?2 IS NULL OR c.state = ?2)
+             ORDER BY c.id DESC LIMIT 500",
+        )?;
+        let rows = stmt.query_map(params![account_id, state, self.shadow_mode()?], |r| {
+            let payload: String = r.get(2)?;
+            let result: Option<String> = r.get(9)?;
+            Ok(WishRequest {
+                id: r.get(0)?,
+                state: r.get(1)?,
+                title: {
+                    let mut value: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+                    if let Some(replacement) =
+                        value.get_mut("replacement").and_then(Value::as_object_mut)
+                    {
+                        replacement.remove("fingerprint");
+                    }
+                    value
+                },
+                note: r.get(3)?,
+                requested_by: r.get(4)?,
+                via_agent: r.get(5)?,
+                created_at: r.get(6)?,
+                decided_by: r.get(7)?,
+                decided_at: r.get(8)?,
+                result: result.and_then(|s| serde_json::from_str(&s).ok()),
+                wanted_state: r.get(10)?,
+                progress: r.get(11)?,
+                title_id: r.get(12)?,
+                download_state: r.get(13)?,
+                eta_seconds: r.get(14)?,
+                active_download_id: r.get(15)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+/// Seconds in a quota day.
+const DAY: i64 = 86_400;
+
+/// Checks the quotas of `set` for `kind`: `Err(next_at)` when the account must wait.
+pub fn check_quota(
+    s: &Store,
+    set: &PermissionSet,
+    account_id: i64,
+    kind: RequestKind,
+    now: i64,
+) -> Result<Result<(), i64>, StoreError> {
+    for quota in set.quotas.iter().filter(|q| q.kind == kind) {
+        let window = i64::from(quota.period_days) * DAY;
+        let (used, oldest) = s.quota_usage(account_id, kind, now - window)?;
+        if used >= quota.count {
+            // The oldest counted wish leaves the window first.
+            return Ok(Err(oldest.unwrap_or(now) + window));
+        }
+    }
+    Ok(Ok(()))
+}
+
+fn rights_for(kind: RequestKind) -> (Permission, Permission) {
+    match kind {
+        RequestKind::Movie => (Permission::RequestMovie, Permission::RequestAutoMovie),
+        RequestKind::Series => (Permission::RequestSeries, Permission::RequestAutoSeries),
+        RequestKind::Book => (Permission::RequestBook, Permission::RequestAutoBook),
+    }
+}
+
+fn meta_error(e: MetaError) -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "adapter_unavailable",
+        e.to_string(),
+    )
+}
+
+/// Looks the title up at its source; blocking network calls run off the async workers.
+async fn lookup(
+    state: &AppState,
+    kind: RequestKind,
+    wikidata_id: Option<String>,
+    tvmaze_id: Option<i64>,
+    format: Option<BookFormat>,
+    season: Option<u32>,
+    episode: Option<u32>,
+) -> Result<WishTitle, ApiError> {
+    if (season.is_some() || episode.is_some()) && (kind != RequestKind::Series || season.is_none())
+    {
+        return Err(ApiError::invalid(
+            "a series and season are required to select episodes",
+        ));
+    }
+    let state = state.clone();
+    let language = state
+        .with_store(|s| s.language())?
+        .unwrap_or_else(|_| "en".into());
+    tokio::task::spawn_blocking(move || -> Result<WishTitle, ApiError> {
+        let catalog = Catalog::new(state.metadata(), &language);
+        let valid_qid = |qid: &str| qid.starts_with('Q') && qid[1..].parse::<u64>().is_ok();
+        if let (RequestKind::Book, Some(qid)) = (kind, &wikidata_id) {
+            let format = format.ok_or_else(|| {
+                ApiError::invalid("a book wish needs format (ebook or audiobook)")
+            })?;
+            if !valid_qid(qid) {
+                return Err(ApiError::invalid("wikidata_id must look like Q123"));
+            }
+            let work = catalog.book_work(qid).map_err(meta_error)?;
+            return work
+                .map(|w| WishTitle {
+                    kind,
+                    name: w.name,
+                    year: w.year,
+                    wikidata_id: w.wikidata_id,
+                    tvmaze_id: None,
+                    imdb_id: None,
+                    format: Some(format),
+                    authors: w.authors,
+                    quality_height: None,
+                    scope: None,
+                    replacement: None,
+                })
+                .ok_or_else(ApiError::not_found);
+        }
+        let info = match (kind, wikidata_id, tvmaze_id) {
+            (RequestKind::Movie, Some(qid), _) => {
+                if !valid_qid(&qid) {
+                    return Err(ApiError::invalid("wikidata_id must look like Q123"));
+                }
+                catalog.movie_details(&qid).map_err(meta_error)?
+            }
+            (RequestKind::Series, _, Some(id)) if id > 0 => {
+                let (info, choices) = catalog
+                    .series_details(id)
+                    .map_err(meta_error)?
+                    .ok_or_else(ApiError::not_found)?;
+                let mut title = WishTitle::from_info(kind, info);
+                if let Some(season) = season {
+                    let mut episodes: Vec<_> = choices
+                        .iter()
+                        .filter(|e| e.season == season && episode.is_none_or(|n| n == e.number))
+                        .map(|e| e.number)
+                        .collect();
+                    episodes.sort_unstable();
+                    episodes.dedup();
+                    if episodes.is_empty() {
+                        return Err(ApiError::invalid("unknown season or episode"));
+                    }
+                    title.scope = Some(SeriesScope {
+                        season,
+                        episode,
+                        episodes,
+                        library_id: None,
+                    });
+                }
+                return Ok(title);
+            }
+            (RequestKind::Movie, ..) => {
+                return Err(ApiError::invalid("a film needs wikidata_id"));
+            }
+            (RequestKind::Series, ..) => {
+                return Err(ApiError::invalid("a series needs tvmaze_id"));
+            }
+            (RequestKind::Book, ..) => {
+                return Err(ApiError::invalid("a book needs wikidata_id"));
+            }
+        };
+        info.map(|i| WishTitle::from_info(kind, i))
+            .ok_or_else(ApiError::not_found)
+    })
+    .await
+    .map_err(ApiError::internal)?
+}
+
+pub(crate) async fn series_choices(
+    state: &AppState,
+    id: i64,
+) -> Result<(TitleInfo, Vec<crate::metadata::EpisodeInfo>), ApiError> {
+    if id <= 0 {
+        return Err(ApiError::not_found());
+    }
+    let language = state
+        .with_store(|s| s.language())?
+        .map_err(ApiError::internal)?;
+    let worker = state.clone();
+    tokio::task::spawn_blocking(move || {
+        Catalog::new(worker.metadata(), &language)
+            .series_details(id)
+            .map_err(meta_error)?
+            .ok_or_else(ApiError::not_found)
+    })
+    .await
+    .map_err(ApiError::internal)?
+}
+
+pub(crate) async fn series_episodes(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let (_, episodes) = series_choices(&state, api::parse_id(&key)?).await?;
+    Ok(api::ok(json!({ "episodes": episodes })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct NewWish {
+    kind: RequestKind,
+    wikidata_id: Option<String>,
+    tvmaze_id: Option<i64>,
+    #[serde(default)]
+    format: Option<BookFormat>,
+    #[serde(default)]
+    note: String,
+    quality_height: Option<u32>,
+    season: Option<u32>,
+    episode: Option<u32>,
+}
+
+fn set_request_quality(
+    s: &Store,
+    title: &mut WishTitle,
+    height: Option<u32>,
+) -> Result<(), ApiError> {
+    if height.is_some_and(|h| !DOWNLOAD_HEIGHTS.contains(&h))
+        || (title.kind == RequestKind::Book && height.is_some())
+    {
+        return Err(ApiError::invalid(
+            "quality_height must be 720, 1080 or 2160 and is only for video",
+        ));
+    }
+    if title.kind != RequestKind::Book {
+        title.quality_height =
+            height.or(s.default_download_height().map_err(ApiError::internal)?);
+    }
+    Ok(())
+}
+
+fn bind_series_library(
+    s: &Store,
+    title: &mut WishTitle,
+    libraries: &Libraries,
+) -> Result<(), ApiError> {
+    if let Some(scope) = &mut title.scope {
+        scope.library_id = s
+            .first_series_library(libraries)
+            .map_err(ApiError::internal)?;
+        if scope.library_id.is_none() && matches!(libraries, Libraries::Only(_)) {
+            return Err(ApiError::forbidden());
+        }
+    }
+    Ok(())
+}
+
+fn wish_response(s: &Store, command: i64, account: i64) -> Result<Value, ApiError> {
+    let request = s
+        .wish_requests(Some(account), None)
+        .map_err(ApiError::internal)?
+        .into_iter()
+        .find(|r| r.id == command);
+    Ok(json!({ "request": request }))
+}
+
+fn quota_reached(next_at: i64) -> ApiError {
+    ApiError::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        "request_quota_reached",
+        "the wish quota of this account is used up",
+    )
+    .with_details(json!({ "next_at": next_at }))
+}
+
+/// `POST /api/v1/commands` with kind `wanted` (agent tool `propose_wanted`, R20): always a
+/// proposal, even with the auto right; the reason is the request's note. Same right and quota
+/// as a wish of the account; a person approves it under "Anfragen".
+pub(crate) async fn propose_wish(
+    state: &AppState,
+    caller: &Caller,
+    payload: Value,
+    reason: &str,
+) -> Result<i64, ApiError> {
+    // `kind` of the command body is the command kind; the wish kind travels as `wish_kind`.
+    let mut payload = payload;
+    if let Some(kind) = payload.get("wish_kind").cloned() {
+        payload["kind"] = kind;
+    }
+    let body: NewWish =
+        serde_json::from_value(payload).map_err(|e| ApiError::invalid(e.to_string()))?;
+    let (right, _) = rights_for(body.kind);
+    if !caller.effective.has(right) {
+        return Err(ApiError::forbidden());
+    }
+    let mut title = lookup(
+        state,
+        body.kind,
+        body.wikidata_id,
+        body.tvmaze_id,
+        body.format,
+        body.season,
+        body.episode,
+    )
+    .await?;
+    let account = caller.account.id;
+    state.with_store(|s| -> Result<i64, ApiError> {
+        bind_series_library(s, &mut title, &caller.effective.libraries)?;
+        set_request_quality(s, &mut title, body.quality_height)?;
+        if let Err(next_at) = check_quota(s, &caller.effective, account, body.kind, auth::now())
+            .map_err(ApiError::internal)?
+        {
+            return Err(quota_reached(next_at));
+        }
+        let (command, _) = s
+            .create_wish(&title, reason, account, false, caller.agent_key)
+            .map_err(ApiError::internal)?
+            .map_err(|c| c.error())?;
+        Ok(command)
+    })?
+}
+
+/// `POST /api/v1/wanted`: a wish from the "Entdecken" page or the app (R01).
+pub(crate) async fn create(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    JsonBody(body): JsonBody<NewWish>,
+) -> Result<Response, ApiError> {
+    let (right, auto_right) = rights_for(body.kind);
+    if !caller.effective.has(right) {
+        return Err(ApiError::forbidden());
+    }
+    let note = body.note.trim();
+    if note.chars().count() > 500 {
+        return Err(ApiError::invalid("note must have at most 500 characters"));
+    }
+    let mut title = lookup(
+        &state,
+        body.kind,
+        body.wikidata_id,
+        body.tvmaze_id,
+        body.format,
+        body.season,
+        body.episode,
+    )
+    .await?;
+    let account = caller.account.id;
+    let auto = caller.effective.has(auto_right);
+    let value = state.with_store(|s| -> Result<(Value, Option<i64>), ApiError> {
+        bind_series_library(s, &mut title, &caller.effective.libraries)?;
+        set_request_quality(s, &mut title, body.quality_height)?;
+        if let Err(next_at) = check_quota(s, &caller.effective, account, body.kind, auth::now())
+            .map_err(ApiError::internal)?
+        {
+            return Err(quota_reached(next_at));
+        }
+        let (command, wanted) = s
+            .create_wish(&title, note, account, auto, None)
+            .map_err(ApiError::internal)?
+            .map_err(|c| c.error())?;
+        Ok((wish_response(s, command, account)?, wanted))
+    })??;
+    let (value, wanted) = value;
+    crate::status::emit(
+        &state,
+        "proposal",
+        json!({ "kind": "wanted", "request": value["request"]["id"], "auto": wanted.is_some() }),
+    );
+    if let Some(id) = wanted {
+        crate::indexers::enqueue_search(&state, id);
+    }
+    Ok((StatusCode::CREATED, api::ok(value)).into_response())
+}
+
+/// Approvers (and acquisition managers) see everything, others their own wishes.
+fn scope_of(caller: &Caller) -> Option<i64> {
+    let all = caller.effective.has(Permission::Approve)
+        || caller.effective.has(Permission::AcquisitionManage);
+    (!all).then_some(caller.account.id)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RequestQuery {
+    state: Option<String>,
+}
+
+pub(crate) async fn list_requests(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Query(query): Query<RequestQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let filter = match query.state.as_deref() {
+        None | Some("") => None,
+        Some(s @ ("proposed" | "executed" | "rejected" | "failed")) => Some(s.to_owned()),
+        Some(_) => {
+            return Err(ApiError::invalid(
+                "state must be proposed, executed, rejected or failed",
+            ));
+        }
+    };
+    let requests = state
+        .with_store(|s| s.wish_requests(scope_of(&caller), filter.as_deref()))?
+        .map_err(ApiError::internal)?;
+    Ok(api::ok(json!({ "requests": requests })))
+}
+
+pub(crate) async fn list_wanted(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+) -> Result<Json<Value>, ApiError> {
+    let wanted = state
+        .with_store(|s| s.wanted_list(scope_of(&caller)))?
+        .map_err(ApiError::internal)?;
+    Ok(api::ok(json!({ "wanted": wanted })))
+}
+
+fn request_exists(s: &Store, id: i64) -> Result<bool, ApiError> {
+    s.conn()
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM command WHERE id = ?1 AND kind = 'wanted')",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(ApiError::internal)
+}
+
+fn decided() -> ApiError {
+    ApiError::conflict("command_decided", "this request was already decided")
+}
+
+#[derive(Deserialize)]
+pub(crate) struct NewReplacement {
+    file_id: i64,
+    quality_height: u32,
+}
+
+pub(crate) async fn replace_quality(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Path(key): Path<String>,
+    JsonBody(body): JsonBody<NewReplacement>,
+) -> Result<Response, ApiError> {
+    if caller.agent_key.is_some() || !caller.effective.has(Permission::LibraryDelete) {
+        return Err(ApiError::forbidden());
+    }
+    let id = api::parse_id(&key)?;
+    let account = caller.account.id;
+    let (value, wanted) = state.with_store(|s| -> Result<_, ApiError> {
+        let title = s
+            .title(id, &caller.effective)
+            .map_err(ApiError::internal)?
+            .ok_or_else(ApiError::not_found)?;
+        let kind = match title.summary.kind.as_str() {
+            "movie" if title.wikidata_id.is_some() => RequestKind::Movie,
+            "series" if title.tvmaze_id.is_some() => RequestKind::Series,
+            _ => {
+                return Err(ApiError::invalid(
+                    "replacement needs a matched film or episode",
+                ));
+            }
+        };
+        let (right, auto_right) = rights_for(kind);
+        if !caller.effective.has(right) {
+            return Err(ApiError::forbidden());
+        }
+        let original = s
+            .replacement_file(id, body.file_id)
+            .map_err(ApiError::internal)?
+            .filter(|f| caller.effective.libraries.allows(f.identity.library_id))
+            .ok_or_else(ApiError::not_found)?;
+        let scope = if kind == RequestKind::Series {
+            let e = s
+                .episodes(id)
+                .map_err(ApiError::internal)?
+                .into_iter()
+                .find(|e| Some(e.id) == original.identity.episode_id)
+                .ok_or_else(|| ApiError::invalid("the file is not matched to an episode"))?;
+            Some(SeriesScope {
+                season: e.season,
+                episode: Some(e.number),
+                episodes: vec![e.number],
+                library_id: Some(original.identity.library_id),
+            })
+        } else {
+            None
+        };
+        let mut wish = WishTitle {
+            kind,
+            name: title.summary.name,
+            year: title.summary.year,
+            wikidata_id: title.wikidata_id,
+            tvmaze_id: title.tvmaze_id,
+            imdb_id: title.imdb_id,
+            format: None,
+            authors: Vec::new(),
+            quality_height: None,
+            scope,
+            replacement: Some(original.identity),
+        };
+        set_request_quality(s, &mut wish, Some(body.quality_height))?;
+        if let Err(next) = check_quota(s, &caller.effective, account, kind, auth::now())
+            .map_err(ApiError::internal)?
+        {
+            return Err(quota_reached(next));
+        }
+        let auto = caller.effective.has(auto_right) && caller.effective.has(Permission::Approve);
+        let (command, wanted) = s
+            .create_wish(&wish, "", account, auto, None)
+            .map_err(ApiError::internal)?
+            .map_err(|e| e.error())?;
+        Ok((wish_response(s, command, account)?, wanted))
+    })??;
+    crate::status::emit(
+        &state,
+        "proposal",
+        json!({"kind":"wanted", "request":value["request"]["id"], "auto":wanted.is_some()}),
+    );
+    if let Some(wanted) = wanted {
+        crate::indexers::enqueue_search(&state, wanted);
+    }
+    Ok((StatusCode::CREATED, api::ok(value)).into_response())
+}
+
+pub(crate) async fn approve(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Path(key): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let id = api::parse_id(&key)?;
+    let value = state.with_store(|s| -> Result<(Value, i64), ApiError> {
+        if !request_exists(s, id)? {
+            return Err(ApiError::not_found());
+        }
+        let outcome = s.approve_wish_for(id, &caller)?.ok_or_else(decided)?;
+        let wanted = outcome.map_err(|c| c.error())?;
+        let request = s
+            .wish_requests(None, None)
+            .map_err(ApiError::internal)?
+            .into_iter()
+            .find(|r| r.id == id);
+        Ok((json!({ "request": request }), wanted))
+    })??;
+    let (value, wanted) = value;
+    crate::indexers::enqueue_search(&state, wanted);
+    Ok(api::ok(value))
+}
+
+#[derive(Deserialize, Default)]
+pub(crate) struct Rejection {
+    #[serde(default)]
+    reason: String,
+}
+
+pub(crate) async fn reject(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Path(key): Path<String>,
+    body: axum::body::Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let id = api::parse_id(&key)?;
+    let rejection: Rejection = if body.is_empty() {
+        Rejection::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|e| ApiError::invalid(e.to_string()))?
+    };
+    let reason = rejection.reason.trim().to_owned();
+    if reason.chars().count() > 500 {
+        return Err(ApiError::invalid("reason must have at most 500 characters"));
+    }
+    let value = state.with_store(|s| -> Result<Value, ApiError> {
+        if !request_exists(s, id)? {
+            return Err(ApiError::not_found());
+        }
+        s.check_wish_decision_scope(id, &caller)?;
+        let result = json!({ "reason": reason });
+        if !s
+            .transition(id, "proposed", "rejected", caller.account.id, Some(&result))
+            .map_err(ApiError::internal)?
+        {
+            return Err(decided());
+        }
+        let request = s
+            .wish_requests(None, None)
+            .map_err(ApiError::internal)?
+            .into_iter()
+            .find(|r| r.id == id);
+        Ok(json!({ "request": request }))
+    })??;
+    Ok(api::ok(value))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct DiscoverQuery {
+    pub q: String,
+    #[serde(default)]
+    pub kind: Option<RequestKind>,
+}
+
+/// A discover hit with what the server already knows about it.
+#[derive(Debug, Serialize)]
+pub struct DiscoverHit {
+    #[serde(flatten)]
+    pub found: crate::metadata::Found,
+    /// Catalog title the caller may open, if present.
+    pub title_id: Option<i64>,
+    /// `present`, `wanted`, `requested` or none. Books: set only when no format is free.
+    pub status: Option<&'static str>,
+    /// Books: the same per format (`ebook`, `audiobook`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub formats: Vec<FormatStatus>,
+    /// Display only: the cover as a server path (`/api/v1/discover/artwork/{kind}/{id}`),
+    /// review scores and the age rating in the server's country. Agent keys get no cover.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poster: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scores: Vec<crate::metadata::Score>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub age: Option<u8>,
+}
+
+/// Where the cover of a hit can come from: a film's TMDB poster needs the owner's key, a series
+/// has TVmaze, a book its Open Library id.
+fn discover_poster(found: &crate::metadata::Found, tmdb: bool) -> Option<String> {
+    let (kind, id) = match found.kind {
+        Kind::Movie if tmdb => ("movie", found.wikidata_id.clone()?),
+        Kind::Movie => return None,
+        Kind::Series => ("series", found.tvmaze_id?.to_string()),
+        Kind::Book => ("book", found.extra.openlibrary_id.clone()?),
+    };
+    crate::artwork::path_safe(&id).then(|| format!("/api/v1/discover/artwork/{kind}/{id}"))
+}
+
+#[derive(Debug, Serialize)]
+pub struct FormatStatus {
+    pub format: BookFormat,
+    pub status: Option<&'static str>,
+}
+
+fn conflict_status(c: Conflict) -> &'static str {
+    match c {
+        Conflict::Present => "present",
+        Conflict::Wanted => "wanted",
+        Conflict::Requested | Conflict::TargetChanged => "requested",
+    }
+}
+
+/// Runs the open-source search and marks hits the server already has or watches.
+pub async fn discover_hits(
+    state: &AppState,
+    rights: &PermissionSet,
+    query: &str,
+    kind: RequestKind,
+) -> Result<Vec<DiscoverHit>, ApiError> {
+    let query = query.trim().to_owned();
+    if query.chars().count() < 2 || query.chars().count() > 200 {
+        return Err(ApiError::invalid("q must have 2 to 200 characters"));
+    }
+    let (language, country, tmdb) = state
+        .with_store(|s| -> Result<_, StoreError> {
+            Ok((s.language()?, s.country()?, s.tmdb_key_set()?))
+        })?
+        .map_err(ApiError::internal)?;
+    let worker = state.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        let meta_kind = match kind {
+            RequestKind::Movie => Kind::Movie,
+            RequestKind::Series => Kind::Series,
+            RequestKind::Book => Kind::Book,
+        };
+        Catalog::new(worker.metadata(), &language).discover(&query, meta_kind)
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(meta_error)?;
+    annotate(state, rights, found, &country, tmdb)
+}
+
+/// Marks open-source hits the server already has or watches, with the title the caller may
+/// open, the state per book format, cover, scores and age rating.
+fn annotate(
+    state: &AppState,
+    rights: &PermissionSet,
+    found: Vec<crate::metadata::Found>,
+    country: &str,
+    tmdb: bool,
+) -> Result<Vec<DiscoverHit>, ApiError> {
+    state.with_store(|s| -> Result<Vec<DiscoverHit>, ApiError> {
+        found
+            .into_iter()
+            .map(|f| {
+                let kind = match f.kind {
+                    Kind::Movie => RequestKind::Movie,
+                    Kind::Series => RequestKind::Series,
+                    Kind::Book => RequestKind::Book,
+                };
+                let title = WishTitle {
+                    kind,
+                    name: f.name.clone(),
+                    year: f.year,
+                    wikidata_id: f.wikidata_id.clone(),
+                    tvmaze_id: f.tvmaze_id,
+                    imdb_id: None,
+                    format: None,
+                    authors: Vec::new(),
+                    quality_height: None,
+                    scope: None,
+                    replacement: None,
+                };
+                let (status, formats) = if kind == RequestKind::Book {
+                    let formats = match f.wikidata_id.as_deref() {
+                        Some(qid) => s.book_formats(qid).map_err(ApiError::internal)?,
+                        None => Vec::new(),
+                    };
+                    let all_taken = formats.iter().all(|f| f.status.is_some());
+                    let status = if all_taken {
+                        formats.iter().find_map(|f| f.status)
+                    } else {
+                        None
+                    };
+                    (status, formats)
+                } else {
+                    let status = s
+                        .wish_conflict(&title)
+                        .map_err(ApiError::internal)?
+                        .map(conflict_status);
+                    (status, Vec::new())
+                };
+                let present = status == Some("present")
+                    || formats.iter().any(|f| f.status == Some("present"));
+                let title_id = if present {
+                    s.visible_title_by_source(f.wikidata_id.as_deref(), f.tvmaze_id, rights)
+                        .map_err(ApiError::internal)?
+                } else {
+                    None
+                };
+                Ok(DiscoverHit {
+                    poster: discover_poster(&f, tmdb),
+                    scores: f.extra.scores.clone(),
+                    age: crate::ratings::title_age(&f.extra.ratings, country),
+                    found: f,
+                    title_id,
+                    status,
+                    formats,
+                })
+            })
+            .collect()
+    })?
+}
+
+pub(crate) async fn discover(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Query(query): Query<DiscoverQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let kind = query.kind.unwrap_or(RequestKind::Movie);
+    let mut hits = discover_hits(&state, &caller.effective, &query.q, kind).await?;
+    if caller.agent_key.is_some() {
+        // Images are for people only (ADR 0006).
+        hits.iter_mut().for_each(|h| h.poster = None);
+    }
+    Ok(api::ok(json!({ "results": hits })))
+}
+
+/// `GET /api/v1/people/{qid}/titles`: a person's films and series from Wikidata, newest first,
+/// marked like discover hits (TestFlight feedback ABcddT7BFrSbirVp6eVVtIs). Accounts without
+/// the discover right see only what they can open in the library.
+pub(crate) async fn person_titles(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Path(qid): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    if !crate::catalog_api::is_qid(&qid) || qid.len() > 16 {
+        return Err(ApiError::not_found());
+    }
+    let (language, country, tmdb) = state
+        .with_store(|s| -> Result<_, StoreError> {
+            Ok((s.language()?, s.country()?, s.tmdb_key_set()?))
+        })?
+        .map_err(ApiError::internal)?;
+    let worker = state.clone();
+    let person = tokio::task::spawn_blocking(move || {
+        Catalog::new(worker.metadata(), &language).person_titles(&qid)
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(meta_error)?;
+    let Some((name, found)) = person else {
+        return Err(ApiError::not_found());
+    };
+    let mut hits = annotate(&state, &caller.effective, found, &country, tmdb)?;
+    if !caller.effective.has(Permission::Discover) {
+        hits.retain(|h| h.title_id.is_some());
+    }
+    if caller.agent_key.is_some() {
+        // Images are for people only (ADR 0006).
+        hits.iter_mut().for_each(|h| h.poster = None);
+    }
+    Ok(api::ok(json!({ "name": name, "results": hits })))
+}
+
+/// One wish quota of the caller: how many wishes it allows, how many count now, and when the
+/// next one frees up once it is used up.
+#[derive(Debug, Serialize)]
+pub struct QuotaLeft {
+    pub kind: RequestKind,
+    pub count: u32,
+    pub period_days: u32,
+    pub used: u32,
+    pub next_at: Option<i64>,
+}
+
+/// Free space of one library folder the caller may see.
+#[derive(Debug, Serialize)]
+pub struct Space {
+    pub library: String,
+    pub kind: crate::library::LibraryKind,
+    pub free_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    /// Device id of the folder's file system: libraries on one volume share it.
+    pub volume: Option<u64>,
+}
+
+/// `GET /api/v1/activity`: the caller's wish quotas with what is left, and the free space of
+/// the libraries they see. The app's activity page shows it next to requests and downloads.
+pub(crate) async fn activity(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+) -> Result<Json<Value>, ApiError> {
+    let now = auth::now();
+    let account = caller.account.id;
+    let (quotas, libraries) = state
+        .with_store(|s| -> Result<_, StoreError> {
+            let mut quotas = Vec::new();
+            for q in &caller.effective.quotas {
+                let window = i64::from(q.period_days) * DAY;
+                let (used, oldest) = s.quota_usage(account, q.kind, now - window)?;
+                quotas.push(QuotaLeft {
+                    kind: q.kind,
+                    count: q.count,
+                    period_days: q.period_days,
+                    used,
+                    next_at: (used >= q.count).then(|| oldest.unwrap_or(now) + window),
+                });
+            }
+            Ok((quotas, s.list_libraries(&caller.effective.libraries)?))
+        })?
+        .map_err(ApiError::internal)?;
+    let space = tokio::task::spawn_blocking(move || {
+        libraries
+            .into_iter()
+            .map(|l| {
+                let stat = rustix::fs::statvfs(l.path.as_str()).ok();
+                Space {
+                    library: l.name,
+                    kind: l.kind,
+                    free_bytes: stat.as_ref().map(|v| v.f_bavail * v.f_frsize),
+                    total_bytes: stat.as_ref().map(|v| v.f_blocks * v.f_frsize),
+                    volume: std::fs::metadata(&l.path)
+                        .ok()
+                        .map(|m| std::os::unix::fs::MetadataExt::dev(&m)),
+                }
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(ApiError::internal)?;
+    Ok(api::ok(json!({ "quotas": quotas, "storage": space })))
+}
+
+impl Store {
+    /// The formats a work can be wished in, with what blocks each: only formats with a library
+    /// of their kind, since the import needs one.
+    pub fn book_formats(&self, qid: &str) -> Result<Vec<FormatStatus>, StoreError> {
+        let mut out = Vec::new();
+        for (format, library) in [
+            (BookFormat::Ebook, "book"),
+            (BookFormat::Audiobook, "audiobook"),
+        ] {
+            let exists: bool = self.conn().query_row(
+                "SELECT EXISTS (SELECT 1 FROM library WHERE kind = ?1)",
+                [library],
+                |r| r.get(0),
+            )?;
+            if !exists {
+                continue;
+            }
+            let title = WishTitle {
+                kind: RequestKind::Book,
+                name: String::new(),
+                year: None,
+                wikidata_id: Some(qid.to_owned()),
+                tvmaze_id: None,
+                imdb_id: None,
+                format: Some(format),
+                authors: Vec::new(),
+                quality_height: None,
+                scope: None,
+                replacement: None,
+            };
+            out.push(FormatStatus {
+                format,
+                status: self.wish_conflict(&title)?.map(conflict_status),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Catalog title with these source ids, if the rights let the caller see it.
+    pub fn visible_title_by_source(
+        &self,
+        wikidata_id: Option<&str>,
+        tvmaze_id: Option<i64>,
+        rights: &PermissionSet,
+    ) -> Result<Option<i64>, StoreError> {
+        let id: Option<i64> = self
+            .conn()
+            .query_row(
+                "SELECT id FROM title WHERE wikidata_id = ?1 OR tvmaze_id = ?2 LIMIT 1",
+                params![wikidata_id, tvmaze_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(match id {
+            Some(id) if self.title(id, rights)?.is_some() => Some(id),
+            _ => None,
+        })
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use symmedia_domain::permissions::Quota;
+
+    fn store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        (dir, store)
+    }
+
+    fn film(qid: &str) -> WishTitle {
+        WishTitle {
+            kind: RequestKind::Movie,
+            name: format!("Film {qid}"),
+            year: Some(2020),
+            wikidata_id: Some(qid.into()),
+            tvmaze_id: None,
+            imdb_id: None,
+            format: None,
+            authors: Vec::new(),
+            quality_height: None,
+            scope: None,
+            replacement: None,
+        }
+    }
+
+    fn account(s: &Store) -> i64 {
+        let set = symmedia_domain::permissions::Template::WatchAndRequest.permission_set();
+        s.create_account("Ada", crate::accounts::AccountKind::Guest, "unused", &set)
+            .unwrap()
+    }
+
+    #[test]
+    fn series_request_and_decision_use_the_same_library() {
+        let (_dir, s) = store();
+        let id = account(&s);
+        let mut caller = Caller {
+            account: s.account_by_id(id).unwrap().unwrap(),
+            profile: None,
+            effective: PermissionSet {
+                libraries: Libraries::Only([2].into()),
+                ..PermissionSet::default()
+            },
+            agent_key: None,
+            device: None,
+            is_child: false,
+        };
+        s.conn().execute_batch(
+            "INSERT INTO library (id, name, kind, path, created_at) VALUES
+                 (1, 'First', 'series', '/first-series', 0), (2, 'Second', 'series', '/second-series', 0);"
+        ).unwrap();
+        let mut title = WishTitle {
+            kind: RequestKind::Series,
+            wikidata_id: None,
+            tvmaze_id: Some(1),
+            scope: Some(SeriesScope {
+                season: 1,
+                episode: Some(1),
+                episodes: vec![1],
+                library_id: None,
+            }),
+            ..film("Q1")
+        };
+        let (legacy, _) = s.create_wish(&title, "", id, false, None).unwrap().unwrap();
+        assert_eq!(
+            s.check_wish_decision_scope(legacy, &caller)
+                .unwrap_err()
+                .code(),
+            "forbidden"
+        );
+        let mut default_title = title.clone();
+        bind_series_library(&s, &mut default_title, &Libraries::All).unwrap();
+        assert_eq!(default_title.scope.as_ref().unwrap().library_id, Some(1));
+        assert_eq!(
+            s.wish_conflict(&default_title).unwrap(),
+            Some(Conflict::Requested)
+        );
+        bind_series_library(&s, &mut title, &caller.effective.libraries).unwrap();
+        assert_eq!(title.scope.as_ref().unwrap().library_id, Some(2));
+        let (command, _) = s.create_wish(&title, "", id, false, None).unwrap().unwrap();
+        s.check_wish_decision_scope(command, &caller).unwrap();
+        caller.effective.libraries = Libraries::Only([1].into());
+        let approved = s
+            .approve_wish_for(legacy, &caller)
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            s.wanted_list(None)
+                .unwrap()
+                .into_iter()
+                .find(|w| w.id == approved)
+                .unwrap()
+                .scope
+                .unwrap()
+                .library_id,
+            Some(1)
+        );
+        assert_eq!(
+            s.check_wish_decision_scope(command, &caller)
+                .unwrap_err()
+                .code(),
+            "forbidden"
+        );
+    }
+
+    #[test]
+    fn request_waits_for_approval_and_auto_skips_it() {
+        let (_dir, s) = store();
+        let ada = account(&s);
+        let (cmd, wanted) = s
+            .create_wish(&film("Q1"), "", ada, false, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(wanted, None, "no watching before approval (R01)");
+        assert!(s.wanted_list(None).unwrap().is_empty());
+        assert_eq!(
+            s.create_wish(&film("Q1"), "", ada, false, None).unwrap(),
+            Err(Conflict::Requested)
+        );
+        let id = s.approve_wish(cmd, ada).unwrap().unwrap().unwrap();
+        assert_eq!(s.wanted_list(None).unwrap()[0].id, id);
+        assert!(s.approve_wish(cmd, ada).unwrap().is_none(), "decided once");
+        assert_eq!(
+            s.create_wish(&film("Q1"), "", ada, true, None).unwrap(),
+            Err(Conflict::Wanted)
+        );
+        let (_, auto) = s
+            .create_wish(&film("Q2"), "", ada, true, None)
+            .unwrap()
+            .unwrap();
+        assert!(auto.is_some());
+    }
+
+    /// R52: the quota counts wishes in a rolling window; rejected ones are refunded, and the
+    /// error names the moment the oldest wish leaves the window.
+    #[test]
+    fn quota_rolls_and_names_the_next_free_moment() {
+        let (_dir, s) = store();
+        let ada = account(&s);
+        let set = PermissionSet {
+            quotas: vec![Quota {
+                kind: RequestKind::Movie,
+                count: 2,
+                period_days: 7,
+            }],
+            ..PermissionSet::default()
+        };
+        let now = auth::now();
+        let (first, _) = s
+            .create_wish(&film("Q1"), "", ada, false, None)
+            .unwrap()
+            .unwrap();
+        s.create_wish(&film("Q2"), "", ada, false, None)
+            .unwrap()
+            .unwrap();
+        let first_at: i64 = s
+            .conn()
+            .query_row(
+                "SELECT created_at FROM command WHERE id = ?1",
+                [first],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            check_quota(&s, &set, ada, RequestKind::Movie, now).unwrap(),
+            Err(first_at + 7 * DAY)
+        );
+        assert_eq!(
+            check_quota(&s, &set, ada, RequestKind::Series, now).unwrap(),
+            Ok(()),
+            "series have their own quota"
+        );
+        s.transition(first, "proposed", "rejected", ada, None)
+            .unwrap();
+        assert_eq!(
+            check_quota(&s, &set, ada, RequestKind::Movie, now).unwrap(),
+            Ok(())
+        );
+        assert_eq!(
+            check_quota(&s, &set, ada, RequestKind::Movie, now + 8 * DAY).unwrap(),
+            Ok(()),
+            "window rolled"
+        );
+    }
+
+    /// Answers wbgetentities for any Q-id with a film and TVmaze shows with a series.
+    pub(crate) struct FakeSource;
+
+    impl crate::metadata::Http for FakeSource {
+        fn get_json(
+            &self,
+            url: &str,
+            params: &[(&str, String)],
+        ) -> Result<Option<Value>, MetaError> {
+            let param = |k: &str| params.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
+            if url.contains("wikidata") {
+                if param("action").as_deref() == Some("query") {
+                    return Ok(Some(json!({"query": {"search": []}})));
+                }
+                let id = param("ids").unwrap_or_default();
+                return Ok(Some(json!({"entities": {id.clone(): {
+                    "labels": {"de": {"value": format!("Film {id}")}},
+                    "claims": {"P577": [{"mainsnak": {"datavalue": {"value": {"time": "+2020-01-01T00:00:00Z"}}}}]}
+                }}})));
+            }
+            if let Some(id) = url
+                .strip_suffix("/episodes")
+                .and_then(|u| u.rsplit('/').next())
+            {
+                return Ok(Some(if id == "42" {
+                    json!([
+                        {"season":1,"number":1,"name":"First"},
+                        {"season":1,"number":2,"name":"Second"},
+                        {"season":2,"number":1,"name":"Third"}
+                    ])
+                } else {
+                    json!([])
+                }));
+            }
+            let id: i64 = url.rsplit('/').next().unwrap().parse().unwrap_or(0);
+            Ok(Some(
+                json!({"id": id, "name": format!("Serie {id}"), "premiered": "2021-05-01"}),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn series_submission_validates_catalog_and_prevents_overlaps() {
+        use crate::server::testing::*;
+        let (_dir, state) = state();
+        let state = state.with_metadata(std::sync::Arc::new(FakeSource));
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        let (status, markup) = page(&app, "/discover?series=42", Some(&owner)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(markup.contains("name=\"episode\""));
+        assert!(markup.contains("Second") && markup.contains("Third"));
+        let choose = |season, episode: Option<u32>| {
+            let (app, owner) = (app.clone(), owner.clone());
+            async move {
+                send(
+                    &app,
+                    request(
+                        "POST",
+                        "/api/v1/wanted",
+                        Some(&owner),
+                        json!({
+                            "kind":"series", "tvmaze_id":42, "season":season, "episode":episode
+                        }),
+                    ),
+                )
+                .await
+            }
+        };
+        assert_eq!(choose(1, Some(99)).await.0, StatusCode::BAD_REQUEST);
+        let (status, body) = choose(1, Some(2)).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["request"]["title"]["scope"]["episodes"], json!([2]));
+        assert_eq!(choose(1, None).await.0, StatusCode::CONFLICT);
+        assert_eq!(choose(1, Some(1)).await.0, StatusCode::CREATED);
+        assert_eq!(choose(2, None).await.0, StatusCode::CREATED);
+        let (status, body) = send(
+            &app,
+            request(
+                "GET",
+                "/api/v1/series/42/episodes",
+                Some(&owner),
+                Value::Null,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["episodes"].as_array().unwrap().len(), 3);
+        let (status, markup) = page(&app, "/requests", Some(&owner)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(markup.contains("Serie 42 · S01E02"));
+        assert!(markup.contains("Serie 42 · S02"));
+    }
+
+    /// Phase 2 acceptance over the API: request without auto right waits for approval, the
+    /// quota answers with the next free moment, kids profiles and agents cannot wish or approve.
+    #[tokio::test]
+    async fn wishes_over_the_api() {
+        use crate::server::testing::*;
+        use axum::http::StatusCode;
+        use symmedia_domain::permissions::Template;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let state = AppState::new(store).with_metadata(std::sync::Arc::new(FakeSource));
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        let set = Template::WatchAndRequest.permission_set();
+        let guest_id = state
+            .with_store(|s| {
+                s.create_account("Gast", crate::accounts::AccountKind::Guest, "x", &set)
+            })
+            .unwrap()
+            .unwrap();
+        let guest = auth::new_token().unwrap();
+        state
+            .with_store(|s| s.create_session(guest_id, &guest))
+            .unwrap()
+            .unwrap();
+        let wish = |token: &str, body: Value| {
+            let app = app.clone();
+            let token = token.to_owned();
+            async move { send(&app, request("POST", "/api/v1/wanted", Some(&token), body)).await }
+        };
+
+        let (status, body) = wish(&guest, json!({"kind": "movie", "wikidata_id": "Q1"})).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["request"]["state"], "proposed");
+        assert_eq!(
+            body["request"]["title"]["name"], "Film Q1",
+            "name from the source"
+        );
+        let request_id = body["request"]["id"].as_i64().unwrap();
+        let (_, wanted) = send(
+            &app,
+            request("GET", "/api/v1/wanted", Some(&guest), Value::Null),
+        )
+        .await;
+        assert!(
+            wanted["wanted"].as_array().unwrap().is_empty(),
+            "nothing watched yet"
+        );
+        let (status, _) = send(
+            &app,
+            request(
+                "POST",
+                &format!("/api/v1/requests/{request_id}/approve"),
+                Some(&guest),
+                Value::Null,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "guests cannot approve");
+
+        let (_, open) = send(
+            &app,
+            request(
+                "GET",
+                "/api/v1/requests?state=proposed",
+                Some(&owner),
+                Value::Null,
+            ),
+        )
+        .await;
+        assert_eq!(open["requests"][0]["requested_by"], "Gast");
+        let (status, body) = send(
+            &app,
+            request(
+                "POST",
+                &format!("/api/v1/requests/{request_id}/approve"),
+                Some(&owner),
+                Value::Null,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["request"]["state"], "executed");
+        let (_, wanted) = send(
+            &app,
+            request("GET", "/api/v1/wanted", Some(&guest), Value::Null),
+        )
+        .await;
+        assert_eq!(wanted["wanted"][0]["state"], "monitored");
+        // The request names the stage and, while it downloads, the progress; no release name.
+        let mine = |app: axum::Router, token: String| async move {
+            send(
+                &app,
+                request("GET", "/api/v1/requests", Some(&token), Value::Null),
+            )
+            .await
+            .1
+        };
+        let list = mine(app.clone(), guest.clone()).await;
+        assert_eq!(list["requests"][0]["wanted_state"], "monitored");
+        assert!(list["requests"][0]["progress"].is_null());
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(&format!(
+                    "UPDATE wanted SET state = 'downloading' WHERE command_id = {request_id};
+                     INSERT INTO download (wanted_id, client_ref, name, protocol, state, progress, created_at, updated_at)
+                     SELECT id, 'x', 'Film.Q1.2020.1080p', 'usenet', 'downloading', 0.42, 0, 0 FROM wanted WHERE command_id = {request_id};"
+                ))
+            })
+            .unwrap()
+            .unwrap();
+        let list = mine(app.clone(), guest.clone()).await;
+        assert_eq!(list["requests"][0]["wanted_state"], "downloading");
+        assert_eq!(list["requests"][0]["progress"], 0.42);
+        assert!(
+            !list.to_string().contains("1080p"),
+            "no release names (D34)"
+        );
+        assert!(list["requests"][0]["title_id"].is_null());
+        // Once the title is in the catalog the request names it, so the apps can open it.
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(&format!(
+                    "INSERT INTO title (id, kind, name, created_at, updated_at) VALUES (77, 'movie', 'Film', 0, 0);
+                     UPDATE wanted SET title_id = 77 WHERE command_id = {request_id};"
+                ))
+            })
+            .unwrap()
+            .unwrap();
+        let list = mine(app.clone(), guest.clone()).await;
+        assert_eq!(list["requests"][0]["title_id"], 77);
+
+        // Quota: 5 films a week; the sixth names the moment the first leaves the window.
+        for q in ["Q2", "Q3", "Q4", "Q5"] {
+            let (status, body) = wish(&guest, json!({"kind": "movie", "wikidata_id": q})).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+        }
+        let (status, body) = wish(&guest, json!({"kind": "movie", "wikidata_id": "Q6"})).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(body["error"]["code"], "request_quota_reached");
+        let next = body["error"]["details"]["next_at"].as_i64().unwrap();
+        assert!(next > auth::now() + 6 * DAY && next <= auth::now() + 7 * DAY);
+        let (status, _) = wish(&guest, json!({"kind": "series", "tvmaze_id": 7})).await;
+        assert_eq!(status, StatusCode::CREATED, "series have their own quota");
+
+        // The activity page names what is left per quota and when the next film frees up.
+        let (status, body) = send(
+            &app,
+            request("GET", "/api/v1/activity", Some(&guest), Value::Null),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let quotas = body["quotas"].as_array().unwrap();
+        let film = quotas.iter().find(|q| q["kind"] == "movie").unwrap();
+        assert_eq!(
+            (film["count"].as_u64(), film["used"].as_u64()),
+            (Some(5), Some(5))
+        );
+        assert_eq!(film["next_at"].as_i64(), Some(next));
+        let series = quotas.iter().find(|q| q["kind"] == "series").unwrap();
+        assert_eq!(series["used"], 1);
+        assert!(series["next_at"].is_null());
+        assert!(
+            body["storage"].as_array().unwrap().is_empty(),
+            "no library yet"
+        );
+
+        // The owner has the auto right: watched at once; a second wish is a conflict.
+        let (_, body) = wish(&owner, json!({"kind": "series", "tvmaze_id": 8})).await;
+        assert_eq!(body["request"]["state"], "executed");
+        let (status, body) = wish(&owner, json!({"kind": "series", "tvmaze_id": 8})).await;
+        assert_eq!(
+            (status, body["error"]["code"].as_str()),
+            (StatusCode::CONFLICT, Some("already_wanted"))
+        );
+        let (status, body) = wish(&owner, json!({"kind": "series", "tvmaze_id": 7})).await;
+        assert_eq!(body["error"]["code"], "already_requested", "{status}");
+
+        // A kids profile never wishes.
+        let (_, kid) = send(
+            &app,
+            request(
+                "POST",
+                "/api/v1/profiles",
+                Some(&owner),
+                json!({"name": "Lio", "is_child": true, "max_age": 6}),
+            ),
+        )
+        .await;
+        let kid = kid["id"].as_i64().unwrap();
+        send(
+            &app,
+            request(
+                "POST",
+                &format!("/api/v1/profiles/{kid}/switch"),
+                Some(&owner),
+                json!({}),
+            ),
+        )
+        .await;
+        let (status, _) = wish(&owner, json!({"kind": "movie", "wikidata_id": "Q9"})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    /// Indexer in memory for book searches: answers caps and every search with the same
+    /// self-made releases (names as real indexers list them) and remembers the requests.
+    struct BookIndexer {
+        seen: std::sync::Mutex<Vec<crate::net::Request>>,
+    }
+
+    impl crate::net::Net for BookIndexer {
+        fn send(&self, r: crate::net::Request) -> Result<crate::net::Reply, crate::net::NetError> {
+            self.seen.lock().unwrap().push(r.clone());
+            let body = if r.param("t") == Some("caps") {
+                r#"<caps><searching><search available="yes" supportedParams="q"/></searching>
+                   <categories><category id="7000" name="Books"/></categories></caps>"#
+                    .to_owned()
+            } else {
+                let items: String = [
+                    "Franz.Kafka.Die.Verwandlung.German.PDF-SYMTEST",
+                    "Franz.Kafka.Die.Verwandlung.German.EPUB-SYMTEST",
+                    "Franz.Kafka.Die.Verwandlung.Hoerbuch.German.MP3-SYMTEST",
+                    "Franz.Kafka.Die.Verwandlung.Hoerbuch.ungekuerzt.German.M4B-SYMTEST",
+                    "Mueller.Die.Verwandlung.der.Stadt.German.EPUB-SYMTEST",
+                ]
+                .iter()
+                .map(|t| {
+                    format!(
+                        "<item><title>{t}</title><guid>{t}</guid>\
+                         <link>http://idx.test/api?t=get&amp;id={t}</link><size>1048576</size></item>"
+                    )
+                })
+                .collect();
+                format!("<rss><channel>{items}</channel></rss>")
+            };
+            Ok(crate::net::Reply {
+                status: 200,
+                headers: Vec::new(),
+                body: body.into_bytes(),
+            })
+        }
+    }
+
+    /// Stufe 2 phase 6 acceptance with recorded real Wikidata answers: "Entdecken" finds the
+    /// work with its author, an E-Book wish searches the book category with author and title,
+    /// the decision takes the EPUB, the import places it under `Author/Title/` and the work gets
+    /// the wished Wikidata id; the E-Book then counts as present while the audiobook stays
+    /// wishable, and the audiobook import joins the same work (D64).
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn book_wishes_from_discovery_to_the_library() {
+        run_book_scenario(std::sync::Arc::new(
+            crate::metadata::recorded::Recorded::from_fixture(include_str!(
+                "../tests/fixtures/book_wishes_recorded.json"
+            )),
+        ))
+        .await;
+    }
+
+    /// Records `tests/fixtures/book_wishes_recorded.json` live (needs network):
+    /// `cargo test -p symmedia --lib record_book_wishes_fixture -- --ignored`.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn record_book_wishes_fixture() {
+        let http = std::sync::Arc::new(crate::metadata::recorded::Recording::default());
+        run_book_scenario(http.clone()).await;
+        http.write(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/book_wishes_recorded.json"),
+            "live Wikidata answers for wanted::tests::book_wishes_from_discovery_to_the_library, recorded by record_book_wishes_fixture",
+        );
+    }
+
+    async fn run_book_scenario(http: std::sync::Arc<dyn crate::metadata::Http>) {
+        use crate::server::router;
+        use crate::server::testing::*;
+        use axum::http::StatusCode;
+        let indexer = std::sync::Arc::new(BookIndexer {
+            seen: std::sync::Mutex::new(Vec::new()),
+        });
+        let (dir, state) = state();
+        let state = state
+            .with_ffprobe("ffprobe".into())
+            .with_metadata(http)
+            .with_net(indexer.clone());
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        send(
+            &app,
+            request(
+                "PATCH",
+                "/api/v1/settings",
+                Some(&owner),
+                json!({"language": "de"}),
+            ),
+        )
+        .await;
+        let books = dir.path().join("Bücher");
+        let audio = dir.path().join("Hörbücher");
+        for (name, kind, path) in [
+            ("Bücher", "book", &books),
+            ("Hörbücher", "audiobook", &audio),
+        ] {
+            std::fs::create_dir_all(path).unwrap();
+            let (status, _) = send(
+                &app,
+                request(
+                    "POST",
+                    "/api/v1/libraries",
+                    Some(&owner),
+                    json!({"name": name, "kind": kind, "path": path}),
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED);
+        }
+        state
+            .with_store(|s| {
+                s.save_indexer(
+                    None,
+                    &serde_json::from_value(json!({
+                        "name": "Test", "protocol": "newznab", "url": "http://idx.test"
+                    }))
+                    .unwrap(),
+                )
+            })
+            .unwrap()
+            .unwrap()
+            .unwrap();
+
+        let discover = || async {
+            let (status, body) = send(
+                &app,
+                request(
+                    "GET",
+                    "/api/v1/discover?kind=book&q=Die%20Verwandlung",
+                    Some(&owner),
+                    Value::Null,
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|h| {
+                    h["authors"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|n| n == "Franz Kafka"))
+                })
+                .cloned()
+                .unwrap_or_else(|| panic!("no Kafka work in {body}"))
+        };
+        let hit = discover().await;
+        assert_eq!(hit["name"], "Die Verwandlung");
+        assert_eq!(
+            hit["formats"],
+            json!([{"format": "ebook", "status": null}, {"format": "audiobook", "status": null}])
+        );
+        let qid = hit["wikidata_id"].as_str().unwrap().to_owned();
+
+        let wish = |format: &'static str| {
+            let app = app.clone();
+            let owner = owner.clone();
+            let qid = qid.clone();
+            async move {
+                send(
+                    &app,
+                    request(
+                        "POST",
+                        "/api/v1/wanted",
+                        Some(&owner),
+                        json!({"kind": "book", "wikidata_id": qid, "format": format}),
+                    ),
+                )
+                .await
+            }
+        };
+        let (status, body) = wish("ebook").await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["request"]["title"]["format"], "ebook");
+        assert_eq!(body["request"]["title"]["authors"], json!(["Franz Kafka"]));
+
+        // Search, decide, a finished download, import: once per format.
+        let fixture = |name: &str| -> Vec<u8> {
+            std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures")
+                    .join(name),
+            )
+            .unwrap()
+        };
+        let acquire = |format: &'static str, file: &'static str| {
+            let state = state.clone();
+            let downloads = dir.path().join("downloads");
+            let bytes = fixture(file);
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let wanted: i64 = state
+                        .with_store(|s| {
+                            s.conn().query_row(
+                                "SELECT id FROM wanted WHERE format = ?1",
+                                [format],
+                                |r| r.get(0),
+                            )
+                        })
+                        .unwrap()
+                        .unwrap();
+                    let report = crate::indexers::search_wanted(&state, wanted).unwrap();
+                    let chosen = report.chosen.first().cloned().expect("a release is chosen");
+                    let folder = downloads.join(&chosen);
+                    std::fs::create_dir_all(&folder).unwrap();
+                    let ext = file.rsplit('.').next().unwrap();
+                    std::fs::write(folder.join(format!("{chosen}.{ext}")), bytes).unwrap();
+                    std::fs::write(folder.join(format!("{chosen}.nfo")), b"x").unwrap();
+                    let download = state
+                        .with_store(|s| {
+                            s.conn().execute(
+                                "UPDATE wanted SET state = 'downloading' WHERE id = ?1",
+                                [wanted],
+                            )?;
+                            s.conn().execute(
+                                "INSERT INTO download (wanted_id, client_ref, name, protocol, state,
+                                 local_path, created_at, updated_at)
+                                 VALUES (?1, 'x', ?2, 'usenet', 'completed', ?3, 0, 0)",
+                                params![wanted, chosen, folder.to_str().unwrap()],
+                            )?;
+                            Ok::<_, rusqlite::Error>(s.conn().last_insert_rowid())
+                        })
+                        .unwrap()
+                        .unwrap();
+                    let out = crate::import::run(&state, download).unwrap();
+                    (chosen, out)
+                })
+                .await
+                .unwrap()
+            }
+        };
+        let (chosen, out) = acquire("ebook", "verwandlung.epub").await;
+        assert_eq!(chosen, "Franz.Kafka.Die.Verwandlung.German.EPUB-SYMTEST");
+        assert_eq!(
+            out["imported"][0]["rel_path"], "Franz Kafka/Die Verwandlung/Die Verwandlung.epub",
+            "{out}"
+        );
+        assert!(
+            books
+                .join("Franz Kafka/Die Verwandlung/Die Verwandlung.epub")
+                .exists()
+        );
+        {
+            let seen = indexer.seen.lock().unwrap();
+            let search = seen
+                .iter()
+                .find(|r| r.param("t") == Some("search"))
+                .unwrap();
+            assert_eq!(search.param("cat"), Some("7020"));
+            assert_eq!(search.param("q"), Some("Kafka Die Verwandlung"));
+        }
+        let title_id = out["title_id"]
+            .as_i64()
+            .expect("the work is in the catalog");
+        let (status, detail) = send(
+            &app,
+            request(
+                "GET",
+                &format!("/api/v1/titles/{title_id}"),
+                Some(&owner),
+                Value::Null,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(detail["title"]["wikidata_id"], qid.as_str(), "{detail}");
+        assert_eq!(
+            detail["wish_formats"],
+            json!([{"format": "audiobook", "status": null}]),
+            "the missing format can be wished from the work page"
+        );
+
+        let hit = discover().await;
+        assert_eq!(hit["title_id"], title_id);
+        assert_eq!(
+            hit["formats"],
+            json!([{"format": "ebook", "status": "present"}, {"format": "audiobook", "status": null}])
+        );
+        let (status, body) = wish("ebook").await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["error"]["code"], "already_present");
+        let (status, body) = wish("audiobook").await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+
+        let (chosen, out) = acquire("audiobook", "verwandlung.m4b").await;
+        assert_eq!(
+            chosen,
+            "Franz.Kafka.Die.Verwandlung.Hoerbuch.ungekuerzt.German.M4B-SYMTEST"
+        );
+        assert_eq!(
+            out["title_id"], title_id,
+            "the audiobook joins the work: {out}"
+        );
+        assert!(
+            audio
+                .join("Franz Kafka/Die Verwandlung/Die Verwandlung.m4b")
+                .exists()
+        );
+        let (_, list) = send(
+            &app,
+            request("GET", "/api/v1/titles?kind=book", Some(&owner), Value::Null),
+        )
+        .await;
+        let works = list["titles"].as_array().unwrap();
+        assert_eq!(works.len(), 1, "{list}");
+        assert_eq!(works[0]["formats"], json!(["audiobook", "ebook"]));
+        let (_, wanted) = send(
+            &app,
+            request("GET", "/api/v1/wanted", Some(&owner), Value::Null),
+        )
+        .await;
+        let states: Vec<(&str, &str)> = wanted["wanted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| (w["format"].as_str().unwrap(), w["state"].as_str().unwrap()))
+            .collect();
+        assert_eq!(states, [("audiobook", "available"), ("ebook", "available")]);
+    }
+
+    /// A book author's page (TestFlight feedback, D91): the person's books from Wikidata reach
+    /// the library like their films do — with the title when the server has the work, and only
+    /// those for accounts without the discover right.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_author_page_lists_the_books_of_the_library() {
+        use crate::server::testing::*;
+        use symmedia_domain::permissions::Template;
+
+        struct Author;
+        impl crate::metadata::Http for Author {
+            fn get_json(
+                &self,
+                _: &str,
+                params: &[(&str, String)],
+            ) -> Result<Option<Value>, crate::metadata::MetaError> {
+                let param = |k: &str| {
+                    params
+                        .iter()
+                        .find(|(n, _)| *n == k)
+                        .map(|(_, v)| v.clone())
+                        .unwrap_or_default()
+                };
+                if param("action") == "query" {
+                    let hits = match param("srsearch").as_str() {
+                        s if s.contains("P50=Q5") => {
+                            json!([{"title": "Q123"}, {"title": "Q999"}])
+                        }
+                        _ => json!([]),
+                    };
+                    return Ok(Some(json!({"query": {"search": hits}})));
+                }
+                let mut entities = serde_json::Map::new();
+                for id in param("ids").split('|') {
+                    let written =
+                        json!({"P50": [{"mainsnak": {"datavalue": {"value": {"id": "Q5"}}}}]});
+                    let e = match id {
+                        "Q5" => json!({"labels": {"de": {"value": "Franz Kafka"}},
+                            "claims": {"P31": [{"mainsnak": {"datavalue": {"value": {"id": "Q5"}}}}]}}),
+                        "Q123" => {
+                            json!({"labels": {"de": {"value": "Der Process"}}, "claims": written})
+                        }
+                        "Q999" => {
+                            json!({"labels": {"de": {"value": "Das Schloss"}}, "claims": written})
+                        }
+                        _ => json!({"missing": ""}),
+                    };
+                    entities.insert(id.to_owned(), e);
+                }
+                Ok(Some(json!({"entities": entities})))
+            }
+        }
+
+        let (dir, state) = state();
+        let state = state.with_metadata(std::sync::Arc::new(Author));
+        let books = dir.path().join("Bücher");
+        std::fs::create_dir_all(&books).unwrap();
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        let (_, created) = send(
+            &app,
+            request(
+                "POST",
+                "/api/v1/libraries",
+                Some(&owner),
+                json!({"name": "Bücher", "kind": "book", "path": books}),
+            ),
+        )
+        .await;
+        let library = created["id"].as_i64().unwrap();
+        state
+            .with_store(|s| -> Result<(), StoreError> {
+                s.conn().execute(
+                    "INSERT INTO title (id, kind, name, wikidata_id, created_at, updated_at)
+                     VALUES (7, 'book', 'Der Process', 'Q123', 0, 0)",
+                    [],
+                )?;
+                s.conn().execute(
+                    "INSERT INTO media_file (library_id, rel_path, size, mtime, scanned_at,
+                                             title_id, match_state, book)
+                     VALUES (?1, 'Kafka/Der Process/Der Process.pdf', 1, 0, 0, 7, 'matched',
+                             '{\"format\":\"ebook\",\"title\":\"Der Process\",\"source\":\"folder\"}')",
+                    params![library],
+                )?;
+                Ok(())
+            })
+            .unwrap()
+            .unwrap();
+
+        let (status, body) = send(
+            &app,
+            request("GET", "/api/v1/people/Q5/titles", Some(&owner), Value::Null),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["name"], "Franz Kafka");
+        let results = body["results"].as_array().unwrap().clone();
+        assert_eq!(results.len(), 2, "{body}");
+        let book = |qid: &str| {
+            results
+                .iter()
+                .find(|r| r["wikidata_id"] == qid)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(book("Q123")["kind"], "book");
+        assert_eq!(book("Q123")["authors"], json!(["Franz Kafka"]));
+        assert_eq!(book("Q123")["title_id"], 7, "the work the library has");
+        assert!(book("Q999")["title_id"].is_null(), "not in the library");
+
+        // Without the discover right only the book the library has stays.
+        let viewer = state
+            .with_store(|s| {
+                s.create_account(
+                    "Mitleser",
+                    crate::accounts::AccountKind::Guest,
+                    "x",
+                    &Template::WatchOnly.permission_set(),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let token = auth::new_token().unwrap();
+        state
+            .with_store(|s| s.create_session(viewer, &token))
+            .unwrap()
+            .unwrap();
+        let (status, body) = send(
+            &app,
+            request("GET", "/api/v1/people/Q5/titles", Some(&token), Value::Null),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let results = body["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1, "{body}");
+        assert_eq!(results[0]["title_id"], 7);
+    }
+
+    /// Existing accounts and invitations that may wish films get the book rights and a book
+    /// quota like their film quota (migration 0030).
+    #[test]
+    fn migration_grants_book_rights_like_film_rights() {
+        let (_dir, s) = store();
+        let old = json!({"rights": ["play", "request.movie", "request.auto.movie"],
+            "quotas": [{"kind": "movie", "count": 3, "period_days": 7}]});
+        let none = json!({"rights": ["play"]});
+        for (name, set) in [("A", &old), ("B", &none)] {
+            s.conn()
+                .execute(
+                    "INSERT INTO account (name, kind, password_hash, permissions, created_at)
+                     VALUES (?1, 'guest', 'x', ?2, 0)",
+                    params![name, set.to_string()],
+                )
+                .unwrap();
+        }
+        let sql = include_str!("../migrations/0030_book_wishes.sql");
+        let updates = &sql[sql.find("UPDATE account").unwrap()..];
+        s.conn().execute_batch(updates).unwrap();
+        s.conn().execute_batch(updates).unwrap(); // idempotent
+        let read = |name: &str| -> PermissionSet {
+            let json: String = s
+                .conn()
+                .query_row(
+                    "SELECT permissions FROM account WHERE name = ?1",
+                    [name],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            serde_json::from_str(&json).unwrap()
+        };
+        let a = read("A");
+        assert!(a.has(Permission::RequestBook) && a.has(Permission::RequestAutoBook));
+        assert_eq!(
+            a.quotas,
+            vec![
+                Quota {
+                    kind: RequestKind::Movie,
+                    count: 3,
+                    period_days: 7
+                },
+                Quota {
+                    kind: RequestKind::Book,
+                    count: 3,
+                    period_days: 7
+                },
+            ]
+        );
+        let b = read("B");
+        assert!(!b.has(Permission::RequestBook) && b.quotas.is_empty());
+    }
+}

@@ -1,0 +1,245 @@
+import AVKit
+import SwiftUI
+import SymairaTheme
+import SymmediaKit
+
+/// An extra button in the player's own controls; on the Apple TV it sits in AVKit's transport bar,
+/// so nothing covers the picture while the controls are hidden (TestFlight feedback
+/// AHeW_FMZJ1FaSwl5PUNMP9U). Other platforms ignore it and keep their own header.
+public struct PlayerAction {
+    public let title: String
+    public let icon: SymairaIcon
+    /// The one opaque button of a prompt (NN-4); the others are glass.
+    public let prominent: Bool
+    public let handler: @MainActor () -> Void
+
+    public init(title: String, icon: SymairaIcon, prominent: Bool = false, handler: @escaping @MainActor () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.prominent = prominent
+        self.handler = handler
+    }
+}
+
+/// The player: AVKit's native controls (keyboard, full screen, Picture in Picture, audio track
+/// menu) over a session; loading and failure states from AppKit (STATE-1, STATE-3).
+public struct PlayerView: View {
+    @Bindable var session: PlaybackSession
+    private let failureText: (String) -> String
+    private let onStopped: () -> Void
+    private let actions: [PlayerAction]
+    private let prompts: [PlayerAction]
+    @Environment(\.dismiss) private var dismiss
+
+    /// `failureText` turns a server error code into a sentence for the person (localized by the app).
+    /// `onStopped` runs once the last position is on the server, so pages can show where to resume.
+    /// `prompts` are "Skip Intro" and "Next Episode" (D96): buttons over the bottom right of the
+    /// picture, on the Apple TV AVKit's contextual actions, which take the remote's focus.
+    public init(
+        session: PlaybackSession, failureText: @escaping (String) -> String, actions: [PlayerAction] = [],
+        prompts: [PlayerAction] = [], onStopped: @escaping () -> Void = {}
+    ) {
+        self.session = session
+        self.failureText = failureText
+        self.actions = actions
+        self.prompts = prompts
+        self.onStopped = onStopped
+    }
+
+    public var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let player = session.player {
+                NativePlayer(player: player, actions: actions, prompts: prompts, onClose: { dismiss() })
+                    .ignoresSafeArea()
+            }
+            #if !os(tvOS)
+            if !prompts.isEmpty {
+                PromptButtons(prompts: prompts)
+            }
+            #endif
+            switch session.state {
+            case .idle, .loading:
+                // AVPlayerViewController shows its own spinner once it has the player; a second
+                // one on top of it looked broken on the Apple TV. AVPlayerView on the Mac has none.
+                #if os(macOS)
+                ProgressView(String(localized: "Starting playback…", bundle: .module))
+                    .environment(\.colorScheme, .dark)
+                #else
+                if session.player == nil {
+                    ProgressView(String(localized: "Starting playback…", bundle: .module))
+                        .environment(\.colorScheme, .dark)
+                }
+                #endif
+            case let .failed(code, _):
+                SymairaNotice(message: failureText(code), tone: .critical)
+                    .frame(maxWidth: 480 * SymairaMetrics.platformScale)
+                    .padding(SymairaSpacing.large)
+            default:
+                EmptyView()
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("symaira.player")
+        .task {
+            await session.prepare()
+            // Watch sessions let WatchSessionSync apply the host's position and play/pause state
+            // once ready instead of auto-playing from 0:00 (issues #78, #79).
+            if session.watchSessionId == nil {
+                session.play()
+            }
+        }
+        .onDisappear {
+            Task {
+                await session.stop()
+                onStopped()
+            }
+        }
+    }
+}
+
+#if !os(tvOS)
+/// "Skip Intro", "Watch Credits" and "Next Episode" at the bottom right, above AVKit's controls.
+/// Return presses the opaque one (or the only one).
+private struct PromptButtons: View {
+    let prompts: [PlayerAction]
+
+    /// Room for AVKit's controls below the buttons.
+    private var controlsClearance: CGFloat {
+        #if os(macOS)
+        SymairaSpacing.spacious + SymairaSpacing.xLarge
+        #else
+        SymairaSpacing.spacious * 2
+        #endif
+    }
+
+    var body: some View {
+        HStack(spacing: SymairaSpacing.small) {
+            ForEach(prompts.indices, id: \.self) { index in
+                let prompt = prompts[index]
+                let isDefault = prompt.prominent || prompts.count == 1
+                Button { prompt.handler() } label: {
+                    Label { Text(prompt.title).monospacedDigit() } icon: { Image(symairaIcon: prompt.icon) }
+                }
+                .symairaButtonStyle(prompt.prominent ? .primary : .secondary)
+                .fixedSize()
+                .keyboardShortcut(isDefault ? .defaultAction : nil)
+                .accessibilityIdentifier("symaira.player.prompt.\(index)")
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .padding(.trailing, SymairaSpacing.xLarge)
+        .padding(.bottom, controlsClearance)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+    }
+}
+#endif
+
+/// AVKit's platform player view. SwiftUI's `VideoPlayer` aborts on macOS 27 while its generic
+/// metadata initializes (`getSuperclassMetadata` in `_AVKit_SwiftUI`), so the app wraps the
+/// AppKit and UIKit players directly; they also bring the full native control set.
+#if os(macOS)
+struct NativePlayer: NSViewRepresentable {
+    let player: AVPlayer
+    var actions: [PlayerAction] = []
+    var prompts: [PlayerAction] = []
+    /// Only the tvOS player closes itself (Menu on the remote); on the Mac the window does.
+    var onClose: () -> Void = {}
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .floating
+        view.allowsPictureInPicturePlayback = true
+        view.showsFullScreenToggleButton = true
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player { view.player = player }
+    }
+}
+#else
+struct NativePlayer: UIViewControllerRepresentable {
+    let player: AVPlayer
+    var actions: [PlayerAction] = []
+    var prompts: [PlayerAction] = []
+    var onClose: () -> Void = {}
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let controller = AVPlayerViewController()
+        controller.player = player
+        controller.delegate = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        if controller.player !== player { controller.player = player }
+        context.coordinator.onClose = onClose
+        #if os(tvOS)
+        // Rebuilt only when a label changes, so a focused transport bar button keeps its focus.
+        let labels = actions.map { "\($0.title)|\($0.icon.rawValue)" }
+        context.coordinator.actions = actions
+        if context.coordinator.labels != labels {
+            context.coordinator.labels = labels
+            let coordinator = context.coordinator
+            controller.transportBarCustomMenuItems = actions.indices.map { index in
+                UIAction(title: actions[index].title, image: Self.image(actions[index].icon)) { _ in
+                    coordinator.actions[safe: index]?.handler()
+                }
+            }
+        }
+        // "Skip Intro" and "Next Episode" (D96) as contextual actions: AVKit shows them over the
+        // picture even while the transport bar is hidden and moves the focus to them.
+        let promptLabels = prompts.map { "\($0.title)|\($0.icon.rawValue)" }
+        context.coordinator.prompts = prompts
+        if context.coordinator.promptLabels != promptLabels {
+            context.coordinator.promptLabels = promptLabels
+            let coordinator = context.coordinator
+            controller.contextualActions = prompts.indices.map { index in
+                UIAction(title: prompts[index].title, image: Self.image(prompts[index].icon)) { _ in
+                    coordinator.prompts[safe: index]?.handler()
+                }
+            }
+        }
+        #endif
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onClose: onClose) }
+
+    #if os(tvOS)
+    /// UIKit wants a `UIImage`; the Symaira icon drawn once as a template, tinted by AVKit.
+    @MainActor private static func image(_ icon: SymairaIcon) -> UIImage? {
+        let renderer = ImageRenderer(content: Image(symairaIcon: icon, size: 32))
+        renderer.scale = 3
+        return renderer.uiImage?.withRenderingMode(.alwaysTemplate)
+    }
+    #endif
+
+    final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
+        var onClose: () -> Void
+        var actions: [PlayerAction] = []
+        var labels: [String] = []
+        var prompts: [PlayerAction] = []
+        var promptLabels: [String] = []
+
+        init(onClose: @escaping () -> Void) { self.onClose = onClose }
+
+        #if os(tvOS)
+        /// Menu on the remote: the embedded controller would dismiss the SwiftUI presentation
+        /// behind SwiftUI's back (no `onDisappear`, no last position, page not reloaded), so
+        /// SwiftUI closes it instead.
+        func playerViewControllerShouldDismiss(_ playerViewController: AVPlayerViewController) -> Bool {
+            onClose()
+            return false
+        }
+        #endif
+    }
+}
+#endif
+
+#if os(tvOS)
+private extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+#endif

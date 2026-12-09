@@ -1,0 +1,1689 @@
+{
+ "schema_version": 1,
+ "source": "Wikidata, spike S5 2026-11-09 (research/spikes/s5)",
+ "systems": [
+  {
+   "id": "incaa-film-rating",
+   "name": "INCAA film rating",
+   "country": "AR",
+   "property": "P3428",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 1273,
+   "values": [
+    {
+     "qid": "Q27925239",
+     "label": "ATP",
+     "min_age": 0
+    },
+    {
+     "qid": "Q27925240",
+     "label": "+13",
+     "min_age": 13
+    },
+    {
+     "qid": "Q27925241",
+     "label": "+16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q27925242",
+     "label": "+18",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "jmk-film-rating",
+   "name": "JMK film rating",
+   "country": "AT",
+   "property": "P3650",
+   "reliable": true,
+   "source": "curated",
+   "not_reliable_because": [],
+   "uses": 2578,
+   "values": [
+    {
+     "qid": "Q28732981",
+     "label": "free for all ages",
+     "min_age": 0
+    },
+    {
+     "qid": "Q28732982",
+     "label": "free from 6 years",
+     "min_age": 6
+    },
+    {
+     "qid": "Q28732983",
+     "label": "free from 8 years",
+     "min_age": 8
+    },
+    {
+     "qid": "Q28732984",
+     "label": "free from 10 years",
+     "min_age": 10
+    },
+    {
+     "qid": "Q28732985",
+     "label": "free from 12 years",
+     "min_age": 12
+    },
+    {
+     "qid": "Q28732986",
+     "label": "free from 14 years",
+     "min_age": 14
+    },
+    {
+     "qid": "Q28732987",
+     "label": "free from 16 years",
+     "min_age": 16
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "australian-classification",
+   "name": "Australian Classification",
+   "country": "AU",
+   "property": "P3156",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 4626,
+   "values": [
+    {
+     "qid": "Q26708075",
+     "label": "G",
+     "min_age": 3
+    },
+    {
+     "qid": "Q98555618",
+     "label": "G8+",
+     "min_age": 8
+    },
+    {
+     "qid": "Q26708076",
+     "label": "PG",
+     "min_age": 15
+    },
+    {
+     "qid": "Q26708077",
+     "label": "M",
+     "min_age": 15
+    },
+    {
+     "qid": "Q26708078",
+     "label": "MA 15+",
+     "min_age": 15
+    },
+    {
+     "qid": "Q98555619",
+     "label": "M15+",
+     "min_age": 15
+    },
+    {
+     "qid": "Q26708079",
+     "label": "R 18+",
+     "min_age": 18
+    },
+    {
+     "qid": "Q26708080",
+     "label": "X 18+",
+     "min_age": 18
+    },
+    {
+     "qid": "Q26708081",
+     "label": "RC",
+     "min_age": 18
+    },
+    {
+     "qid": "Q98602825",
+     "label": "Category 1 restricted",
+     "min_age": 18
+    }
+   ],
+   "left_out": [
+    {
+     "qid": "Q101416207",
+     "label": "Ad Granted",
+     "uses": 1
+    }
+   ]
+  },
+  {
+   "id": "classind-rating",
+   "name": "ClassInd rating",
+   "country": "BR",
+   "property": "P3216",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 5424,
+   "values": [
+    {
+     "qid": "Q26678731",
+     "label": "L",
+     "min_age": 0
+    },
+    {
+     "qid": "Q26678732",
+     "label": "10",
+     "min_age": 10
+    },
+    {
+     "qid": "Q26678733",
+     "label": "12",
+     "min_age": 12
+    },
+    {
+     "qid": "Q26678734",
+     "label": "14",
+     "min_age": 14
+    },
+    {
+     "qid": "Q26678735",
+     "label": "16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q26678736",
+     "label": "18",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "chvrs-classification",
+   "name": "CHVRS Classification",
+   "country": "CA",
+   "property": "P6657",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 221,
+   "values": [
+    {
+     "qid": "Q62383722",
+     "label": "G",
+     "min_age": 0
+    },
+    {
+     "qid": "Q62383650",
+     "label": "14A",
+     "min_age": 14
+    },
+    {
+     "qid": "Q62383683",
+     "label": "PG",
+     "min_age": 14
+    },
+    {
+     "qid": "Q62383151",
+     "label": "18A",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "rcq-classification",
+   "name": "RCQ classification",
+   "country": "CA",
+   "property": "P6658",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 2405,
+   "values": [
+    {
+     "qid": "Q62365366",
+     "label": "G",
+     "min_age": 0
+    },
+    {
+     "qid": "Q62371961",
+     "label": "13+",
+     "min_age": 13
+    },
+    {
+     "qid": "Q62372278",
+     "label": "16+",
+     "min_age": 16
+    },
+    {
+     "qid": "Q62372622",
+     "label": "18+",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "fsk-film-rating",
+   "name": "FSK film rating",
+   "country": "DE",
+   "property": "P1981",
+   "reliable": true,
+   "source": "curated",
+   "not_reliable_because": [],
+   "uses": 19864,
+   "values": [
+    {
+     "qid": "Q20644794",
+     "label": "FSK 0",
+     "min_age": 0
+    },
+    {
+     "qid": "Q20644795",
+     "label": "FSK 6",
+     "min_age": 6
+    },
+    {
+     "qid": "Q20644796",
+     "label": "FSK 12",
+     "min_age": 12
+    },
+    {
+     "qid": "Q20644797",
+     "label": "FSK 16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q20644798",
+     "label": "FSK 18",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "medier-det-rating",
+   "name": "Medierådet rating",
+   "country": "DK",
+   "property": "P5970",
+   "reliable": true,
+   "source": "curated",
+   "not_reliable_because": [],
+   "uses": 11222,
+   "values": [
+    {
+     "qid": "Q56887384",
+     "label": "Suitable for a general audience",
+     "min_age": 0
+    },
+    {
+     "qid": "Q56887459",
+     "label": "Suitable for a general audience, but not recommended for children under 7",
+     "min_age": 7
+    },
+    {
+     "qid": "Q56887490",
+     "label": "For ages 11 and up",
+     "min_age": 11
+    },
+    {
+     "qid": "Q80654859",
+     "label": "For ages 12 and up",
+     "min_age": 12
+    },
+    {
+     "qid": "Q56887761",
+     "label": "For ages 15 and up",
+     "min_age": 15
+    },
+    {
+     "qid": "Q80655145",
+     "label": "Prohibited for children under 16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q80656032",
+     "label": "Prohibited for children under 16",
+     "min_age": 16
+    }
+   ],
+   "left_out": [
+    {
+     "qid": "Q229184",
+     "label": "Lily Collins",
+     "uses": 1
+    },
+    {
+     "qid": "Q18665334",
+     "label": "PG",
+     "uses": 1
+    },
+    {
+     "qid": "Q366833",
+     "label": "Sam Claflin",
+     "uses": 1
+    },
+    {
+     "qid": "Q1139996",
+     "label": "Christian Cooke",
+     "uses": 1
+    },
+    {
+     "qid": "Q256042",
+     "label": "Tamsin Egerton",
+     "uses": 1
+    },
+    {
+     "qid": "Q16235151",
+     "label": "Suki Waterhouse",
+     "uses": 1
+    },
+    {
+     "qid": "Q900719",
+     "label": "Jaime Winstone",
+     "uses": 1
+    },
+    {
+     "qid": "Q15069989",
+     "label": "Art Parkinson",
+     "uses": 1
+    },
+    {
+     "qid": "Q138658886",
+     "label": "Róisín O'Donovan",
+     "uses": 1
+    }
+   ]
+  },
+  {
+   "id": "icaa-rating",
+   "name": "ICAA rating",
+   "country": "ES",
+   "property": "P3306",
+   "reliable": true,
+   "source": "curated",
+   "not_reliable_because": [],
+   "uses": 6271,
+   "values": [
+    {
+     "qid": "Q27253939",
+     "label": "general audiences",
+     "min_age": 0
+    },
+    {
+     "qid": "Q27253940",
+     "label": "Not recommended for children under 7",
+     "min_age": 7
+    },
+    {
+     "qid": "Q27253945",
+     "label": "not recommended for children under 12",
+     "min_age": 13
+    },
+    {
+     "qid": "Q27253947",
+     "label": "Not recommended for minors under 16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q27253952",
+     "label": "not recommended for minors under 18",
+     "min_age": 18
+    },
+    {
+     "qid": "Q27253956",
+     "label": "X-rated",
+     "min_age": 18
+    }
+   ],
+   "left_out": [
+    {
+     "qid": "Q27253957",
+     "label": "Particularly suitable for kids",
+     "uses": 337
+    },
+    {
+     "qid": "Q27253960",
+     "label": "Specifically suitable for the promotion of gender equality",
+     "uses": 225
+    },
+    {
+     "qid": "Q132396405",
+     "label": "Q132396405",
+     "uses": 5
+    },
+    {
+     "qid": "Q71142498",
+     "label": "Diazoxide and labetalol in acute hypertension during haemodialysis",
+     "uses": 1
+    },
+    {
+     "qid": "Q71142545",
+     "label": "Hospital labor scene marked by union issues",
+     "uses": 1
+    }
+   ]
+  },
+  {
+   "id": "kavi-rating",
+   "name": "KAVI rating",
+   "country": "FI",
+   "property": "P5152",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 332,
+   "values": [
+    {
+     "qid": "Q52412919",
+     "label": "S",
+     "min_age": 0
+    },
+    {
+     "qid": "Q52412925",
+     "label": "7",
+     "min_age": 7
+    },
+    {
+     "qid": "Q52412932",
+     "label": "12",
+     "min_age": 12
+    },
+    {
+     "qid": "Q52412939",
+     "label": "16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q52412946",
+     "label": "18",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "cnc-film-rating-france",
+   "name": "CNC film rating (France)",
+   "country": "FR",
+   "property": "P2758",
+   "reliable": true,
+   "source": "curated",
+   "not_reliable_because": [],
+   "uses": 29261,
+   "values": [
+    {
+     "qid": "Q23817729",
+     "label": "no age restriction",
+     "min_age": 0
+    },
+    {
+     "qid": "Q23817740",
+     "label": "no minors under twelve",
+     "min_age": 12
+    },
+    {
+     "qid": "Q23817741",
+     "label": "no minors under sixteen",
+     "min_age": 16
+    },
+    {
+     "qid": "Q23817742",
+     "label": "no minors under eighteen",
+     "min_age": 18
+    },
+    {
+     "qid": "Q23837002",
+     "label": "Prohibited",
+     "min_age": 18
+    },
+    {
+     "qid": "Q23925995",
+     "label": "X rating (incitement to violence)",
+     "min_age": 18
+    },
+    {
+     "qid": "Q23926014",
+     "label": "X rating (pornographic content)",
+     "min_age": 18
+    }
+   ],
+   "left_out": [
+    {
+     "qid": "Q23817739",
+     "label": "warning",
+     "uses": 1509
+    }
+   ]
+  },
+  {
+   "id": "bbfc-rating",
+   "name": "BBFC rating",
+   "country": "GB",
+   "property": "P2629",
+   "reliable": true,
+   "source": "curated",
+   "not_reliable_because": [],
+   "uses": 4287,
+   "values": [
+    {
+     "qid": "Q117744832",
+     "label": "Uc certificate",
+     "min_age": 0
+    },
+    {
+     "qid": "Q23301853",
+     "label": "U certificate",
+     "min_age": 4
+    },
+    {
+     "qid": "Q23301854",
+     "label": "PG certificate",
+     "min_age": 8
+    },
+    {
+     "qid": "Q23301855",
+     "label": "12A certificate",
+     "min_age": 12
+    },
+    {
+     "qid": "Q23301856",
+     "label": "12 certificate",
+     "min_age": 12
+    },
+    {
+     "qid": "Q47542319",
+     "label": "A certificate",
+     "min_age": 14
+    },
+    {
+     "qid": "Q87129104",
+     "label": "AA certificate",
+     "min_age": 14
+    },
+    {
+     "qid": "Q134777959",
+     "label": "15A certificate",
+     "min_age": 15
+    },
+    {
+     "qid": "Q4550895",
+     "label": "15 certificate",
+     "min_age": 15
+    },
+    {
+     "qid": "Q47542338",
+     "label": "H certificate",
+     "min_age": 16
+    },
+    {
+     "qid": "Q104657801",
+     "label": "Rejected",
+     "min_age": 18
+    },
+    {
+     "qid": "Q4557532",
+     "label": "18 certificate",
+     "min_age": 18
+    },
+    {
+     "qid": "Q47542339",
+     "label": "X certificate",
+     "min_age": 18
+    },
+    {
+     "qid": "Q7274429",
+     "label": "R18 certificate",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "hong-kong-film-rating",
+   "name": "Hong Kong film rating",
+   "country": "HK",
+   "property": "P8874",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 534,
+   "values": [
+    {
+     "qid": "Q100711980",
+     "label": "Category I",
+     "min_age": 0
+    },
+    {
+     "qid": "Q100711981",
+     "label": "Category II",
+     "min_age": 18
+    },
+    {
+     "qid": "Q100711983",
+     "label": "Category IIA",
+     "min_age": 18
+    },
+    {
+     "qid": "Q100711984",
+     "label": "Category IIB",
+     "min_age": 18
+    },
+    {
+     "qid": "Q100711985",
+     "label": "Category III",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "nmhh-film-rating",
+   "name": "NMHH film rating",
+   "country": "HU",
+   "property": "P2363",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 6478,
+   "values": [
+    {
+     "qid": "Q21571486",
+     "label": "Category I",
+     "min_age": 0
+    },
+    {
+     "qid": "Q21571487",
+     "label": "Category II",
+     "min_age": 6
+    },
+    {
+     "qid": "Q21571488",
+     "label": "Category III",
+     "min_age": 12
+    },
+    {
+     "qid": "Q21571489",
+     "label": "Category IV",
+     "min_age": 16
+    },
+    {
+     "qid": "Q21571490",
+     "label": "Category V",
+     "min_age": 18
+    },
+    {
+     "qid": "Q21571491",
+     "label": "Category VI",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "filmiroda-rating",
+   "name": "Filmiroda rating",
+   "country": "HU",
+   "property": "P2747",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 7478,
+   "values": [
+    {
+     "qid": "Q23830576",
+     "label": "Category I",
+     "min_age": 0
+    },
+    {
+     "qid": "Q23830577",
+     "label": "Category II",
+     "min_age": 12
+    },
+    {
+     "qid": "Q23830578",
+     "label": "Category III",
+     "min_age": 16
+    },
+    {
+     "qid": "Q23830579",
+     "label": "Category IV",
+     "min_age": 18
+    },
+    {
+     "qid": "Q23830580",
+     "label": "Category V",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "lsf-rating",
+   "name": "‎LSF rating",
+   "country": "ID",
+   "property": "P13773",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 1457,
+   "values": [
+    {
+     "qid": "Q134531317",
+     "label": "SU",
+     "min_age": 0
+    },
+    {
+     "qid": "Q134531320",
+     "label": "13+",
+     "min_age": 13
+    },
+    {
+     "qid": "Q57273199",
+     "label": "13+",
+     "min_age": 13
+    },
+    {
+     "qid": "Q134531322",
+     "label": "17+",
+     "min_age": 17
+    },
+    {
+     "qid": "Q134531325",
+     "label": "21+",
+     "min_age": 21
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "ifco-rating",
+   "name": "IFCO rating",
+   "country": "IE",
+   "property": "P7573",
+   "reliable": true,
+   "source": "curated",
+   "not_reliable_because": [],
+   "uses": 2808,
+   "values": [
+    {
+     "qid": "Q74434523",
+     "label": "G",
+     "min_age": 0
+    },
+    {
+     "qid": "Q74434548",
+     "label": "G",
+     "min_age": 0
+    },
+    {
+     "qid": "Q74434526",
+     "label": "PG",
+     "min_age": 8
+    },
+    {
+     "qid": "Q74434556",
+     "label": "PG",
+     "min_age": 8
+    },
+    {
+     "qid": "Q74434531",
+     "label": "12A",
+     "min_age": 12
+    },
+    {
+     "qid": "Q74434561",
+     "label": "12",
+     "min_age": 12
+    },
+    {
+     "qid": "Q74434535",
+     "label": "15A",
+     "min_age": 15
+    },
+    {
+     "qid": "Q74434564",
+     "label": "15",
+     "min_age": 15
+    },
+    {
+     "qid": "Q74434540",
+     "label": "16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q74434545",
+     "label": "18",
+     "min_age": 18
+    },
+    {
+     "qid": "Q74434569",
+     "label": "18",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "cbfc-rating",
+   "name": "CBFC rating",
+   "country": "IN",
+   "property": "P6452",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 193,
+   "values": [
+    {
+     "qid": "Q56898391",
+     "label": "U certificate",
+     "min_age": 0
+    },
+    {
+     "qid": "Q56902726",
+     "label": "U/A certificate",
+     "min_age": 12
+    },
+    {
+     "qid": "Q135186961",
+     "label": "UA 13+",
+     "min_age": 13
+    },
+    {
+     "qid": "Q135186965",
+     "label": "UA 16+",
+     "min_age": 16
+    },
+    {
+     "qid": "Q56902855",
+     "label": "A certificate",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "eirin-film-rating",
+   "name": "EIRIN film rating",
+   "country": "JP",
+   "property": "P2756",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 11157,
+   "values": [
+    {
+     "qid": "Q23790275",
+     "label": "G",
+     "min_age": 0
+    },
+    {
+     "qid": "Q23790279",
+     "label": "PG12",
+     "min_age": 12
+    },
+    {
+     "qid": "Q23790282",
+     "label": "R15+",
+     "min_age": 15
+    },
+    {
+     "qid": "Q23790322",
+     "label": "R18+",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "kmrb-film-rating",
+   "name": "KMRB film rating",
+   "country": "KR",
+   "property": "P3818",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 1547,
+   "values": [
+    {
+     "qid": "Q28951019",
+     "label": "All",
+     "min_age": 0
+    },
+    {
+     "qid": "Q28951020",
+     "label": "12",
+     "min_age": 12
+    },
+    {
+     "qid": "Q28951021",
+     "label": "15",
+     "min_age": 15
+    },
+    {
+     "qid": "Q28951022",
+     "label": "Adults only",
+     "min_age": 18
+    },
+    {
+     "qid": "Q28951023",
+     "label": "Restricted",
+     "min_age": 19
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "rtc-film-rating",
+   "name": "RTC film rating",
+   "country": "MX",
+   "property": "P3834",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 2752,
+   "values": [
+    {
+     "qid": "Q28980093",
+     "label": "AA",
+     "min_age": 0
+    },
+    {
+     "qid": "Q28980099",
+     "label": "A",
+     "min_age": 0
+    },
+    {
+     "qid": "Q28980109",
+     "label": "B",
+     "min_age": 12
+    },
+    {
+     "qid": "Q28980118",
+     "label": "B15",
+     "min_age": 15
+    },
+    {
+     "qid": "Q28980122",
+     "label": "C",
+     "min_age": 18
+    },
+    {
+     "qid": "Q28980127",
+     "label": "D",
+     "min_age": 19
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "lpf-rating",
+   "name": "‎LPF rating",
+   "country": "MY",
+   "property": "P14869",
+   "reliable": false,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [
+    "weniger als 100 Verwendungen",
+    "Werte ohne Alter: U"
+   ],
+   "uses": 13,
+   "values": [
+    {
+     "qid": "Q141189006",
+     "label": "P12",
+     "min_age": 12
+    },
+    {
+     "qid": "Q141189007",
+     "label": "13",
+     "min_age": 13
+    },
+    {
+     "qid": "Q141189008",
+     "label": "16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q141189009",
+     "label": "18",
+     "min_age": 18
+    }
+   ],
+   "left_out": [
+    {
+     "qid": "Q141189005",
+     "label": "U",
+     "uses": 1
+    }
+   ]
+  },
+  {
+   "id": "kijkwijzer-rating",
+   "name": "Kijkwijzer rating",
+   "country": "NL",
+   "property": "P2684",
+   "reliable": true,
+   "source": "curated",
+   "not_reliable_because": [],
+   "uses": 19675,
+   "values": [
+    {
+     "qid": "Q23649980",
+     "label": "AL",
+     "min_age": 0
+    },
+    {
+     "qid": "Q23649981",
+     "label": "Q23649981",
+     "min_age": 6
+    },
+    {
+     "qid": "Q23649982",
+     "label": "9",
+     "min_age": 9
+    },
+    {
+     "qid": "Q23649983",
+     "label": "12",
+     "min_age": 12
+    },
+    {
+     "qid": "Q83154238",
+     "label": "14",
+     "min_age": 14
+    },
+    {
+     "qid": "Q23649984",
+     "label": "16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q83154241",
+     "label": "18",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "norwegian-media-rating",
+   "name": "Norwegian media rating",
+   "country": "NO",
+   "property": "P11611",
+   "reliable": false,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [
+    "verwendet die dänischen Medierådet-Werte",
+    "weniger als 100 Verwendungen"
+   ],
+   "uses": 8,
+   "values": [
+    {
+     "qid": "Q56887459",
+     "label": "Suitable for a general audience, but not recommended for children under 7",
+     "min_age": 7
+    },
+    {
+     "qid": "Q80654859",
+     "label": "For ages 12 and up",
+     "min_age": 12
+    },
+    {
+     "qid": "Q56887761",
+     "label": "For ages 15 and up",
+     "min_age": 15
+    },
+    {
+     "qid": "Q80655145",
+     "label": "Prohibited for children under 16",
+     "min_age": 16
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "oflc-classification",
+   "name": "OFLC classification",
+   "country": "NZ",
+   "property": "P7327",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 921,
+   "values": [
+    {
+     "qid": "Q57737154",
+     "label": "G",
+     "min_age": 0
+    },
+    {
+     "qid": "Q57737319",
+     "label": "PG",
+     "min_age": 13
+    },
+    {
+     "qid": "Q66812884",
+     "label": "RP13",
+     "min_age": 13
+    },
+    {
+     "qid": "Q66812892",
+     "label": "R13",
+     "min_age": 13
+    },
+    {
+     "qid": "Q66812880",
+     "label": "M",
+     "min_age": 16
+    },
+    {
+     "qid": "Q66812920",
+     "label": "RP16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q66812927",
+     "label": "R16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q66813043",
+     "label": "R18",
+     "min_age": 18
+    },
+    {
+     "qid": "Q66813072",
+     "label": "Objectionable",
+     "min_age": 18
+    }
+   ],
+   "left_out": [
+    {
+     "qid": "Q98282151",
+     "label": "Approved",
+     "uses": 4
+    },
+    {
+     "qid": "Q98282213",
+     "label": "Exempt",
+     "uses": 2
+    },
+    {
+     "qid": "Q101002768",
+     "label": "Unrestricted",
+     "uses": 1
+    },
+    {
+     "qid": "Q98349879",
+     "label": "Not Approved",
+     "uses": 1
+    }
+   ]
+  },
+  {
+   "id": "mtrcb-rating",
+   "name": "MTRCB rating",
+   "country": "PH",
+   "property": "P8889",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 1094,
+   "values": [
+    {
+     "qid": "Q102108194",
+     "label": "G",
+     "min_age": 0
+    },
+    {
+     "qid": "Q102108196",
+     "label": "Parental Guidance",
+     "min_age": 13
+    },
+    {
+     "qid": "Q102108197",
+     "label": "R-13",
+     "min_age": 13
+    },
+    {
+     "qid": "Q102108198",
+     "label": "R-16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q102108199",
+     "label": "R-18",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "igac-rating",
+   "name": "IGAC rating",
+   "country": "PT",
+   "property": "P5150",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 2663,
+   "values": [
+    {
+     "qid": "Q52692408",
+     "label": "M/3",
+     "min_age": 3
+    },
+    {
+     "qid": "Q52692410",
+     "label": "M/6",
+     "min_age": 6
+    },
+    {
+     "qid": "Q52692411",
+     "label": "M/12",
+     "min_age": 12
+    },
+    {
+     "qid": "Q52692412",
+     "label": "M/14",
+     "min_age": 14
+    },
+    {
+     "qid": "Q52692414",
+     "label": "M/16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q52692415",
+     "label": "M/18",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "cnc-film-rating-romania",
+   "name": "CNC film rating (Romania)",
+   "country": "RO",
+   "property": "P3402",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 3379,
+   "values": [
+    {
+     "qid": "Q27915574",
+     "label": "A.G.",
+     "min_age": 0
+    },
+    {
+     "qid": "Q27915575",
+     "label": "A.P. - 12",
+     "min_age": 12
+    },
+    {
+     "qid": "Q27915580",
+     "label": "I.C. - 14",
+     "min_age": 14
+    },
+    {
+     "qid": "Q27915576",
+     "label": "N - 15",
+     "min_age": 15
+    },
+    {
+     "qid": "Q27915577",
+     "label": "I.M. - 18",
+     "min_age": 18
+    },
+    {
+     "qid": "Q27915578",
+     "label": "I.M. - 18 - XXX",
+     "min_age": 18
+    },
+    {
+     "qid": "Q27915579",
+     "label": "I.C.",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "rars-rating",
+   "name": "RARS rating",
+   "country": "RU",
+   "property": "P2637",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 5749,
+   "values": [
+    {
+     "qid": "Q23308560",
+     "label": "0+",
+     "min_age": 0
+    },
+    {
+     "qid": "Q106358273",
+     "label": "3+",
+     "min_age": 3
+    },
+    {
+     "qid": "Q23308561",
+     "label": "6+",
+     "min_age": 6
+    },
+    {
+     "qid": "Q106097206",
+     "label": "7+",
+     "min_age": 7
+    },
+    {
+     "qid": "Q23308562",
+     "label": "12+",
+     "min_age": 12
+    },
+    {
+     "qid": "Q23308563",
+     "label": "16+",
+     "min_age": 16
+    },
+    {
+     "qid": "Q107010016",
+     "label": "17+",
+     "min_age": 17
+    },
+    {
+     "qid": "Q23308564",
+     "label": "18+",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "imda-rating",
+   "name": "IMDA rating",
+   "country": "SG",
+   "property": "P5201",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 1783,
+   "values": [
+    {
+     "qid": "Q52382289",
+     "label": "G",
+     "min_age": 0
+    },
+    {
+     "qid": "Q52382294",
+     "label": "PG",
+     "min_age": 13
+    },
+    {
+     "qid": "Q52382301",
+     "label": "PG13",
+     "min_age": 13
+    },
+    {
+     "qid": "Q52382306",
+     "label": "NC16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q52382328",
+     "label": "ADV16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q52382311",
+     "label": "M18",
+     "min_age": 18
+    },
+    {
+     "qid": "Q52382317",
+     "label": "R21",
+     "min_age": 21
+    },
+    {
+     "qid": "Q52382322",
+     "label": "R(A)",
+     "min_age": 21
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "bamid-film-rating",
+   "name": "BAMID film rating",
+   "country": "TW",
+   "property": "P9086",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 868,
+   "values": [
+    {
+     "qid": "Q104839736",
+     "label": "0+",
+     "min_age": 0
+    },
+    {
+     "qid": "Q104839741",
+     "label": "6+",
+     "min_age": 12
+    },
+    {
+     "qid": "Q104839743",
+     "label": "12+",
+     "min_age": 12
+    },
+    {
+     "qid": "Q104839742",
+     "label": "15+",
+     "min_age": 15
+    },
+    {
+     "qid": "Q104839735",
+     "label": "18+",
+     "min_age": 18
+    },
+    {
+     "qid": "Q104839739",
+     "label": "Parental Guidance",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "mpa-film-rating",
+   "name": "MPA film rating",
+   "country": "US",
+   "property": "P1657",
+   "reliable": true,
+   "source": "curated",
+   "not_reliable_because": [],
+   "uses": 7072,
+   "values": [
+    {
+     "qid": "Q18665330",
+     "label": "G",
+     "min_age": 0
+    },
+    {
+     "qid": "Q18665334",
+     "label": "PG",
+     "min_age": 13
+    },
+    {
+     "qid": "Q18665339",
+     "label": "PG-13",
+     "min_age": 13
+    },
+    {
+     "qid": "Q29841070",
+     "label": "M",
+     "min_age": 13
+    },
+    {
+     "qid": "Q29841078",
+     "label": "GP",
+     "min_age": 13
+    },
+    {
+     "qid": "Q50321114",
+     "label": "M/PG",
+     "min_age": 13
+    },
+    {
+     "qid": "Q18665344",
+     "label": "R",
+     "min_age": 17
+    },
+    {
+     "qid": "Q18665349",
+     "label": "NC-17",
+     "min_age": 18
+    },
+    {
+     "qid": "Q47274658",
+     "label": "X",
+     "min_age": 18
+    }
+   ],
+   "left_out": [
+    {
+     "qid": "Q206904",
+     "label": "R",
+     "uses": 1
+    },
+    {
+     "qid": "Q43229",
+     "label": "organization",
+     "uses": 1
+    }
+   ]
+  },
+  {
+   "id": "fpb-rating",
+   "name": "FPB rating",
+   "country": "ZA",
+   "property": "P4437",
+   "reliable": true,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [],
+   "uses": 1346,
+   "values": [
+    {
+     "qid": "Q42012488",
+     "label": "A",
+     "min_age": 0
+    },
+    {
+     "qid": "Q42012492",
+     "label": "PG",
+     "min_age": 6
+    },
+    {
+     "qid": "Q42012493",
+     "label": "7-9 PG",
+     "min_age": 10
+    },
+    {
+     "qid": "Q57273885",
+     "label": "10M",
+     "min_age": 10
+    },
+    {
+     "qid": "Q57273928",
+     "label": "10",
+     "min_age": 10
+    },
+    {
+     "qid": "Q42012498",
+     "label": "10-12 PG",
+     "min_age": 13
+    },
+    {
+     "qid": "Q42012503",
+     "label": "13",
+     "min_age": 13
+    },
+    {
+     "qid": "Q76160448",
+     "label": "13M",
+     "min_age": 13
+    },
+    {
+     "qid": "Q42012505",
+     "label": "16",
+     "min_age": 16
+    },
+    {
+     "qid": "Q42012509",
+     "label": "18",
+     "min_age": 18
+    },
+    {
+     "qid": "Q42012512",
+     "label": "X18",
+     "min_age": 18
+    },
+    {
+     "qid": "Q42012516",
+     "label": "XX",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  },
+  {
+   "id": "netflix-maturity-rating",
+   "name": "Netflix maturity rating",
+   "country": null,
+   "property": "P8652",
+   "reliable": false,
+   "source": "wikidata-P2899",
+   "not_reliable_because": [
+    "Netflix-eigene Einstufung, keine Behörde",
+    "kein eindeutiges Land"
+   ],
+   "uses": 737,
+   "values": [
+    {
+     "qid": "Q99385189",
+     "label": "ALL",
+     "min_age": 0
+    },
+    {
+     "qid": "Q99385195",
+     "label": "7+",
+     "min_age": 7
+    },
+    {
+     "qid": "Q125153542",
+     "label": "10+",
+     "min_age": 10
+    },
+    {
+     "qid": "Q99385198",
+     "label": "13+",
+     "min_age": 13
+    },
+    {
+     "qid": "Q99385767",
+     "label": "16+",
+     "min_age": 16
+    },
+    {
+     "qid": "Q99385768",
+     "label": "18+",
+     "min_age": 18
+    }
+   ],
+   "left_out": []
+  }
+ ]
+}

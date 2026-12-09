@@ -1,0 +1,30 @@
+{
+ "body": {
+  "audio_stream": 1,
+  "audio_tracks": [
+   {
+    "channels": 2,
+    "codec": "aac",
+    "index": 1,
+    "language": "ger",
+    "title": null
+   },
+   {
+    "channels": 2,
+    "codec": "aac",
+    "index": 2,
+    "language": "eng",
+    "title": null
+   }
+  ],
+  "duration": 60.023,
+  "mode": "remux",
+  "playback": "<playback_hls-token>",
+  "reason": "container_matroska",
+  "remote": false,
+  "resume": null,
+  "schema_version": 1,
+  "url": "/api/v1/stream/<playback_hls-token>/master.m3u8"
+ },
+ "status": 201
+}

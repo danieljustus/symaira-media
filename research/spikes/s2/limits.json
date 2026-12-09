@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "hosts": [
+    {"class": "macos-apple-silicon", "encoder": "h264_videotoolbox", "max_video_transcodes": 3, "max_audio_transcodes": 1, "measured_on": "2026-11-09", "note": "Konservativer Default; M4 Pro, 4 gleichzeitig gemessen; Audio-Parallelität nicht gemessen."},
+    {"class": "macos-intel-experimental", "encoder": "h264_videotoolbox", "max_video_transcodes": 2, "max_audio_transcodes": 1, "measured_on": "2026-11-09", "note": "Konservativer Default; i5-8500B, 3 gleichzeitig gemessen; macOS Intel nicht im Server-Produktscope."},
+    {"class": "linux-arm64-container-software", "encoder": "libopenh264", "max_video_transcodes": 2, "max_audio_transcodes": 1, "measured_on": "2026-11-09", "note": "Nur OrbStack auf M4 Pro gemessen; Hardware-Maximum oberhalb von 12 unbekannt; nicht auf andere ARM-Hosts übertragen."},
+    {"class": "unknown", "encoder": "libopenh264", "max_video_transcodes": 1, "max_audio_transcodes": 1, "measured_on": null, "assumption": true, "note": "Unverifizierter Fallback, keine Echtzeitgarantie; Encoderverfügbarkeit prüfen."}
+  ]
+}

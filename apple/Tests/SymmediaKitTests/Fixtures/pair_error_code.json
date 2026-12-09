@@ -1,0 +1,11 @@
+{
+ "body": {
+  "error": {
+   "code": "pairing_code_invalid",
+   "details": {},
+   "message": "the code is wrong, used or expired"
+  },
+  "schema_version": 1
+ },
+ "status": 401
+}

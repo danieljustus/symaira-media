@@ -1,0 +1,23 @@
+Symaira Media
+Copyright 2026 Daniel Justus
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The Docker image also contains FFmpeg (ffmpeg, ffprobe) as separate programs. Symaira Media
+starts them as processes and does not link against them.
+
+  FFmpeg n9.0.2-39-g7adfbe40dc, LGPL build by BtbN/FFmpeg-Builds
+  License: GNU Lesser General Public License, version 2.1 or later
+           (full text in /usr/share/doc/ffmpeg/LICENSE.txt)
+  Binary:  https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-10-31-12-59
+  Source:  https://github.com/FFmpeg/FFmpeg/tree/7adfbe40dc
+           Build scripts: https://github.com/BtbN/FFmpeg-Builds
+
+  The build includes OpenH264 (BSD 2-Clause, Cisco Systems) for H.264 encoding.
+
+The web interface bundles hls.js (Apache-2.0) and Symaira AppKit assets (Apache-2.0); see
+crates/symmedia/web/vendor/.
+
+The built-in Usenet engine extracts RAR archives with unrar-rs (Apache-2.0 plus the unRAR
+restriction: the RAR code may not be used to build a RAR-compatible archiver). Its license text,
+which binaries must carry, is in licenses/unrar-rs-LICENSE (Docker image:
+/usr/share/doc/symmedia/licenses/). PAR2 repair uses par2-rs (Apache-2.0).

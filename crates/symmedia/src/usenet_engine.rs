@@ -1,0 +1,1732 @@
+//! The built-in Usenet engine (M2b phase 3; R03, ADR 0010). One queue of articles over all
+//! jobs (oldest job first), worker threads per news server up to its connection count, a
+//! backup server only asks for what every server with a lower priority value lacks (430 or a
+//! broken yEnc part). Finished articles are written in place and recorded, so a restart fetches
+//! only the rest. After the last article (phase 4): real names restored from the PAR2 set for
+//! obfuscated posts, PAR2 check and repair with par2-rs, repair volumes fetched only as far as
+//! the damage needs, RAR volumes found by name or signature and extracted with unrar-rs (D73),
+//! encrypted archives refused, archives and PAR2 files removed.
+//!
+//! Plain threads, not tokio: NNTP is blocking and the engine also runs in contract tests
+//! without a runtime.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{File, OpenOptions};
+use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use rusqlite::{OptionalExtension, params};
+
+use crate::auth;
+use crate::downloads::{Client, ItemState, ItemStatus};
+use crate::nntp::{Conn, NntpError};
+use crate::server::AppState;
+use crate::store::{Store, StoreError};
+use crate::usenet::{UsenetServer, open_session};
+use crate::{nzb, yenc};
+
+/// A worker without work for this long closes its connection and ends.
+const IDLE: Duration = Duration::from_secs(60);
+/// A server that refuses logins or connections rests this long.
+const REST: Duration = Duration::from_secs(30);
+/// Broken connections on one article and server before it counts as missing there.
+const MAX_ATTEMPTS: u8 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SegState {
+    Pending,
+    InFlight,
+    Done,
+    /// No server has it.
+    Failed,
+    /// PAR2 repair volume, fetched only when phase 4 asks.
+    Held,
+}
+
+struct Seg {
+    file: usize,
+    bytes: u64,
+    message_id: String,
+    state: SegState,
+    /// Servers that do not have it.
+    tried: Vec<i64>,
+    attempts: u8,
+}
+
+struct JobFile {
+    /// From the NZB subject; `None` when the subject has no quoted name, then the yEnc name.
+    name: Option<String>,
+    /// Name as the NZB gives it, for recognising PAR2 repair volumes.
+    nzb_name: String,
+    handle: Option<Arc<File>>,
+}
+
+struct Job {
+    dir: PathBuf,
+    files: Vec<JobFile>,
+    segs: Vec<Seg>,
+    total: u64,
+    done: u64,
+    started: bool,
+    paused: bool,
+    /// The NZB names a password: the archive is encrypted and refused.
+    encrypted: bool,
+    /// Post-processing runs (or is about to); no second one.
+    post: bool,
+}
+
+impl Job {
+    fn status(&self) -> ItemStatus {
+        let mut st = ItemStatus::new(if self.started {
+            ItemState::Downloading
+        } else {
+            ItemState::Queued
+        });
+        st.progress = if self.total == 0 {
+            0.0
+        } else {
+            self.done as f64 / self.total as f64
+        };
+        st.size = Some(self.total);
+        st.path = Some(self.dir.to_string_lossy().into_owned());
+        st
+    }
+
+    fn open_segments(&self) -> bool {
+        self.segs
+            .iter()
+            .any(|s| matches!(s.state, SegState::Pending | SegState::InFlight))
+    }
+}
+
+#[derive(Default)]
+struct Inner {
+    jobs: BTreeMap<i64, Job>,
+    /// Enabled servers, lowest priority value first.
+    servers: Vec<UsenetServer>,
+    workers: HashMap<i64, usize>,
+    resting: HashMap<i64, Instant>,
+}
+
+impl Inner {
+    fn resting(&self, id: i64) -> bool {
+        self.resting.get(&id).is_some_and(|t| *t > Instant::now())
+    }
+
+    /// The next article this server may take: not tried there, and every awake server with a
+    /// lower priority value has said it does not have it.
+    fn claim(&mut self, server: &UsenetServer) -> Option<(i64, usize)> {
+        let ahead: Vec<i64> = self
+            .servers
+            .iter()
+            .filter(|o| o.priority < server.priority && !self.resting(o.id))
+            .map(|o| o.id)
+            .collect();
+        for (&job_id, job) in &mut self.jobs {
+            if job.paused {
+                continue;
+            }
+            if let Some(i) = job.segs.iter().position(|s| {
+                s.state == SegState::Pending
+                    && !s.tried.contains(&server.id)
+                    && ahead.iter().all(|a| s.tried.contains(a))
+            }) {
+                job.segs[i].state = SegState::InFlight;
+                job.started = true;
+                return Some((job_id, i));
+            }
+        }
+        None
+    }
+}
+
+pub struct Engine {
+    inner: Mutex<Inner>,
+    work: Condvar,
+    stop: AtomicBool,
+}
+
+impl Engine {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+/// The engine of this server, loaded with the unfinished jobs of the last run on first use.
+pub fn engine(state: &AppState) -> Arc<Engine> {
+    let mut started = false;
+    let engine = state
+        .usenet_engine()
+        .get_or_init(|| {
+            started = true;
+            let engine = Arc::new(Engine {
+                inner: Mutex::new(Inner::default()),
+                work: Condvar::new(),
+                stop: AtomicBool::new(false),
+            });
+            let jobs = state
+                .with_store(|s| s.unfinished_usenet_jobs())
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            let mut inner = engine.lock();
+            for (id, dir, nzb, done, paused) in jobs {
+                match load_job(&dir, &nzb, &done) {
+                    Ok(mut job) => {
+                        job.paused = paused;
+                        inner.jobs.insert(id, job);
+                    }
+                    Err(e) => {
+                        let _ = state.with_store(|s| s.finish_usenet_job(id, Some(&e)));
+                    }
+                }
+            }
+            drop(inner);
+            engine
+        })
+        .clone();
+    if started {
+        let finished: Vec<i64> = {
+            let mut inner = engine.lock();
+            inner
+                .jobs
+                .iter_mut()
+                .filter(|(_, j)| !j.open_segments())
+                .map(|(id, j)| {
+                    j.post = true;
+                    *id
+                })
+                .collect()
+        };
+        for id in finished {
+            spawn_post(state, &engine, id);
+        }
+        if !engine.lock().jobs.is_empty() {
+            spawn_workers(state, &engine);
+        }
+    }
+    engine
+}
+
+/// Picks the unfinished jobs up after a restart; called when the server starts.
+pub fn resume(state: &AppState) {
+    engine(state);
+}
+
+/// Stops all workers (server shutdown, tests). In-flight articles are fetched again later.
+pub fn shutdown(state: &AppState) {
+    let Some(engine) = state.usenet_engine().get() else {
+        return;
+    };
+    engine.stop.store(true, Ordering::SeqCst);
+    engine.work.notify_all();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while engine.lock().workers.values().any(|n| *n > 0) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn safe_name(name: &str, index: usize) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c == '/' || c == '\\' || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim().trim_start_matches('.').to_owned();
+    if cleaned.is_empty() {
+        format!("file{index}")
+    } else {
+        cleaned.chars().take(200).collect()
+    }
+}
+
+fn load_job(dir: &str, xml: &[u8], done: &[i64]) -> Result<Job, String> {
+    let parsed = nzb::parse(xml)?;
+    let mut files = Vec::new();
+    let mut segs = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (i, f) in parsed.files.iter().enumerate() {
+        let quoted = f
+            .subject
+            .split('"')
+            .nth(1)
+            .is_some_and(|q| !q.trim().is_empty());
+        let name = quoted.then(|| {
+            let mut n = safe_name(&f.name(), i);
+            if !seen.insert(n.clone()) {
+                n = format!("{n}.{i}");
+            }
+            n
+        });
+        let held = f.is_repair_volume();
+        files.push(JobFile {
+            name,
+            nzb_name: f.name(),
+            handle: None,
+        });
+        for s in &f.segments {
+            segs.push(Seg {
+                file: i,
+                bytes: s.bytes,
+                message_id: s.message_id.clone(),
+                state: if held {
+                    SegState::Held
+                } else {
+                    SegState::Pending
+                },
+                tried: Vec::new(),
+                attempts: 0,
+            });
+        }
+    }
+    let mut job = Job {
+        dir: PathBuf::from(dir),
+        files,
+        segs,
+        total: 0,
+        done: 0,
+        started: !done.is_empty(),
+        paused: false,
+        encrypted: parsed.password.is_some(),
+        post: false,
+    };
+    for &i in done {
+        if let Some(s) = usize::try_from(i).ok().and_then(|i| job.segs.get_mut(i)) {
+            s.state = SegState::Done;
+        }
+    }
+    // A repair volume fetched before a restart counts as released.
+    let released: Vec<usize> = job
+        .segs
+        .iter()
+        .filter(|s| s.state == SegState::Done)
+        .map(|s| s.file)
+        .collect();
+    for s in &mut job.segs {
+        if s.state == SegState::Held && released.contains(&s.file) {
+            s.state = SegState::Pending;
+        }
+    }
+    for s in job.segs.iter().filter(|s| s.state != SegState::Held) {
+        job.total += s.bytes;
+        if s.state == SegState::Done {
+            job.done += s.bytes;
+        }
+    }
+    Ok(job)
+}
+
+fn spawn_workers(state: &AppState, engine: &Arc<Engine>) {
+    let servers: Vec<UsenetServer> = state
+        .with_store(|s| s.usenet_servers())
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s.enabled)
+        .collect();
+    let mut inner = engine.lock();
+    inner.servers = servers.clone();
+    if engine.stop.load(Ordering::SeqCst) {
+        return;
+    }
+    for server in servers {
+        let running = inner.workers.entry(server.id).or_default();
+        let wanted = server.connections as usize;
+        while *running < wanted {
+            *running += 1;
+            let (state, engine, server) = (state.clone(), engine.clone(), server.clone());
+            std::thread::Builder::new()
+                .name(format!("usenet-{}", server.id))
+                .spawn(move || worker(&state, &engine, &server))
+                .expect("spawn usenet worker");
+        }
+    }
+    drop(inner);
+    engine.work.notify_all();
+}
+
+/// What happened to one article on one server.
+enum Fetched {
+    Written,
+    NotHere,
+    /// The connection broke; try again (counts towards MAX_ATTEMPTS).
+    Again,
+    /// The server refuses us; rest it and put the article back untouched.
+    Refused(String),
+}
+
+fn worker(state: &AppState, engine: &Arc<Engine>, server: &UsenetServer) {
+    let password = state
+        .with_store(|s| s.usenet_password(server.id))
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
+    let mut conn: Option<Conn> = None;
+    let mut idle_since = Instant::now();
+    loop {
+        if engine.stop.load(Ordering::SeqCst) {
+            break;
+        }
+        let claimed = {
+            let mut inner = engine.lock();
+            if inner.resting(server.id) {
+                None
+            } else {
+                inner.claim(server).map(|(job, i)| {
+                    let j = &inner.jobs[&job];
+                    let seg = &j.segs[i];
+                    (job, i, seg.message_id.clone(), seg.file, j.dir.clone())
+                })
+            }
+        };
+        let Some((job_id, index, message_id, file, dir)) = claimed else {
+            if idle_since.elapsed() > IDLE {
+                break;
+            }
+            let inner = engine.lock();
+            let _ = engine.work.wait_timeout(inner, Duration::from_secs(2));
+            continue;
+        };
+        idle_since = Instant::now();
+        let outcome = fetch(
+            engine,
+            &mut conn,
+            server,
+            &password,
+            job_id,
+            file,
+            &dir,
+            &message_id,
+        );
+        record(state, engine, server, job_id, index, outcome);
+    }
+    if let Some(c) = conn {
+        c.quit();
+    }
+    let mut inner = engine.lock();
+    if let Some(n) = inner.workers.get_mut(&server.id) {
+        *n = n.saturating_sub(1);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fetch(
+    engine: &Engine,
+    conn: &mut Option<Conn>,
+    server: &UsenetServer,
+    password: &str,
+    job_id: i64,
+    file: usize,
+    dir: &Path,
+    message_id: &str,
+) -> Fetched {
+    if conn.is_none() {
+        match open_session(server, password) {
+            Ok(c) => *conn = Some(c),
+            Err(e) => return Fetched::Refused(e.to_string()),
+        }
+    }
+    let Some(c) = conn.as_mut() else {
+        return Fetched::Again;
+    };
+    let body = match c.body(&format!("<{message_id}>")) {
+        Ok(b) => b,
+        Err(NntpError::Missing) => return Fetched::NotHere,
+        Err(e @ (NntpError::Auth(_) | NntpError::Refused(_))) => {
+            *conn = None;
+            return Fetched::Refused(e.to_string());
+        }
+        Err(_) => {
+            *conn = None;
+            return Fetched::Again;
+        }
+    };
+    let Ok(part) = yenc::decode(&body) else {
+        return Fetched::NotHere;
+    };
+    match write_part(engine, job_id, file, dir, &part) {
+        Ok(()) => Fetched::Written,
+        Err(e) => Fetched::Refused(format!("writing {}: {e}", dir.display())),
+    }
+}
+
+fn write_part(
+    engine: &Engine,
+    job_id: i64,
+    file: usize,
+    dir: &Path,
+    part: &yenc::Part,
+) -> std::io::Result<()> {
+    let existing = {
+        let inner = engine.lock();
+        let Some(job) = inner.jobs.get(&job_id) else {
+            return Ok(()); // removed meanwhile; the result is dropped
+        };
+        let f = &job.files[file];
+        (f.handle.clone(), f.name.clone())
+    };
+    let handle = match existing {
+        (Some(h), _) => h,
+        (None, name) => {
+            let name = name.unwrap_or_else(|| safe_name(&part.name, file));
+            std::fs::create_dir_all(dir)?;
+            let f = OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(dir.join(&name))?;
+            if f.metadata()?.len() < part.file_size {
+                f.set_len(part.file_size)?;
+            }
+            let f = Arc::new(f);
+            let mut inner = engine.lock();
+            match inner.jobs.get_mut(&job_id) {
+                Some(job) => {
+                    let slot = &mut job.files[file];
+                    slot.name.get_or_insert(name);
+                    slot.handle.get_or_insert(f).clone()
+                }
+                None => return Ok(()),
+            }
+        }
+    };
+    let end = part.begin - 1 + part.data.len() as u64;
+    if end > handle.metadata()?.len() {
+        return Err(std::io::Error::other("part beyond the end of the file"));
+    }
+    handle.write_all_at(&part.data, part.begin - 1)
+}
+
+fn record(
+    state: &AppState,
+    engine: &Arc<Engine>,
+    server: &UsenetServer,
+    job_id: i64,
+    index: usize,
+    outcome: Fetched,
+) {
+    let mut persist_done = false;
+    let mut downloaded = false;
+    if let Fetched::Refused(e) = &outcome {
+        let _ = state.with_store(|s| s.usenet_server_error(server.id, e));
+    }
+    {
+        let mut inner = engine.lock();
+        if let Fetched::Refused(_) = &outcome {
+            inner.resting.insert(server.id, Instant::now() + REST);
+        }
+        let all: Vec<i64> = inner.servers.iter().map(|s| s.id).collect();
+        let Some(job) = inner.jobs.get_mut(&job_id) else {
+            return;
+        };
+        let seg = &mut job.segs[index];
+        match outcome {
+            Fetched::Written => {
+                seg.state = SegState::Done;
+                job.done += seg.bytes;
+                persist_done = true;
+            }
+            Fetched::NotHere => {
+                seg.tried.push(server.id);
+                seg.state = if all.iter().all(|s| seg.tried.contains(s)) {
+                    SegState::Failed
+                } else {
+                    SegState::Pending
+                };
+            }
+            Fetched::Again => {
+                seg.attempts += 1;
+                if seg.attempts >= MAX_ATTEMPTS {
+                    seg.attempts = 0;
+                    seg.tried.push(server.id);
+                }
+                seg.state = if all.iter().all(|s| seg.tried.contains(s)) {
+                    SegState::Failed
+                } else {
+                    SegState::Pending
+                };
+            }
+            Fetched::Refused(_) => seg.state = SegState::Pending,
+        }
+        if !job.open_segments() && !job.post {
+            job.post = true;
+            downloaded = true;
+            for f in &mut job.files {
+                f.handle = None;
+            }
+        }
+    }
+    engine.work.notify_all();
+    if persist_done {
+        let _ = state.with_store(|s| s.usenet_part_done(job_id, index));
+    }
+    if downloaded {
+        spawn_post(state, engine, job_id);
+    }
+}
+
+fn finish(state: &AppState, engine: &Engine, job_id: i64, error: Option<&str>) {
+    let _ = state.with_store(|s| s.finish_usenet_job(job_id, error));
+    engine.lock().jobs.remove(&job_id);
+    // The download poll picks the result up; wake it now instead of in 15 s.
+    crate::downloads::enqueue_poll(state, 0);
+}
+
+// Post-processing (phase 4) --------------------------------------------------------------
+
+fn spawn_post(state: &AppState, engine: &Arc<Engine>, job_id: i64) {
+    let (state, engine) = (state.clone(), engine.clone());
+    std::thread::Builder::new()
+        .name(format!("usenet-post-{job_id}"))
+        .spawn(move || post(&state, &engine, job_id))
+        .expect("spawn usenet post-processing");
+}
+
+enum Repair {
+    /// Nothing to repair, or repaired.
+    Whole,
+    /// This many recovery blocks are still missing.
+    Short(u32),
+    Failed(String),
+}
+
+fn par2_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("par2"))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+fn repair(dir: &Path, missing_articles: usize, articles: usize) -> Repair {
+    let par2 = par2_files(dir);
+    if par2.is_empty() {
+        return if missing_articles == 0 {
+            Repair::Whole
+        } else {
+            Repair::Failed(format!(
+                "{missing_articles} of {articles} articles are on none of the news servers, no PAR2 to repair them"
+            ))
+        };
+    }
+    let mut options = par2_rs::Par2RepairerOptions::new(dir.to_path_buf(), par2);
+    options.repair = true;
+    // On success par2-rs removes its backups and the PAR2 files.
+    options.purge = true;
+    match par2_rs::Par2Repairer::new(options).verify_or_repair() {
+        Ok(o) => match o.status {
+            par2_rs::Par2RepairStatus::Verified | par2_rs::Par2RepairStatus::Repaired => {
+                Repair::Whole
+            }
+            par2_rs::Par2RepairStatus::Insufficient => Repair::Short(
+                o.missing_blocks
+                    .saturating_sub(o.recovery_blocks_available)
+                    .max(1),
+            ),
+            other => Repair::Failed(format!("PAR2: {other:?}")),
+        },
+        // A broken PAR2 index does not spoil a complete download.
+        Err(_) if missing_articles == 0 => Repair::Whole,
+        Err(e) => Repair::Failed(format!("PAR2: {e}")),
+    }
+}
+
+/// Recovery blocks in a volume name like `x.vol067+67.par2`.
+fn volume_blocks(name: &str) -> Option<u32> {
+    let lower = name.to_ascii_lowercase();
+    let at = lower.rfind(".vol")?;
+    let rest = lower[at + 4..].strip_suffix(".par2")?;
+    rest.split_once('+')?.1.parse().ok()
+}
+
+/// Releases held repair volumes worth at least `need` blocks. `Err` with the blocks still held
+/// when there is nothing left or the held volumes together cannot be enough.
+fn release_volumes(job: &mut Job, need: u32) -> Result<(), u32> {
+    let mut held: Vec<(usize, Option<u32>)> = job
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            job.segs
+                .iter()
+                .any(|s| s.file == *i && s.state == SegState::Held)
+        })
+        .map(|(i, f)| (i, volume_blocks(&f.nzb_name)))
+        .collect();
+    let available: u32 = held.iter().map(|(_, b)| b.unwrap_or(0)).sum();
+    // Known sizes that cannot add up: fail now instead of fetching volumes that cannot help.
+    if held.is_empty() || (held.iter().all(|(_, b)| b.is_some()) && available < need) {
+        return Err(available);
+    }
+    let chosen: Vec<usize> = if held.iter().any(|(_, b)| b.is_none()) {
+        held.iter().map(|(i, _)| *i).collect()
+    } else if let Some((i, _)) = held
+        .iter()
+        .filter(|(_, b)| b.unwrap_or(0) >= need)
+        .min_by_key(|(_, b)| *b)
+    {
+        // The smallest single volume that is enough.
+        vec![*i]
+    } else {
+        // Otherwise the biggest first until it adds up.
+        held.sort_by_key(|(_, b)| std::cmp::Reverse(*b));
+        let mut sum = 0;
+        held.iter()
+            .take_while(|(_, b)| {
+                let take = sum < need;
+                sum += b.unwrap_or(0);
+                take
+            })
+            .map(|(i, _)| *i)
+            .collect()
+    };
+    for s in &mut job.segs {
+        if s.state == SegState::Held && chosen.contains(&s.file) {
+            s.state = SegState::Pending;
+            job.total += s.bytes;
+        }
+    }
+    Ok(())
+}
+
+/// RAR signatures: RAR4 `Rar!\x1a\x07\x00`, RAR5 `Rar!\x1a\x07\x01\x00`.
+const RAR4_MAGIC: &[u8] = b"Rar!\x1a\x07\x00";
+const RAR5_MAGIC: &[u8] = b"Rar!\x1a\x07\x01\x00";
+
+/// Whether `path` starts with a RAR signature. Obfuscated posts name their volumes
+/// `a1b2c3` without an extension, so the extension alone does not find them (#92).
+fn is_rar(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 8];
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let Ok(n) = file.read(&mut head) else {
+        return false;
+    };
+    [RAR5_MAGIC, RAR4_MAGIC]
+        .iter()
+        .any(|magic| head[..n].starts_with(magic))
+}
+
+/// Whether the name looks like a RAR volume, whatever its first bytes hold.
+fn rar_name(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    l.ends_with(".rar")
+        || (l.len() > 4
+            && l.as_bytes()[l.len() - 4] == b'.'
+            && l.as_bytes()[l.len() - 3] == b'r'
+            && l[l.len() - 2..].bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// RAR volumes in set order: `x.part01.rar`, `x.part02.rar` ... or `x.rar`, `x.r00`, `x.r01`.
+///
+/// A volume without such a name is taken when its signature says RAR; it has no part number,
+/// so it keeps name order (a PAR2 set may have restored the real name before, see
+/// `restore_names`; unrar-rs also reads a declared volume number from the headers).
+fn rar_volumes(dir: &Path) -> Vec<PathBuf> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.file_name()
+                    .is_some_and(|n| rar_name(&n.to_string_lossy()) || is_rar(p))
+        })
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    let key = |n: &String| -> (u8, u32) {
+        let l = n.to_ascii_lowercase();
+        if let Some(p) = l.rfind(".part")
+            && let Some(num) = l[p + 5..].strip_suffix(".rar").and_then(|x| x.parse().ok())
+        {
+            return (0, num);
+        }
+        if l.ends_with(".rar") {
+            (0, 0)
+        } else if rar_name(n) {
+            (1, l[l.len() - 2..].parse().unwrap_or(0))
+        } else {
+            // Signature only: no part number in the name.
+            (2, 0)
+        }
+    };
+    // The name breaks ties: read_dir order differs per file system (sorted on APFS, hashed on
+    // ext4), and signature-only volumes all share one key.
+    names.sort_by(|a, b| key(a).cmp(&key(b)).then_with(|| a.cmp(b)));
+    names.into_iter().map(|n| dir.join(n)).collect()
+}
+
+/// Restores the real names a PAR2 set recorded for obfuscated files (#92): posts name their
+/// volumes `a1b2c3` and the video `d4e5f6.mkv`, while the set's file descriptions keep the
+/// original `x.part01.rar` and `Name.S02E06.mkv`. Runs before the repair, which removes the
+/// PAR2 files on success. Names stay inside `dir`; an existing target is never overwritten.
+fn restore_names(dir: &Path) {
+    let par2 = par2_files(dir);
+    if par2.is_empty() {
+        return;
+    }
+    let Ok(set) = par2_rs::Par2FileSet::from_paths(&par2) else {
+        return;
+    };
+    let Ok(suggestions) = par2_rs::scan_for_renames(dir, &set) else {
+        return;
+    };
+    for s in suggestions {
+        let target = match par2_rs::translate_par2_name_to_local_path(&s.correct_name, dir) {
+            Ok(t) if t.parent() == Some(dir) => t,
+            _ => {
+                let _ = symaira_core_log::default_logger().debug(format!(
+                    "usenet: PAR2 suggests the name {:.80}, which is not a plain file name",
+                    s.correct_name
+                ));
+                continue;
+            }
+        };
+        if target == s.current_path || target.exists() {
+            continue;
+        }
+        if let Err(e) = std::fs::rename(&s.current_path, &target) {
+            let _ = symaira_core_log::default_logger().warn(format!(
+                "usenet: restoring {:.80} to {:.80} failed: {e}",
+                s.current_path.display().to_string(),
+                s.correct_name
+            ));
+        }
+    }
+}
+
+fn post(state: &AppState, engine: &Arc<Engine>, job_id: i64) {
+    let Some((dir, missing, articles, encrypted)) = engine.lock().jobs.get(&job_id).map(|j| {
+        (
+            j.dir.clone(),
+            j.segs
+                .iter()
+                .filter(|s| s.state == SegState::Failed)
+                .count(),
+            j.segs.len(),
+            j.encrypted,
+        )
+    }) else {
+        return;
+    };
+    if encrypted {
+        return finish(
+            state,
+            engine,
+            job_id,
+            Some("encrypted archive (the NZB names a password)"),
+        );
+    }
+    // Before the repair: its purge step removes the PAR2 files the names come from.
+    restore_names(&dir);
+    match repair(&dir, missing, articles) {
+        Repair::Whole => {}
+        Repair::Short(need) => {
+            let released = {
+                let mut inner = engine.lock();
+                let Some(job) = inner.jobs.get_mut(&job_id) else {
+                    return;
+                };
+                let released = release_volumes(job, need);
+                if released.is_ok() {
+                    job.post = false;
+                }
+                released
+            };
+            match released {
+                Ok(()) => spawn_workers(state, engine),
+                Err(available) => {
+                    let msg = format!(
+                        "not repairable: {need} more PAR2 recovery blocks needed, {available} left in the release"
+                    );
+                    finish(state, engine, job_id, Some(&msg));
+                }
+            }
+            return;
+        }
+        Repair::Failed(msg) => return finish(state, engine, job_id, Some(&msg)),
+    }
+    let volumes = rar_volumes(&dir);
+    if !volumes.is_empty() {
+        // In the helper process, never here (#51, D94).
+        if let Err(msg) = crate::unrar::extract(state.unrar(), &dir, &volumes) {
+            return finish(state, engine, job_id, Some(&msg));
+        }
+        for v in &volumes {
+            let _ = std::fs::remove_file(v);
+        }
+    }
+    // PAR2 files left when there was nothing to purge (no PAR2 run).
+    for p in par2_files(&dir) {
+        let _ = std::fs::remove_file(p);
+    }
+    finish(state, engine, job_id, None);
+}
+
+// The interface of ADR 0010 -----------------------------------------------------------------
+
+fn download_dir(c: &Client) -> Result<PathBuf, String> {
+    c.options
+        .download_dir
+        .as_deref()
+        .map(PathBuf::from)
+        .ok_or_else(|| "no download folder".into())
+}
+
+pub fn add(state: &AppState, c: &Client, name: &str, xml: &[u8]) -> Result<String, String> {
+    let base = download_dir(c)?;
+    let has_server = state
+        .with_store(|s| s.usenet_servers())
+        .map_err(|e| e.message().to_owned())?
+        .map_err(|e| e.to_string())?
+        .iter()
+        .any(|s| s.enabled);
+    if !has_server {
+        return Err("no news server set up".into());
+    }
+    let parsed = nzb::parse(xml)?;
+    if parsed.files.iter().all(nzb::File::is_repair_volume) {
+        return Err("NZB has only PAR2 repair volumes".into());
+    }
+    let folder = safe_name(name, 0);
+    let mut dir = base.join(&folder);
+    let mut n = 1;
+    while dir.exists() {
+        n += 1;
+        dir = base.join(format!("{folder}.{n}"));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dir_text = dir.to_string_lossy().into_owned();
+    let job = load_job(&dir_text, xml, &[])?;
+    // Load the persisted queue before adding this job, or first-use recovery could
+    // start a worker on a copy that the insertion below then replaces.
+    let engine = engine(state);
+    let id = state
+        .with_store(|s| s.add_usenet_job(name, &dir_text, xml))
+        .map_err(|e| e.message().to_owned())?
+        .map_err(|e| e.to_string())?;
+    engine.lock().jobs.insert(id, job);
+    spawn_workers(state, &engine);
+    Ok(id.to_string())
+}
+
+pub fn status(state: &AppState, refs: &[String]) -> Result<HashMap<String, ItemStatus>, String> {
+    let engine = engine(state);
+    let mut out = HashMap::new();
+    let mut unknown = Vec::new();
+    {
+        let inner = engine.lock();
+        for r in refs {
+            match r.parse::<i64>().ok().and_then(|id| inner.jobs.get(&id)) {
+                Some(job) => {
+                    out.insert(r.clone(), job.status());
+                }
+                None => unknown.push(r.clone()),
+            }
+        }
+    }
+    for r in unknown {
+        let Ok(id) = r.parse::<i64>() else { continue };
+        let row = state
+            .with_store(|s| s.usenet_job_row(id))
+            .map_err(|e| e.message().to_owned())?
+            .map_err(|e| e.to_string())?;
+        if let Some((st, dir, error, total)) = row {
+            let mut item = ItemStatus::new(match st.as_str() {
+                "completed" => ItemState::Completed,
+                "failed" => ItemState::Failed,
+                _ => ItemState::Queued,
+            });
+            item.progress = if st == "completed" { 1.0 } else { 0.0 };
+            item.size = Some(total);
+            item.path = Some(dir);
+            item.error = error;
+            out.insert(r, item);
+        }
+    }
+    Ok(out)
+}
+
+/// Let in-flight articles finish, but do not claim another article while paused.
+pub fn set_paused(state: &AppState, job_ref: &str, paused: bool) -> Result<(), String> {
+    let id: i64 = job_ref.parse().map_err(|_| "unknown download")?;
+    let e = engine(state);
+    {
+        let mut inner = e.lock();
+        let job = inner
+            .jobs
+            .get_mut(&id)
+            .ok_or("download no longer running")?;
+        if job.post {
+            return Err("download is already being processed".into());
+        }
+        job.paused = paused;
+    }
+    if !paused {
+        spawn_workers(state, &e);
+    }
+    Ok(())
+}
+
+pub fn remove(
+    state: &AppState,
+    c: &Client,
+    job_ref: &str,
+    delete_files: bool,
+) -> Result<(), String> {
+    let id: i64 = job_ref.parse().map_err(|_| "unknown download")?;
+    let engine = engine(state);
+    engine.lock().jobs.remove(&id);
+    let row = state
+        .with_store(|s| s.usenet_job_row(id))
+        .map_err(|e| e.message().to_owned())?
+        .map_err(|e| e.to_string())?;
+    let _ = state.with_store(|s| s.delete_usenet_job(id));
+    if let (true, Some((_, dir, _, _))) = (delete_files, row) {
+        let base = download_dir(c)?;
+        let dir = PathBuf::from(dir);
+        // Only the job's own folder inside the download folder, never above it.
+        if dir.parent() == Some(base.as_path()) && dir.is_dir() {
+            std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+    }
+    Ok(())
+}
+
+// Store -------------------------------------------------------------------------------------
+
+type JobRow = (i64, String, Vec<u8>, Vec<i64>, bool);
+/// State, folder, error and size of a finished or unknown job.
+type FinishedRow = (String, String, Option<String>, u64);
+
+impl Store {
+    fn add_usenet_job(&self, name: &str, dir: &str, nzb: &[u8]) -> Result<i64, StoreError> {
+        self.conn().execute(
+            "INSERT INTO usenet_job (name, dir, nzb, state, created_at)
+             VALUES (?1, ?2, ?3, 'queued', ?4)",
+            params![name, dir, nzb, auth::now()],
+        )?;
+        Ok(self.conn().last_insert_rowid())
+    }
+
+    fn unfinished_usenet_jobs(&self) -> Result<Vec<JobRow>, StoreError> {
+        let mut st = self.conn().prepare(
+            "SELECT j.id, j.dir, j.nzb, EXISTS (
+                       SELECT 1 FROM download d JOIN download_client c ON c.id = d.client_id
+                       WHERE c.kind = 'usenet' AND d.client_ref = CAST(j.id AS TEXT)
+                         AND d.paused AND d.state IN ('queued', 'downloading'))
+                     FROM usenet_job j WHERE j.state = 'queued' ORDER BY j.id",
+        )?;
+        let jobs: Vec<(i64, String, Vec<u8>, bool)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut parts = self
+            .conn()
+            .prepare("SELECT seg FROM usenet_part WHERE job_id = ?1")?;
+        jobs.into_iter()
+            .map(|(id, dir, nzb, paused)| {
+                let done = parts
+                    .query_map([id], |r| r.get(0))?
+                    .collect::<Result<_, _>>()?;
+                Ok((id, dir, nzb, done, paused))
+            })
+            .collect()
+    }
+
+    fn usenet_part_done(&self, job: i64, seg: usize) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT OR IGNORE INTO usenet_part (job_id, seg) VALUES (?1, ?2)",
+            params![job, seg as i64],
+        )?;
+        Ok(())
+    }
+
+    fn finish_usenet_job(&self, id: i64, error: Option<&str>) -> Result<(), StoreError> {
+        self.conn().execute(
+            "UPDATE usenet_job SET state = ?2, error = ?3, finished_at = ?4 WHERE id = ?1",
+            params![
+                id,
+                if error.is_some() {
+                    "failed"
+                } else {
+                    "completed"
+                },
+                error,
+                auth::now()
+            ],
+        )?;
+        self.conn()
+            .execute("DELETE FROM usenet_part WHERE job_id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// State, folder, error and size of a job the engine no longer holds.
+    fn usenet_job_row(&self, id: i64) -> Result<Option<FinishedRow>, StoreError> {
+        let row: Option<(String, String, Option<String>, Vec<u8>)> = self
+            .conn()
+            .query_row(
+                "SELECT state, dir, error, nzb FROM usenet_job WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        Ok(row.map(|(st, dir, error, xml)| {
+            let total = nzb::parse(&xml).map(|n| n.bytes()).unwrap_or(0);
+            (st, dir, error, total)
+        }))
+    }
+
+    fn delete_usenet_job(&self, id: i64) -> Result<(), StoreError> {
+        self.conn()
+            .execute("DELETE FROM usenet_part WHERE job_id = ?1", [id])?;
+        self.conn()
+            .execute("DELETE FROM usenet_job WHERE id = ?1", [id])?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    /// yEnc as posters write it (escapes for NUL, LF, CR and `=`), lines joined with `\n` as
+    /// the test NNTP server expects.
+    pub fn yenc_article(
+        name: &str,
+        file_size: usize,
+        begin: usize,
+        part: usize,
+        data: &[u8],
+    ) -> Vec<u8> {
+        let mut out = format!(
+            "=ybegin part={part} line=128 size={file_size} name={name}\n=ypart begin={begin} end={}\n",
+            begin + data.len() - 1
+        )
+        .into_bytes();
+        let mut col = 0;
+        for &b in data {
+            let c = b.wrapping_add(42);
+            if matches!(c, 0 | b'\n' | b'\r' | b'=') {
+                out.extend([b'=', c.wrapping_add(64)]);
+                col += 2;
+            } else {
+                out.push(c);
+                col += 1;
+            }
+            if col >= 128 {
+                out.push(b'\n');
+                col = 0;
+            }
+        }
+        if col > 0 {
+            out.push(b'\n');
+        }
+        let crc = {
+            let mut c = !0u32;
+            for &b in data {
+                c ^= u32::from(b);
+                for _ in 0..8 {
+                    c = if c & 1 == 1 {
+                        0xEDB8_8320 ^ (c >> 1)
+                    } else {
+                        c >> 1
+                    };
+                }
+            }
+            !c
+        };
+        out.extend(format!("=yend size={} part={part} pcrc32={crc:08x}", data.len()).as_bytes());
+        out
+    }
+
+    /// A file split into articles plus its NZB; ids are `<prefix>-<n>@test`.
+    pub fn post(
+        prefix: &str,
+        name: &str,
+        data: &[u8],
+        part_size: usize,
+    ) -> (Vec<(String, Vec<u8>)>, Vec<u8>) {
+        post_files(prefix, &[(name.to_owned(), data.to_vec())], part_size)
+    }
+
+    /// Several files in one NZB; ids are `<prefix>-<file>-<n>@test`, except a single file
+    /// keeps `<prefix>-<n>@test`.
+    pub fn post_files(
+        prefix: &str,
+        files: &[(String, Vec<u8>)],
+        part_size: usize,
+    ) -> (Vec<(String, Vec<u8>)>, Vec<u8>) {
+        let mut articles = Vec::new();
+        let mut xml = String::new();
+        for (f, (name, data)) in files.iter().enumerate() {
+            let mut segs = String::new();
+            let count = data.len().div_ceil(part_size);
+            for (n, chunk) in data.chunks(part_size).enumerate() {
+                let id = if files.len() == 1 {
+                    format!("{prefix}-{n}@test")
+                } else {
+                    format!("{prefix}-{f}-{n}@test")
+                };
+                let body = yenc_article(name, data.len(), n * part_size + 1, n + 1, chunk);
+                segs.push_str(&format!(
+                    r#"<segment bytes="{}" number="{}">{id}</segment>"#,
+                    body.len(),
+                    n + 1
+                ));
+                articles.push((id, body));
+            }
+            xml.push_str(&format!(
+                r#"<file subject="[{}/{}] - &quot;{name}&quot; yEnc (1/{count})"><groups><group>a.b.test</group></groups><segments>{segs}</segments></file>"#,
+                f + 1,
+                files.len()
+            ));
+        }
+        let nzb = format!(
+            r#"<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">{xml}</nzb>"#
+        );
+        (articles, nzb.into_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::testing::{post, post_files};
+    use super::*;
+    use crate::downloads::{ClientKind, ClientOptions};
+    use crate::server::testing::state;
+    use crate::usenet::ServerInput;
+
+    fn data(len: usize) -> Vec<u8> {
+        // Every byte value, including the ones yEnc escapes.
+        (0..len).map(|i| (i * 7 + i / 251) as u8).collect()
+    }
+
+    fn client(dir: &Path) -> Client {
+        Client {
+            id: 1,
+            name: "Eingebaut".into(),
+            kind: ClientKind::Usenet,
+            url: String::new(),
+            username: None,
+            category: "symmedia".into(),
+            path_map: Vec::new(),
+            enabled: true,
+            priority: 1,
+            last_error: None,
+            last_ok_at: None,
+            has_secret: false,
+            options: ClientOptions {
+                download_dir: Some(dir.to_string_lossy().into_owned()),
+                ..ClientOptions::default()
+            },
+        }
+    }
+
+    fn add_server(state: &AppState, name: &str, port: u16, priority: u32, connections: u32) {
+        let input = ServerInput {
+            name: name.into(),
+            host: "127.0.0.1".into(),
+            port: Some(port),
+            tls: false,
+            username: Some("u".into()),
+            password: Some("p".into()),
+            connections,
+            priority,
+            enabled: true,
+        };
+        state
+            .with_store(|s| s.save_usenet_server(None, &input))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+
+    fn wait_final(state: &AppState, id: &str) -> ItemStatus {
+        let start = Instant::now();
+        loop {
+            let st = status(state, &[id.to_owned()]).unwrap().remove(id).unwrap();
+            if matches!(st.state, ItemState::Completed | ItemState::Failed) {
+                return st;
+            }
+            assert!(start.elapsed() < Duration::from_secs(60), "stuck: {st:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn removed_usenet_job_ids_are_not_reused() {
+        let (dir, state) = state();
+        let old = state
+            .with_store(|s| {
+                let id = s.add_usenet_job("Old", "/old", b"old").unwrap();
+                s.delete_usenet_job(id).unwrap();
+                id
+            })
+            .unwrap();
+        drop(state);
+        let s = Store::open(dir.path()).unwrap();
+        let new = s.add_usenet_job("New", "/new", b"new").unwrap();
+        assert!(new > old, "a late worker still holds job ID {old}");
+        assert!(s.usenet_job_row(old).unwrap().is_none());
+    }
+
+    /// Bit-equal download over several connections; the article the first server lacks comes
+    /// from the backup server, which is asked for nothing else.
+    #[test]
+    fn download_with_backup_server() {
+        let original = data(200_000);
+        let (articles, nzb) = post("a", "Film.mkv", &original, 7_000);
+        let gap = articles[5].0.clone();
+        let primary: Vec<_> = articles
+            .iter()
+            .filter(|(id, _)| *id != gap)
+            .cloned()
+            .collect();
+        let (p1, log1) = crate::nntp::testing::serve_with("u", "p", primary, Duration::ZERO);
+        let (p2, log2) =
+            crate::nntp::testing::serve_with("u", "p", articles.clone(), Duration::ZERO);
+        let (_dir, state) = state();
+        add_server(&state, "Haupt", p1, 0, 4);
+        add_server(&state, "Reserve", p2, 1, 2);
+        let downloads = tempfile::tempdir().unwrap();
+        let c = client(downloads.path());
+        let id = add(&state, &c, "Film.2026.German.1080p", &nzb).unwrap();
+        let st = wait_final(&state, &id);
+        assert_eq!(st.state, ItemState::Completed, "{st:?}");
+        let path = PathBuf::from(st.path.unwrap());
+        assert_eq!(path, downloads.path().join("Film.2026.German.1080p"));
+        assert!(std::fs::read(path.join("Film.mkv")).unwrap() == original);
+        assert_eq!(
+            *log2.lock().unwrap(),
+            vec![gap.clone()],
+            "backup asked only for the gap"
+        );
+        assert!(log1.lock().unwrap().contains(&gap));
+        remove(&state, &c, &id, true).unwrap();
+        assert!(!path.exists());
+        assert!(status(&state, &[id]).unwrap().is_empty());
+        shutdown(&state);
+    }
+
+    /// Stopped in the middle, a new engine on the same database fetches only the rest.
+    #[test]
+    fn restart_fetches_only_the_rest() {
+        let original = data(120_000);
+        let (articles, nzb) = post("r", "Serie.mkv", &original, 4_000);
+        let total = articles.len();
+        let (port, log) =
+            crate::nntp::testing::serve_with("u", "p", articles, Duration::from_millis(15));
+        let (dir, state) = state();
+        add_server(&state, "Haupt", port, 0, 1);
+        let downloads = tempfile::tempdir().unwrap();
+        let c = client(downloads.path());
+        let id = add(&state, &c, "Serie.S01E01", &nzb).unwrap();
+        let start = Instant::now();
+        while log.lock().unwrap().len() < total / 3 {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        shutdown(&state);
+        let before = log.lock().unwrap().len();
+        assert!(before < total, "stopped before the end");
+        drop(state);
+
+        let again = AppState::new(Store::open(dir.path()).unwrap());
+        resume(&again);
+        let st = wait_final(&again, &id);
+        assert_eq!(st.state, ItemState::Completed, "{st:?}");
+        let file = PathBuf::from(st.path.unwrap()).join("Serie.mkv");
+        assert!(std::fs::read(file).unwrap() == original);
+        let requests = log.lock().unwrap().clone();
+        let mut unique = requests.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), total);
+        // At most the article in flight at the stop is fetched twice.
+        assert!(
+            requests.len() <= total + 1,
+            "{} requests for {total}",
+            requests.len()
+        );
+        shutdown(&again);
+    }
+
+    /// An article on no server fails the download with a clear message.
+    #[test]
+    fn missing_everywhere_fails() {
+        let original = data(30_000);
+        let (articles, nzb) = post("m", "Kaputt.mkv", &original, 5_000);
+        let some: Vec<_> = articles.into_iter().skip(1).collect();
+        let port = crate::nntp::testing::serve_with("u", "p", some, Duration::ZERO).0;
+        let (_dir, state) = state();
+        add_server(&state, "Haupt", port, 0, 2);
+        let downloads = tempfile::tempdir().unwrap();
+        let id = add(&state, &client(downloads.path()), "Kaputt", &nzb).unwrap();
+        let st = wait_final(&state, &id);
+        assert_eq!(st.state, ItemState::Failed);
+        assert_eq!(
+            st.error.as_deref(),
+            Some("1 of 6 articles are on none of the news servers, no PAR2 to repair them")
+        );
+        shutdown(&state);
+    }
+
+    /// A file with a PAR2 set made by par2-rs: posted as the file, the index and the repair
+    /// volumes (`<name>.vol…+N.par2`).
+    fn with_par2(name: &str, data: &[u8]) -> Vec<(String, Vec<u8>)> {
+        let src = tempfile::tempdir().unwrap();
+        let file = src.path().join(name);
+        std::fs::write(&file, data).unwrap();
+        let mut options = par2_rs::Par2CreatorOptions::with_output(
+            src.path().join(format!("{name}.par2")),
+            Some(src.path().to_path_buf()),
+            vec![file.clone()],
+        );
+        options.block_sizing = par2_rs::BlockSizing::Bytes(4096);
+        options.recovery_amount = par2_rs::RecoveryAmount::Percent(15);
+        options.volume_count = Some(3);
+        let creator = par2_rs::Par2Creator::new(options);
+        creator.create(&creator.plan().unwrap()).unwrap();
+        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(src.path())
+            .unwrap()
+            .flatten()
+            .map(|e| {
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    std::fs::read(e.path()).unwrap(),
+                )
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn run(
+        files: &[(String, Vec<u8>)],
+        drop: &[usize],
+    ) -> (ItemStatus, PathBuf, Vec<String>, tempfile::TempDir) {
+        let (articles, nzb) = post_files("p", files, 10_000);
+        let served: Vec<_> = articles
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !drop.contains(i))
+            .map(|(_, a)| a.clone())
+            .collect();
+        let (port, log) = crate::nntp::testing::serve_with("u", "p", served, Duration::ZERO);
+        let (_dir, state) = state();
+        add_server(&state, "Haupt", port, 0, 3);
+        let downloads = tempfile::tempdir().unwrap();
+        let id = add(&state, &client(downloads.path()), "Film", &nzb).unwrap();
+        let st = wait_final(&state, &id);
+        shutdown(&state);
+        let path = PathBuf::from(st.path.clone().unwrap());
+        let requested = log.lock().unwrap().clone();
+        (st, path, requested, downloads)
+    }
+
+    /// Phase 4: an undamaged set is checked without fetching a single repair volume, and the
+    /// PAR2 files are gone afterwards.
+    #[test]
+    fn par2_verified_without_repair_volumes() {
+        let original = data(150_000);
+        let files = with_par2("Film.mkv", &original);
+        assert!(
+            files.iter().filter(|(n, _)| n.contains(".vol")).count() >= 2,
+            "{:?}",
+            files.iter().map(|f| &f.0).collect::<Vec<_>>()
+        );
+        let (st, path, requested, _keep) = run(&files, &[]);
+        assert_eq!(st.state, ItemState::Completed, "{st:?}");
+        assert!(std::fs::read(path.join("Film.mkv")).unwrap() == original);
+        let vol = files.iter().position(|(n, _)| n.contains(".vol")).unwrap();
+        assert!(
+            !requested
+                .iter()
+                .any(|id| id.starts_with(&format!("p-{vol}-"))),
+            "a repair volume was fetched: {requested:?}"
+        );
+        let left: Vec<_> = std::fs::read_dir(&path)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left, ["Film.mkv"], "PAR2 files removed");
+    }
+
+    /// Phase 4: two missing articles are repaired bit-equal with repair volumes fetched only
+    /// now; too much damage fails as "not repairable".
+    #[test]
+    fn par2_repairs_with_held_volumes_or_gives_up() {
+        let original = data(150_000);
+        let files = with_par2("Film.mkv", &original);
+        let film = files.iter().position(|(n, _)| n == "Film.mkv").unwrap();
+        let (articles, _) = post_files("p", &files, 10_000);
+        let film_articles: Vec<usize> = articles
+            .iter()
+            .enumerate()
+            .filter(|(_, (id, _))| id.starts_with(&format!("p-{film}-")))
+            .map(|(i, _)| i)
+            .collect();
+        let (st, path, requested, _keep) = run(&files, &film_articles[3..5]);
+        assert_eq!(st.state, ItemState::Completed, "{st:?}");
+        assert!(
+            std::fs::read(path.join("Film.mkv")).unwrap() == original,
+            "repaired bit-equal"
+        );
+        assert!(requested.iter().any(|id| {
+            let f: usize = id.split('-').nth(1).unwrap().parse().unwrap();
+            files[f].0.contains(".vol")
+        }));
+
+        let (st, _, requested, _keep) = run(&files, &film_articles[..film_articles.len() / 2]);
+        assert_eq!(st.state, ItemState::Failed, "{st:?}");
+        assert!(st.error.unwrap().starts_with("not repairable"), "message");
+        assert!(
+            !requested.iter().any(|id| {
+                let f: usize = id.split('-').nth(1).unwrap().parse().unwrap();
+                files[f].0.contains(".vol")
+            }),
+            "no repair volume fetched when all of them cannot be enough"
+        );
+    }
+
+    /// CRC-32 (IEEE, as RAR and zip write it).
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for byte in data {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    /// A single-volume RAR4 archive with one stored member, as a post without a compressor
+    /// would carry it: header CRC-16 is the low half of the header's CRC-32 from HEAD_TYPE on.
+    fn rar4(name: &str, data: &[u8]) -> Vec<u8> {
+        fn header(kind: u8, flags: u16, body: &[u8]) -> Vec<u8> {
+            let size = 7 + body.len();
+            let mut head = vec![0u8, 0, kind];
+            head.extend_from_slice(&flags.to_le_bytes());
+            head.extend_from_slice(&(size as u16).to_le_bytes());
+            head.extend_from_slice(body);
+            let crc = (crc32(&head[2..]) & 0xFFFF) as u16;
+            head[..2].copy_from_slice(&crc.to_le_bytes());
+            head
+        }
+        let mut out = RAR4_MAGIC.to_vec();
+        out.extend(header(0x73, 0, &[0u8; 6]));
+        let mut file = Vec::new();
+        file.extend_from_slice(&(data.len() as u32).to_le_bytes()); // packed size
+        file.extend_from_slice(&(data.len() as u32).to_le_bytes()); // unpacked size
+        file.push(3); // host OS: Unix
+        file.extend_from_slice(&crc32(data).to_le_bytes());
+        file.extend_from_slice(&0u32.to_le_bytes()); // DOS time
+        file.push(29); // unpack version
+        file.push(0x30); // method: store
+        file.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        file.extend_from_slice(&0u32.to_le_bytes()); // attributes
+        file.extend_from_slice(name.as_bytes());
+        out.extend(header(0x74, 0x8000, &file));
+        out.extend_from_slice(data);
+        out.extend(header(0x7b, 0, &[]));
+        out
+    }
+
+    /// The extraction helper next to the test binary: a plain `cargo test` builds it with the
+    /// other targets, a `--lib`-only run does not.
+    fn unrar_helper() -> Option<PathBuf> {
+        let exe = std::env::current_exe().ok()?;
+        let path = exe.parent()?.parent()?.join(crate::unrar::HELPER);
+        path.is_file().then_some(path)
+    }
+
+    /// #92: an obfuscated post names its volume `a1b2c3` and the video inside `d4e5f6.mkv`;
+    /// the signature finds the volume, the engine extracts it and the import finds the video
+    /// through the release name.
+    #[test]
+    fn obfuscated_rar_download_is_extracted() {
+        let Some(helper) = unrar_helper() else {
+            eprintln!("{} not built, skipping", crate::unrar::HELPER);
+            return;
+        };
+        let video = data(2_000);
+        let archive = rar4("d4e5f6.mkv", &video);
+        let (articles, nzb) = post("o", "a1b2c3", &archive, 700);
+        let port = crate::nntp::testing::serve_with("u", "p", articles, Duration::ZERO).0;
+        let (_dir, state) = state();
+        let state = state.with_unrar(helper);
+        add_server(&state, "Haupt", port, 0, 2);
+        let downloads = tempfile::tempdir().unwrap();
+        let name = "Dexter.Resurrection.2025.S02E06.German.DL.1080p.WEB.h264-OBF";
+        let id = add(&state, &client(downloads.path()), name, &nzb).unwrap();
+        let st = wait_final(&state, &id);
+        assert_eq!(st.state, ItemState::Completed, "{st:?}");
+        let path = PathBuf::from(st.path.unwrap());
+        assert_eq!(std::fs::read(path.join("d4e5f6.mkv")).unwrap(), video);
+        assert!(!path.join("a1b2c3").exists(), "the volume is gone");
+        assert_eq!(
+            crate::import::pick_files(&path, crate::library::LibraryKind::Series, name).unwrap(),
+            vec![(path.join("d4e5f6.mkv"), Some((2, 6)))]
+        );
+        shutdown(&state);
+    }
+
+    /// #92 with a PAR2 set: the set restores the real volume name before the repair, the
+    /// repair keeps working and the volume is extracted.
+    #[test]
+    fn obfuscated_rar_with_par2_is_restored_and_extracted() {
+        let Some(helper) = unrar_helper() else {
+            eprintln!("{} not built, skipping", crate::unrar::HELPER);
+            return;
+        };
+        let video = data(3_000);
+        let files = with_par2("x.part01.rar", &rar4("d4e5f6.mkv", &video));
+        let posted: Vec<(String, Vec<u8>)> = files
+            .into_iter()
+            .map(|(name, bytes)| match name.as_str() {
+                "x.part01.rar" => ("a1b2c3".to_owned(), bytes),
+                _ => (name, bytes),
+            })
+            .collect();
+        let (articles, nzb) = post_files("p", &posted, 5_000);
+        let port = crate::nntp::testing::serve_with("u", "p", articles, Duration::ZERO).0;
+        let (_dir, state) = state();
+        let state = state.with_unrar(helper);
+        add_server(&state, "Haupt", port, 0, 2);
+        let downloads = tempfile::tempdir().unwrap();
+        let id = add(
+            &state,
+            &client(downloads.path()),
+            "Dexter.Resurrection.2025.S02E06.German.DL.1080p.WEB.h264-OBF",
+            &nzb,
+        )
+        .unwrap();
+        let st = wait_final(&state, &id);
+        assert_eq!(st.state, ItemState::Completed, "{st:?}");
+        let path = PathBuf::from(st.path.unwrap());
+        assert_eq!(std::fs::read(path.join("d4e5f6.mkv")).unwrap(), video);
+        let left: Vec<_> = std::fs::read_dir(&path)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, ["d4e5f6.mkv"], "volume and PAR2 files removed");
+        shutdown(&state);
+    }
+
+    /// Signature and ordering of volumes whose names say nothing (#92).
+    #[test]
+    fn rar_volumes_are_found_by_signature() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rar5 = RAR5_MAGIC.to_vec();
+        rar5.extend_from_slice(b"not a real header");
+        for (name, bytes) in [
+            ("q7w8e9", rar5.as_slice()),
+            ("a1b2c3", rar4("x.mkv", b"x").as_slice()),
+            ("notes.nfo", b"no rar here".as_slice()),
+            ("film.mkv", b"video bytes".as_slice()),
+        ] {
+            std::fs::write(dir.path().join(name), bytes).unwrap();
+        }
+        let names: Vec<String> = rar_volumes(dir.path())
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["a1b2c3", "q7w8e9"]);
+        let (first, second) = (dir.path().join("a1b2c3"), dir.path().join("q7w8e9"));
+        assert!(is_rar(&first) && is_rar(&second));
+        assert!(!is_rar(&dir.path().join("notes.nfo")));
+        assert!(!is_rar(&dir.path().join("film.mkv")));
+        assert!(rar_name("x.PART02.RAR") && rar_name("x.r10") && !rar_name("a1b2c3"));
+    }
+
+    /// The PAR2 set keeps the real name of an obfuscated data file (#92).
+    #[test]
+    fn par2_restores_an_obfuscated_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("x.part01.rar");
+        std::fs::write(&file, data(20_000)).unwrap();
+        let mut options = par2_rs::Par2CreatorOptions::with_output(
+            dir.path().join("x.par2"),
+            Some(dir.path().to_path_buf()),
+            vec![file.clone()],
+        );
+        options.block_sizing = par2_rs::BlockSizing::Bytes(4096);
+        options.recovery_amount = par2_rs::RecoveryAmount::Percent(10);
+        let creator = par2_rs::Par2Creator::new(options);
+        creator.create(&creator.plan().unwrap()).unwrap();
+        std::fs::rename(&file, dir.path().join("a1b2c3")).unwrap();
+        restore_names(dir.path());
+        assert!(file.exists(), "the real name is back");
+        assert!(!dir.path().join("a1b2c3").exists());
+        // Without a PAR2 set nothing is renamed, and a missing folder is no error.
+        let bare = tempfile::tempdir().unwrap();
+        std::fs::write(bare.path().join("d4e5f6"), b"no set").unwrap();
+        restore_names(bare.path());
+        assert!(bare.path().join("d4e5f6").exists());
+    }
+
+    #[test]
+    fn repair_volume_choice() {
+        assert_eq!(volume_blocks("x.vol067+67.par2"), Some(67));
+        assert_eq!(volume_blocks("X.VOL00+01.PAR2"), Some(1));
+        assert_eq!(volume_blocks("x.par2"), None);
+        let dir = tempfile::tempdir().unwrap();
+        for n in [
+            "a.r01",
+            "a.rar",
+            "a.r00",
+            "b.part10.rar",
+            "b.part2.rar",
+            "b.part1.rar",
+            "a.nfo",
+        ] {
+            std::fs::write(dir.path().join(n), b"").unwrap();
+        }
+        let order: Vec<String> = rar_volumes(dir.path())
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "a.rar",
+                "b.part1.rar",
+                "b.part2.rar",
+                "b.part10.rar",
+                "a.r00",
+                "a.r01"
+            ]
+        );
+    }
+
+    #[test]
+    fn names_stay_inside_the_folder() {
+        assert_eq!(safe_name("../../etc/passwd", 3), "_.._etc_passwd");
+        assert_eq!(safe_name("..", 2), "file2");
+        assert_eq!(safe_name(" a\nb.mkv ", 0), "a_b.mkv");
+    }
+}

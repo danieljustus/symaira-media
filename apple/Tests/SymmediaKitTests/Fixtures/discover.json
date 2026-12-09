@@ -1,0 +1,17 @@
+{
+ "body": {
+  "results": [
+   {
+    "kind": "movie",
+    "name": "Cosmos Laundromat",
+    "status": null,
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q20968125",
+    "year": 2015
+   }
+  ],
+  "schema_version": 1
+ },
+ "status": 200
+}

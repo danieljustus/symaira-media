@@ -1,0 +1,11 @@
+{
+ "body": {
+  "error": {
+   "code": "unauthenticated",
+   "details": {},
+   "message": "valid session required"
+  },
+  "schema_version": 1
+ },
+ "status": 401
+}

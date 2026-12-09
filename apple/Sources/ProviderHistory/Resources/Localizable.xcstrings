@@ -1,0 +1,456 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ Options": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@-Optionen"
+          }
+        }
+      }
+    },
+    "%@ is now active at the provider. Nothing was imported; fetch again to confirm.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Anbieter ist jetzt „%@“ aktiv. Nichts übernommen; ruf erneut ab, um es zu bestätigen."
+          }
+        }
+      }
+    },
+    "%@ profile": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@-Profil"
+          }
+        }
+      }
+    },
+    "%d entries found": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d Einträge gefunden"
+          }
+        }
+      }
+    },
+    "%d new": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d neu"
+          }
+        }
+      }
+    },
+    "%d new, %d already there. %d matched to titles, %d still open in your history.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d neu, %d schon vorhanden. %d Titeln zugeordnet, %d noch offen in deinem Verlauf."
+          }
+        }
+      }
+    },
+    "Another account is active at the provider. Nothing was imported; fetch again to confirm.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Anbieter ist ein anderes Konto aktiv. Nichts übernommen; ruf erneut ab, um es zu bestätigen."
+          }
+        }
+      }
+    },
+    "Automatic: the app fetches new entries when you open it, at most every 6 hours, and only while the same provider profile is active.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatisch: Die App holt neue Einträge, wenn du sie öffnest, höchstens alle 6 Stunden und nur, solange dasselbe Anbieterprofil aktiv ist."
+          }
+        }
+      }
+    },
+    "Cancel": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abbrechen"
+          }
+        }
+      }
+    },
+    "Choose Another Profile at the Provider": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anderes Profil beim Anbieter wählen"
+          }
+        }
+      }
+    },
+    "Connect": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinden"
+          }
+        }
+      }
+    },
+    "Connect to your server first.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinde dich zuerst mit deinem Server."
+          }
+        }
+      }
+    },
+    "Connect to your server to fetch your history from streaming services.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinde dich mit deinem Server, um deinen Verlauf von Streamingdiensten abzurufen."
+          }
+        }
+      }
+    },
+    "Disconnect %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ trennen"
+          }
+        }
+      }
+    },
+    "Disconnect?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbindung trennen?"
+          }
+        }
+      }
+    },
+    "Disconnect…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbindung trennen …"
+          }
+        }
+      }
+    },
+    "Done": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fertig"
+          }
+        }
+      }
+    },
+    "Fetch": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrufen"
+          }
+        }
+      }
+    },
+    "Fetch Automatically": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatisch abrufen"
+          }
+        }
+      }
+    },
+    "Fetch History": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verlauf abrufen"
+          }
+        }
+      }
+    },
+    "Fetched %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abgerufen %@"
+          }
+        }
+      }
+    },
+    "Fetched directly from your %@ account. Entries already on the server are not imported twice.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direkt aus deinem %@-Konto abgerufen. Einträge, die schon auf dem Server sind, werden nicht doppelt übernommen."
+          }
+        }
+      }
+    },
+    "Fetching your history…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verlauf wird abgerufen …"
+          }
+        }
+      }
+    },
+    "Fetching…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird abgerufen …"
+          }
+        }
+      }
+    },
+    "History imported": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verlauf übernommen"
+          }
+        }
+      }
+    },
+    "Import History": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verlauf übernehmen"
+          }
+        }
+      }
+    },
+    "Not available": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht verfügbar"
+          }
+        }
+      }
+    },
+    "Not connected": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht verbunden"
+          }
+        }
+      }
+    },
+    "Period": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zeitraum"
+          }
+        }
+      }
+    },
+    "Preview": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vorschau"
+          }
+        }
+      }
+    },
+    "Profile": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profil"
+          }
+        }
+      }
+    },
+    "Sign in and choose your profile. Then tap Fetch History.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melde dich an und wähle dein Profil. Tippe dann auf „Verlauf abrufen“."
+          }
+        }
+      }
+    },
+    "Sign-in expired. Fetch again to sign in.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anmeldung abgelaufen. Ruf erneut ab, um dich anzumelden."
+          }
+        }
+      }
+    },
+    "Signing in to a provider needs iOS 26 or later.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Anmeldung bei einem Anbieter braucht iOS 26 oder neuer."
+          }
+        }
+      }
+    },
+    "Signs the app out at the provider. The history already on your server stays.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldet die App beim Anbieter ab. Der Verlauf auf deinem Server bleibt."
+          }
+        }
+      }
+    },
+    "Streaming Services": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Streamingdienste"
+          }
+        }
+      }
+    },
+    "The last automatic fetch failed. It is tried again later.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der letzte automatische Abruf ist fehlgeschlagen. Er wird später erneut versucht."
+          }
+        }
+      }
+    },
+    "The provider reports no history for this profile.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Anbieter meldet für dieses Profil keinen Verlauf."
+          }
+        }
+      }
+    },
+    "The provider returned an unexpected history. Nothing was imported; try again later.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Anbieter hat einen unerwarteten Verlauf geliefert. Nichts übernommen; versuch es später erneut."
+          }
+        }
+      }
+    },
+    "This history belongs to %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Verlauf gehört zu %@"
+          }
+        }
+      }
+    },
+    "This profile imported from another account of this provider so far. Import only if the history below belongs to the profile.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Profil hat bisher von einem anderen Konto dieses Anbieters übernommen. Übernimm nur, wenn der Verlauf unten zu diesem Profil gehört."
+          }
+        }
+      }
+    },
+    "You are not signed in yet. Sign in on the provider's page and choose your profile.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du bist noch nicht angemeldet. Melde dich auf der Seite des Anbieters an und wähle dein Profil."
+          }
+        }
+      }
+    },
+    "You sign in on the provider's own page; Symaira Media never sees your password. The session stays on this iPhone. Only the titles and times you watched go to your server, for the active profile.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du meldest dich auf der Seite des Anbieters an; Symaira Media sieht dein Passwort nie. Die Sitzung bleibt auf diesem iPhone. Nur gesehene Titel und Zeitpunkte gehen an deinen Server, für das aktive Profil."
+          }
+        }
+      }
+    },
+    "automatic": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "automatisch"
+          }
+        }
+      }
+    },
+    "manual": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "manuell"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

@@ -1,0 +1,724 @@
+//! Reading scene release names (M2a phase 3; R04, R37, D29). IO-free.
+//!
+//! Release names are untrusted text from indexers. The parser never fails: it extracts what the
+//! name states and leaves the rest unknown. The decision treats unknown values explicitly, and the
+//! import later checks the real file (ffprobe), so a name is a claim, never proof.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoCodec {
+    H264,
+    Hevc,
+    Av1,
+    Vvc,
+    Vc1,
+    Mpeg2,
+    /// MPEG-4 Part 2 (XviD, DivX).
+    Mpeg4,
+}
+
+impl VideoCodec {
+    pub const ALL: [VideoCodec; 7] = [
+        Self::H264,
+        Self::Hevc,
+        Self::Av1,
+        Self::Vvc,
+        Self::Vc1,
+        Self::Mpeg2,
+        Self::Mpeg4,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::H264 => "h264",
+            Self::Hevc => "hevc",
+            Self::Av1 => "av1",
+            Self::Vvc => "vvc",
+            Self::Vc1 => "vc1",
+            Self::Mpeg2 => "mpeg2",
+            Self::Mpeg4 => "mpeg4",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.as_str() == s)
+    }
+}
+
+/// Where the video comes from, ordered from worst to best.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    Cam,
+    Telesync,
+    Telecine,
+    Screener,
+    Dvd,
+    Tv,
+    #[serde(rename = "webrip")]
+    WebRip,
+    Web,
+    #[serde(rename = "bluray")]
+    BluRay,
+    Remux,
+}
+
+impl Source {
+    pub const ALL: [Source; 10] = [
+        Self::Cam,
+        Self::Telesync,
+        Self::Telecine,
+        Self::Screener,
+        Self::Dvd,
+        Self::Tv,
+        Self::WebRip,
+        Self::Web,
+        Self::BluRay,
+        Self::Remux,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cam => "cam",
+            Self::Telesync => "telesync",
+            Self::Telecine => "telecine",
+            Self::Screener => "screener",
+            Self::Dvd => "dvd",
+            Self::Tv => "tv",
+            Self::WebRip => "webrip",
+            Self::Web => "web",
+            Self::BluRay => "bluray",
+            Self::Remux => "remux",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.as_str() == s)
+    }
+
+    /// Recorded in the cinema or leaked before release; never wanted by default.
+    pub fn is_pre_release(self) -> bool {
+        matches!(
+            self,
+            Self::Cam | Self::Telesync | Self::Telecine | Self::Screener
+        )
+    }
+}
+
+/// A dub made from the cinema sound (line) or a microphone (mic); poor quality.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PoorDub {
+    Line,
+    Mic,
+}
+
+/// How the audio languages were found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LanguageEvidence {
+    /// The name states the languages.
+    Tagged,
+    /// No language in the name; international scene names are English then.
+    Assumed,
+    /// "MULTi": several languages, which ones is unknown until the file is checked.
+    Multi,
+    /// No language in the name; the indexer serves one language and names it (issue #100).
+    Indexer,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Release {
+    pub name: String,
+    /// Title as written in the name, words separated by single spaces.
+    pub title: String,
+    pub year: Option<i32>,
+    pub season: Option<u32>,
+    /// Empty for movies and season packs.
+    pub episodes: Vec<u32>,
+    /// Vertical resolution stated by the name.
+    pub height: Option<u32>,
+    pub source: Option<Source>,
+    pub video: Option<VideoCodec>,
+    pub hdr: bool,
+    pub dolby_vision: bool,
+    /// Audio languages, ISO 639-2/B.
+    pub languages: Vec<String>,
+    pub language_evidence: LanguageEvidence,
+    /// "DL": the local dub plus the original language.
+    pub dual_language: bool,
+    /// Subtitle languages named before "SUBBED"; they say nothing about the audio.
+    pub subtitles: Vec<String>,
+    pub poor_dub: Option<PoorDub>,
+    /// DVD or Blu-ray image, VCD or SVCD: not a playable file.
+    pub disc_image: bool,
+    /// PROPER, REPACK or RERIP: a fixed release.
+    pub fixed: bool,
+    pub group: Option<String>,
+}
+
+impl Release {
+    /// The height used for rules: stated, else what the source implies.
+    pub fn effective_height(&self) -> Option<u32> {
+        self.height.or(match self.source {
+            Some(Source::Dvd | Source::Tv) => Some(576),
+            Some(s) if s.is_pre_release() => Some(480),
+            _ => None,
+        })
+    }
+
+    pub fn is_season_pack(&self) -> bool {
+        self.season.is_some() && self.episodes.is_empty()
+    }
+}
+
+/// ISO 639-2/B code of one language named in English ("German" from TVmaze), if known here.
+pub fn language_code(name: &str) -> Option<&'static str> {
+    match language(&name.trim().to_ascii_lowercase())? {
+        [one] => Some(one),
+        _ => None,
+    }
+}
+
+fn language(token: &str) -> Option<&'static [&'static str]> {
+    Some(match token {
+        "german" | "ger" | "deutsch" => &["ger"],
+        "english" | "eng" => &["eng"],
+        "french" | "truefrench" | "vff" | "vfq" | "vf2" => &["fre"],
+        "dutch" | "flemish" => &["dut"],
+        "nordic" => &["dan", "nor", "swe", "fin"],
+        "danish" => &["dan"],
+        "swedish" => &["swe"],
+        "norwegian" => &["nor"],
+        "finnish" => &["fin"],
+        "polish" => &["pol"],
+        "czech" => &["cze"],
+        "slovak" => &["slo"],
+        "hungarian" => &["hun"],
+        "spanish" | "castellano" => &["spa"],
+        "italian" | "ita" => &["ita"],
+        "portuguese" => &["por"],
+        "russian" => &["rus"],
+        "turkish" => &["tur"],
+        "japanese" => &["jpn"],
+        "korean" => &["kor"],
+        "chinese" => &["chi"],
+        _ => return None,
+    })
+}
+
+fn source(token: &str) -> Option<Source> {
+    Some(match token {
+        "cam" | "hdcam" | "camrip" => Source::Cam,
+        "ts" | "telesync" | "hdts" | "tsrip" => Source::Telesync,
+        "tc" | "telecine" => Source::Telecine,
+        "scr" | "screener" | "dvdscr" | "dvdscreener" | "bdscr" | "webscreener" => Source::Screener,
+        "hdtv" | "pdtv" | "sdtv" | "dsr" | "tvrip" | "hdtvrip" => Source::Tv,
+        "dvdrip" | "dvd" | "dvdr" | "dvd5" | "dvd9" | "svcd" | "vcd" => Source::Dvd,
+        "webrip" => Source::WebRip,
+        "web" | "webdl" | "webhd" => Source::Web,
+        "bluray" | "blueray" | "bdrip" | "brrip" | "bdr" | "bd25" | "bd50" | "uhdbd" | "hddvd" => {
+            Source::BluRay
+        }
+        "remux" => Source::Remux,
+        _ => return None,
+    })
+}
+
+fn codec(token: &str) -> Option<VideoCodec> {
+    Some(match token {
+        "x264" | "h264" | "avc" => VideoCodec::H264,
+        "x265" | "h265" | "hevc" => VideoCodec::Hevc,
+        "av1" => VideoCodec::Av1,
+        "x266" | "h266" | "vvc" | "vvenc" => VideoCodec::Vvc,
+        "vc1" => VideoCodec::Vc1,
+        "mpeg2" | "svcd" | "vcd" => VideoCodec::Mpeg2,
+        "xvid" | "divx" => VideoCodec::Mpeg4,
+        _ => return None,
+    })
+}
+
+fn height(token: &str) -> Option<u32> {
+    Some(match token {
+        "4320p" => 4320,
+        "2160p" | "4k" | "uhd" => 2160,
+        "1440p" => 1440,
+        "1080p" | "1080i" => 1080,
+        "720p" => 720,
+        "576p" | "576i" => 576,
+        "480p" | "480i" => 480,
+        _ => return None,
+    })
+}
+
+fn year(token: &str) -> Option<i32> {
+    if token.len() != 4 {
+        return None;
+    }
+    let y: i32 = token.parse().ok()?;
+    (1900..=2099).contains(&y).then_some(y)
+}
+
+/// `s01e02`, `s01e02e03`, `s01` and `1x02`.
+fn season_episode(token: &str) -> Option<(u32, Vec<u32>)> {
+    if let Some(rest) = token.strip_prefix('s') {
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        if digits.is_empty() || digits.len() > 3 {
+            return None;
+        }
+        let season = digits.parse().ok()?;
+        let mut tail = &rest[digits.len()..];
+        let mut episodes = Vec::new();
+        while let Some(t) = tail.strip_prefix('e') {
+            let d: String = t.chars().take_while(char::is_ascii_digit).collect();
+            if d.is_empty() {
+                return None;
+            }
+            episodes.push(d.parse().ok()?);
+            tail = &t[d.len()..];
+        }
+        return tail.is_empty().then_some((season, episodes));
+    }
+    let (s, e) = token.split_once('x')?;
+    if s.is_empty() || s.len() > 2 || e.len() < 2 || e.len() > 3 {
+        return None;
+    }
+    if !s.chars().chain(e.chars()).all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some((s.parse().ok()?, vec![e.parse().ok()?]))
+}
+
+/// `e1342`: an episode number without season (daily shows, anime).
+fn absolute_episode(token: &str) -> Option<u32> {
+    let d = token.strip_prefix('e')?;
+    (d.len() >= 2 && d.len() <= 4 && d.chars().all(|c| c.is_ascii_digit()))
+        .then(|| d.parse().ok())
+        .flatten()
+}
+
+/// A token that only appears among release tags, never as a title word in practice.
+fn is_tag(token: &str) -> bool {
+    language(token).is_some()
+        || source(token).is_some()
+        || codec(token).is_some()
+        || height(token).is_some()
+        || year(token).is_some()
+        || season_episode(token).is_some()
+        || absolute_episode(token).is_some()
+        || matches!(
+            token,
+            "dl" | "ml"
+                | "multi"
+                | "dubbed"
+                | "subbed"
+                | "ac3"
+                | "ac3d"
+                | "dts"
+                | "doku"
+                | "uncut"
+                | "proper"
+                | "repack"
+                | "rerip"
+                | "internal"
+                | "complete"
+                | "pal"
+                | "ntsc"
+                | "hdr"
+                | "hdr10"
+                | "dv"
+                | "ld"
+                | "md"
+                | "read"
+                | "nfo"
+                | "limited"
+                | "extended"
+                | "remastered"
+                | "unrated"
+                | "retail"
+                | "dtshd"
+                | "ddp"
+                | "dd"
+                | "aac"
+                | "eac3"
+                | "truehd"
+                | "atmos"
+                | "flac"
+                | "dual"
+                | "10bit"
+                | "hq"
+                | "fs"
+                | "ws"
+                | "dirfix"
+                | "nfofix"
+                | "final"
+                | "redux"
+                | "cut"
+                | "hlg"
+                | "dovi"
+                | "hdr10plus"
+        )
+}
+
+const EXTENSIONS: [&str; 6] = [".mkv", ".mp4", ".avi", ".nzb", ".torrent", ".m4v"];
+
+/// Joins tokens that the separators split apart: `h.264`, `web-dl`, `dts-hd`, `blu-ray`.
+fn normalize(name: &str) -> String {
+    let mut s = name.to_lowercase();
+    for (from, to) in [
+        ("h.264", "h264"),
+        ("h.265", "h265"),
+        ("h.266", "h266"),
+        ("web-dl", "webdl"),
+        ("web-rip", "webrip"),
+        ("blu-ray", "bluray"),
+        ("dts-hd", "dtshd"),
+        ("dd+", "ddp"),
+        ("hdr10+", "hdr10plus"),
+        ("vc-1", "vc1"),
+        ("mpeg-2", "mpeg2"),
+    ] {
+        s = s.replace(from, to);
+    }
+    s
+}
+
+pub fn parse(name: &str) -> Release {
+    let name = name.trim();
+    let mut base = name;
+    for ext in EXTENSIONS {
+        if base.len() > ext.len() && base.to_lowercase().ends_with(ext) {
+            base = &base[..base.len() - ext.len()];
+        }
+    }
+    // Fansub style (anime): "[Group] Title 73 [480p]...". The group leads in brackets, the
+    // episode is a bare number and the tags follow in brackets, so a trailing "-" ("AC-3") is
+    // no group.
+    let mut group = None;
+    let fansub = base
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .filter(|(g, rest)| !g.trim().is_empty() && g.len() <= 32 && !rest.trim().is_empty());
+    if let Some((g, rest)) = fansub {
+        group = Some(g.trim().to_owned());
+        base = rest.trim_start();
+    } else if let Some(i) = base.rfind('-') {
+        let tail = &base[i + 1..];
+        let lower = tail.to_lowercase();
+        if !tail.is_empty()
+            && tail.len() <= 32
+            && !tail.contains(['.', ' ', '_'])
+            && !matches!(lower.as_str(), "dl" | "hd" | "rip" | "ma")
+        {
+            group = Some(tail.to_owned());
+            base = &base[..i];
+        }
+    }
+    let normalized = normalize(base);
+    let tokens: Vec<&str> = normalized
+        .split(['.', ' ', '_', '-', '[', ']', '(', ')', '+'])
+        .filter(|t| !t.is_empty())
+        .collect();
+    let original: Vec<&str> = {
+        // Title words keep their case: split the base the same way, positions match `tokens`
+        // because normalization only shortens tag tokens, never title words.
+        base.split(['.', ' ', '_', '-', '[', ']', '(', ')', '+'])
+            .filter(|t| !t.is_empty())
+            .collect()
+    };
+
+    let next_is_tag = |i: usize| tokens.get(i + 1).is_none_or(|next| is_tag(next));
+    // In a fansub name the first bare number after the title is the absolute episode.
+    let bare_episode = |i: usize| {
+        let t = tokens[i];
+        fansub.is_some()
+            && i > 0
+            && t.len() <= 4
+            && t.chars().all(|c| c.is_ascii_digit())
+            && year(t).is_none()
+            && next_is_tag(i)
+    };
+    // A language word is a tag only when another tag follows or it ends the name, so titles
+    // like "German.Horror.Story" or episode names like "A.Very.English.Scandal" stay words.
+    let is_language_tag = |i: usize| i > 0 && language(tokens[i]).is_some() && next_is_tag(i);
+    // Strong markers end the title wherever they are.
+    let strong = |i: usize| {
+        let t = tokens[i];
+        i > 0
+            && (is_language_tag(i)
+                || season_episode(t).is_some()
+                || absolute_episode(t).is_some()
+                || bare_episode(i)
+                || height(t).is_some()
+                || codec(t).is_some())
+    };
+    // Weak markers are tag words that are also ordinary words ("Web", "Complete", "Dubbed");
+    // they end the title only when another tag follows ("Dark.Web.Exposed" stays a title).
+    let weak = |i: usize| {
+        let t = tokens[i];
+        i > 0 && is_tag(t) && year(t).is_none() && language(t).is_none() && next_is_tag(i)
+    };
+    let first_strong = (0..tokens.len())
+        .find(|&i| strong(i))
+        .unwrap_or(tokens.len());
+    // A year before the first strong marker ends the title; in a run of years the last one is
+    // the release year ("Blade.Runner.2049.2017").
+    let mut boundary_year = None;
+    for i in 1..first_strong {
+        if year(tokens[i]).is_some() {
+            let mut j = i;
+            while j + 1 < first_strong && year(tokens[j + 1]).is_some() {
+                j += 1;
+            }
+            boundary_year = Some(j);
+            break;
+        }
+    }
+    let title_end = match boundary_year {
+        Some(i) => i,
+        None => (0..first_strong).find(|&i| weak(i)).unwrap_or(first_strong),
+    };
+    let release_year = tokens.iter().skip(title_end.max(1)).find_map(|t| year(t));
+    let title_words = original.get(..title_end.min(original.len())).unwrap_or(&[]);
+    let title = title_words.join(" ");
+
+    let mut release = Release {
+        name: name.to_owned(),
+        title,
+        year: release_year,
+        season: None,
+        episodes: Vec::new(),
+        height: None,
+        source: None,
+        video: None,
+        hdr: false,
+        dolby_vision: false,
+        languages: Vec::new(),
+        language_evidence: LanguageEvidence::Assumed,
+        dual_language: false,
+        subtitles: Vec::new(),
+        poor_dub: None,
+        disc_image: false,
+        fixed: false,
+        group,
+    };
+    let mut multi = false;
+    let mut pending_languages: Vec<&'static str> = Vec::new();
+    let mut complete = false;
+    for (i, &t) in tokens.iter().enumerate().skip(title_end) {
+        if let Some(langs) = is_language_tag(i).then(|| language(t)).flatten() {
+            pending_languages.extend_from_slice(langs);
+            continue;
+        }
+        if matches!(t, "subbed" | "subs" | "multisubs") {
+            release
+                .subtitles
+                .extend(pending_languages.drain(..).map(str::to_owned));
+            continue;
+        }
+        release
+            .languages
+            .extend(pending_languages.drain(..).map(str::to_owned));
+        if let Some((s, e)) = season_episode(t).filter(|_| release.season.is_none()) {
+            release.season = Some(s);
+            release.episodes = e;
+        } else if let Some(e) = absolute_episode(t).filter(|_| release.episodes.is_empty()) {
+            release.episodes.push(e);
+        } else if i == title_end && bare_episode(i) && release.episodes.is_empty() {
+            release.episodes.push(t.parse().unwrap_or_default());
+        } else if let Some(ep) = t
+            .strip_prefix('e')
+            .filter(|_| release.season.is_some() && !release.episodes.is_empty())
+            .and_then(|d| d.parse::<u32>().ok())
+        {
+            release.episodes.push(ep);
+        }
+        // "UHD" next to an explicit height adds nothing.
+        if let Some(h) = height(t)
+            && (t != "uhd" || release.height.is_none())
+        {
+            release.height = Some(h);
+        }
+        if let Some(s) = source(t) {
+            release.source = Some(match release.source {
+                Some(Source::Remux) => Source::Remux,
+                _ => s,
+            });
+        }
+        if let Some(c) = codec(t)
+            && release.video.is_none()
+        {
+            release.video = Some(c);
+        }
+        match t {
+            "hdr" | "hdr10" | "hdr10plus" | "hlg" => release.hdr = true,
+            "dv" | "dovi" | "dolbyvision" => {
+                release.hdr = true;
+                release.dolby_vision = true;
+            }
+            "dl" | "ml" | "dual" => release.dual_language = true,
+            "multi" => multi = true,
+            "ld" | "linedubbed" => release.poor_dub = Some(PoorDub::Line),
+            "md" | "micdubbed" => release.poor_dub = Some(PoorDub::Mic),
+            "dvdr" | "dvd5" | "dvd9" | "bdr" | "bd25" | "bd50" | "iso" | "svcd" | "vcd" => {
+                release.disc_image = true;
+            }
+            "complete" => complete = true,
+            "bluray" | "pal" | "ntsc" if complete => release.disc_image = true,
+            "proper" | "repack" | "rerip" => release.fixed = true,
+            _ => {}
+        }
+    }
+    release
+        .languages
+        .extend(pending_languages.drain(..).map(str::to_owned));
+    release.languages.dedup();
+    release.language_evidence = if multi {
+        LanguageEvidence::Multi
+    } else if release.languages.is_empty() {
+        release.languages.push("eng".into());
+        LanguageEvidence::Assumed
+    } else {
+        LanguageEvidence::Tagged
+    };
+    release
+}
+
+/// Lowercase letters and digits only, umlauts transliterated; for comparing titles.
+pub fn title_key(s: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let mut out = String::with_capacity(s.len());
+    for c in s.to_lowercase().chars() {
+        match c {
+            'ä' => out.push_str("ae"),
+            'ö' => out.push_str("oe"),
+            'ü' => out.push_str("ue"),
+            'ß' => out.push_str("ss"),
+            '&' => out.push_str("and"),
+            c => out.extend(c.to_string().nfd().filter(|c| c.is_ascii_alphanumeric())),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn german_dual_language_movie() {
+        let r = parse("German.Horror.Story.2025.German.DL.1080p.BluRay.x264-TM");
+        assert_eq!(r.title, "German Horror Story");
+        assert_eq!(r.year, Some(2025));
+        assert_eq!(r.languages, vec!["ger"]);
+        assert_eq!(r.language_evidence, LanguageEvidence::Tagged);
+        assert!(r.dual_language);
+        assert_eq!(
+            (r.height, r.source, r.video),
+            (Some(1080), Some(Source::BluRay), Some(VideoCodec::H264))
+        );
+        assert_eq!(r.group.as_deref(), Some("TM"));
+    }
+
+    #[test]
+    fn episode_title_words_are_not_languages() {
+        let r = parse("American.Housewife.S04E14.A.Very.English.Scandal.CZECH.1080p.WEB.H264-SDTV");
+        assert_eq!(r.title, "American Housewife");
+        assert_eq!((r.season, r.episodes.clone()), (Some(4), vec![14]));
+        assert_eq!(r.languages, vec!["cze"]);
+    }
+
+    #[test]
+    fn subbed_languages_are_subtitles() {
+        let r = parse("Irreversibel.GERMAN.SUBBED.2002.COMPLETE.PAL.DVDR-SiECHTUM");
+        assert_eq!(r.subtitles, vec!["ger"]);
+        assert_eq!(r.language_evidence, LanguageEvidence::Assumed);
+        assert!(r.disc_image);
+        assert_eq!(r.year, Some(2002));
+    }
+
+    #[test]
+    fn typo_codec_stays_unknown_and_year_in_title() {
+        let r = parse("H.P.ovecrafts.Dagon.2001.German.DL.1080p.BluRay.x2664.iNTERNAL-VhV");
+        assert_eq!(r.video, None);
+        let r = parse("1983.S01E06.Subversion.POLISH.720p.10bit.WEBRip.2CH.x265.HEVC-PSA");
+        assert_eq!(r.title, "1983");
+        assert_eq!(r.year, None);
+        assert_eq!(r.video, Some(VideoCodec::Hevc));
+        let r = parse("Blade.Runner.2049.2017.German.DL.2160p.UHD.BluRay.x265-X");
+        assert_eq!(
+            (r.title.as_str(), r.year),
+            ("Blade Runner 2049", Some(2017))
+        );
+        assert_eq!(r.height, Some(2160));
+    }
+
+    #[test]
+    fn vvc_av1_and_poor_dubs() {
+        let r = parse("The.Last.of.Us.S02E01.German.1080p.HDR.UHD.WEBRip.h266-266ers");
+        assert_eq!(r.video, Some(VideoCodec::Vvc));
+        assert_eq!(r.height, Some(1080), "UHD next to 1080p keeps 1080");
+        assert!(r.hdr);
+        let r = parse("BHZ.Uncut.3.0.2023.German.2160p.WEB.AV1-RAiNDEER");
+        assert_eq!(r.video, Some(VideoCodec::Av1));
+        let r = parse("Hulk.German.TS.LD.XViD-PDD");
+        assert_eq!(r.poor_dub, Some(PoorDub::Line));
+        assert_eq!(r.source, Some(Source::Telesync));
+        assert_eq!(r.effective_height(), Some(480));
+    }
+
+    #[test]
+    fn fansub_group_in_front_and_bare_absolute_episode() {
+        let r = parse("[UsifRenegade] Monster Rancher 73 [480p][DVD][10bit x265 HEVC][AC-3]");
+        assert_eq!(r.title, "Monster Rancher");
+        assert_eq!(r.group.as_deref(), Some("UsifRenegade"));
+        assert_eq!((r.season, r.episodes.clone()), (None, vec![73]));
+        assert_eq!(r.height, Some(480));
+        assert_eq!(r.video, Some(VideoCodec::Hevc));
+        let r = parse("[SubsPlease] One Piece - 1071 (1080p) [ABCD1234].mkv");
+        assert_eq!(
+            (r.title.as_str(), r.episodes.clone()),
+            ("One Piece", vec![1071])
+        );
+        assert_eq!(r.height, Some(1080));
+        // Without a leading group a number stays part of the title.
+        assert_eq!(
+            parse("Ocean's 11 2001 1080p BluRay x264-GRP").title,
+            "Ocean's 11"
+        );
+    }
+
+    #[test]
+    fn season_packs_and_multi_episode() {
+        let r = parse("Tuerkisch.fuer.Anfaenger.2006.S02.DVD4.GERMAN.COMPLETE.PAL.DVD9-iNRi");
+        assert!(r.is_season_pack());
+        assert!(r.disc_image);
+        let r = parse("Show.S01E01E02.German.DL.720p.WEB.h264-X");
+        assert_eq!(r.episodes, vec![1, 2]);
+        let r = parse("Show.S01E01-E02.German.DL.720p.WEB.h264-X");
+        assert_eq!(r.episodes, vec![1, 2]);
+    }
+
+    #[test]
+    fn serde_names_match_as_str() {
+        for s in Source::ALL {
+            assert_eq!(serde_json::to_value(s).unwrap(), s.as_str());
+            assert_eq!(Source::parse(s.as_str()), Some(s));
+        }
+        for c in VideoCodec::ALL {
+            assert_eq!(serde_json::to_value(c).unwrap(), c.as_str());
+        }
+    }
+
+    #[test]
+    fn title_keys() {
+        assert_eq!(title_key("Türkisch für Anfänger"), "tuerkischfueranfaenger");
+        assert_eq!(
+            title_key("Tuerkisch.fuer.Anfaenger"),
+            "tuerkischfueranfaenger"
+        );
+        assert_eq!(title_key("Amélie"), "amelie");
+    }
+}

@@ -1,0 +1,51 @@
+{
+ "id": "d4d9025d-fc19-4e33-8a7e-816bc64d1eb1",
+ "username": "root",
+ "email": null,
+ "type": "root",
+ "token": "REDACTED",
+ "isOldToken": true,
+ "mediaProgress": [
+  {
+   "id": "e128c3ed-03e1-4642-a589-97658f44340d",
+   "userId": "d4d9025d-fc19-4e33-8a7e-816bc64d1eb1",
+   "libraryItemId": "5b582077-5c3a-4bbe-8e26-1d19a5dfb3f1",
+   "episodeId": null,
+   "mediaItemId": "8608e8db-a290-4954-aa9f-ee0113698c7f",
+   "mediaItemType": "book",
+   "duration": 12,
+   "progress": 0.4166666666666667,
+   "currentTime": 5,
+   "isFinished": false,
+   "hideFromContinueListening": false,
+   "ebookLocation": null,
+   "ebookProgress": 0,
+   "lastUpdate": 1794591852389,
+   "startedAt": 1794591852389,
+   "finishedAt": null,
+   "displayTitle": "Die Verwandlung",
+   "coverPath": "/metadata/items/5b582077-5c3a-4bbe-8e26-1d19a5dfb3f1/cover.jpg",
+   "mediaUpdatedAt": "2026-11-13T17:44:11.389Z"
+  }
+ ],
+ "seriesHideFromContinueListening": [],
+ "bookmarks": [],
+ "isActive": true,
+ "isLocked": false,
+ "lastSeen": null,
+ "createdAt": 1794591851224,
+ "permissions": {
+  "download": true,
+  "update": true,
+  "delete": true,
+  "upload": true,
+  "createEreader": true,
+  "accessAllLibraries": true,
+  "accessAllTags": true,
+  "accessExplicitContent": true,
+  "selectedTagsNotAccessible": false
+ },
+ "librariesAccessible": [],
+ "itemTagsSelected": [],
+ "hasOpenIDLink": false
+}

@@ -1,0 +1,28 @@
+# Symaira Media with Docker Compose. Guide: docs/installation.md
+services:
+  symmedia:
+    image: symmedia:latest
+    restart: unless-stopped
+    ports:
+      - "8484:8484"
+      # Built-in torrent engine (M2b): port for peers, as set under Erwerb (default 6881).
+      # - "6881:6881"
+    environment:
+      # Optional: video transcodes at the same time (default 1 on Linux, see spike S2).
+      # SYMMEDIA_MAX_VIDEO_TRANSCODES: "2"
+      TZ: Europe/Berlin
+    volumes:
+      - symmedia-data:/data        # database and backups
+      - symmedia-config:/config    # secret key: back it up separately from /data
+      # Your films and series. The setup creates one subfolder each here (D76): Filme and Serien
+      # (English: Movies and TV Shows). Imports land there, cleanup moves files to
+      # .symmedia-trash/ on the same disk.
+      - /srv/media:/media
+      # Optional: downloads. The built-in engines write here (folder set under Erwerb, for example
+      # /downloads/usenet); an external client's completed folder goes here too, same host path
+      # as in the client, mapped under Erwerb > Download-Wege (client path -> /downloads/...).
+      # On the same disk as /media, Usenet imports are a rename instead of a copy.
+      # - /srv/downloads:/downloads
+volumes:
+  symmedia-data:
+  symmedia-config:

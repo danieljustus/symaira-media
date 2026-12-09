@@ -1,0 +1,10 @@
+{
+  "body": {
+    "requests": [],
+    "schema_version": 1
+  },
+  "method": "GET",
+  "path": "/api/v1/requests",
+  "route": "/api/v1/requests",
+  "status": 200
+}

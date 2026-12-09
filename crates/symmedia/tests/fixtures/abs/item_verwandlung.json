@@ -1,0 +1,267 @@
+{
+ "id": "5b582077-5c3a-4bbe-8e26-1d19a5dfb3f1",
+ "ino": "19498",
+ "oldLibraryItemId": null,
+ "libraryId": "ac8476c8-1db0-4004-8573-e53d8d006d05",
+ "folderId": "e12b42d8-478a-4089-98c4-4952a17f6bbc",
+ "path": "/audiobooks/Franz Kafka/Die Verwandlung",
+ "relPath": "Franz Kafka/Die Verwandlung",
+ "isFile": false,
+ "mtimeMs": 1794591848683,
+ "ctimeMs": 1794591848683,
+ "birthtimeMs": 0,
+ "addedAt": 1794591851388,
+ "updatedAt": 1794591851388,
+ "isMissing": false,
+ "isInvalid": false,
+ "mediaType": "book",
+ "media": {
+  "id": "8608e8db-a290-4954-aa9f-ee0113698c7f",
+  "metadata": {
+   "title": "Die Verwandlung",
+   "subtitle": null,
+   "authors": [
+    {
+     "id": "c1378670-29bd-4dc0-8d78-a5ad9aab3611",
+     "name": "Franz Kafka"
+    }
+   ],
+   "narrators": [],
+   "series": [],
+   "genres": [
+    "Audiobook"
+   ],
+   "publishedYear": null,
+   "publishedDate": null,
+   "publisher": null,
+   "description": null,
+   "isbn": null,
+   "asin": null,
+   "language": null,
+   "explicit": false,
+   "abridged": false,
+   "titleIgnorePrefix": "Die Verwandlung",
+   "authorName": "Franz Kafka",
+   "authorNameLF": "Kafka, Franz",
+   "narratorName": "",
+   "seriesName": "",
+   "descriptionPlain": null
+  },
+  "coverPath": "/metadata/items/5b582077-5c3a-4bbe-8e26-1d19a5dfb3f1/cover.jpg",
+  "tags": [],
+  "numTracks": 1,
+  "numAudioFiles": 1,
+  "numChapters": 3,
+  "duration": 12,
+  "size": 151464,
+  "ebookFormat": "epub",
+  "libraryItemId": "5b582077-5c3a-4bbe-8e26-1d19a5dfb3f1",
+  "audioFiles": [
+   {
+    "index": 1,
+    "ino": "19499",
+    "metadata": {
+     "filename": "Die Verwandlung.m4b",
+     "ext": ".m4b",
+     "path": "/audiobooks/Franz Kafka/Die Verwandlung/Die Verwandlung.m4b",
+     "relPath": "Die Verwandlung.m4b",
+     "size": 51305,
+     "mtimeMs": 1794591848683,
+     "ctimeMs": 1794591848683,
+     "birthtimeMs": 0
+    },
+    "addedAt": 1794591851374,
+    "updatedAt": 1794591851374,
+    "trackNumFromMeta": null,
+    "discNumFromMeta": null,
+    "trackNumFromFilename": null,
+    "discNumFromFilename": null,
+    "manuallyVerified": false,
+    "exclude": false,
+    "error": null,
+    "format": "QuickTime / MOV",
+    "duration": 12,
+    "bitRate": 32263,
+    "language": "und",
+    "codec": "aac",
+    "timeBase": "1/22050",
+    "channels": 1,
+    "channelLayout": "mono",
+    "chapters": [
+     {
+      "start": 0,
+      "end": 4,
+      "title": "I.",
+      "id": 0
+     },
+     {
+      "start": 4,
+      "end": 8,
+      "title": "II.",
+      "id": 1
+     },
+     {
+      "start": 8,
+      "end": 12,
+      "title": "III.",
+      "id": 2
+     }
+    ],
+    "embeddedCoverArt": null,
+    "metaTags": {
+     "tagAlbum": "Die Verwandlung",
+     "tagArtist": "Franz Kafka",
+     "tagGenre": "Audiobook",
+     "tagTitle": "Die Verwandlung",
+     "tagAlbumArtist": "Franz Kafka",
+     "tagEncoder": "Lavf63.1.102"
+    },
+    "mimeType": "audio/mp4"
+   }
+  ],
+  "chapters": [
+   {
+    "start": 0,
+    "end": 4,
+    "title": "I.",
+    "id": 0
+   },
+   {
+    "start": 4,
+    "end": 8,
+    "title": "II.",
+    "id": 1
+   },
+   {
+    "start": 8,
+    "end": 12,
+    "title": "III.",
+    "id": 2
+   }
+  ],
+  "ebookFile": {
+   "ino": "19506",
+   "metadata": {
+    "filename": "Die Verwandlung.epub",
+    "ext": ".epub",
+    "path": "/audiobooks/Franz Kafka/Die Verwandlung/Die Verwandlung.epub",
+    "relPath": "Die Verwandlung.epub",
+    "size": 100159,
+    "mtimeMs": 1794591848683,
+    "ctimeMs": 1794591848683,
+    "birthtimeMs": 0
+   },
+   "isSupplementary": null,
+   "addedAt": 1794591851315,
+   "updatedAt": 1794591851315,
+   "fileType": "ebook",
+   "ebookFormat": "epub"
+  },
+  "tracks": [
+   {
+    "index": 1,
+    "ino": "19499",
+    "metadata": {
+     "filename": "Die Verwandlung.m4b",
+     "ext": ".m4b",
+     "path": "/audiobooks/Franz Kafka/Die Verwandlung/Die Verwandlung.m4b",
+     "relPath": "Die Verwandlung.m4b",
+     "size": 51305,
+     "mtimeMs": 1794591848683,
+     "ctimeMs": 1794591848683,
+     "birthtimeMs": 0
+    },
+    "addedAt": 1794591851374,
+    "updatedAt": 1794591851374,
+    "trackNumFromMeta": null,
+    "discNumFromMeta": null,
+    "trackNumFromFilename": null,
+    "discNumFromFilename": null,
+    "manuallyVerified": false,
+    "exclude": false,
+    "error": null,
+    "format": "QuickTime / MOV",
+    "duration": 12,
+    "bitRate": 32263,
+    "language": "und",
+    "codec": "aac",
+    "timeBase": "1/22050",
+    "channels": 1,
+    "channelLayout": "mono",
+    "chapters": [
+     {
+      "start": 0,
+      "end": 4,
+      "title": "I.",
+      "id": 0
+     },
+     {
+      "start": 4,
+      "end": 8,
+      "title": "II.",
+      "id": 1
+     },
+     {
+      "start": 8,
+      "end": 12,
+      "title": "III.",
+      "id": 2
+     }
+    ],
+    "embeddedCoverArt": null,
+    "metaTags": {
+     "tagAlbum": "Die Verwandlung",
+     "tagArtist": "Franz Kafka",
+     "tagGenre": "Audiobook",
+     "tagTitle": "Die Verwandlung",
+     "tagAlbumArtist": "Franz Kafka",
+     "tagEncoder": "Lavf63.1.102"
+    },
+    "mimeType": "audio/mp4",
+    "title": "Die Verwandlung.m4b",
+    "startOffset": 0,
+    "contentUrl": "/api/items/5b582077-5c3a-4bbe-8e26-1d19a5dfb3f1/file/19499"
+   }
+  ]
+ },
+ "numFiles": 2,
+ "size": 151464,
+ "lastScan": 1794591851384,
+ "scanVersion": "2.37.2",
+ "libraryFiles": [
+  {
+   "ino": "19506",
+   "metadata": {
+    "filename": "Die Verwandlung.epub",
+    "ext": ".epub",
+    "path": "/audiobooks/Franz Kafka/Die Verwandlung/Die Verwandlung.epub",
+    "relPath": "Die Verwandlung.epub",
+    "size": 100159,
+    "mtimeMs": 1794591848683,
+    "ctimeMs": 1794591848683,
+    "birthtimeMs": 0
+   },
+   "isSupplementary": false,
+   "addedAt": 1794591851315,
+   "updatedAt": 1794591851315,
+   "fileType": "ebook"
+  },
+  {
+   "ino": "19499",
+   "metadata": {
+    "filename": "Die Verwandlung.m4b",
+    "ext": ".m4b",
+    "path": "/audiobooks/Franz Kafka/Die Verwandlung/Die Verwandlung.m4b",
+    "relPath": "Die Verwandlung.m4b",
+    "size": 51305,
+    "mtimeMs": 1794591848683,
+    "ctimeMs": 1794591848683,
+    "birthtimeMs": 0
+   },
+   "isSupplementary": null,
+   "addedAt": 1794591851315,
+   "updatedAt": 1794591851315,
+   "fileType": "audio"
+  }
+ ]
+}

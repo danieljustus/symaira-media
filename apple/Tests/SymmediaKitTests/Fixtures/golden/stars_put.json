@@ -1,0 +1,7 @@
+{
+  "body": null,
+  "method": "PUT",
+  "path": "/api/v1/titles/2/stars",
+  "route": "/api/v1/titles/{key}/stars",
+  "status": 204
+}

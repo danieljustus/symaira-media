@@ -1,0 +1,404 @@
+import Foundation
+@testable import MediaApp
+@testable import SymmediaKit
+import Testing
+
+/// Server stand-in: answers from fixed values, fails on demand.
+final class FakeService: MediaService, @unchecked Sendable {
+    var me: Me
+    var failure: APIError?
+    /// Like URLSession: a cancelled task fails its call.
+    var honorsCancellation = false
+    private(set) var calls: [String] = []
+
+    init(rights: [String]) {
+        me = Me(
+            account: AccountInfo(id: 2, name: "Gast", kind: "guest"), profileId: 3,
+            permissions: Permissions(rights: rights, maxAge: nil, streamsMax: nil, quotas: [])
+        )
+    }
+
+    private func record(_ name: String) throws {
+        calls.append(name)
+        if honorsCancellation { try Task.checkCancellation() }
+        if let failure { throw failure }
+    }
+
+    func me() async throws -> Me { try record("me"); return me }
+    func profiles() async throws -> ProfileList {
+        try record("profiles")
+        return ProfileList(activeProfileId: 3, profiles: [Profile(id: 3, name: "Gast", isChild: false, maxAge: nil, hasPin: false, languages: ["eng", "ger"])])
+    }
+    func switchProfile(id: Int, pin: String?, password: String?) async throws { try record("switch") }
+    func titles(query: String?, kind: TitleKind?) async throws -> [TitleSummary] { try record("titles"); return [] }
+    func title(id: Int) async throws -> TitleDetail { try record("title"); throw APIError.server(status: 404, code: "not_found", message: "") }
+    func continueWatching() async throws -> [ContinueItem] { try record("continue"); return [] }
+    func startPlayback(fileId: Int, capabilities: DeviceCapabilities, audioLanguage: String?) async throws -> PlaybackDecision {
+        try record("playback"); throw APIError.transport("unused")
+    }
+    func streamURL(for decision: PlaybackDecision) throws -> URL { URL(string: "http://example.invalid")! }
+    func saveProgress(fileId: Int, position: Double, duration: Double?) async throws { try record("progress") }
+    func stopPlayback(_ playback: String) async throws { try record("stop") }
+    func discover(query: String, kind: TitleKind?) async throws -> [DiscoverHit] { try record("discover"); return [] }
+    func request(kind: TitleKind, wikidataId: String?, tvmazeId: Int?, format: BookFormat?, note: String) async throws -> WishRequest {
+        try record("request"); throw APIError.transport("unused")
+    }
+    func requests() async throws -> [WishRequest] { try record("requests"); return [] }
+    func history() async throws -> [HistoryItem] { try record("history"); return [] }
+    func watchlist() async throws -> [WatchlistItem] { try record("watchlist"); return [] }
+    func setWatchlist(titleId: Int, listed: Bool) async throws { try record("setWatchlist") }
+    func setStars(titleId: Int, stars: Double?) async throws { try record("setStars") }
+    func tonight(profileIds: [Int], kind: TitleKind?) async throws -> Tonight {
+        try record("tonight"); return Tonight(profiles: [3], maxAge: nil, candidates: [])
+    }
+    func markSeen(titleId: Int?, kind: TitleKind?, wikidataId: String?, tvmazeId: Int?) async throws -> Int { try record("markSeen"); return titleId ?? 0 }
+    func unmarkSeen(titleId: Int) async throws { try record("unmarkSeen") }
+    func openHistory() async throws -> [OpenHistoryGroup] { try record("openHistory"); return [] }
+    func resolveHistory(key: String, titleId: Int?) async throws { try record("resolve") }
+    func deleteAccount() async throws { try record("delete") }
+    func signOut() async throws { try record("signout") }
+    /// A server from before D91: no upload route.
+    func uploadBook(file: URL, name: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedBook {
+        try record("upload"); throw APIError.server(status: 404, code: "unknown_route", message: "no such API route")
+    }
+}
+
+@MainActor
+@Suite("App model")
+struct AppModelTests {
+    static let server = StoredServer(
+        url: URL(string: "http://192.168.1.20:8484")!, serverId: "abc", name: "Wohnzimmer",
+        token: "smd_test", deviceId: 1, accountName: "Gast"
+    )
+
+    func model(_ service: FakeService, stored: StoredServer? = server) -> (AppModel, MemoryCredentialStore) {
+        let store = MemoryCredentialStore(stored)
+        // Downloads in a folder of the test, never the developer's.
+        let offline = FileManager.default.temporaryDirectory.appending(path: "offline-\(UUID().uuidString)")
+        return (AppModel(store: store, makeService: { _ in service }, offlineFolder: offline), store)
+    }
+
+    @Test func withoutStoredServerTheConnectScreenShows() async {
+        let (model, _) = model(FakeService(rights: ["play"]), stored: nil)
+        await model.start()
+        #expect(model.phase == .disconnected)
+    }
+
+    @Test func storedServerConnectsAndLoadsTheProfile() async {
+        let (model, _) = model(FakeService(rights: ["play"]))
+        await model.start()
+        #expect(model.phase == .connected)
+        #expect(model.preferredLanguages == ["eng", "ger"])
+    }
+
+    @Test func pairingFinishesItsFirstLoadWhenTheCallerGoesAway() async {
+        // The TV's sign-in view calls didPair from its own task and disappears right after.
+        let service = FakeService(rights: ["play"])
+        service.honorsCancellation = true
+        let (model, store) = model(service, stored: nil)
+        await model.start()
+        let caller = Task { await model.didPair(Self.server) }
+        caller.cancel()
+        await caller.value
+        #expect(model.phase == .connected)
+        #expect(model.me != nil && model.profiles?.activeProfileId == 3)
+        #expect((try? store.load()) == Self.server)
+    }
+
+    /// A book opened from Finder at launch arrives before the account is loaded: the app waits
+    /// for the rights instead of refusing the owner, and an older server says it cannot take
+    /// books yet.
+    @Test func bookOpenedAtLaunchWaitsForTheAccount() async throws {
+        let service = FakeService(rights: ["play", "request.book"])
+        service.failure = .transport("starting")
+        let (model, _) = model(service)
+        await model.start()
+        #expect(model.phase == .connected && model.me == nil)
+        service.failure = nil
+        let book = FileManager.default.temporaryDirectory.appending(path: "launch-\(UUID().uuidString).pdf")
+        try Data("%PDF-1.4".utf8).write(to: book)
+        defer { try? FileManager.default.removeItem(at: book) }
+        model.importBook(url: book)
+        for _ in 0..<200 where model.notice == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(service.calls.contains("upload"))
+        #expect(model.notice == L("Your server cannot take books from the app yet. Update the server."))
+    }
+
+    /// Destinations follow visible library kinds (D61, D95); Discover is no longer a separate tab.
+    @Test func destinationsFollowMediaKindsAndWishRights() async {
+        let watcherService = FakeService(rights: ["play"])
+        watcherService.me.mediaKinds = ["movie", "book"]
+        let (watcher, _) = model(watcherService)
+        await watcher.start()
+        #expect(watcher.destinations == [.home, .movies, .books, .activity, .downloads])
+        #expect(!watcher.canRequest(shelf: .movies))
+        let wisherService = FakeService(rights: ["play", "request.movie"])
+        wisherService.me.mediaKinds = ["movie", "series"]
+        let (wisher, _) = model(wisherService)
+        await wisher.start()
+        #expect(wisher.destinations == [.home, .movies, .series, .activity, .downloads])
+        #expect(wisher.canRequest(shelf: .movies))
+        #expect(!wisher.canRequest(shelf: .series))
+        let booksService = FakeService(rights: ["play", "request.book"])
+        booksService.me.mediaKinds = ["book", "audiobook"]
+        let (books, _) = model(booksService)
+        await books.start()
+        #expect(books.destinations == [.home, .books, .audiobooks, .activity, .downloads])
+        #expect(books.canRequest(shelf: .books))
+        #expect(books.canRequest(shelf: .audiobooks))
+    }
+
+    /// Management stays in the web (D34, D92): the app links there only for accounts with the
+    /// management right of the page, never in the demo.
+    @Test func webLinksOnlyWithAManagementRight() async {
+        let (guest, _) = model(FakeService(rights: ["play", "request.movie", "library.delete"]))
+        await guest.start()
+        #expect(guest.webURL(.manage) == nil && guest.webURL(.libraries) == nil)
+        let (owner, _) = model(FakeService(rights: ["play", "library.edit", "users.manage", "server.manage"]))
+        await owner.start()
+        #expect(owner.webURL(.manage)?.absoluteString == "http://192.168.1.20:8484/manage/accounts")
+        #expect(owner.webURL(.libraries)?.absoluteString == "http://192.168.1.20:8484/manage/libraries")
+        let (admin, _) = model(FakeService(rights: ["play", "server.manage"]))
+        await admin.start()
+        #expect(admin.webURL(.manage)?.absoluteString == "http://192.168.1.20:8484/manage/server")
+        // Shadow mode is switched on the acquisition page (TestFlight feedback AOkjUBttLV6l1Jr8KGlAmLI).
+        #expect(admin.webURL(.acquisition) == nil && guest.webURL(.acquisition) == nil)
+        let (buyer, _) = model(FakeService(rights: ["play", "acquisition.manage"]))
+        await buyer.start()
+        #expect(buyer.webURL(.acquisition)?.absoluteString == "http://192.168.1.20:8484/manage/acquisition")
+        let (demo, _) = model(FakeService(rights: ["play", "users.manage"]), stored: nil)
+        await demo.start()
+        await demo.startDemo()
+        #expect(demo.isDemo && demo.webURL(.manage) == nil && demo.webURL(.libraries) == nil)
+    }
+
+    /// TestFlight feedback ABuvXg2LO2gxm1MbIdKkQBM: a film watched to the end asks for stars, only
+    /// with the switch in Settings on and not when it was seen before.
+    @Test func aFinishedFilmAsksForStarsWhenSwitchedOn() async throws {
+        let (model, _) = model(FakeService(rights: ["play"]), stored: nil)
+        await model.start()
+        await model.startDemo()
+        let key = AppModel.askForRatingKey
+        let before = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key) }
+        let sintel = PlayRequest(titleId: 3, fileId: 3)
+        UserDefaults.standard.set(false, forKey: key)
+        await model.finishedPlaying(sintel, watchedBefore: false)
+        #expect(model.ratingPrompt == nil, "not watched to the end yet")
+        try await model.call { try await $0.saveProgress(fileId: 3, position: 20, duration: 20) }
+        await model.finishedPlaying(sintel, watchedBefore: false)
+        #expect(model.ratingPrompt == nil, "off unless switched on")
+        UserDefaults.standard.set(true, forKey: key)
+        await model.finishedPlaying(sintel, watchedBefore: true)
+        #expect(model.ratingPrompt == nil, "seen again asks nothing")
+        await model.finishedPlaying(sintel, watchedBefore: false)
+        #expect(model.ratingPrompt?.name == "Sintel" && model.ratingPrompt?.step == 0.5)
+    }
+
+    /// Leaving a destination closes its search; Back goes from a title back to the search first.
+    @Test func searchClosesWhenDestinationChanges() async {
+        let (model, _) = model(FakeService(rights: ["play", "request.movie"]))
+        await model.start()
+        model.searching = true
+        model.open(titleId: 4, episode: 9)
+        #expect(model.openTitle == 4 && model.openEpisode == 9 && model.searching)
+        model.openTitle = nil
+        #expect(model.openEpisode == nil && model.searching)
+        model.destination = .activity
+        #expect(!model.searching)
+    }
+
+    @Test func revokedDeviceForgetsThePairing() async throws {
+        let service = FakeService(rights: ["play"])
+        let (model, store) = model(service)
+        await model.start()
+        service.failure = .server(status: 401, code: "unauthenticated", message: "")
+        await #expect(throws: APIError.self) { try await model.call { try await $0.continueWatching() } }
+        #expect(model.phase == .disconnected)
+        #expect(try store.load() == nil)
+        #expect(model.notice != nil)
+    }
+
+    @Test func unreachableServerIsMarkedAndRecovers() async {
+        let service = FakeService(rights: ["play"])
+        let (model, _) = model(service)
+        await model.start()
+        service.failure = .transport("offline")
+        _ = try? await model.call { try await $0.titles(query: nil, kind: nil) }
+        #expect(!model.reachable)
+        #expect(model.phase == .connected, "a network hiccup keeps the pairing")
+        service.failure = nil
+        _ = try? await model.call { try await $0.titles(query: nil, kind: nil) }
+        #expect(model.reachable)
+    }
+
+    @Test func signOutAndDeleteClearTheKeychain() async throws {
+        let service = FakeService(rights: ["play"])
+        let (model, store) = model(service)
+        await model.start()
+        await model.signOut()
+        #expect(service.calls.contains("signout"))
+        #expect(try store.load() == nil)
+        #expect(model.phase == .disconnected)
+
+        let (other, otherStore) = self.model(service)
+        await other.start()
+        try await other.deleteAccount()
+        #expect(service.calls.contains("delete"))
+        #expect(try otherStore.load() == nil)
+    }
+
+    @Test func linksArePendingOrRefused() async {
+        let (model, _) = model(FakeService(rights: ["play"]), stored: nil)
+        await model.start()
+        model.handle(url: URL(string: "symmedia://pair?server=http://192.168.1.20:8484&id=abc&code=K7QD-2MXA")!)
+        #expect(model.pendingLink == .pair(server: URL(string: "http://192.168.1.20:8484")!, serverId: "abc", code: "K7QD-2MXA"))
+        model.handle(url: URL(string: "symmedia://pair?server=ftp://x&code=1")!)
+        #expect(model.notice != nil)
+
+        let (connected, _) = self.model(FakeService(rights: ["play"]))
+        await connected.start()
+        connected.handle(url: URL(string: "symmedia://pair?server=http://h:1&code=AAAA-BBBB")!)
+        #expect(connected.pendingLink == nil, "a paired Mac does not pair again from a link")
+
+        // An invitation while connected says so and waits for the sign-out (the sheet lives on
+        // the connect screen); it used to vanish without a word.
+        connected.notice = nil
+        connected.handle(url: URL(string: "symmedia://invite?server=http://h:1&token=abc")!)
+        #expect(connected.notice != nil)
+        #expect(connected.pendingLink == .invite(server: URL(string: "http://h:1")!, token: "abc"))
+        await connected.signOut()
+        #expect(connected.phase == .disconnected)
+        #expect(connected.notice == nil, "the hint is about the old account and goes with it")
+        #expect(connected.pendingLink == .invite(server: URL(string: "http://h:1")!, token: "abc"))
+    }
+
+    /// Counts Keychain writes: the demo must leave the store alone.
+    final class WatchedStore: CredentialStore, @unchecked Sendable {
+        private(set) var writes = 0
+        func load() throws -> StoredServer? { nil }
+        func save(_ server: StoredServer) throws { writes += 1 }
+        func clear() throws { writes += 1 }
+    }
+
+    @Test func demoRunsWithoutServerAndLeavesNothingBehind() async throws {
+        let store = WatchedStore()
+        let live = FakeService(rights: ["play"])
+        let model = AppModel(store: store, makeService: { _ in live }, offlineFolder: FileManager.default.temporaryDirectory.appending(path: "offline-\(UUID().uuidString)"))
+        await model.start()
+        await model.startDemo()
+        #expect(model.phase == .connected && model.isDemo && model.server == nil)
+        #expect(model.destinations == [.home, .movies, .books, .audiobooks, .activity], "the demo has movies, books and audiobooks, no series")
+        #expect(model.canRequest(shelf: .movies))
+        #expect(model.profiles?.profiles.count == 2)
+
+        let kids = try #require(model.profiles?.profiles.first { $0.isChild })
+        try await model.switchProfile(kids, pin: nil, password: nil)
+        #expect(model.destinations == [.home, .movies, .activity], "the child demo profile sees movies only")
+        #expect(!model.canRequest(shelf: .movies), "child profile cannot request new titles")
+
+        try await model.deleteAccount()
+        #expect(model.phase == .disconnected && !model.isDemo && model.service == nil)
+        #expect(store.writes == 0)
+        #expect(live.calls.isEmpty, "the demo never called a server")
+    }
+
+    /// ⌘1 to ⌘4 change the destination; a title page left open covered the new page.
+    @Test func changingTheDestinationClosesTheTitlePage() async {
+        let (model, _) = model(FakeService(rights: ["play"]))
+        await model.start()
+        model.openTitle = 4
+        model.destination = .activity
+        #expect(model.openTitle == nil)
+    }
+
+    @Test func aLinkEndsTheDemo() async {
+        let model = AppModel(store: WatchedStore(), makeService: { _ in FakeService(rights: ["play"]) },
+                             offlineFolder: FileManager.default.temporaryDirectory.appending(path: "offline-\(UUID().uuidString)"))
+        await model.start()
+        await model.startDemo()
+        model.handle(url: URL(string: "symmedia://pair?server=http://h:1&code=AAAA-BBBB")!)
+        #expect(model.phase == .disconnected && !model.isDemo)
+        #expect(model.pendingLink == .pair(server: URL(string: "http://h:1")!, serverId: nil, code: "AAAA-BBBB"))
+    }
+
+    @Test func errorCodesBecomeSentences() {
+        #expect(AppModel.text(forCode: "stream_limit_reached").contains("stream"))
+        #expect(AppModel.text(forCode: "pairing_code_invalid").contains("code"))
+        #expect(AppModel.text(forCode: "something_new") == AppModel.text(forCode: "other"))
+    }
+
+    @Test func formatting() {
+        #expect(Format.time(65) == "1:05")
+        #expect(Format.time(3725) == "1:02:05")
+        #expect(Format.duration(20) == "20 s", "a demo clip is not \"0 min\"")
+        #expect(Format.duration(5400) == "1 h 30 min")
+        #expect(RightsText.lines(for: Permissions(rights: [], maxAge: nil, streamsMax: nil, quotas: [])).count == 1)
+    }
+
+    // MARK: Media areas and books (Stufe 2, D61, D68, D95)
+
+    @Test func mediaShelvesFollowVisibleLibraryKinds() {
+        #expect(HomeShelf.available(mediaKinds: nil) == [.movies, .series], "older servers: films and series")
+        #expect(HomeShelf.available(mediaKinds: ["movie", "book", "audiobook"], reads: false) == [.movies, .audiobooks], "no reader on the TV: no e-book tab")
+        #expect(HomeShelf.shown(mediaKinds: ["book", "audiobook"], order: HomeShelf.allCases, hidden: [], reads: false) == [.audiobooks])
+        #expect(HomeShelf.shown(mediaKinds: ["movie", "book", "audiobook"], order: HomeShelf.allCases, hidden: []) == [.movies, .books, .audiobooks])
+    }
+
+    @Test func mediaAreaOrderAndHidingPerDevice() {
+        let kinds = ["movie", "series", "book", "audiobook"]
+        // Saved order, new kinds at the end switched on (D68).
+        #expect(HomeShelf.shown(mediaKinds: kinds, order: [.books, .movies], hidden: []) == [.books, .movies, .series, .audiobooks])
+        #expect(HomeShelf.shown(mediaKinds: kinds, order: HomeShelf.allCases, hidden: [.movies, .series]) == [.books, .audiobooks])
+        // The last media area cannot be hidden.
+        #expect(HomeShelf.shown(mediaKinds: kinds, order: HomeShelf.allCases, hidden: Set(HomeShelf.allCases)) == [.movies])
+        var prefs = AreaPreferences()
+        prefs.move(.audiobooks, by: -3)
+        #expect(prefs.order == [.audiobooks, .movies, .series, .books])
+    }
+
+    @Test func shelvesFilterTitles() {
+        let film = TitleSummary(id: 1, kind: .movie, name: "Sintel", originalName: nil, year: 2010, fileCount: 1)
+        var book = TitleSummary(id: 2, kind: .book, name: "Die Verwandlung", originalName: nil, year: 1915, fileCount: 2)
+        book.formats = ["audiobook"]
+        #expect(HomeShelf.movies.contains(film) && !HomeShelf.movies.contains(book))
+        #expect(HomeShelf.audiobooks.contains(book) && !HomeShelf.books.contains(book))
+    }
+
+    @Test func destinationsOrderFollowsSavedPreferencesAndDiscoverOpensMediaSearch() async {
+        let service = FakeService(rights: ["play", "request.movie"])
+        service.me.mediaKinds = ["movie", "book"]
+        let (model, _) = model(service)
+        model.defaults = UserDefaults(suiteName: "media-shelves-\(UUID().uuidString)")!
+        await model.start()
+        #expect(model.mediaShelves == [.movies, .books])
+        #expect(model.destinations == [.home, .movies, .books, .activity, .downloads])
+        var prefs = AreaPreferences()
+        prefs.order = [.books, .movies, .series, .audiobooks]
+        model.setAreaPreferences(prefs, profile: 3)
+        #expect(model.mediaShelves == [.books, .movies])
+        #expect(model.destinations == [.home, .books, .movies, .activity, .downloads])
+
+        // Opening a requested film switches to Movies and opens MediaSearchPage with the seed.
+        let wish = WishTitle(kind: .movie, name: "Cosmos Laundromat", year: 2015, wikidataId: "Q20968125", tvmazeId: nil, imdbId: nil)
+        model.discover(wish)
+        #expect(model.destination == .movies)
+        #expect(model.searching)
+        #expect(model.discoverSeed == wish)
+    }
+
+    @Test func epubChapterIsTheLastEntryAboveTheReadingLine() {
+        let toc = [
+            EpubTocItem(title: "Titel", spine: 1, fragment: "a"),
+            EpubTocItem(title: "I.", spine: 1, fragment: "b"),
+            EpubTocItem(title: "II.", spine: 1, fragment: "c"),
+            EpubTocItem(title: "III.", spine: 2, fragment: "d"),
+        ]
+        let tops = [0: 700.0, 1: 1300, 2: 9900]
+        #expect(EpubPosition.chapter(toc: toc, spine: 1, tops: tops, scrollTop: 0) == nil)
+        #expect(EpubPosition.chapter(toc: toc, spine: 1, tops: tops, scrollTop: 5000) == 1)
+        #expect(EpubPosition.chapter(toc: toc, spine: 1, tops: tops, scrollTop: 9880) == 2)
+        #expect(EpubPosition.chapter(toc: toc, spine: 2, tops: [3: 0], scrollTop: 10) == 3)
+        #expect(EpubPosition(spine: 1, within: 0.5).fraction(of: 4) == 0.375)
+    }
+}

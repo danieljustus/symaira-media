@@ -1,0 +1,55 @@
+{
+  "body": {
+    "device": {
+      "created_at": 1767225600,
+      "id": 1,
+      "last_seen_at": 1767225600,
+      "name": "Fixture-Test",
+      "platform": "macos"
+    },
+    "me": {
+      "account": {
+        "advanced_ui": false,
+        "id": 1,
+        "kind": "owner",
+        "name": "Daniel"
+      },
+      "permissions": {
+        "bitrate_remote_max_kbps": null,
+        "libraries": {
+          "mode": "all"
+        },
+        "max_age": null,
+        "quotas": [],
+        "rights": [
+          "play",
+          "play.transcode",
+          "discover",
+          "request.movie",
+          "request.series",
+          "request.auto.movie",
+          "request.auto.series",
+          "request.book",
+          "request.auto.book",
+          "request.uhd",
+          "approve",
+          "library.edit",
+          "library.delete",
+          "acquisition.manage",
+          "users.manage",
+          "server.manage",
+          "profiles.manage"
+        ],
+        "streams_max": null
+      },
+      "profile_id": 1
+    },
+    "schema_version": 1,
+    "server_id": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "token": "<token>"
+  },
+  "method": "POST",
+  "path": "/api/v1/auth/pair",
+  "route": "/api/v1/auth/pair",
+  "status": 201
+}

@@ -1,0 +1,33 @@
+{
+  "body": {
+    "quotas": [],
+    "schema_version": 1,
+    "storage": [
+      {
+        "free_bytes": 1099511627776,
+        "kind": "book",
+        "library": "Bücher",
+        "total_bytes": 1099511627776,
+        "volume": 1099511627776
+      },
+      {
+        "free_bytes": 1099511627776,
+        "kind": "movie",
+        "library": "Filme",
+        "total_bytes": 1099511627776,
+        "volume": 1099511627776
+      },
+      {
+        "free_bytes": 1099511627776,
+        "kind": "series",
+        "library": "Serien",
+        "total_bytes": 1099511627776,
+        "volume": 1099511627776
+      }
+    ]
+  },
+  "method": "GET",
+  "path": "/api/v1/activity",
+  "route": "/api/v1/activity",
+  "status": 200
+}

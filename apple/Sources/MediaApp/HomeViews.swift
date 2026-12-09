@@ -1,0 +1,448 @@
+import SwiftUI
+import SymairaTheme
+import SymmediaKit
+
+// MARK: - Home on iPhone, iPad and Mac (TestFlight feedback build 17)
+
+/// One media kind: its own destination in sidebar/tabs and its shelf logic (D95).
+public enum HomeShelf: String, CaseIterable, Codable, Hashable, Sendable {
+    case movies, series, books, audiobooks
+
+    var label: String {
+        switch self {
+        case .movies: L("Movies")
+        case .series: L("Series")
+        case .books: L("Books")
+        case .audiobooks: L("Audiobooks")
+        }
+    }
+
+    var icon: SymairaIcon {
+        switch self {
+        case .movies: .video
+        case .series: .stack
+        case .books: .bookmark
+        case .audiobooks: .audio
+        }
+    }
+
+    func contains(_ title: TitleSummary) -> Bool {
+        switch self {
+        case .movies: title.kind == .movie
+        case .series: title.kind == .series
+        case .books: title.kind == .book && (title.formats == nil || title.has(.ebook))
+        case .audiobooks: title.kind == .book && title.has(.audiobook)
+        }
+    }
+
+    /// Newest first: what came last is what people look for (Apple TV app "Recently Added").
+    static func newest(_ titles: [TitleSummary]) -> [TitleSummary] {
+        titles.sorted { ($0.addedAt ?? 0, $0.id) > ($1.addedAt ?? 0, $1.id) }
+    }
+}
+
+/// Something started: a film or episode to resume, a book to read on, an audiobook to hear on.
+enum ContinueEntry: Identifiable {
+    case video(ContinueItem)
+    case book(ContinueBook)
+
+    /// Films, episodes, books and audiobooks started and not finished, the latest first; the
+    /// caller says which media its page shows (iPhone, iPad and Mac: the profile's areas; TV:
+    /// the area bar).
+    static func merged(watching: [ContinueItem], books: [ContinueBook], video: Bool, shows: (BookFormat) -> Bool) -> [ContinueEntry] {
+        let watch = video ? watching.map(ContinueEntry.video) : []
+        let read = books.filter { shows($0.format) }.map(ContinueEntry.book)
+        return (watch + read).sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    var id: String {
+        switch self {
+        case let .video(item): "v\(item.fileId)"
+        case let .book(book): "b\(book.id)"
+        }
+    }
+
+    var updatedAt: Int {
+        switch self {
+        case let .video(item): item.updatedAt
+        case let .book(book): book.updatedAt
+        }
+    }
+
+    var name: String {
+        switch self {
+        case let .video(item): item.title
+        case let .book(book): book.title
+        }
+    }
+
+    var fraction: Double? {
+        switch self {
+        case let .video(item): item.fraction
+        case let .book(book): book.fraction
+        }
+    }
+
+    var caption: String {
+        switch self {
+        case let .video(item):
+            let resume = String(format: L("Resume at %@"), Format.time(item.position))
+            return Format.episode(season: item.season, number: item.episode, name: item.episodeName).map { "\($0) · \(resume)" } ?? resume
+        case let .book(book):
+            return book.authors.isEmpty ? String(format: L("%d percent done"), Int(book.fraction * 100)) : book.authors.joined(separator: ", ")
+        }
+    }
+
+    var actionLabel: String {
+        switch self {
+        case .video: L("Resume")
+        case let .book(book): book.format == .audiobook ? L("Continue Listening") : L("Continue Reading")
+        }
+    }
+
+    /// Plays on, reads on or listens on.
+    @MainActor func resume(_ model: AppModel) {
+        switch self {
+        case let .video(item):
+            model.playing = PlayRequest(titleId: item.titleId, fileId: item.fileId, profileIds: model.watchingProfileIds)
+        case let .book(book):
+            switch book.format {
+            case .ebook:
+                if let file = book.fileId { model.reading = ReadRequest(titleId: book.titleId, fileId: file) }
+            case .audiobook:
+                model.listen(titleId: book.titleId)
+            }
+        }
+    }
+}
+
+/// The long-press entries of a continue tile: go on, then what every title offers.
+struct ContinueMenuItems: View {
+    let entry: ContinueEntry
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button(entry.actionLabel) { entry.resume(model) }
+        switch entry {
+        case let .video(item):
+            TitleMenuItems(titleId: item.titleId, kind: item.kind, episodeId: item.episodeId, name: item.title)
+        case let .book(book):
+            TitleMenuItems(titleId: book.titleId, kind: .book, name: book.title)
+        }
+    }
+}
+
+extension View {
+    /// Loading and error states of a section stay readable over the TV's topography; loaded
+    /// content protects its own texts and cards (MOTION-2). Inert without a topography.
+    func topoProtectedUnlessLoaded<Value>(_ state: SymairaPageLoadState<Value>) -> some View {
+        background {
+            if case .loaded = state {} else { Color.clear.topoProtected() }
+        }
+    }
+}
+
+#if !os(tvOS)
+/// Home (D95): quieter overview with Continue, Tonight, Watchlist and one mixed Newly Added row.
+/// Each media kind has its own page in the sidebar / tab bar.
+struct HomeFeed: View {
+    @Environment(AppModel.self) private var model
+    @State private var state: SymairaPageLoadState<[TitleSummary]> = .idle
+    @State private var watching: [ContinueItem] = []
+    @State private var books: [ContinueBook] = []
+    @State private var watchlist: [WatchlistItem] = []
+
+    private var showsVideo: Bool {
+        model.mediaShelves.contains(.movies) || model.mediaShelves.contains(.series)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: SymairaSpacing.xLarge) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(L("Home")).symairaText(.display).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    #if os(macOS)
+                    if !model.isDemo {
+                        Button { model.showingJoinWatch = true } label: {
+                            Label { Text(L("Join")) } icon: { Image(symairaIcon: .sync) }
+                        }
+                        .symairaButtonStyle(.secondary)
+                        .help(L("Join Watch Session"))
+                    }
+                    Button { model.searching = true } label: {
+                        Label { Text(L("Search")) } icon: { Image(symairaIcon: .search) }
+                    }
+                    .symairaButtonStyle(.secondary)
+                    .keyboardShortcut("f")
+                    #endif
+                }
+                continueRow
+                if showsVideo { TonightSection() }
+                watchlistShelf
+                SymairaPageState(state: state, loading: L("Loading the library…"), retry: { Task { await load() } }) { titles in
+                    let visible = titles.filter { title in model.mediaShelves.contains { $0.contains(title) } }
+                    let recent = Array(HomeShelf.newest(visible).prefix(10))
+                    if recent.isEmpty && watching.isEmpty && books.isEmpty {
+                        NoTitlesYet()
+                    } else if !recent.isEmpty {
+                        VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
+                            Text(L("NEWLY ADDED")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
+                            Shelf {
+                                ForEach(recent) { title in
+                                    PosterTile(
+                                        titleId: title.id, name: title.name, caption: tileCaption(title),
+                                        poster: title.poster, aspect: Format.coverAspect(title),
+                                        icon: Format.icon(title), kind: title.kind
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(SymairaSpacing.xLarge)
+            .frame(maxWidth: 1200 * SymairaMetrics.platformScale, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .task(id: model.reloadToken) { await load() }
+        .onChange(of: model.audiobook.progressRevision) { _, _ in Task { await loadContinue() } }
+        .onChange(of: model.reading) { _, open in if open == nil { Task { await loadContinue() } } }
+    }
+
+    private func tileCaption(_ title: TitleSummary) -> String {
+        if let authors = title.authors, !authors.isEmpty { return authors.joined(separator: ", ") }
+        return title.year.map(String.init) ?? Format.kindAndYear(title.kind, nil)
+    }
+
+    // MARK: Continue
+
+    /// Films, episodes, books and audiobooks started and not finished, the latest first.
+    private var entries: [ContinueEntry] {
+        ContinueEntry.merged(watching: watching, books: books, video: showsVideo) { format in
+            model.mediaShelves.contains(format == .ebook ? .books : .audiobooks)
+        }
+    }
+
+    @ViewBuilder private var continueRow: some View {
+        let entries = entries
+        if !entries.isEmpty {
+            VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
+                Text(L("CONTINUE")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
+                Shelf {
+                    ForEach(entries) { entry in ContinueTile(entry: entry) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var watchlistShelf: some View {
+        let items = watchlist.filter(\.inLibrary)
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
+                Button { model.showingWatchlist = true } label: {
+                    HStack(spacing: SymairaSpacing.xSmall) {
+                        Text(L("WATCHLIST")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
+                        Image(symairaIcon: .forward).foregroundStyle(SymairaTokens.ink3)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("Open Watchlist"))
+                Shelf {
+                    ForEach(items) { item in
+                        PosterTile(titleId: item.titleId, name: item.name, caption: Format.kindAndYear(item.kind, item.year),
+                                   poster: item.poster, aspect: 2 / 3, icon: item.kind == .series ? .stack : .video)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Loading
+
+    private func load() async {
+        if case .loaded = state {} else { state = .loading }
+        await loadContinue()
+        watchlist = (try? await model.call { try await $0.watchlist() }) ?? []
+        do {
+            let titles = try await model.call { try await $0.titles(query: nil, kind: nil) }
+            state = .loaded(titles)
+        } catch {
+            state = .failed(model.message(for: error))
+        }
+    }
+
+    private func loadContinue() async {
+        let found = try? await model.call { try await $0.continuing() }
+        books = found?.books ?? []
+        watching = found?.watching ?? []
+    }
+}
+
+/// A tile of the continue row: stills 16:9, covers in their own shape, all as tall as a still,
+/// the progress on the picture; one tap goes on.
+struct ContinueTile: View {
+    let entry: ContinueEntry
+    @Environment(AppModel.self) private var model
+
+    private static let height = ShelfTile.wide * 9 / 16
+
+    var body: some View {
+        Button(action: resume) {
+            VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
+                picture
+                    .frame(width: width, height: Self.height)
+                    .overlay(alignment: .bottom) {
+                        if let fraction {
+                            ProgressView(value: fraction)
+                                .tint(SymairaTokens.selected)
+                                .padding(.horizontal, SymairaSpacing.small)
+                                .padding(.vertical, SymairaSpacing.xSmall)
+                                .background(SymairaTokens.surface.opacity(0.75))
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: SymairaRadius.control, style: .continuous))
+                Text(name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink).lineLimit(1)
+                Text(caption).symairaText(.caption).foregroundStyle(SymairaTokens.ink3).lineLimit(1)
+            }
+            .frame(width: max(width, ShelfTile.cover), alignment: .leading)
+        }
+        .buttonStyle(TileButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name), \(caption), \(actionLabel)")
+        .accessibilityAddTraits(.isButton)
+        .contextMenu { menu }
+    }
+
+    @ViewBuilder private var picture: some View {
+        switch entry {
+        case let .video(item):
+            ArtworkView(path: item.backdrop ?? item.poster, kind: .still) {
+                ArtworkPlaceholder(icon: item.kind == .series ? .stack : .video, name: item.title)
+            }
+        case let .book(book):
+            CoverArt(path: book.poster, aspect: book.format == .audiobook ? 1 : 2 / 3,
+                     icon: book.format == .audiobook ? .audio : .bookmark, name: book.title, radius: 0, slot: nil)
+        }
+    }
+
+    private var width: CGFloat {
+        switch entry {
+        case .video: ShelfTile.wide
+        case let .book(book): book.format == .audiobook ? Self.height : Self.height * 2 / 3
+        }
+    }
+
+    private var name: String { entry.name }
+    private var fraction: Double? { entry.fraction }
+    private var caption: String { entry.caption }
+    private var actionLabel: String { entry.actionLabel }
+
+    @ViewBuilder private var menu: some View { ContinueMenuItems(entry: entry) }
+
+    private func resume() { entry.resume(model) }
+}
+
+/// A cover with name and one caption line; tap opens the title, a long press offers more.
+struct PosterTile: View {
+    let titleId: Int
+    let name: String
+    let caption: String
+    let poster: String?
+    let aspect: CGFloat
+    let icon: SymairaIcon
+    var kind: TitleKind? = nil
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button { model.open(titleId: titleId) } label: {
+            VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
+                // Square audiobook covers stand on the bottom of the 2:3 slot, so names line up.
+                CoverArt(path: poster, aspect: aspect, icon: icon, name: name, slot: 2 / 3)
+                    .padding(.bottom, SymairaSpacing.xSmall)
+                Text(name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink).lineLimit(1)
+                Text(caption).symairaText(.caption).foregroundStyle(SymairaTokens.ink3).lineLimit(1)
+            }
+            .frame(width: ShelfTile.cover, alignment: .leading)
+        }
+        .buttonStyle(TileButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name), \(caption)")
+        .accessibilityAddTraits(.isButton)
+        .contextMenu { TitleMenuItems(titleId: titleId, kind: kind, name: name) }
+    }
+}
+#endif
+
+/// The long-press entries every title shares: open it, for an episode the episode or the series;
+/// with the delete right also delete from the disk or remove completely (TestFlight feedback
+/// build 17, D85). The confirmation sits on the workspace (`RemovalConfirmation`).
+struct TitleMenuItems: View {
+    let titleId: Int
+    var kind: TitleKind? = nil
+    var episodeId: Int? = nil
+    var name: String? = nil
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let episodeId, kind == .series {
+            Button(L("Go to Episode")) { model.open(titleId: titleId, episode: episodeId) }
+            Button(L("Go to Series")) { model.open(titleId: titleId) }
+        } else {
+            Button(L("Open Title")) { model.open(titleId: titleId) }
+        }
+        if model.canDelete {
+            Divider()
+            if let episodeId, kind == .series {
+                remove(L("Delete Episode from Disk"), episode: episodeId, scope: .files)
+                remove(L("Delete Series from Disk"), scope: .files)
+                remove(L("Remove Series Completely"), scope: .forget)
+            } else {
+                remove(L("Delete from Disk"), scope: .files)
+                remove(L("Remove Completely"), scope: .forget)
+            }
+        }
+    }
+
+    private func remove(_ label: String, episode: Int? = nil, scope: RemoveScope) -> some View {
+        Button(role: .destructive) {
+            model.pendingRemoval = .init(titleId: titleId, name: name, episodeId: episode, scope: scope)
+        } label: {
+            Label { Text(label) } icon: { Image(symairaIcon: .delete) }
+        }
+    }
+}
+
+/// Asks before a removal from a long press runs; says what goes and what stays (D85).
+struct RemovalConfirmation: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        let removal = model.pendingRemoval
+        content.confirmationDialog(
+            removal.map(Self.title) ?? "",
+            isPresented: Binding(get: { model.pendingRemoval != nil }, set: { if !$0 { model.pendingRemoval = nil } }),
+            titleVisibility: .visible,
+            presenting: removal
+        ) { removal in
+            Button(removal.scope == .forget ? L("Remove Completely") : L("Delete"), role: .destructive) {
+                Task { await model.remove(removal) }
+            }
+            Button(L("Cancel"), role: .cancel) {}
+        } message: { removal in
+            Text(removal.scope == .forget
+                 ? L("The files go to the server's trash. Your history, rating, progress and watchlist entry of this profile are deleted; other profiles keep theirs.")
+                 : L("The files go to the server's trash. The title stays in your history with your rating."))
+        }
+    }
+
+    static func title(_ removal: AppModel.Removal) -> String {
+        let name = removal.name ?? L("this title")
+        if removal.episodeId != nil { return String(format: L("Delete this episode of “%@” from the disk?"), name) }
+        return removal.scope == .forget
+            ? String(format: L("Remove “%@” completely?"), name)
+            : String(format: L("Delete “%@” from the disk?"), name)
+    }
+}

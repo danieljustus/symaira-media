@@ -1,0 +1,37 @@
+{
+  "body": {
+    "candidates": [
+      {
+        "kind": "movie",
+        "name": "Big Buck Bunny",
+        "reasons": [
+          {
+            "code": "unseen"
+          }
+        ],
+        "title_id": 1,
+        "year": 2008
+      },
+      {
+        "kind": "series",
+        "name": "Tears of Steel",
+        "reasons": [
+          {
+            "code": "unseen"
+          }
+        ],
+        "title_id": 3,
+        "year": 2012
+      }
+    ],
+    "max_age": null,
+    "profiles": [
+      1
+    ],
+    "schema_version": 1
+  },
+  "method": "GET",
+  "path": "/api/v1/tonight",
+  "route": "/api/v1/tonight",
+  "status": 200
+}

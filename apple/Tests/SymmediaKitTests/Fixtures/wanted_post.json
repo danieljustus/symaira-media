@@ -1,0 +1,33 @@
+{
+ "body": {
+  "request": {
+   "created_at": 1796120824,
+   "decided_at": 1796120824,
+   "decided_by": "Daniel",
+   "download_state": null,
+   "eta_seconds": null,
+   "id": 1,
+   "note": "Swift-Test",
+   "progress": null,
+   "requested_by": "Daniel",
+   "result": {
+    "auto": true,
+    "wanted_id": 1
+   },
+   "state": "executed",
+   "title": {
+    "imdb_id": "tt4957236",
+    "kind": "movie",
+    "name": "Cosmos Laundromat",
+    "tvmaze_id": null,
+    "wikidata_id": "Q20968125",
+    "year": 2015
+   },
+   "title_id": null,
+   "via_agent": false,
+   "wanted_state": "monitored"
+  },
+  "schema_version": 1
+ },
+ "status": 201
+}

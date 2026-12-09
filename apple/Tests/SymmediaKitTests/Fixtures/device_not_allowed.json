@@ -1,0 +1,11 @@
+{
+ "body": {
+  "error": {
+   "code": "device_not_allowed",
+   "details": {},
+   "message": "this is managed in the web, not in the app"
+  },
+  "schema_version": 1
+ },
+ "status": 403
+}

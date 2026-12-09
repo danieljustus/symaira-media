@@ -1,0 +1,712 @@
+import Foundation
+import Observation
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+import SymmediaKit
+import TopShelfKit
+
+/// Localized text of the app (English source, German in `Localizable.xcstrings`).
+func L(_ key: String) -> String {
+    Bundle.module.localizedString(forKey: key, value: key, table: nil)
+}
+
+/// "Mac" wording on the Mac, "device" wording on iPhone and iPad. Both texts stay literal `L` calls,
+/// so the catalog check sees them.
+func forDevice(mac: @autoclosure () -> String, other: @autoclosure () -> String) -> String {
+    #if os(macOS)
+    mac()
+    #else
+    other()
+    #endif
+}
+
+/// Name and platform this device reports when it pairs (`devices::PLATFORMS` on the server).
+enum ThisDevice {
+    #if os(macOS)
+    static var platform: String { "macos" }
+    static var name: String { Host.current().localizedName ?? "Mac" }
+    #elseif os(tvOS)
+    static var platform: String { "tvos" }
+    @MainActor static var name: String { UIDevice.current.name }
+    #else
+    @MainActor static var platform: String { UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios" }
+    @MainActor static var name: String { UIDevice.current.name }
+    #endif
+}
+
+/// State of the client app: which server it is paired with, who is signed in, where the person
+/// is in the window. Views read it from the environment; every server call goes through
+/// `call(_:)`, which notices a revoked device and an unreachable server in one place.
+@MainActor
+@Observable
+public final class AppModel {
+    public enum Destination: String, CaseIterable, Hashable, Sendable {
+        case home, movies, series, books, audiobooks, activity, downloads
+
+        public var shelf: HomeShelf? {
+            switch self {
+            case .movies: .movies
+            case .series: .series
+            case .books: .books
+            case .audiobooks: .audiobooks
+            case .home, .activity, .downloads: nil
+            }
+        }
+
+        public static func forShelf(_ shelf: HomeShelf) -> Destination {
+            switch shelf {
+            case .movies: .movies
+            case .series: .series
+            case .books: .books
+            case .audiobooks: .audiobooks
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .home: L("Home")
+            case .movies: L("Movies")
+            case .series: L("Series")
+            case .books: L("Books")
+            case .audiobooks: L("Audiobooks")
+            case .activity: L("Activity")
+            case .downloads: L("Downloads")
+            }
+        }
+    }
+
+    public enum Phase: Equatable, Sendable {
+        /// Reading the Keychain and checking the stored server.
+        case starting
+        /// Not paired: the connect screen.
+        case disconnected
+        case connected
+    }
+
+    public private(set) var phase: Phase = .starting
+    public private(set) var server: StoredServer?
+    public private(set) var me: Me?
+    public private(set) var profiles: ProfileList?
+    /// False after a call failed to reach the server; the sidebar says so (STATE-4).
+    public private(set) var reachable = true
+    /// The demo mode (D39, R45): content from the app, no server, nothing stored.
+    public private(set) var isDemo = false
+    /// Changing it (sidebar, tabs, ⌘1 to ⌘7) closes overlays on the previous destination.
+    public var destination: Destination = .home {
+        didSet {
+            if destination != oldValue {
+                openTitle = nil
+                searching = false
+                showingWatchlist = false
+                showingDownloads = false
+            }
+        }
+    }
+    /// Title page shown over the current destination.
+    public var openTitle: Int? {
+        didSet { if openTitle != oldValue { openEpisode = nil } }
+    }
+    /// Episode the open series page scrolls to ("Go to Episode").
+    public var openEpisode: Int?
+    /// Search page shown over Home or the active media area (D95).
+    public var searching = false
+    /// Watchlist page opened from the Watchlist heading on Home (D95).
+    public var showingWatchlist = false
+    /// iPhone and iPad: Downloads page opened from the "On This Device" row in Activity (D95).
+    public var showingDownloads = false
+
+    /// Join Watch Session sheet state (issues #78, #79).
+    public var showingJoinWatch = false
+    public var joinWatchCode = ""
+    public var joinWatchSessionId: Int?
+    public var joinWatchAsGuest = false
+
+    /// Extra profile ids of the same account watching along on this device (issue #77); never
+    /// persisted to settings and always empty for child profiles.
+    public var watchingWith: Set<Int> = []
+
+    /// Active profile plus selected companions when watching together; empty when watching alone.
+    public var watchingProfileIds: [Int] {
+        guard let list = profiles, let active = list.active, !active.isChild else { return [] }
+        let valid = Set(list.profiles.map(\.id))
+        let extras = watchingWith.filter { $0 != active.id && valid.contains($0) }.sorted()
+        guard !extras.isEmpty else { return [] }
+        return [active.id] + extras
+    }
+
+    /// Names of the extra profiles currently selected to watch along.
+    public var watchingCompanionNames: [String] {
+        guard let list = profiles, let active = list.active, !active.isChild else { return [] }
+        return list.profiles.filter { $0.id != active.id && watchingWith.contains($0.id) }.map(\.name)
+    }
+
+    /// Toggles another profile of the account for shared watching (adult profiles only).
+    public func toggleWatchingWith(_ profileId: Int) {
+        guard let active = profiles?.active, !active.isChild, profileId != active.id else { return }
+        if watchingWith.contains(profileId) {
+            watchingWith.remove(profileId)
+        } else {
+            watchingWith.insert(profileId)
+        }
+    }
+
+    /// Opens a title page; for an episode the series page scrolls to it.
+    public func open(titleId: Int, episode: Int? = nil) {
+        openTitle = titleId
+        openEpisode = episode
+    }
+
+    /// A requested title that is not here yet, for MediaSearchPage to search (TestFlight feedback
+    /// build 18: a request opens its title even before the download).
+    public var discoverSeed: WishTitle?
+
+    /// Opens the matching media area's search with `title` prefilled so its status or request
+    /// action shows right away (D95).
+    public func discover(_ title: WishTitle) {
+        let target = Destination.forShelf(HomeShelf.forWish(title))
+        let next = destinations.contains(target) ? target : .home
+        discoverSeed = title
+        destination = next
+        openTitle = nil
+        showingWatchlist = false
+        showingDownloads = false
+        searching = true
+    }
+
+    /// Stars to ask for after a film was watched to the end, where this device has the question
+    /// switched on in Settings (TestFlight feedback ABuvXg2LO2gxm1MbIdKkQBM).
+    public var ratingPrompt: RatingPrompt?
+
+    public struct RatingPrompt: Identifiable, Hashable, Sendable {
+        public var titleId: Int
+        public var name: String
+        public var rating: Double?
+        /// 0.5, or 1 for servers before half stars.
+        public var step: Double
+        public var id: Int { titleId }
+    }
+
+    /// The switch in Settings, per device; off until the person turns it on.
+    public static let askForRatingKey = "askForRatingAfterWatching"
+
+    /// After the player closed: pages reload, and a film this session watched to the end asks
+    /// for stars. A film watched before (seen again) does not ask once more.
+    public func finishedPlaying(_ request: PlayRequest, watchedBefore: Bool) async {
+        reload()
+        guard !watchedBefore, UserDefaults.standard.bool(forKey: Self.askForRatingKey) else { return }
+        guard let detail = try? await call({ [request] in try await $0.title(id: request.titleId) }),
+              detail.title.kind == .movie,
+              let file = detail.files.first(where: { $0.id == request.fileId }),
+              detail.progress(for: file)?.watched == true else { return }
+        ratingPrompt = RatingPrompt(titleId: detail.title.id, name: detail.title.name, rating: detail.myRating,
+                                    step: detail.starStep == 0.5 ? 0.5 : 1)
+    }
+
+    /// A removal picked from a long press, waiting for the confirmation (D85).
+    public var pendingRemoval: Removal?
+
+    public struct Removal: Identifiable, Hashable, Sendable {
+        public var titleId: Int
+        public var name: String?
+        public var episodeId: Int?
+        public var scope: RemoveScope
+        public var id: String { "\(titleId):\(episodeId ?? 0):\(scope.rawValue)" }
+    }
+
+    /// Delete from the app: accounts with the delete right, not in the demo (D85).
+    public var canDelete: Bool { !isDemo && (me?.permissions.canDelete ?? false) }
+
+    /// Runs a confirmed removal: files to the server's trash, with `.forget` also the active
+    /// profile's history, rating, progress and watchlist entry; then every page reloads.
+    public func remove(_ removal: Removal) async {
+        do {
+            try await call { try await $0.removeTitle(id: removal.titleId, scope: removal.scope, episodeId: removal.episodeId) }
+            // The server forgot this profile's annotations of the title; so does this device.
+            if removal.scope == .forget, removal.episodeId == nil { storeAnnotations(StoredAnnotations(), titleId: removal.titleId) }
+            if removal.episodeId == nil, openTitle == removal.titleId { openTitle = nil }
+            reload()
+        } catch {
+            notice = message(for: error)
+        }
+    }
+    /// Playback to start: the Mac opens a player window, iPhone and iPad show it full screen.
+    public var playing: PlayRequest?
+    /// Book to open in the reader (Stufe 2): a window on the Mac, full screen on iPhone and iPad.
+    public var reading: ReadRequest?
+    /// The audiobook player; it outlives pages and tabs (mini-player, D62).
+    public let audiobook = AudiobookPlayer()
+    #if !os(tvOS)
+    /// Films, episodes and books on this device for use without the server (R31).
+    public let downloads: DownloadManager
+    #endif
+    /// Highlights, notes and bookmarks kept on this device between syncs (D91).
+    let annotationStore: AnnotationStore
+    /// Opened books on this device for a fast reopen; the system may clear it any time.
+    let bookCache: URL
+    /// A book file being added to the server (D91), shown with its progress.
+    public var importing: BookImport?
+    /// Mac: Ablage > „Buch öffnen …“ asks the window for the file dialog.
+    public var showsBookImporter = false
+    /// Full audiobook player shown over the window.
+    public var showsAudiobook = false
+    /// Per-profile media area settings live here, per device (D68, D95).
+    @ObservationIgnored var defaults: UserDefaults = .standard
+    private var areaPrefs = AreaPreferences()
+    /// A message for the whole window (signed out, link not usable).
+    public var notice: String?
+    /// Link from the web the connect screen or the invitation sheet should use.
+    public var pendingLink: AppLink?
+    /// Apple TV: "Who's watching?" before the workspace, once per start with several profiles.
+    public var choosesProfile = false {
+        didSet { openShelfLink() }
+    }
+    /// A Top Shelf item the person picked; it opens once the app is connected and the profile is
+    /// chosen, so "Who's watching?" still comes first (R14).
+    public private(set) var shelfLink: TopShelfLink?
+    /// Bumped by ⌘R; pages reload when it changes.
+    public private(set) var reloadToken = 0
+
+    public private(set) var service: MediaService?
+    /// Extra settings section of the self-build app (ADR 0007); the App Store app sets nothing.
+    public var settingsExtension: (@MainActor () -> AnyView)?
+    /// Runs when the app becomes active while connected to a server (not in the demo).
+    public var onActive: (@MainActor () async -> Void)?
+    private let store: CredentialStore
+    private let makeService: @Sendable (StoredServer) -> MediaService
+    private let makeDemo: @Sendable () -> MediaService
+
+    public init(
+        store: CredentialStore,
+        makeService: @escaping @Sendable (StoredServer) -> MediaService = { LiveMediaService(server: $0) },
+        makeDemo: @escaping @Sendable () -> MediaService = { DemoService() },
+        offlineFolder: URL? = nil
+    ) {
+        #if !os(tvOS)
+        downloads = DownloadManager(folder: offlineFolder)
+        #endif
+        annotationStore = AnnotationStore(folder: (offlineFolder ?? URL.applicationSupportDirectory).appending(path: "symmedia-annotations", directoryHint: .isDirectory))
+        bookCache = offlineFolder?.appending(path: "symmedia-books", directoryHint: .isDirectory)
+            ?? URL.cachesDirectory.appending(path: "symmedia-books", directoryHint: .isDirectory)
+        self.store = store
+        self.makeService = makeService
+        self.makeDemo = makeDemo
+        #if !os(tvOS)
+        downloads.endPlaybackSlot = { [weak self] playback in
+            _ = try? await self?.service?.stopPlayback(playback)
+        }
+        audiobook.localFile = { [weak self] fileId in self?.downloads.localURL(fileId: fileId) }
+        #endif
+        audiobook.loadReading = { [weak self] titleId in await self?.readingState(titleId: titleId) }
+        audiobook.storeReading = { [weak self] titleId, fileId, locator, chapter, fraction, finished in
+            await self?.saveReading(titleId: titleId, fileId: fileId, format: .audiobook, locator: locator,
+                                    chapter: chapter, fraction: fraction, finished: finished) ?? false
+        }
+    }
+
+    /// Destinations in sidebar/tab order (D95): Home, the profile's visible media areas in their
+    /// chosen order, Activity, and on macOS Downloads (iPhone and iPad open Downloads from Activity
+    /// so the tab bar stays within six tabs).
+    public var destinations: [Destination] {
+        var list: [Destination] = [.home]
+        list.append(contentsOf: mediaShelves.map(Destination.forShelf))
+        list.append(.activity)
+        #if os(macOS)
+        if !isDemo { list.append(.downloads) }
+        #endif
+        return list
+    }
+
+    /// Visible media areas of the active profile on this device in their saved order (D61, D68, D95).
+    public var mediaShelves: [HomeShelf] {
+        HomeShelf.shown(mediaKinds: me?.mediaKinds, order: areaPrefs.order, hidden: areaPrefs.hidden)
+    }
+
+    /// Whether the active profile may request new titles in `shelf` (D63, D66: never in a child profile).
+    public func canRequest(shelf: HomeShelf?) -> Bool {
+        guard profiles?.active?.isChild != true else { return false }
+        guard let shelf else { return canRequest || canRequestBooks }
+        switch shelf {
+        case .movies: return me?.permissions.has(.requestMovie) == true
+        case .series: return me?.permissions.has(.requestSeries) == true
+        case .books, .audiobooks: return canRequestBooks
+        }
+    }
+
+    func areaPreferences(profile: Int?) -> AreaPreferences {
+        AreaPreferences.load(defaults, key: AreaPreferences.key(server: server?.serverId ?? "demo", profile: profile))
+    }
+
+    func setAreaPreferences(_ prefs: AreaPreferences, profile: Int?) {
+        prefs.save(defaults, key: AreaPreferences.key(server: server?.serverId ?? "demo", profile: profile))
+        if profile == profiles?.activeProfileId { applyAreas() }
+    }
+
+    /// Reloads the active profile's media area preferences; falls back to Home if the current
+    /// destination was hidden.
+    private func applyAreas() {
+        areaPrefs = areaPreferences(profile: profiles?.activeProfileId)
+        if !destinations.contains(destination) { destination = .home }
+    }
+
+    public var canRequest: Bool { me?.permissions.canRequest ?? false }
+    public var canRequestBooks: Bool { me?.permissions.canRequestBooks ?? false }
+
+    /// Pages of the server's web interface the app links to.
+    public enum WebPage: Sendable {
+        /// Accounts with the right to manage them, else the server settings.
+        case manage
+        case libraries
+        /// Download ways and shadow mode (TestFlight feedback AOkjUBttLV6l1Jr8KGlAmLI).
+        case acquisition
+    }
+
+    /// Address of a web page for accounts with its management right; `nil` in the demo and for
+    /// everyone else. The app links to management, it never manages (D34, D92).
+    public func webURL(_ page: WebPage) -> URL? {
+        guard !isDemo, let server, let permissions = me?.permissions else { return nil }
+        let path: String? = switch page {
+        case .manage:
+            permissions.has(.usersManage) ? "manage/accounts" : permissions.has(.serverManage) ? "manage/server" : nil
+        case .libraries:
+            permissions.has(.libraryEdit) ? "manage/libraries" : nil
+        case .acquisition:
+            permissions.has(.acquisitionManage) ? "manage/acquisition" : nil
+        }
+        return path.map { server.url.appending(path: $0) }
+    }
+
+    /// Audio languages of the active profile, first wins (R12).
+    public var preferredLanguages: [String] { profiles?.active?.languages ?? [] }
+
+    /// Scene became active or the app just connected: lets the self-build app fetch (M4 phase 6).
+    public func becameActive() async {
+        guard phase == .connected, !isDemo, let onActive else { return }
+        await onActive()
+    }
+
+    public func start() async {
+        guard phase == .starting else { return }
+        #if DEBUG
+        // UI tests use the offline demo without reading or deleting an existing pairing.
+        if ProcessInfo.processInfo.arguments.contains("--ui-test-demo") {
+            phase = .disconnected
+            return
+        }
+        #endif
+        #if !os(tvOS)
+        await downloads.activate()
+        #endif
+        guard let stored = try? store.load() else {
+            phase = .disconnected
+            return
+        }
+        connect(stored)
+        await refreshAccount()
+        consumePendingWatchLink()
+    }
+
+    /// Opens a cold-launched `symmedia://watch` link once the saved server connection is ready.
+    private func consumePendingWatchLink() {
+        guard phase == .connected, case let .watch(targetServer, sid, code, guest) = pendingLink else { return }
+        pendingLink = nil
+        if server?.url.host()?.lowercased() == targetServer.host()?.lowercased() {
+            joinWatchSessionId = sid
+            joinWatchCode = code
+            joinWatchAsGuest = guest
+            showingJoinWatch = true
+        } else {
+            notice = L("This watch session belongs to another server. Connect to that server to join.")
+        }
+    }
+
+    /// After pairing or accepting an invitation.
+    public func didPair(_ stored: StoredServer) async {
+        notice = nil
+        do {
+            try store.save(stored)
+        } catch {
+            notice = L("The device token could not be stored in the Keychain. You will have to connect again next time.")
+        }
+        connect(stored)
+        pendingLink = nil
+        // Not tied to the caller: the connect screen that called goes away right now, and with
+        // it a view task; the first load (profiles, "Who's watching?") must finish anyway.
+        await Task { await self.refreshAccount() }.value
+    }
+
+    private func connect(_ stored: StoredServer) {
+        server = stored
+        service = makeService(stored)
+        destination = .home
+        openTitle = nil
+        phase = .connected
+    }
+
+    /// "Try Without a Server": the workspace with the demo content; a pairing stays untouched.
+    public func startDemo() async {
+        guard phase == .disconnected else { return }
+        notice = nil
+        pendingLink = nil
+        server = nil
+        service = makeDemo()
+        isDemo = true
+        destination = .home
+        openTitle = nil
+        phase = .connected
+        await refreshAccount()
+    }
+
+    /// Back to the connect screen; the demo leaves nothing behind.
+    public func endDemo() {
+        guard isDemo else { return }
+        forget()
+    }
+
+    public func refreshAccount() async {
+        guard let me = try? await call({ try await $0.me() }) else {
+            #if os(macOS)
+            // No server, e.g. on a plane: the downloads still work, so they come first.
+            if !reachable, !isDemo, destination == .home, openTitle == nil, !downloads.items.isEmpty {
+                destination = .downloads
+            }
+            #elseif os(iOS)
+            if !reachable, !isDemo, destination == .home, openTitle == nil, !downloads.items.isEmpty {
+                destination = .activity
+                showingDownloads = true
+            }
+            #endif
+            return
+        }
+        let firstLoad = self.me == nil
+        self.me = me
+        profiles = try? await call { try await $0.profiles() }
+        if firstLoad {
+            areaPrefs = areaPreferences(profile: profiles?.activeProfileId)
+            #if os(tvOS)
+            // The TV is shared by the household: who watches is asked each start (M5, R14).
+            choosesProfile = (profiles?.profiles.count ?? 0) > 1
+            #endif
+        }
+        applyAreas()
+        openShelfLink()
+        #if !os(tvOS)
+        if !isDemo, let service {
+            downloads.use(server: server?.serverId)
+            downloads.profileId = profiles?.activeProfileId
+            // What was watched, read and heard offline reaches the server now.
+            await downloads.sync(service: service)
+        }
+        #endif
+        await syncPendingAnnotations()
+    }
+
+    /// Progress of a film or episode played from a download: to the server, and kept on the
+    /// device so it survives without one.
+    public func reportWatch(fileId: Int, position: Double, duration: Double?, profileIds: [Int] = []) async {
+        let ids = profileIds.isEmpty ? nil : profileIds
+        let synced = (try? await call { try await $0.saveProgress(fileId: fileId, position: position, duration: duration, profileIds: ids) }) != nil
+        #if !os(tvOS)
+        downloads.record(watch: fileId, position: position, duration: duration, synced: synced, profileIds: ids)
+        #endif
+    }
+
+    /// Reading or listening position: to the server, and for downloaded titles also on the
+    /// device. True when it is stored somewhere.
+    @discardableResult
+    public func saveReading(titleId: Int, fileId: Int, format: BookFormat, locator: ReadingLocator, chapter: Int?,
+                            fraction: Double, finished: Bool) async -> Bool {
+        let synced = (try? await call {
+            try await $0.saveReading(titleId: titleId, fileId: fileId, locator: locator, chapter: chapter, fraction: fraction, finished: finished)
+        }) != nil
+        #if !os(tvOS)
+        let profile = downloads.profileId
+        guard downloads.catalog.has(titleId: titleId, profile: profile) else { return synced }
+        downloads.record(reading: OfflineReading(profileId: profile, titleId: titleId, fileId: fileId, format: format, locator: locator,
+                                                 chapter: chapter, fraction: fraction, finished: finished, at: Date(), synced: synced))
+        return true
+        #else
+        return synced
+        #endif
+    }
+
+    /// Where reading and listening stand: the server's state with newer positions from this
+    /// device, or the device's alone without the server.
+    public func readingState(titleId: Int) async -> Reading? {
+        let server = try? await call { try await $0.reading(titleId: titleId) }
+        #if !os(tvOS)
+        return downloads.reading(titleId: titleId, server: server)
+        #else
+        return server
+        #endif
+    }
+
+    public func reload() {
+        reloadToken += 1
+        Task { await refreshAccount() }
+    }
+
+    /// Runs a server call. A revoked device ends the pairing; a transport error marks the server
+    /// unreachable until the next call succeeds.
+    public func call<T: Sendable>(_ operation: @Sendable (MediaService) async throws -> T) async throws -> T {
+        guard let service else { throw APIError.transport("not connected") }
+        do {
+            let value = try await operation(service)
+            reachable = true
+            return value
+        } catch let error as APIError {
+            if error.isSignedOut {
+                forget()
+                notice = L("This device was signed out on the server. Connect again to keep watching.")
+            } else if case .transport = error {
+                reachable = false
+            } else {
+                reachable = true
+            }
+            throw error
+        }
+    }
+
+    public func switchProfile(_ profile: Profile, pin: String?, password: String?) async throws {
+        try await call { try await $0.switchProfile(id: profile.id, pin: pin, password: password) }
+        watchingWith = []
+        await audiobook.stop()
+        reloadToken += 1
+        await refreshAccount()
+    }
+
+    /// Signs the device out on the server (best effort) and forgets the pairing.
+    public func signOut() async {
+        if !isDemo { _ = try? await call { try await $0.signOut() } }
+        forget()
+    }
+
+    /// Deletes the own account (R54); the device goes with it. In the demo this ends the demo.
+    public func deleteAccount() async throws {
+        if !isDemo { try await call { try await $0.deleteAccount() } }
+        forget()
+    }
+
+    /// Callers that explain the sign-out set `notice` after this.
+    private func forget() {
+        let player = audiobook
+        Task { await player.stop() }
+        reading = nil
+        showsAudiobook = false
+        notice = nil
+        // The demo never touched the Keychain.
+        if !isDemo { try? store.clear() }
+        #if !os(tvOS)
+        // Downloads belong to this pairing; a signed-out or revoked device keeps none.
+        if !isDemo { downloads.removeAll() }
+        #endif
+        // So do annotations kept for the sync and the cache of opened books (D91).
+        if !isDemo {
+            annotationStore.removeAll()
+            try? FileManager.default.removeItem(at: bookCache)
+        }
+        importing = nil
+        #if os(tvOS)
+        TopShelfPublisher.clear()
+        #endif
+        shelfLink = nil
+        isDemo = false
+        server = nil
+        service = nil
+        me = nil
+        profiles = nil
+        watchingWith = []
+        choosesProfile = false
+        openTitle = nil
+        reachable = true
+        phase = .disconnected
+    }
+
+    /// `symmedia://pair` and `symmedia://invite` from the web (D74), `symmedia://play` and
+    /// `symmedia://title` from the Top Shelf.
+    public func handle(url: URL) {
+        // An EPUB or PDF opened from Finder, Files or Mail (D91).
+        if url.isFileURL {
+            importBook(url: url)
+            return
+        }
+        if let link = TopShelfLink(url: url) {
+            shelfLink = link
+            openShelfLink()
+            return
+        }
+        guard let link = AppLink(url: url) else {
+            notice = L("This link cannot be opened. Ask for a new one in the web interface.")
+            return
+        }
+        // A link means a real server: the demo gives way.
+        if isDemo { forget() }
+        if phase == .connected {
+            switch link {
+            case .pair:
+                notice = forDevice(mac: L("This Mac is already connected. Sign out in Settings to connect to another server."), other: L("This device is already connected. Sign out in Settings to connect to another server."))
+                return
+            case .invite:
+                // The invitation sheet lives on the connect screen; it opens after the sign-out.
+                notice = forDevice(mac: L("This Mac is connected with another account. Sign out in Settings to accept the invitation."), other: L("This device is connected with another account. Sign out in Settings to accept the invitation."))
+            case let .watch(targetServer, sid, code, guest):
+                if server?.url.host()?.lowercased() == targetServer.host()?.lowercased() {
+                    joinWatchSessionId = sid
+                    joinWatchCode = code
+                    joinWatchAsGuest = guest
+                    showingJoinWatch = true
+                    return
+                }
+                notice = L("This watch session belongs to another server. Connect to that server to join.")
+                return
+            }
+        }
+        pendingLink = link
+    }
+
+    /// Opens the picked Top Shelf item once there is a signed-in profile to play it with.
+    private func openShelfLink() {
+        guard let link = shelfLink, phase == .connected, !isDemo, me != nil, !choosesProfile else { return }
+        shelfLink = nil
+        switch link {
+        case let .play(titleId, fileId):
+            playing = PlayRequest(titleId: titleId, fileId: fileId, profileIds: watchingProfileIds)
+        case let .title(id):
+            destination = .home
+            openTitle = id
+        }
+    }
+
+    /// A sentence for the person for an error from a server call (COPY-5).
+    public func message(for error: Error) -> String {
+        guard let api = error as? APIError else { return L("Something went wrong. Try again.") }
+        switch api {
+        case .transport:
+            return forDevice(mac: L("The server cannot be reached. Check that it is running and that this Mac is in the same network."), other: L("The server cannot be reached. Check that it is running and that this device is in the same network."))
+        case let .server(_, code, _):
+            return Self.text(forCode: code)
+        case .decoding, .invalidURL:
+            return L("The server sent an answer this app does not understand. Update the app or the server.")
+        }
+    }
+
+    public static func text(forCode code: String) -> String {
+        switch code {
+        case "unauthenticated": L("This device is no longer signed in.")
+        case "forbidden", "device_not_allowed": L("Your account is not allowed to do this. Ask the server owner.")
+        case "not_found": L("This title is no longer on the server.")
+        case "stream_limit_reached": L("Your account is already playing as many streams as it may. Stop one first.")
+        case "transcode_capacity": L("The server is converting as many streams as it can. Try again in a moment.")
+        case "unsupported_media", "file_unreadable", "segment_failed": forDevice(mac: L("This file cannot be played on this Mac."), other: L("This file cannot be played on this device."))
+        case "request_quota_reached": L("You have used all your requests for now.")
+        case "already_requested", "already_wanted": L("This title was already requested.")
+        case "already_present": L("This title is already in the library.")
+        case "too_many_attempts": L("Too many wrong codes. Wait five minutes and create a new code in the web interface.")
+        case "pairing_code_invalid": L("The code is wrong, used or expired. Create a new one in the web interface.")
+        case "second_factor_required": L("Enter the code from your authenticator app.")
+        case "playback_failed": L("The video could not be played. Try again; if it keeps failing, tell the server owner.")
+        default: L("The server refused this. Try again later.")
+        }
+    }
+}

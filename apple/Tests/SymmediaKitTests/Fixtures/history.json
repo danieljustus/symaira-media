@@ -1,0 +1,50 @@
+{
+ "body": {
+  "items": [
+   {
+    "in_library": true,
+    "kind": "movie",
+    "last_watched_at": 1796120823,
+    "name": "Sintel",
+    "on_watchlist": false,
+    "sources": [
+     "local"
+    ],
+    "stars": null,
+    "title_id": 4,
+    "views": 1,
+    "year": 2010
+   },
+   {
+    "in_library": true,
+    "kind": "movie",
+    "last_watched_at": 1760000000,
+    "name": "Elephants Dream",
+    "on_watchlist": false,
+    "sources": [
+     "netflix"
+    ],
+    "stars": null,
+    "title_id": 3,
+    "views": 1,
+    "year": 2006
+   },
+   {
+    "in_library": true,
+    "kind": "movie",
+    "last_watched_at": 1750000000,
+    "name": "Big Buck Bunny",
+    "on_watchlist": false,
+    "sources": [
+     "manual"
+    ],
+    "stars": 4,
+    "title_id": 2,
+    "views": 1,
+    "year": 2008
+   }
+  ],
+  "schema_version": 1
+ },
+ "status": 200
+}

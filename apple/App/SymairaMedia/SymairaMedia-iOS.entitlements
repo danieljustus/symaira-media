@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- iPhone and iPad client (M4): device token in the data-protection keychain (SymairaKeychain). -->
+    <key>keychain-access-groups</key>
+    <array><string>$(AppIdentifierPrefix)com.symaira.media</string></array>
+</dict>
+</plist>

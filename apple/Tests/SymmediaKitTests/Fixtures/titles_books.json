@@ -1,0 +1,26 @@
+{
+ "body": {
+  "schema_version": 1,
+  "titles": [
+   {
+    "added_at": 1796120811,
+    "authors": [
+     "Franz Kafka"
+    ],
+    "file_count": 2,
+    "formats": [
+     "audiobook",
+     "ebook"
+    ],
+    "id": 1,
+    "kind": "book",
+    "name": "Die Verwandlung",
+    "original_name": null,
+    "poster": "/api/v1/titles/1/artwork/poster?v=4056344e29b4",
+    "poster_aspect": 0.563,
+    "year": 1915
+   }
+  ]
+ },
+ "status": 200
+}

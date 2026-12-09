@@ -1,0 +1,23 @@
+{
+ "body": {
+  "audio_stream": 1,
+  "audio_tracks": [
+   {
+    "channels": 2,
+    "codec": "aac",
+    "index": 1,
+    "language": "eng",
+    "title": null
+   }
+  ],
+  "duration": 60.0,
+  "mode": "direct",
+  "playback": "<playback_direct-token>",
+  "reason": "compatible_file",
+  "remote": false,
+  "resume": null,
+  "schema_version": 1,
+  "url": "/api/v1/stream/<playback_direct-token>/file"
+ },
+ "status": 201
+}

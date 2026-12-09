@@ -1,0 +1,29 @@
+{
+ "body": {
+  "offers": [
+   {
+    "chapter": 1,
+    "file_id": 2,
+    "format": "audiobook",
+    "from": "ebook",
+    "title": "II."
+   }
+  ],
+  "progress": [
+   {
+    "chapter": 2,
+    "file_id": 1,
+    "finished": false,
+    "format": "ebook",
+    "fraction": 0.375,
+    "locator": {
+     "fraction": 0.5,
+     "spine": 1
+    },
+    "updated_at": 1796120824
+   }
+  ],
+  "schema_version": 1
+ },
+ "status": 200
+}

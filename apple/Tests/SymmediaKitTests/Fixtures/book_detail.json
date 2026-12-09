@@ -1,0 +1,213 @@
+{
+ "body": {
+  "age": null,
+  "episodes": [],
+  "facts": {
+   "cast": [],
+   "countries": [],
+   "directors": [],
+   "genres": [
+    "Epik",
+    "absurdist literature",
+    "body horror literature"
+   ],
+   "reception": {
+    "language": "de",
+    "text": "Laut Hermann Wiegmann 2005 ist Die Verwandlung „wohl die bekannteste und auch wohl am meisten zitierte Erzählung Kafkas“. Auch in der Popkultur gibt es zahlreiche Verweise auf die Erzählung. So findet sich der Protagonist im Namen der Bands Gregor Samsa und Samsas Traum wieder. Der Komponist Philip Glass nimmt Bezug mit seinen Klavierwerken Metamorphosis.",
+    "url": "https://de.wikipedia.org/wiki/Die_Verwandlung"
+   },
+   "scores": [],
+   "studios": [],
+   "trailer": null,
+   "version": 2
+  },
+  "files": [
+   {
+    "book": {
+     "authors": [
+      "Franz Kafka"
+     ],
+     "chapters": [
+      {
+       "start": 0.0,
+       "title": "I."
+      },
+      {
+       "start": 4.0,
+       "title": "II."
+      },
+      {
+       "start": 8.0,
+       "title": "III."
+      }
+     ],
+     "format": "audiobook",
+     "source": "embedded",
+     "title": "Die Verwandlung"
+    },
+    "container": "mov,mp4,m4a,3gp,3g2,mj2",
+    "duration": 12.0,
+    "episode_id": null,
+    "id": 2,
+    "library_id": 7,
+    "rel_path": "Franz Kafka/Die Verwandlung/Die Verwandlung.m4b",
+    "streams": [
+     {
+      "channels": 1,
+      "codec": "aac",
+      "default": true,
+      "index": 0,
+      "kind": "audio",
+      "profile": "LC",
+      "sample_rate": 22050
+     },
+     {
+      "codec": "bin_data",
+      "default": false,
+      "index": 1,
+      "kind": "other",
+      "language": "eng"
+     }
+    ]
+   },
+   {
+    "book": {
+     "authors": [
+      "Franz Kafka"
+     ],
+     "chapters": [
+      {
+       "href": "OEBPS/380337140494991823_22367-h-0.htm.html#pgepubid00000",
+       "title": "DIE VERWANDLUNG"
+      },
+      {
+       "href": "OEBPS/380337140494991823_22367-h-0.htm.html#pgepubid00001",
+       "title": "I."
+      },
+      {
+       "href": "OEBPS/380337140494991823_22367-h-0.htm.html#pgepubid00002",
+       "title": "II."
+      },
+      {
+       "href": "OEBPS/380337140494991823_22367-h-1.htm.html#pgepubid00003",
+       "title": "III."
+      },
+      {
+       "href": "OEBPS/380337140494991823_22367-h-2.htm.html#pg-footer-heading",
+       "title": "THE FULL PROJECT GUTENBERG™ LICENSE"
+      }
+     ],
+     "format": "ebook",
+     "language": "de",
+     "source": "embedded",
+     "title": "Die Verwandlung"
+    },
+    "container": "epub",
+    "duration": null,
+    "episode_id": null,
+    "id": 1,
+    "library_id": 6,
+    "rel_path": "Franz Kafka/Die Verwandlung/Die Verwandlung.epub",
+    "streams": []
+   }
+  ],
+  "formats": [
+   {
+    "chapters": [
+     {
+      "file_id": 1,
+      "href": "OEBPS/380337140494991823_22367-h-0.htm.html#pgepubid00000",
+      "title": "DIE VERWANDLUNG"
+     },
+     {
+      "file_id": 1,
+      "href": "OEBPS/380337140494991823_22367-h-0.htm.html#pgepubid00001",
+      "title": "I."
+     },
+     {
+      "file_id": 1,
+      "href": "OEBPS/380337140494991823_22367-h-0.htm.html#pgepubid00002",
+      "title": "II."
+     },
+     {
+      "file_id": 1,
+      "href": "OEBPS/380337140494991823_22367-h-1.htm.html#pgepubid00003",
+      "title": "III."
+     },
+     {
+      "file_id": 1,
+      "href": "OEBPS/380337140494991823_22367-h-2.htm.html#pg-footer-heading",
+      "title": "THE FULL PROJECT GUTENBERG™ LICENSE"
+     }
+    ],
+    "files": [
+     1
+    ],
+    "format": "ebook"
+   },
+   {
+    "chapters": [
+     {
+      "file_id": 2,
+      "offset": 0.0,
+      "start": 0.0,
+      "title": "I."
+     },
+     {
+      "file_id": 2,
+      "offset": 4.0,
+      "start": 4.0,
+      "title": "II."
+     },
+     {
+      "file_id": 2,
+      "offset": 8.0,
+      "start": 8.0,
+      "title": "III."
+     }
+    ],
+    "duration": 12.0,
+    "files": [
+     2
+    ],
+    "format": "audiobook"
+   }
+  ],
+  "on_watchlist": false,
+  "progress": [],
+  "ratings": [],
+  "schema_version": 1,
+  "seen_elsewhere": false,
+  "stars": null,
+  "title": {
+   "added_at": 1796120811,
+   "authors": [
+    "Franz Kafka"
+   ],
+   "file_count": 2,
+   "formats": [
+    "audiobook",
+    "ebook"
+   ],
+   "id": 1,
+   "imdb_id": null,
+   "kind": "book",
+   "name": "Die Verwandlung",
+   "openlibrary_id": "OL498556W",
+   "original_name": null,
+   "poster": "/api/v1/titles/1/artwork/poster?v=4056344e29b4",
+   "poster_aspect": 0.563,
+   "sources": {
+    "authors": "file",
+    "name": "wikidata",
+    "openlibrary_id": "openlibrary",
+    "wikidata_id": "wikidata",
+    "year": "wikidata"
+   },
+   "tvmaze_id": null,
+   "wikidata_id": "Q184222",
+   "year": 1915
+  }
+ },
+ "status": 200
+}

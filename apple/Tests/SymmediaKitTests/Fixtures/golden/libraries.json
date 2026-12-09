@@ -1,0 +1,47 @@
+{
+  "body": {
+    "libraries": [
+      {
+        "id": 3,
+        "kind": "book",
+        "last_scan": null,
+        "last_scan_at": null,
+        "matching": false,
+        "name": "Bücher",
+        "path": "<media-dir>/books",
+        "preferred_languages": [],
+        "required_languages": [],
+        "scanning": false
+      },
+      {
+        "id": 1,
+        "kind": "movie",
+        "last_scan": null,
+        "last_scan_at": null,
+        "matching": false,
+        "name": "Filme",
+        "path": "<media-dir>/movies",
+        "preferred_languages": [],
+        "required_languages": [],
+        "scanning": false
+      },
+      {
+        "id": 2,
+        "kind": "series",
+        "last_scan": null,
+        "last_scan_at": null,
+        "matching": false,
+        "name": "Serien",
+        "path": "<media-dir>/series",
+        "preferred_languages": [],
+        "required_languages": [],
+        "scanning": false
+      }
+    ],
+    "schema_version": 1
+  },
+  "method": "GET",
+  "path": "/api/v1/libraries",
+  "route": "/api/v1/libraries",
+  "status": 200
+}

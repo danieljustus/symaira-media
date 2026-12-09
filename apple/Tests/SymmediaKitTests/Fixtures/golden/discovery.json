@@ -1,0 +1,16 @@
+{
+  "body": {
+    "api": [
+      "v1"
+    ],
+    "name": "Symaira Media",
+    "pairing": true,
+    "schema_version": 1,
+    "server_id": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "version": "0.0.0"
+  },
+  "method": "GET",
+  "path": "/api/v1/discovery",
+  "route": "/api/v1/discovery",
+  "status": 200
+}

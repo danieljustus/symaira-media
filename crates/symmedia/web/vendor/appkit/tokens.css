@@ -1,0 +1,108 @@
+/* generiert von build.py aus DESIGN.md – nicht von Hand bearbeiten */
+:root {
+  --sym-primary: #E0D2BA;
+  --sym-on-primary: #1A1814;
+  --sym-primary-soft: #E2DED5;
+  --sym-selected: #141413;
+  --sym-on-selected: #E1E0DA;
+  --sym-focus: #141413;
+  --sym-canvas: #EEEDEA;
+  --sym-sidebar: #E1E0DA;
+  --sym-surface: #E1E0DA;
+  --sym-raised: #EEEDEA;
+  --sym-selection: #B0AEA9;
+  --sym-line: #B0AEA9;
+  --sym-ink: #141413;
+  --sym-ink-2: #2B2B2A;
+  --sym-ink-3: #62615D;
+  --sym-positive: #34694A;
+  --sym-warning: #7E5310;
+  --sym-critical: #9A4634;
+  --sym-on-critical: #E1E0DA;
+  --sym-critical-soft: #F2DED8;
+  --sym-topo: #2B2B2A;
+  --sym-radius-sm: 6px;
+  --sym-radius-md: 10px;
+  --sym-radius-lg: 14px;
+  --sym-radius-xl: 20px;
+  --sym-radius-pill: 999px;
+  --sym-space-xs: 4px;
+  --sym-space-sm: 8px;
+  --sym-space-md: 12px;
+  --sym-space-lg: 16px;
+  --sym-space-xl: 24px;
+  --sym-space-xxl: 32px;
+  --sym-font: "Google Sans Flex", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --sym-font-text: "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --sym-opsz: 14;
+  --sym-font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --sym-icon-stroke: 2;
+  --sym-shadow-float: 0 1px 2px rgba(0,0,0,.05), 0 10px 28px rgba(0,0,0,.10);
+  color-scheme: light;
+}
+/* Feste optische Größe je Schrift (Inter 14, Google Sans Flex 18): automatisch wird kleine Schrift von
+   Google Sans Flex 5–8 % breiter. Jede font-Kurzschreibweise setzt beides zurück und schlägt über
+   Spezifität jede normale Regel. Daher bewusst !important (DESIGN.md › Typography). */
+body, body * { font-optical-sizing: none !important; font-variation-settings: 'opsz' var(--sym-opsz) !important; }
+.sym-font-brand { font-family: var(--sym-font); --sym-opsz: 18; }
+.sym-font-text { font-family: var(--sym-font-text); --sym-opsz: 14; }
+.sym-type-display { font: 700 26px/1.2 var(--sym-font); --sym-opsz: 18; letter-spacing: -0.025em; }
+.sym-type-stat { font: 700 27px/1.2 var(--sym-font); --sym-opsz: 18; letter-spacing: -0.025em; }
+.sym-type-readout { font: 700 18px/1.3 var(--sym-font); --sym-opsz: 18; letter-spacing: -0.015em; }
+.sym-type-headline { font: 700 16px/1.3 var(--sym-font); --sym-opsz: 18; letter-spacing: -0.01em; }
+.sym-type-title { font: 650 14px/1.35 var(--sym-font); --sym-opsz: 18; }
+.sym-type-body-lg { font: 450 14.5px/1.5 var(--sym-font-text); --sym-opsz: 14; }
+.sym-type-body { font: 450 13.5px/1.5 var(--sym-font-text); --sym-opsz: 14; }
+.sym-type-label { font: 550 12.5px/1.4 var(--sym-font-text); --sym-opsz: 14; }
+.sym-type-caption { font: 450 11.5px/1.4 var(--sym-font-text); --sym-opsz: 14; }
+.sym-type-mono { font: 500 12.5px/1.65 var(--sym-font-mono); }
+@media (prefers-color-scheme: dark) {
+:root:not([data-theme="light"]) {
+  --sym-primary: #E0D2BA;
+  --sym-on-primary: #1A1814;
+  --sym-primary-soft: #312F2B;
+  --sym-selected: #E0D2BA;
+  --sym-on-selected: #1A1814;
+  --sym-focus: #E0D2BA;
+  --sym-canvas: #1C1C1B;
+  --sym-sidebar: #171716;
+  --sym-surface: #141413;
+  --sym-raised: #2B2B2A;
+  --sym-selection: #2D2D2C;
+  --sym-line: #30302E;
+  --sym-ink: #EEEDEA;
+  --sym-ink-2: #B0AEA9;
+  --sym-ink-3: #97958F;
+  --sym-positive: #93C49F;
+  --sym-warning: #E9BC73;
+  --sym-critical: #E39C8A;
+  --sym-on-critical: #141413;
+  --sym-critical-soft: #3A2925;
+  --sym-topo: #E1E0DA;
+  color-scheme: dark;
+}
+}
+:root[data-theme="dark"] {
+  --sym-primary: #E0D2BA;
+  --sym-on-primary: #1A1814;
+  --sym-primary-soft: #312F2B;
+  --sym-selected: #E0D2BA;
+  --sym-on-selected: #1A1814;
+  --sym-focus: #E0D2BA;
+  --sym-canvas: #1C1C1B;
+  --sym-sidebar: #171716;
+  --sym-surface: #141413;
+  --sym-raised: #2B2B2A;
+  --sym-selection: #2D2D2C;
+  --sym-line: #30302E;
+  --sym-ink: #EEEDEA;
+  --sym-ink-2: #B0AEA9;
+  --sym-ink-3: #97958F;
+  --sym-positive: #93C49F;
+  --sym-warning: #E9BC73;
+  --sym-critical: #E39C8A;
+  --sym-on-critical: #141413;
+  --sym-critical-soft: #3A2925;
+  --sym-topo: #E1E0DA;
+  color-scheme: dark;
+}

@@ -1,0 +1,697 @@
+//! Playback decision and HLS playlists (ADR 0002, R09 to R12). IO-free.
+//!
+//! The server decides per playback against what the device reports: direct file for compatible MP4,
+//! otherwise HLS with fMP4 segments by stream copy (remux), audio transcode when only the sound is
+//! incompatible, video transcode as the exception with a visible reason. Playlists are written by the
+//! server itself (spike S1b: ffmpeg's master playlist breaks 4K HDR in AVPlayer).
+
+use serde::{Deserialize, Serialize};
+
+/// Target segment length in seconds; real segments start on seekable keyframes.
+pub const TARGET_SEGMENT: f64 = 6.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    Direct,
+    Remux,
+    AudioTranscode,
+    VideoTranscode,
+}
+
+impl Mode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Remux => "remux",
+            Self::AudioTranscode => "audio_transcode",
+            Self::VideoTranscode => "video_transcode",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [
+            Self::Direct,
+            Self::Remux,
+            Self::AudioTranscode,
+            Self::VideoTranscode,
+        ]
+        .into_iter()
+        .find(|m| m.as_str() == s)
+    }
+}
+
+/// What a device says it can play. Codec names as ffprobe reports them (`h264`, `hevc`, `aac`, `ac3`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capabilities {
+    #[serde(default = "default_containers")]
+    pub containers: Vec<String>,
+    #[serde(default = "default_video")]
+    pub video: Vec<String>,
+    #[serde(default = "default_audio")]
+    pub audio: Vec<String>,
+    /// Plays HLS (natively or via hls.js).
+    #[serde(default = "yes")]
+    pub hls: bool,
+    /// Can show HDR (PQ, HLG); otherwise HDR video needs a transcode.
+    #[serde(default)]
+    pub hdr: bool,
+}
+
+fn default_containers() -> Vec<String> {
+    vec!["mp4".into()]
+}
+fn default_video() -> Vec<String> {
+    vec!["h264".into()]
+}
+fn default_audio() -> Vec<String> {
+    vec!["aac".into()]
+}
+fn yes() -> bool {
+    true
+}
+
+impl Default for Capabilities {
+    fn default() -> Self {
+        Self {
+            containers: default_containers(),
+            video: default_video(),
+            audio: default_audio(),
+            hls: true,
+            hdr: false,
+        }
+    }
+}
+
+/// The parts of a probed stream the decision needs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StreamInfo {
+    pub index: u32,
+    pub kind: StreamKind,
+    pub codec: String,
+    pub language: Option<String>,
+    pub default: bool,
+    pub color_transfer: Option<String>,
+    pub sample_rate: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamKind {
+    Video,
+    Audio,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileInfo {
+    /// ffprobe `format_name`, e.g. `matroska,webm` or `mov,mp4,m4a,3gp,3g2,mj2`.
+    pub container: String,
+    pub streams: Vec<StreamInfo>,
+    pub duration: f64,
+    pub size: u64,
+}
+
+impl FileInfo {
+    pub fn bitrate_kbps(&self) -> u64 {
+        if self.duration > 0.0 {
+            (self.size as f64 * 8.0 / self.duration / 1000.0) as u64
+        } else {
+            0
+        }
+    }
+}
+
+/// Limits from the caller's rights and the server.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Policy {
+    /// `play.transcode`: may the server re-encode video for this caller.
+    pub may_transcode_video: bool,
+    /// Bitrate cap in kbit/s when the request comes from outside the home network (R51).
+    pub remote_bitrate_kbps: Option<u32>,
+    pub remote: bool,
+    /// The server has a working video encoder.
+    pub encoder_available: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Decision {
+    pub mode: Mode,
+    /// Machine-readable reason (R09: "sonst ist der Grund abrufbar").
+    pub reason: String,
+    pub video: u32,
+    pub audio: Option<u32>,
+    /// Video bitrate cap for a transcode, kbit/s.
+    pub video_kbps: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Refusal {
+    pub code: &'static str,
+    pub reason: String,
+}
+
+/// Image-based and cover streams are not the main video.
+fn is_picture(codec: &str) -> bool {
+    matches!(codec, "mjpeg" | "png" | "bmp" | "gif" | "webp")
+}
+
+/// First audio stream in the preferred languages, else the default one, else the first.
+pub fn pick_audio<'a>(streams: &'a [StreamInfo], preferred: &[String]) -> Option<&'a StreamInfo> {
+    let audio: Vec<&StreamInfo> = streams
+        .iter()
+        .filter(|s| s.kind == StreamKind::Audio)
+        .collect();
+    preferred
+        .iter()
+        .find_map(|lang| {
+            audio
+                .iter()
+                .find(|s| s.language.as_deref() == Some(lang.as_str()))
+        })
+        .or_else(|| audio.iter().find(|s| s.default))
+        .or_else(|| audio.first())
+        .copied()
+}
+
+fn is_hdr(transfer: Option<&str>) -> bool {
+    matches!(transfer, Some("smpte2084" | "arib-std-b67"))
+}
+
+pub fn decide(
+    file: &FileInfo,
+    caps: &Capabilities,
+    preferred_audio: &[String],
+    policy: &Policy,
+) -> Result<Decision, Refusal> {
+    let Some(video) = file
+        .streams
+        .iter()
+        .find(|s| s.kind == StreamKind::Video && !is_picture(&s.codec))
+    else {
+        return Err(Refusal {
+            code: "unsupported_media",
+            reason: "no_video_stream".into(),
+        });
+    };
+    let audio = pick_audio(&file.streams, preferred_audio);
+    let first_audio = file
+        .streams
+        .iter()
+        .find(|s| s.kind == StreamKind::Audio)
+        .map(|s| s.index);
+    let has = |list: &[String], codec: &str| list.iter().any(|c| c == codec);
+    let mut video_problem = if !has(&caps.video, &video.codec) {
+        Some(format!("video_codec_{}", video.codec))
+    } else if is_hdr(video.color_transfer.as_deref()) && !caps.hdr {
+        Some("hdr_not_supported".to_owned())
+    } else {
+        None
+    };
+    let mut video_kbps = None;
+    if let (true, Some(cap)) = (policy.remote, policy.remote_bitrate_kbps)
+        && file.bitrate_kbps() > u64::from(cap)
+    {
+        video_problem.get_or_insert_with(|| "remote_bitrate_limit".to_owned());
+        video_kbps = Some(cap.saturating_sub(256).max(500));
+    }
+    let audio_ok = audio.is_none_or(|a| has(&caps.audio, &a.codec));
+    let decision = |mode: Mode, reason: String| Decision {
+        mode,
+        reason,
+        video: video.index,
+        audio: audio.map(|a| a.index),
+        video_kbps,
+    };
+    if let Some(problem) = video_problem {
+        if !policy.may_transcode_video {
+            return Err(Refusal {
+                code: "transcode_not_permitted",
+                reason: problem,
+            });
+        }
+        if !policy.encoder_available || !caps.hls {
+            return Err(Refusal {
+                code: "unsupported_media",
+                reason: format!("{problem}_no_encoder"),
+            });
+        }
+        return Ok(decision(Mode::VideoTranscode, problem));
+    }
+    if !caps.hls {
+        let direct = is_mp4(&file.container)
+            && has(&caps.containers, "mp4")
+            && audio_ok
+            && audio.map(|a| a.index) == first_audio;
+        return if direct {
+            Ok(decision(Mode::Direct, "compatible_file".into()))
+        } else {
+            Err(Refusal {
+                code: "unsupported_media",
+                reason: "needs_hls".into(),
+            })
+        };
+    }
+    if !audio_ok {
+        let codec = audio.map(|a| a.codec.as_str()).unwrap_or("none");
+        return Ok(decision(
+            Mode::AudioTranscode,
+            format!("audio_codec_{codec}"),
+        ));
+    }
+    if is_mp4(&file.container) && has(&caps.containers, "mp4") {
+        if audio.map(|a| a.index) == first_audio {
+            return Ok(decision(Mode::Direct, "compatible_file".into()));
+        }
+        return Ok(decision(Mode::Remux, "audio_track_selection".into()));
+    }
+    let container = file.container.split(',').next().unwrap_or("unknown");
+    // Matroska timestamps round AC-3 frames at 44.1 kHz to milliseconds, leaving gaps in HLS.
+    if container == "matroska"
+        && audio.is_some_and(|a| a.codec == "ac3" && a.sample_rate == Some(44_100))
+    {
+        return Ok(decision(Mode::AudioTranscode, "ac3_matroska_timing".into()));
+    }
+    Ok(decision(Mode::Remux, format!("container_{container}")))
+}
+
+fn is_mp4(container: &str) -> bool {
+    container.split(',').any(|c| c == "mp4" || c == "mov")
+}
+
+/// One HLS segment: start time and duration in seconds, plus its byte size if known.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Segment {
+    pub start: f64,
+    pub duration: f64,
+    pub bytes: Option<u64>,
+}
+
+/// Seekable keyframe: presentation time and byte position of its cluster.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeekPoint {
+    pub time: f64,
+    pub pos: u64,
+}
+
+/// Greedy plan: a segment ends at the first seek point at least `TARGET_SEGMENT` after its start.
+pub fn plan_segments(points: &[SeekPoint], duration: f64, file_size: u64) -> Vec<Segment> {
+    let mut starts: Vec<SeekPoint> = Vec::new();
+    for p in points {
+        if p.time >= duration {
+            break;
+        }
+        match starts.last() {
+            None => starts.push(*p),
+            Some(last) if p.time - last.time >= TARGET_SEGMENT => starts.push(*p),
+            Some(_) => {}
+        }
+    }
+    if starts.is_empty() {
+        starts.push(SeekPoint { time: 0.0, pos: 0 });
+    }
+    // A last segment shorter than one second joins the previous one.
+    if starts.len() > 1 && duration - starts[starts.len() - 1].time < 1.0 {
+        starts.pop();
+    }
+    let mut out = Vec::with_capacity(starts.len());
+    for (i, s) in starts.iter().enumerate() {
+        let (end, end_pos) = match starts.get(i + 1) {
+            Some(next) => (next.time, next.pos),
+            None => (duration, file_size),
+        };
+        out.push(Segment {
+            start: s.time,
+            duration: end - s.time,
+            bytes: (end_pos > s.pos).then(|| end_pos - s.pos),
+        });
+    }
+    out
+}
+
+/// Highest HEVC level Apple's HLS authoring specification allows (rule 1.6b: Main 10, Level
+/// 5.1, `L153`). The Apple TV refuses a variant announcing more (Detective Conan BD encodes say
+/// 6.2), so copy modes rewrite a higher level to this one and the playlist announces it.
+pub const HLS_MAX_HEVC_LEVEL: i32 = 153;
+
+/// RFC 6381 codec string for HLS `CODECS`, as spike S1 derived it.
+pub fn codec_string(codec: &str, profile: Option<&str>, level: Option<i32>) -> Option<String> {
+    match codec {
+        "h264" => {
+            let p = match profile {
+                Some("Main") => 0x4D,
+                Some("Baseline" | "Constrained Baseline") => 0x42,
+                Some("High 10") => 0x6E,
+                _ => 0x64,
+            };
+            Some(format!("avc1.{p:02X}00{:02X}", level.unwrap_or(40)))
+        }
+        "hevc" => {
+            let main10 = profile.is_some_and(|p| p.contains("10"));
+            Some(format!(
+                "hvc1.{}.{}.L{}.90",
+                if main10 { 2 } else { 1 },
+                if main10 { 4 } else { 6 },
+                level.unwrap_or(120).min(HLS_MAX_HEVC_LEVEL)
+            ))
+        }
+        "aac" => Some("mp4a.40.2".into()),
+        "ac3" => Some("ac-3".into()),
+        "eac3" => Some("ec-3".into()),
+        "mp3" => Some("mp4a.40.34".into()),
+        "opus" => Some("Opus".into()),
+        "flac" => Some("fLaC".into()),
+        _ => None,
+    }
+}
+
+pub fn video_range(transfer: Option<&str>) -> &'static str {
+    match transfer {
+        Some("smpte2084") => "PQ",
+        Some("arib-std-b67") => "HLG",
+        _ => "SDR",
+    }
+}
+
+/// Picture size of a video transcode: fitted into 1920x1080 with the aspect kept, never larger
+/// than the source, both sides even. One function for the playlist and the ffmpeg scale filter
+/// so the announced `RESOLUTION` is what the stream has.
+pub fn transcode_size(width: u32, height: u32) -> (u32, u32) {
+    let (w, h) = (u64::from(width.max(2)), u64::from(height.max(2)));
+    // Largest factor that keeps both sides inside the box, as a fraction num/den <= 1.
+    let (num, den) = if w * 1080 > h * 1920 {
+        (1920.min(w), w)
+    } else {
+        (1080.min(h), h)
+    };
+    let even = |v: u64| ((((v * num) + den / 2) / den) as u32 & !1).max(2);
+    (even(w), even(h))
+}
+
+/// `CODECS` value of a video transcode: High profile, level 4.2. 1080 lines at more than
+/// 30 frames per second need 4.2, and VideoToolbox and OpenH264 both write 4.2 by default.
+pub const TRANSCODE_VIDEO_CODEC: &str = "avc1.64002A";
+
+/// Values for the master playlist's `EXT-X-STREAM-INF`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Variant {
+    pub codecs: Vec<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// Frames per second; AVPlayer refuses 4K HDR without `FRAME-RATE` (M3 phase 4).
+    pub frame_rate: Option<f64>,
+    pub range: &'static str,
+    /// Peak bits per second over all segments (S1b: must include audio).
+    pub peak_bps: u64,
+    pub average_bps: u64,
+}
+
+pub fn master_playlist(variant: &Variant, media_uri: &str) -> String {
+    let mut attrs = vec![
+        format!("BANDWIDTH={}", variant.peak_bps.max(1)),
+        format!("AVERAGE-BANDWIDTH={}", variant.average_bps.max(1)),
+    ];
+    if !variant.codecs.is_empty() {
+        attrs.push(format!("CODECS=\"{}\"", variant.codecs.join(",")));
+    }
+    if let (Some(w), Some(h)) = (variant.width, variant.height) {
+        attrs.push(format!("RESOLUTION={w}x{h}"));
+    }
+    if let Some(fps) = variant.frame_rate.filter(|f| *f > 0.0) {
+        attrs.push(format!("FRAME-RATE={fps:.3}"));
+    }
+    attrs.push(format!("VIDEO-RANGE={}", variant.range));
+    format!(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:{}\n{media_uri}\n",
+        attrs.join(",")
+    )
+}
+
+pub fn media_playlist(segments: &[Segment]) -> String {
+    let target = segments
+        .iter()
+        .map(|s| s.duration.ceil() as u64)
+        .max()
+        .unwrap_or(6)
+        .max(1);
+    let mut out = format!(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"init.mp4\"\n"
+    );
+    for (i, s) in segments.iter().enumerate() {
+        out.push_str(&format!("#EXTINF:{:.3},\n{i}.m4s\n", s.duration));
+    }
+    out.push_str("#EXT-X-ENDLIST\n");
+    out
+}
+
+/// Peak and average bits per second from segment sizes; falls back to the file average.
+pub fn bandwidth(segments: &[Segment], file_size: u64, duration: f64) -> (u64, u64) {
+    let average = if duration > 0.0 {
+        (file_size as f64 * 8.0 / duration) as u64
+    } else {
+        0
+    };
+    let peak = segments
+        .iter()
+        .filter(|s| s.duration >= 1.0)
+        .filter_map(|s| s.bytes.map(|b| (b as f64 * 8.0 / s.duration) as u64))
+        .max()
+        .unwrap_or(average * 2);
+    (peak.max(average), average)
+}
+
+/// Progress counts as watched from 90 % of the runtime.
+pub fn is_watched(position: f64, duration: f64) -> bool {
+    duration > 0.0 && position >= duration * 0.9
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn transcode_size_fits_the_box() {
+        use super::transcode_size;
+        // 4K scope (2.39:1) and 4K 1.85:1 are limited by the width, 16:9 by both.
+        assert_eq!(transcode_size(3840, 1608), (1920, 804));
+        assert_eq!(transcode_size(3840, 2076), (1920, 1038));
+        assert_eq!(transcode_size(3840, 2160), (1920, 1080));
+        // Taller than 16:9 is limited by the height.
+        assert_eq!(transcode_size(1440, 1080), (1440, 1080));
+        assert_eq!(transcode_size(2880, 2160), (1440, 1080));
+        // Never upscaled, odd sizes become even.
+        assert_eq!(transcode_size(1280, 720), (1280, 720));
+        assert_eq!(transcode_size(853, 479), (852, 478));
+    }
+
+    use super::*;
+
+    fn stream(index: u32, kind: StreamKind, codec: &str, lang: Option<&str>) -> StreamInfo {
+        StreamInfo {
+            index,
+            kind,
+            codec: codec.into(),
+            language: lang.map(Into::into),
+            default: false,
+            color_transfer: None,
+            sample_rate: None,
+        }
+    }
+
+    #[test]
+    fn only_the_selected_44_khz_matroska_ac3_track_needs_the_timing_workaround() {
+        let mut file = mkv("h264", &[("ac3", "ger"), ("ac3", "eng")]);
+        file.streams[1].sample_rate = Some(44_100);
+        file.streams[2].sample_rate = Some(48_000);
+        let german = decide(&file, &safari(), &["ger".into()], &allowed()).unwrap();
+        assert_eq!((german.mode, german.audio), (Mode::AudioTranscode, Some(1)));
+        assert_eq!(german.reason, "ac3_matroska_timing");
+        let english = decide(&file, &safari(), &["eng".into()], &allowed()).unwrap();
+        assert_eq!((english.mode, english.audio), (Mode::Remux, Some(2)));
+        file.container = "mp4".into();
+        assert_eq!(
+            decide(&file, &safari(), &[], &allowed()).unwrap().mode,
+            Mode::Direct
+        );
+    }
+
+    fn mkv(video: &str, audio: &[(&str, &str)]) -> FileInfo {
+        let mut streams = vec![stream(0, StreamKind::Video, video, None)];
+        for (i, (codec, lang)) in audio.iter().enumerate() {
+            streams.push(stream(i as u32 + 1, StreamKind::Audio, codec, Some(lang)));
+        }
+        FileInfo {
+            container: "matroska,webm".into(),
+            streams,
+            duration: 100.0,
+            size: 100_000_000,
+        }
+    }
+
+    fn safari() -> Capabilities {
+        Capabilities {
+            containers: vec!["mp4".into()],
+            video: vec!["h264".into(), "hevc".into()],
+            audio: vec!["aac".into(), "ac3".into(), "eac3".into()],
+            hls: true,
+            hdr: true,
+        }
+    }
+
+    fn allowed() -> Policy {
+        Policy {
+            may_transcode_video: true,
+            encoder_available: true,
+            ..Policy::default()
+        }
+    }
+
+    #[test]
+    fn s1_inventory_decisions() {
+        let de = ["ger".to_owned()];
+        let d = decide(&mkv("hevc", &[("ac3", "ger")]), &safari(), &de, &allowed()).unwrap();
+        assert_eq!(
+            (d.mode, d.reason.as_str()),
+            (Mode::Remux, "container_matroska")
+        );
+        let d = decide(
+            &mkv("h264", &[("dts", "ger"), ("ac3", "eng")]),
+            &safari(),
+            &de,
+            &allowed(),
+        )
+        .unwrap();
+        assert_eq!(
+            (d.mode, d.reason.as_str(), d.audio),
+            (Mode::AudioTranscode, "audio_codec_dts", Some(1))
+        );
+        let d = decide(&mkv("vvc", &[("ac3", "ger")]), &safari(), &de, &allowed()).unwrap();
+        assert_eq!(
+            (d.mode, d.reason.as_str()),
+            (Mode::VideoTranscode, "video_codec_vvc")
+        );
+        let mut mp4 = mkv("h264", &[("aac", "ger")]);
+        mp4.container = "mov,mp4,m4a,3gp,3g2,mj2".into();
+        assert_eq!(
+            decide(&mp4, &safari(), &de, &allowed()).unwrap().mode,
+            Mode::Direct
+        );
+    }
+
+    #[test]
+    fn preferred_language_wins_and_changes_direct_to_remux() {
+        let mut mp4 = mkv("h264", &[("aac", "eng"), ("aac", "ger")]);
+        mp4.container = "mov,mp4,m4a,3gp,3g2,mj2".into();
+        let d = decide(&mp4, &safari(), &["ger".into()], &allowed()).unwrap();
+        assert_eq!((d.mode, d.audio), (Mode::Remux, Some(2)));
+        let d = decide(&mp4, &safari(), &[], &allowed()).unwrap();
+        assert_eq!((d.mode, d.audio), (Mode::Direct, Some(1)));
+    }
+
+    #[test]
+    fn video_transcode_needs_right_and_encoder() {
+        let file = mkv("vvc", &[("aac", "ger")]);
+        let e = decide(&file, &safari(), &[], &Policy::default()).unwrap_err();
+        assert_eq!(
+            (e.code, e.reason.as_str()),
+            ("transcode_not_permitted", "video_codec_vvc")
+        );
+        let no_encoder = Policy {
+            may_transcode_video: true,
+            ..Policy::default()
+        };
+        assert_eq!(
+            decide(&file, &safari(), &[], &no_encoder).unwrap_err().code,
+            "unsupported_media"
+        );
+    }
+
+    #[test]
+    fn hdr_and_remote_bitrate() {
+        let mut file = mkv("hevc", &[("aac", "ger")]);
+        file.streams[0].color_transfer = Some("smpte2084".into());
+        let mut caps = safari();
+        caps.hdr = false;
+        assert_eq!(
+            decide(&file, &caps, &[], &allowed()).unwrap().reason,
+            "hdr_not_supported"
+        );
+        let file = mkv("h264", &[("aac", "ger")]); // 8000 kbit/s
+        let remote = Policy {
+            remote: true,
+            remote_bitrate_kbps: Some(4000),
+            ..allowed()
+        };
+        let d = decide(&file, &safari(), &[], &remote).unwrap();
+        assert_eq!(
+            (d.mode, d.reason.as_str(), d.video_kbps),
+            (Mode::VideoTranscode, "remote_bitrate_limit", Some(3744))
+        );
+        let home = Policy {
+            remote: false,
+            ..remote
+        };
+        assert_eq!(
+            decide(&file, &safari(), &[], &home).unwrap().mode,
+            Mode::Remux
+        );
+    }
+
+    #[test]
+    fn segments_follow_seek_points() {
+        let points: Vec<SeekPoint> = [0.0, 2.0, 4.0, 6.0, 8.0, 12.5, 13.0, 19.0, 99.6]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| SeekPoint {
+                time: *t,
+                pos: i as u64 * 1000,
+            })
+            .collect();
+        let segs = plan_segments(&points, 100.0, 10_000);
+        let starts: Vec<f64> = segs.iter().map(|s| s.start).collect();
+        assert_eq!(starts, vec![0.0, 6.0, 12.5, 19.0]);
+        assert_eq!(segs[0].bytes, Some(3000));
+        assert!((segs[3].duration - 81.0).abs() < 1e-9);
+        assert_eq!(segs[3].bytes, Some(10_000 - 7000));
+        let playlist = media_playlist(&segs);
+        assert!(playlist.contains("#EXT-X-TARGETDURATION:81\n"));
+        assert!(playlist.contains("#EXTINF:6.500,\n2.m4s\n"));
+        assert!(playlist.ends_with("#EXT-X-ENDLIST\n"));
+    }
+
+    #[test]
+    fn codec_strings_match_spike_s1() {
+        assert_eq!(
+            codec_string("h264", Some("High"), Some(41)).unwrap(),
+            "avc1.640029"
+        );
+        assert_eq!(
+            codec_string("hevc", Some("Main 10"), Some(150)).unwrap(),
+            "hvc1.2.4.L150.90"
+        );
+        assert_eq!(codec_string("eac3", None, None).unwrap(), "ec-3");
+        assert_eq!(
+            codec_string("hevc", Some("Main 10"), Some(186)).unwrap(),
+            "hvc1.2.4.L153.90"
+        );
+        let master = master_playlist(
+            &Variant {
+                codecs: vec!["hvc1.2.4.L150.90".into(), "ac-3".into()],
+                width: Some(3840),
+                height: Some(1600),
+                frame_rate: Some(24000.0 / 1001.0),
+                range: video_range(Some("smpte2084")),
+                peak_bps: 30_000_000,
+                average_bps: 12_000_000,
+            },
+            "media.m3u8",
+        );
+        assert!(master.contains(
+            "BANDWIDTH=30000000,AVERAGE-BANDWIDTH=12000000,CODECS=\"hvc1.2.4.L150.90,ac-3\",RESOLUTION=3840x1600,FRAME-RATE=23.976,VIDEO-RANGE=PQ\nmedia.m3u8"
+        ));
+    }
+
+    #[test]
+    fn watched_from_ninety_percent() {
+        assert!(!is_watched(89.0, 100.0));
+        assert!(is_watched(90.0, 100.0));
+        assert!(!is_watched(10.0, 0.0));
+    }
+}

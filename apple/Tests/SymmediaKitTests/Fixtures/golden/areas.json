@@ -1,0 +1,37 @@
+{
+  "body": {
+    "area": "movies",
+    "audience": {
+      "kids_max_age": 6
+    },
+    "for_you": [],
+    "genres": [],
+    "popular": [],
+    "schema_version": 1,
+    "titles": [
+      {
+        "added_at": 1767225600,
+        "file_count": 1,
+        "id": 1,
+        "kind": "movie",
+        "name": "Big Buck Bunny",
+        "original_name": "Big Buck Bunny",
+        "year": 2008
+      },
+      {
+        "added_at": 1767225600,
+        "file_count": 1,
+        "id": 2,
+        "kind": "movie",
+        "name": "Sintel",
+        "original_name": "Sintel",
+        "year": 2010
+      }
+    ],
+    "truncated": false
+  },
+  "method": "GET",
+  "path": "/api/v1/areas/movies",
+  "route": "/api/v1/areas/{key}",
+  "status": 200
+}

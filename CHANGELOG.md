@@ -1,0 +1,297 @@
+# Changelog
+
+All notable changes to Symaira Media. Versions follow [Semantic Versioning](https://semver.org/).
+
+Versions 0.1.0 to 0.5.0 were released from the earlier private repository; this repository starts
+with a fresh history (D97), so their tags and issue numbers are not part of it.
+
+## [Unreleased]
+
+### Features
+
+- Skip Intro and Next Episode (D96): the server finds the opening and the credits of every
+  video file, from named chapters and, for series, by comparing the sound of the episodes of a
+  season (an own audio fingerprint, ffmpeg as a separate process, one background sweep at a
+  time). Web, iPhone, iPad, Mac and Apple TV show "Skip Intro" while the opening runs and "Next
+  Episode" from the start of the credits (at the end without known credits); it counts down 10
+  seconds and then plays the next episode in the same player, "Watch Credits" hides it until
+  the end. Downloads move on to the next downloaded episode. `GET /titles/{id}` carries
+  `markers` per file, `POST /playback` also `markers` and `next`.
+
+## [0.5.0] - 2026-12-08
+
+### Features
+
+- Acquisition (#100): an indexer can name the language of its releases without a language tag
+  (indexer settings, ISO 639-2 code such as `ger`). Untagged releases from it pass the language
+  rule with evidence `indexer` instead of being taken for the original language, so a
+  German-only indexer no longer loses every release of a Japanese series.
+- Acquisition (#100): a release the rules rejected can be grabbed anyway. People with the
+  acquisition right use "Grab anyway" in the decision list (`POST /api/v1/decisions/{id}/override`);
+  agents can only propose a `grab` command for a person to approve. The decision records who
+  overrode which rules. Migration 0052 rebuilds the command table and keeps every wish's link to
+  its request; the server backs up the database before migrating.
+
+### Fixes
+
+- Release parser (#101): fansub names such as `[Group] Title 73 [480p]` match their title and
+  episode instead of being rejected with `title_mismatch` and `episode_mismatch`.
+- Web library (#96, #98): covers are drawn in their real ratio instead of a 2:3 crop, cards
+  without a cover keep their own height, toolbars have space below them, the library links and
+  the tonight filters wrap as one group, and the empty state names every media folder.
+- Web title page (#97): the file row wraps on narrow screens, audio languages and the player's
+  track menu show language names, a foreign age rating names its country, and the player box
+  keeps its height while the video loads.
+- Apple title page (#99): Play and Download stack at accessibility text sizes, the rating stars
+  grow with the text, and a trailer without artwork no longer draws the play button over its
+  placeholder.
+
+## [0.4.0] - 2026-12-08
+
+### Features
+
+- API contract (#94): `contracts/api-v1.openapi.json` describes every `/api/v1` route with its
+  method, path parameters, required right and error answers, generated from the server's route
+  table. Golden answers recorded from the in-process server are decoded by the Apple package
+  tests, so a renamed or removed field fails `make check` and CI before it reaches an app.
+  `make update-api-contract` rewrites both; a macOS CI job runs the SymmediaKit tests.
+
+### Security
+
+- Child profiles can no longer manage accounts, mint pairing codes or agent keys, change TOTP,
+  revoke devices or delete the account; switching from a child profile to one with a PIN or a
+  looser age cap needs the PIN or password. Wrong watch-session join codes are rate-limited and
+  answer a uniform 403.
+
+### Performance
+
+- Media areas load their artwork in one batch and count popular titles in one pass
+  (`GET /api/v1/areas/movies` 12.8 ms to 3.4 ms on a 2,500-title library).
+
+### Fixes
+
+- Built-in Usenet engine (#92): obfuscated posts import. RAR volumes are found by their signature
+  as well as their name, a PAR2 set restores the real file names before the repair, and a single
+  episode download whose inner file names say nothing takes its episode from the download name
+  for the largest video. A `no_video_file` rejection names the files it found.
+- Series with absolute numbering (#84, Detective Conan `S01E001` to `S01E366` against TVmaze's
+  seasons by year) match their episodes in airdate order; an existing library heals on the next
+  episode refresh or match run, and a subscription takes only missing episodes again.
+- Playback: HEVC above Level 5.1 is announced and streamed as Level 5.1 for HLS, so the Apple TV
+  plays such Blu-ray encodes; the cue reader follows a second Matroska SeekHead instead of a full
+  packet scan (46 s to 19 ms for a 3 GB episode).
+- Search: an empty id search tries the IMDb id, then the name; RSS keeps half of an indexer's
+  daily limit for searches; an untagged release carries the series' original language
+  (migration 0050); a whole-series wish stays monitored while an aired episode is missing.
+- Media areas filter and deduplicate genres Unicode-aware; a title's last view includes Watch
+  Together guest visits.
+- Web: skip-to-content link, an accessible confirm dialog and readable tables on narrow screens.
+- Requests (#91): a monitored wish without a download is searched again after a day instead of
+  only once at creation. A staggered tick (every six hours, three wishes at a time, oldest first)
+  queues the searches, never past an indexer's daily limit, and leaves the wishes due when no
+  indexer can be asked. "Anfragen" shows when the last search ran and how many releases it found
+  and accepted (migration 0051).
+- Apple apps: "Also New" in the search from Home finds series and books too, not only films (the
+  server searches films when no kind is given); request buttons stack when they do not fit side by
+  side. Apple TV Home gets the search button iPhone and Mac already have.
+- Apple TV: no bar above the picture during playback; "Watch Together" sits in the player's own
+  transport bar and names the companions once a session runs.
+
+## [0.3.1] - 2026-12-05
+
+### Performance
+
+- Artwork in the size it is shown: `GET /api/v1/titles/{id}/artwork/{kind}` takes `w=<pixels>`
+  and answers a copy scaled to the next step (320 to 2560 px, never larger than the original),
+  made once with ffmpeg as a separate process and kept under `<data dir>/artwork/sized/` with its
+  own ETag. Posters of up to 2000 × 3000 px and 4K fan art no longer cross the network for a tile;
+  WebP, a missing ffmpeg or a failure answer the original.
+- Apple apps ask for that size (posters 960, continue stills 1280, backdrops 1920, logos 960 px),
+  keep downloaded images on disk across launches (128 MB on Apple TV, 256 MB elsewhere), bound the
+  decoded-image cache to 256 MB and show a cached image in the first frame when a tile scrolls back
+  into view.
+- Apple TV Home loads Continue in one request instead of two, loads watchlist and library
+  together, and downloads the Top Shelf stills in the background instead of on the main thread
+  before the shelves.
+
+### Fixes
+
+- Requests (#83): a wish settles when its title arrives from another downloader or a copied file,
+  checked after every library match and before each search. Series subscriptions only take
+  releases with a missing episode, take a season pack only for a season without any file, and take
+  nothing automatically when the files use another numbering (absolute episodes against TVmaze's
+  yearly seasons).
+
+## [0.3.0] - 2026-12-04
+
+### Watch Together
+
+- Same-device shared watching across profiles of one account (#77, migration 0047): adult profiles
+  pick who is watching along in the player (and on Apple TV right after "Who's watching?"), writing
+  progress and history to every selected profile under the strictest age limit while counting as
+  one stream (`POST /api/v1/together`, `DELETE /api/v1/together/{id}`, `GET /api/v1/together/current`,
+  optional `profile_ids` on `POST /api/v1/playback` and `PUT /api/v1/progress`, offline download sync).
+- Synchronized multi-device watch sessions within one account (#78, migration 0048): host creates a
+  session with a 10-minute single-use 6-character code and QR (`symmedia://watch`), other household
+  devices join, pause/play/seek sync via last-write-wins with 1.5 s drift correction and disconnect
+  indicators, and all joined devices share one stream slot (`/api/v1/watch-sessions`).
+- Guest watch sessions on this server (#79, migration 0049): adult hosts can generate a single-use
+  guest QR/code (`GET /api/v1/watch-sessions/{id}/invite`, `POST /api/v1/watch-sessions/{id}/guests`),
+  enforcing library rights, combined age limits and R55 privacy (`history_visible_to_admin` masks
+  guest names when disabled; agent keys denied). Guest visits appear under "Watched at Others'" in
+  Activity and in the guest's own history (`together`) without polluting the host's history, and
+  offer an explicit resume check with file-size and duration verification (`GET /api/v1/foreign-views`,
+  `POST /api/v1/foreign-views/{id}/resume`).
+
+### Media Areas
+
+- Movies, Series, Books and Audiobooks each get their own area across macOS, iOS, iPadOS and Apple
+  TV, replacing the separate Library/Discover tabs and the TV area bar (D95, #76). Every area loads
+  in one offline-capable server call (`GET /api/v1/areas/{key}`, right `play`) with genre and
+  audience filters (Kids up to 6, Family from the strictest profile age limit), Continue, owned
+  titles, For You, Popular Now (own server signals only), and Requested at the bottom.
+- Home becomes calmer (Continue, What to Watch Tonight, clickable Watchlist, one mixed Newly Added
+  row). Search belongs to the active area (or Home) and offers "My Library" / "Also New" only for
+  accounts that may request outside child profiles, keeping owned titles above new hits. On iPhone
+  and iPad, Downloads sits as "On This Device" inside Activity.
+
+### Requests
+
+- Activity says why a request is not here yet. In shadow mode the badge reads "Searching, not
+  Downloading" and one notice above the list explains it, with a link to the acquisition page
+  for accounts that may switch it off; before, the badge said only "Search only". Accepted
+  requests read "Searching" with a line that the download follows, waiting ones say who
+  approves them.
+- A Discover hit opens with a tap on its cover or name: its page once it is in the library, else
+  a preview with cover, scores, age, the request with its date and why it has not downloaded
+  yet, the way to request it, and the facts of a title page (what critics say, trailer, cast,
+  information). New route `GET /api/v1/discover/facts?kind=&wikidata_id=` (right `discover`)
+  looks the facts up live in Wikidata and remembers the people's portraits.
+
+### History
+
+- Ratings take half stars, from 0.5 to 5 (migration 0046). The apps fill the stars as far as the
+  rating goes instead of putting a plate under each chosen star; the left half of a star gives a
+  half, the Apple TV takes half a star off on a second press. The title contract gains `rating`
+  (exact) and `star_step` (0.5); `stars` stays whole and rounded for older apps, history and
+  watchlist items gain `rating` too. `PUT /api/v1/titles/{id}/stars` accepts halves.
+- A title the profile has seen says so on its page: Play reads "Play Again" for a film seen in
+  the library, and "Seen on 4 Dec 2026, 15:20" (with the provider, if any) takes the place of
+  "Mark as Seen Elsewhere"; a hand-made mark keeps its button with the date to undo it. The
+  title contract gains `last_watched_at` and `watched_sources` for the active profile.
+- Settings, "After Watching": with "Ask for a Rating" on, a film watched to the end asks for
+  stars when the player closes, and accounts with the delete right can remove it from the server
+  with one tap. The files go to the server's trash; history and rating stay. The switch is per
+  device and off by default.
+
+### Series
+
+- Every episode shows its TVmaze score (0 to 10) next to its name: on the web as `★ 8.3`, in the
+  apps with the same TVmaze mark as the title. Episodes with too few votes show none. Series
+  imported earlier fetch their episode list once on the next scan; the title contract gains the
+  additive `score` field per episode.
+
+### Fixes
+
+- Apple apps: replaced non-native styling patterns across sheets, player controls and settings with
+  standard SwiftUI/AppKit patterns so `gui-review --fail-on warn` passes with zero warnings (#81).
+- The Apple TV app starts again. Since TestFlight build 26 it aborted at launch because the book
+  import linked PDFKit, which the Apple TV does not have; the tvOS simulator has it, so no check
+  saw it. `make apple-check` now builds tvOS for the device and fails if the app links PDFKit or
+  WebKit, and `scripts/testflight.sh tvos` runs the same check before export (#80).
+
+### Dependencies
+
+- Rust toolchain pinned to 1.100.1; rustls updated to 0.23.48 using the `aws_lc_rs` crypto provider
+  (#75).
+
+## [0.2.0] - 2026-12-03
+
+### Books
+
+- The title page lists a book's authors like the cast of a film: each with their Wikidata id and
+  portrait, and the sheet behind them lists their films, series and books. The format card gives
+  its buttons their own row, shows the year once and capitalises genres.
+- PDFs name their own title and author (the info dictionary, Word's UTF-16 strings included), and
+  the folders the server made up for unknown data (`Importiert`, `Unbekannt`) no longer become a
+  title or an author. A work that already carries such a placeholder name takes its file's title
+  and authors on the next scan; names from Wikidata or a person are never touched.
+- `PUT /api/v1/books/{id}/cover` puts a cover beside the book file (`<name>-poster.jpg` or
+  `.png`), never over an image that is already there; the title shows it at once. The app sends
+  a PDF's first page as its cover.
+- Merging two works keeps highlights, notes and bookmarks, and the web reader falls back to the
+  saved position or the first chapter when a chapter link is broken.
+
+### Security
+
+- Behind a reverse proxy the local-network check reads `X-Forwarded-For` from the rightmost hop and
+  fails closed on unparseable headers, so a spoofed client address cannot reach local-only setup
+  or bypass remote bitrate limits.
+- EAPI session cookies go only to the exact origin they came from, never to third-party download
+  hosts.
+
+### Fixes and speed
+
+- Apple apps: history badges on the Activity page wrap inside the card instead of widening the
+  page on iPhone.
+- Web: segmented controls wrap on narrow screens, and small buttons get touch targets of at least
+  40 px.
+- The catalogue lists titles faster and the home page counts unmatched files without loading them.
+
+### Dependencies
+
+- symaira-corekit 0.29.0 (Rust crates and Swift package), sha2 0.11.3, rustls and mdns-sd updates,
+  pin-project-lite 0.2.19 (0.2.17 was yanked).
+
+## [0.1.0] - 2026-12-01
+
+First release: the MVP roadmap M1 to M5 plus books and audiobooks (Stufe 2). Self-hosted, not in
+the App Store; the Apple apps are distributed through internal TestFlight (D81).
+
+### Server and web (M1)
+
+- Rust server, CLI and MCP in one binary with a server-rendered web UI; Docker image for Linux
+  amd64/arm64 and a notarized macOS server app.
+- Libraries for films, series, books and audiobooks with folder watch, metadata from open sources
+  (Wikidata, TVmaze; TMDB display-only), age ratings of every Wikidata system.
+- Accounts, profiles and rights: deny by default per route, account ∩ profile ∩ server rules,
+  child profiles, invitations, devices and pairing, second factor.
+- Playback with direct play, remux to HLS and LGPL FFmpeg transcoding; watch history and
+  progress per profile.
+- Simple by default, advanced on request: one-page setup, automatic media folder, expert pages
+  behind the per-account advanced view.
+
+### Acquisition (M2a, M2b)
+
+- Wishes with approval, quotas and rules; indexers over Newznab and Torznab; SABnzbd, NZBGet and
+  qBittorrent as clients; takeover of wishes, indexers and clients from Sonarr, Radarr,
+  Prowlarr and Mediarium, of libraries from Audiobookshelf and Calibre with the listening
+  progress from Audiobookshelf;
+  watch history from Plex, Jellyfin and Emby, read only.
+- Built-in Usenet engine (NNTP with TLS, yEnc, PAR2 repair, RAR extraction) and built-in torrent
+  engine.
+- Targeted requests for exact media versions and safe quality replacement through the journal.
+- Direct book sources the operator configures with an own account, off by default, nothing
+  bundled (D93).
+- RAR archives are extracted in the sandboxed helper `symmedia-unrar`, never in the server
+  process (D94).
+- Destructive file operations only through journal and trash; every mutation through proposal
+  and approval, agent keys can never approve.
+
+### Apple apps (M3 to M5)
+
+- One SwiftUI app for iPhone, iPad, Mac and Apple TV: Home shelves, library, title pages with
+  facts and critics, search, Discover and wishes, activity and history.
+- Offline downloads on iPhone, iPad and Mac with progress sync.
+- Native reader like Apple Books for EPUB and PDF: pages, themes and fonts, highlights in five
+  colors, notes and bookmarks synced through the server, foldable contents, Handoff, opening
+  books from Finder, Files, Mail and drag and drop (D91).
+- Audiobook player with chapters, speed and sleep timer.
+- Link from the app to the web interface for managing the server (D92).
+
+### Fixed in this release
+
+- A stopped server no longer waits for open event streams (#69).
+- Placeholder tiles stay visible in light mode (#61).
+- The size of the MCP tool catalog is gated in the tests (#63).
+- A book opened from Finder at launch waits for the account instead of refusing it.

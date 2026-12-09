@@ -1,0 +1,10 @@
+{
+  "body": {
+    "items": [],
+    "schema_version": 1
+  },
+  "method": "GET",
+  "path": "/api/v1/foreign-views",
+  "route": "/api/v1/foreign-views",
+  "status": 200
+}

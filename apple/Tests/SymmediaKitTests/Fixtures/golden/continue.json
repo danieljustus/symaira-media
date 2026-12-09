@@ -1,0 +1,44 @@
+{
+  "body": {
+    "books": [
+      {
+        "authors": [
+          "Franz Kafka"
+        ],
+        "chapter": 0,
+        "file_id": 4,
+        "finished": false,
+        "format": "ebook",
+        "fraction": 0.25,
+        "locator": {
+          "fraction": 0.25,
+          "spine": 0
+        },
+        "title": "Die Verwandlung",
+        "title_id": 4,
+        "updated_at": 1767225600
+      }
+    ],
+    "items": [
+      {
+        "duration": 600.0,
+        "episode": null,
+        "episode_id": null,
+        "episode_name": null,
+        "file_id": 1,
+        "kind": "movie",
+        "position": 60.0,
+        "season": null,
+        "title": "Big Buck Bunny",
+        "title_id": 1,
+        "updated_at": 1767225600,
+        "watched": false
+      }
+    ],
+    "schema_version": 1
+  },
+  "method": "GET",
+  "path": "/api/v1/continue",
+  "route": "/api/v1/continue",
+  "status": 200
+}

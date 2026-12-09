@@ -1,0 +1,42 @@
+name: Apple
+
+# Swift package tests of the apps. Their own workflow so a Mac runner only starts when the package,
+# the API contract or the server code it is checked against changes; a change under docs/ or
+# deploy/ does not need one.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "apple/**"
+      - "contracts/**"
+      - "crates/**"
+      - ".github/workflows/apple.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apple/**"
+      - "contracts/**"
+      - "crates/**"
+      - ".github/workflows/apple.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  symmediakit:
+    name: SymmediaKit tests (macOS)
+    # The Xcode 27 image matches the toolchain the apps are built with locally: `swift test`
+    # compiles every target, and the Swift 6.1 of macos-15 rejects AVFoundation calls in
+    # VideoPlayback that the newer SDK marks as Sendable.
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pin@v7
+        with:
+          persist-credentials: false
+      - name: Swift version
+        run: swift --version
+      # No simulator and no signing: the package tests decode the golden `/api/v1` answers that
+      # `crates/symmedia/src/api_contract.rs` records, so a changed server field fails here.
+      - name: SymmediaKit tests
+        run: swift test --package-path apple --filter SymmediaKitTests

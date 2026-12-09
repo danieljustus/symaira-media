@@ -1,0 +1,11 @@
+{
+ "body": {
+  "error": {
+   "code": "not_found",
+   "details": {},
+   "message": "resource not found"
+  },
+  "schema_version": 1
+ },
+ "status": 404
+}

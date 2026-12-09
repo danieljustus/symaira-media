@@ -1,0 +1,35 @@
+# Apache-2.0 product: no GPL/AGPL/LGPL code linked in (FFmpeg runs as a separate process, D40).
+[licenses]
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+  "CC0-1.0",
+  "MPL-2.0",
+  # webpki-roots: Mozilla's CA bundle compiled into the HTTPS client (TVmaze, Wikidata), same as CoreKit.
+  "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+# unrar-rs (D73): Apache-2.0 plus the unRAR restriction (no RAR-compatible archiver, the
+# clause must ship with binaries: licenses/unrar-rs-LICENSE, copied into the Docker image).
+# cargo-deny reads its license-file as plain Apache-2.0, so the clause is named here on purpose.
+[[licenses.clarify]]
+crate = "unrar-rs"
+expression = "Apache-2.0 AND LicenseRef-unRAR"
+license-files = [{ path = "LICENSE", hash = 0x9fb21b36 }]
+
+[[licenses.exceptions]]
+crate = "unrar-rs"
+allow = ["LicenseRef-unRAR"]
+
+# notify 9 (folder watch) hashes with xxhash-rust: Boost Software License 1.0, permissive and
+# Apache-compatible; allowed for this crate only.
+[[licenses.exceptions]]
+crate = "xxhash-rust"
+allow = ["BSL-1.0"]

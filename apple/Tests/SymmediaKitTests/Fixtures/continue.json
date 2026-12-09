@@ -1,0 +1,23 @@
+{
+ "body": {
+  "books": [],
+  "items": [
+   {
+    "duration": 60.0,
+    "episode": null,
+    "episode_id": null,
+    "episode_name": null,
+    "file_id": 3,
+    "kind": "movie",
+    "position": 21.5,
+    "season": null,
+    "title": "Big Buck Bunny",
+    "title_id": 2,
+    "updated_at": 1796120823,
+    "watched": false
+   }
+  ],
+  "schema_version": 1
+ },
+ "status": 200
+}

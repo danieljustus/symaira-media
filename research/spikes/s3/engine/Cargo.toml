@@ -1,0 +1,23 @@
+[package]
+name = "s3-engine"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "Spike S3: throwaway Usenet chain (NZB, NNTP, yEnc, PAR2, RAR) from existing crates"
+
+# Not part of the product workspace.
+[workspace]
+
+[dependencies]
+quick-xml = "=0.42.0"
+crc32fast = "1"
+sha2 = "0.10"
+hex = "0.4"
+serde_json = "1"
+par2-rs = "=0.11.1"
+unrar-rs = "=0.16.1"
+rar = "=0.4.0"
+
+[profile.release]
+debug = false

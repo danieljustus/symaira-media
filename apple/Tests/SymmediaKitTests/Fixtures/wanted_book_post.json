@@ -1,0 +1,37 @@
+{
+ "body": {
+  "request": {
+   "created_at": 1796120828,
+   "decided_at": 1796120828,
+   "decided_by": "Daniel",
+   "download_state": null,
+   "eta_seconds": null,
+   "id": 2,
+   "note": "",
+   "progress": null,
+   "requested_by": "Daniel",
+   "result": {
+    "auto": true,
+    "wanted_id": 2
+   },
+   "state": "executed",
+   "title": {
+    "authors": [
+     "Karl Gustav Brinckmann"
+    ],
+    "format": "ebook",
+    "imdb_id": null,
+    "kind": "book",
+    "name": "Die Verwandlung",
+    "tvmaze_id": null,
+    "wikidata_id": "Q19180865",
+    "year": 1798
+   },
+   "title_id": null,
+   "via_agent": false,
+   "wanted_state": "monitored"
+  },
+  "schema_version": 1
+ },
+ "status": 201
+}

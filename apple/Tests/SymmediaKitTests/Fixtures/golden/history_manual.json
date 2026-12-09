@@ -1,0 +1,10 @@
+{
+  "body": {
+    "schema_version": 1,
+    "title_id": 1
+  },
+  "method": "POST",
+  "path": "/api/v1/history/manual",
+  "route": "/api/v1/history/manual",
+  "status": 201
+}

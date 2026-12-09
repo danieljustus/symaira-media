@@ -1,0 +1,4441 @@
+{
+ "source": "research/spikes/s7/match.py parse()/sim() and difflib.SequenceMatcher.ratio() (Python 3.14.9), public S7 sample names only",
+ "parse": [
+  {
+   "name": "Hotel.1967.1080p.BluRay.AVC.Remux-RARBG",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Hotel",
+    "year": 1967
+   }
+  },
+  {
+   "name": "The Trouble with Angels",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Trouble with Angels",
+    "year": null
+   }
+  },
+  {
+   "name": "Wanted (1967)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Wanted",
+    "year": 1967
+   }
+  },
+  {
+   "name": "79 A.D. (1962)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "79 A.D.",
+    "year": 1962
+   }
+  },
+  {
+   "name": "Sound an Alarm (1962)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Sound an Alarm",
+    "year": 1962
+   }
+  },
+  {
+   "name": "Carry On Cruising (1962)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Carry On Cruising",
+    "year": 1962
+   }
+  },
+  {
+   "name": "Angry Monk - Reflections on Tibet (2005)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Angry Monk - Reflections on Tibet",
+    "year": 2005
+   }
+  },
+  {
+   "name": "The Piano Tuner of Earthquakes (2005)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Piano Tuner of Earthquakes",
+    "year": 2005
+   }
+  },
+  {
+   "name": "Sommer vorm Balkon (2005)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Sommer vorm Balkon",
+    "year": 2005
+   }
+  },
+  {
+   "name": "Die.Witwen.von.Widows.Peak.1994.German.AC3.DL.720p.WEB.h264-DETAiLS",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Die Witwen von Widows Peak",
+    "year": 1994
+   }
+  },
+  {
+   "name": "Don't Do It (1994)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Don't Do It",
+    "year": 1994
+   }
+  },
+  {
+   "name": "Trancers IV [1994]",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Trancers IV",
+    "year": 1994
+   }
+  },
+  {
+   "name": "Black Out (2012)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Black Out",
+    "year": 2012
+   }
+  },
+  {
+   "name": "Confession of a Child of the Century (2012) 720p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Confession of a Child of the Century",
+    "year": 2012
+   }
+  },
+  {
+   "name": "Extraterrestrial - 2012",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Extraterrestrial",
+    "year": 2012
+   }
+  },
+  {
+   "name": "The Last Five Minutes (1955)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Last Five Minutes",
+    "year": 1955
+   }
+  },
+  {
+   "name": "La Tour de Nesle (1955)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "La Tour de Nesle",
+    "year": 1955
+   }
+  },
+  {
+   "name": "Blunder Boys (1955) [imdbid-tt0047890]",
+   "media": "movie",
+   "expected": {
+    "imdb": "tt0047890",
+    "tvdb": null,
+    "title": "Blunder Boys",
+    "year": 1955
+   }
+  },
+  {
+   "name": "Malone (1987) 1080p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Malone",
+    "year": 1987
+   }
+  },
+  {
+   "name": "Don Bosco",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Don Bosco",
+    "year": null
+   }
+  },
+  {
+   "name": "'68 (1988)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "'68",
+    "year": 1988
+   }
+  },
+  {
+   "name": "Vier gnadenlose Rächer (1978)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Vier gnadenlose Rächer",
+    "year": 1978
+   }
+  },
+  {
+   "name": "Zero Patience (1993)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Zero Patience",
+    "year": 1993
+   }
+  },
+  {
+   "name": "Salto.al.vacío.1995.1080p.BluRay.x264-TM",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Salto al vacío",
+    "year": 1995
+   }
+  },
+  {
+   "name": "Two Girls from the Red Star",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Two Girls from the Red Star",
+    "year": null
+   }
+  },
+  {
+   "name": "Gudachari 116 (1966)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Gudachari 116",
+    "year": 1966
+   }
+  },
+  {
+   "name": "Moment of Terror (1966)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Moment of Terror",
+    "year": 1966
+   }
+  },
+  {
+   "name": "Je l'ai été trois fois",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Je l'ai été trois fois",
+    "year": null
+   }
+  },
+  {
+   "name": "Carne inquieta (1952)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Carne inquieta",
+    "year": 1952
+   }
+  },
+  {
+   "name": "rose_of_cimarron_1952",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "rose of cimarron",
+    "year": 1952
+   }
+  },
+  {
+   "name": "Breaking the Spell (1999)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Breaking the Spell",
+    "year": 1999
+   }
+  },
+  {
+   "name": "Goosed.1999.720p.HDTV.x264-AMIABLE",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Goosed",
+    "year": 1999
+   }
+  },
+  {
+   "name": "Judy Berlin (1999)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Judy Berlin",
+    "year": 1999
+   }
+  },
+  {
+   "name": "Conman in Tokio [2000]",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Conman in Tokio",
+    "year": 2000
+   }
+  },
+  {
+   "name": "Hoover (2000) [imdbid-tt0230308]",
+   "media": "movie",
+   "expected": {
+    "imdb": "tt0230308",
+    "tvdb": null,
+    "title": "Hoover",
+    "year": 2000
+   }
+  },
+  {
+   "name": "நன.அவனலல.1974.720p.WEB.h264-DETAiLS",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "நன அவனலல",
+    "year": 1974
+   }
+  },
+  {
+   "name": "The Last Fleksnes (1974)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Last Fleksnes",
+    "year": 1974
+   }
+  },
+  {
+   "name": "Charitraheen.1974.German.EAC3.DL.1080p.WEB.H264-DETAiLS",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Charitraheen",
+    "year": 1974
+   }
+  },
+  {
+   "name": "The Limehouse Golem (2016)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Limehouse Golem",
+    "year": 2016
+   }
+  },
+  {
+   "name": "Fala Sério, Mãe! 2017",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Fala Sério, Mãe!",
+    "year": 2017
+   }
+  },
+  {
+   "name": "Volt (2016)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Volt",
+    "year": 2016
+   }
+  },
+  {
+   "name": "Sterne.an.den.Mützen.1967.GERMAN.DL.2160p.UHD.BluRay.x265-AMIABLE",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Sterne an den Mützen",
+    "year": 1967
+   }
+  },
+  {
+   "name": "Die neuen Abenteuer der geheimnisvollen Rächer (1968)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Die neuen Abenteuer der geheimnisvollen Rächer",
+    "year": 1968
+   }
+  },
+  {
+   "name": "La morte ha fatto l'uovo - 1968",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "La morte ha fatto l'uovo",
+    "year": 1968
+   }
+  },
+  {
+   "name": "Santa Claus (1985)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Santa Claus",
+    "year": 1985
+   }
+  },
+  {
+   "name": "Radioactive Dreams (1985)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Radioactive Dreams",
+    "year": 1985
+   }
+  },
+  {
+   "name": "Der Bulle von Paris",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Der Bulle von Paris",
+    "year": null
+   }
+  },
+  {
+   "name": "Inheritance 2020",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Inheritance",
+    "year": 2020
+   }
+  },
+  {
+   "name": "Secret Society of Second Born Royals",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Secret Society of Second Born Royals",
+    "year": null
+   }
+  },
+  {
+   "name": "Rifkin’s Festival (2020) [imdbid-tt8593904]",
+   "media": "movie",
+   "expected": {
+    "imdb": "tt8593904",
+    "tvdb": null,
+    "title": "Rifkin’s Festival",
+    "year": 2020
+   }
+  },
+  {
+   "name": "Undisputed 2 (2006)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Undisputed 2",
+    "year": 2006
+   }
+  },
+  {
+   "name": "Chup Chup Ke (2006) 1080p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Chup Chup Ke",
+    "year": 2006
+   }
+  },
+  {
+   "name": "Ultimate.Avengers.2.2006.German.DTS.DL.1080p.BluRay.x265-ZeroTwo",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Ultimate Avengers 2",
+    "year": 2006
+   }
+  },
+  {
+   "name": "Taste the Blood of Dracula 1970",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Taste the Blood of Dracula",
+    "year": 1970
+   }
+  },
+  {
+   "name": "Der aus dem Regen kam (1970) 1080p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Der aus dem Regen kam",
+    "year": 1970
+   }
+  },
+  {
+   "name": "Onkel Wanja (1970)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Onkel Wanja",
+    "year": 1970
+   }
+  },
+  {
+   "name": "Captain Newman, M.D. 1963",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Captain Newman,",
+    "year": 1963
+   }
+  },
+  {
+   "name": "The Chalk Garden - 1964",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Chalk Garden",
+    "year": 1964
+   }
+  },
+  {
+   "name": "King and Country – Für König und Vaterland (1964) 1080p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "King and Country – Für König und Vaterland",
+    "year": 1964
+   }
+  },
+  {
+   "name": "Fahrt.über.drei.Meere.1957.German.DL.1080p.BluRay.x264-ZeroTwo",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Fahrt über drei Meere",
+    "year": 1957
+   }
+  },
+  {
+   "name": "Weiße.Nächte.1957.German.Dubbed.DVDRip.XviD-RARBG",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Weiße Nächte",
+    "year": 1957
+   }
+  },
+  {
+   "name": "the_little_hut_1957",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "the little hut",
+    "year": 1957
+   }
+  },
+  {
+   "name": "Birdemic.Shock.and.Terror.2010.DVDRip.XviD-WvF",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Birdemic Shock and Terror",
+    "year": 2010
+   }
+  },
+  {
+   "name": "Old Dogs (2009)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Old Dogs",
+    "year": 2009
+   }
+  },
+  {
+   "name": "The Men Who Stare at Goats [2009]",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Men Who Stare at Goats",
+    "year": 2009
+   }
+  },
+  {
+   "name": "Aus dem Leben eines Schrottsammlers (2013)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Aus dem Leben eines Schrottsammlers",
+    "year": 2013
+   }
+  },
+  {
+   "name": "The Awakening",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Awakening",
+    "year": null
+   }
+  },
+  {
+   "name": "Tom.Yum.Goong.2.2013.German.Dubbed.DVDRip.XviD-NTb",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Tom Yum Goong 2",
+    "year": 2013
+   }
+  },
+  {
+   "name": "Chalte Chalte - 2003",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Chalte Chalte",
+    "year": 2003
+   }
+  },
+  {
+   "name": "Scooby-Doo! and the Monster of Mexico",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Scooby-Doo! and the Monster of Mexico",
+    "year": null
+   }
+  },
+  {
+   "name": "Cradle 2 the Grave (2003)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Cradle 2 the Grave",
+    "year": 2003
+   }
+  },
+  {
+   "name": "Blindman.1971.720p.WEB.h264-SPARKS",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Blindman",
+    "year": 1971
+   }
+  },
+  {
+   "name": "Die Mädchen von Wilko 1979",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Die Mädchen von Wilko",
+    "year": 1979
+   }
+  },
+  {
+   "name": "MacArthur – Held des Pazifik (1977) [imdbid-tt0076342]",
+   "media": "movie",
+   "expected": {
+    "imdb": "tt0076342",
+    "tvdb": null,
+    "title": "MacArthur – Held des Pazifik",
+    "year": 1977
+   }
+  },
+  {
+   "name": "The Dirty Game",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Dirty Game",
+    "year": null
+   }
+  },
+  {
+   "name": "The Bridge Is Built (1965)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Bridge Is Built",
+    "year": 1965
+   }
+  },
+  {
+   "name": "Herr auf Schloß Brassac (1965)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Herr auf Schloß Brassac",
+    "year": 1965
+   }
+  },
+  {
+   "name": "Solas (1999) 1080p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Solas",
+    "year": 1999
+   }
+  },
+  {
+   "name": "Der Dieb (1997)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Der Dieb",
+    "year": 1997
+   }
+  },
+  {
+   "name": "Buena Vista Social Club [1999]",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Buena Vista Social Club",
+    "year": 1999
+   }
+  },
+  {
+   "name": "zweite Wahl – Eine Romanze, Die (1985)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Die zweite Wahl – Eine Romanze",
+    "year": 1985
+   }
+  },
+  {
+   "name": "Trip to Bountiful, The (1985)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Trip to Bountiful",
+    "year": 1985
+   }
+  },
+  {
+   "name": "China Blue bei Tag und Nacht (1984)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "China Blue bei Tag und Nacht",
+    "year": 1984
+   }
+  },
+  {
+   "name": "Sindbad.und.das.Auge.des.Tigers.1977.German.DTS.DL.1080p.BluRay.x265-MGE",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Sindbad und das Auge des Tigers",
+    "year": 1977
+   }
+  },
+  {
+   "name": "Schlange im Schatten des Adlers, Die (1978)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Die Schlange im Schatten des Adlers",
+    "year": 1978
+   }
+  },
+  {
+   "name": "Christiane.F..Wir.Kinder.vom.Bahnhof.Zoo.1981.GERMAN.DL.2160p.UHD.BluRay.x265-MGE",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Christiane F Wir Kinder vom Bahnhof Zoo",
+    "year": 1981
+   }
+  },
+  {
+   "name": "Yojimbo (1961)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Yojimbo",
+    "year": 1961
+   }
+  },
+  {
+   "name": "Letztes Jahr in Marienbad (1961) 1080p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Letztes Jahr in Marienbad",
+    "year": 1961
+   }
+  },
+  {
+   "name": "La Dolce Vita (1960)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "La Dolce Vita",
+    "year": 1960
+   }
+  },
+  {
+   "name": "Spy Kids 3-D Game Over - 2003",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Spy Kids 3-D Game Over",
+    "year": 2003
+   }
+  },
+  {
+   "name": "Intolerable Cruelty (2003)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Intolerable Cruelty",
+    "year": 2003
+   }
+  },
+  {
+   "name": "Scary.Movie.3.2003.720p.WEB.h264-SPARKS",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Scary Movie 3",
+    "year": 2003
+   }
+  },
+  {
+   "name": "Hotel Mumbai (2018)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Hotel Mumbai",
+    "year": 2018
+   }
+  },
+  {
+   "name": "Cinema Paradiso (1988)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Cinema Paradiso",
+    "year": 1988
+   }
+  },
+  {
+   "name": "Maleficent Mistress of Evil (2019) 1080p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Maleficent Mistress of Evil",
+    "year": 2019
+   }
+  },
+  {
+   "name": "Fly Me to the Moon (2024)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Fly Me to the Moon",
+    "year": 2024
+   }
+  },
+  {
+   "name": "Jeanne.Dielman.23.quai.du.Commerce.1080.Bruxelles.1975.DVDRip.XviD-DETAiLS",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Jeanne Dielman 23 quai du Commerce 1080 Bruxelles",
+    "year": 1975
+   }
+  },
+  {
+   "name": "Wallace & Gromit Vergeltung mit Flügeln (2024)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Wallace & Gromit Vergeltung mit Flügeln",
+    "year": 2024
+   }
+  },
+  {
+   "name": "Supergirl (1984)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Supergirl",
+    "year": 1984
+   }
+  },
+  {
+   "name": "Starman.1984.1080p.WEB-DL.DD5.1.H.264-FuN",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Starman",
+    "year": 1984
+   }
+  },
+  {
+   "name": "Die rabenschwarze Nacht – Fright Night - 1985",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Die rabenschwarze Nacht – Fright Night",
+    "year": 1985
+   }
+  },
+  {
+   "name": "A King in New York (1957) 720p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "A King in New York",
+    "year": 1957
+   }
+  },
+  {
+   "name": "Marty.1955.German.AC3.DL.720p.WEB.h264-SPARKS",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Marty",
+    "year": 1955
+   }
+  },
+  {
+   "name": "Hiroshima mon amour (1959)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Hiroshima mon amour",
+    "year": 1959
+   }
+  },
+  {
+   "name": "The 7th Voyage of Sinbad 1958",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The 7th Voyage of Sinbad",
+    "year": 1958
+   }
+  },
+  {
+   "name": "Elevator to the Gallows [1958]",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Elevator to the Gallows",
+    "year": 1958
+   }
+  },
+  {
+   "name": "The.Young.Lions.1958.2160p.UHD.BluRay.x265.HDR-AMIABLE",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Young Lions",
+    "year": 1958
+   }
+  },
+  {
+   "name": "bahubali_–_the_beginning_2015",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "bahubali – the beginning",
+    "year": 2015
+   }
+  },
+  {
+   "name": "Pitch Perfect 3 (2017)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Pitch Perfect 3",
+    "year": 2017
+   }
+  },
+  {
+   "name": "Der seidene Faden (2017) [imdbid-tt5776858]",
+   "media": "movie",
+   "expected": {
+    "imdb": "tt5776858",
+    "tvdb": null,
+    "title": "Der seidene Faden",
+    "year": 2017
+   }
+  },
+  {
+   "name": "2 Fast 2 Furious",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "2 Fast 2 Furious",
+    "year": null
+   }
+  },
+  {
+   "name": "Der Appartement Schreck (2003)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Der Appartement Schreck",
+    "year": 2003
+   }
+  },
+  {
+   "name": "My Big Fat Greek Wedding (2002)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "My Big Fat Greek Wedding",
+    "year": 2002
+   }
+  },
+  {
+   "name": "Kinds of Kindness (2024)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Kinds of Kindness",
+    "year": 2024
+   }
+  },
+  {
+   "name": "Emilia Pérez - 2024",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Emilia Pérez",
+    "year": 2024
+   }
+  },
+  {
+   "name": "alien_romulus_2024",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "alien romulus",
+    "year": 2024
+   }
+  },
+  {
+   "name": "كفرناحوم (2018)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "كفرناحوم",
+    "year": 2018
+   }
+  },
+  {
+   "name": "Game.Night.2018.2160p.UHD.BluRay.x265.HDR-YIFY",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Game Night",
+    "year": 2018
+   }
+  },
+  {
+   "name": "Creed II",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Creed II",
+    "year": null
+   }
+  },
+  {
+   "name": "Before I Go to Sleep (2014) 1080p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Before I Go to Sleep",
+    "year": 2014
+   }
+  },
+  {
+   "name": "Operation.Nussknacker.Auf.die.Nüsse.fertig.los.2014.German.DTS.DL.1080p.BluRay.x265-SPARKS",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Operation Nussknacker Auf die Nüsse fertig los",
+    "year": 2014
+   }
+  },
+  {
+   "name": "RoboCop (2014)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "RoboCop",
+    "year": 2014
+   }
+  },
+  {
+   "name": "Ananas.Express.2008.German.AC3.DL.720p.WEB.h264-TM",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Ananas Express",
+    "year": 2008
+   }
+  },
+  {
+   "name": "seven_pounds_2008",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "seven pounds",
+    "year": 2008
+   }
+  },
+  {
+   "name": "Defiance – Für meine Brüder, die niemals aufgaben",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Defiance – Für meine Brüder, die niemals aufgaben",
+    "year": null
+   }
+  },
+  {
+   "name": "The.Three.Musketeers.1993.1080p.BluRay.x264-AMIABLE",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Three Musketeers",
+    "year": 1993
+   }
+  },
+  {
+   "name": "Free.Willy.1993.DVDRip.XviD-VECTOR",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Free Willy",
+    "year": 1993
+   }
+  },
+  {
+   "name": "Harte.Ziele.1993.German.AC3.DL.720p.WEB.h264-SPARKS",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Harte Ziele",
+    "year": 1993
+   }
+  },
+  {
+   "name": "Bitter Moon [1992]",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Bitter Moon",
+    "year": 1992
+   }
+  },
+  {
+   "name": "Scent.of.a.Woman.1992.720p.HDTV.x264-SPARKS",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Scent of a Woman",
+    "year": 1992
+   }
+  },
+  {
+   "name": "Im.Namen.des.Vaters.1993.German.AC3.DL.720p.WEB.h264-DETAiLS",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Im Namen des Vaters",
+    "year": 1993
+   }
+  },
+  {
+   "name": "Inception.2010.GERMAN.DL.2160p.UHD.BluRay.x265-VECTOR",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Inception",
+    "year": 2010
+   }
+  },
+  {
+   "name": "Harry.Potter.and.the.Deathly.Hallows.Part.1.2010.2160p.UHD.BluRay.x265.HDR-RARBG",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Harry Potter and the Deathly Hallows Part 1",
+    "year": 2010
+   }
+  },
+  {
+   "name": "Harry Potter and the Order of the Phoenix (2007) 1080p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Harry Potter and the Order of the Phoenix",
+    "year": 2007
+   }
+  },
+  {
+   "name": "Pirates of the Caribbean- At World's End 2007",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Pirates of the Caribbean- At World's End",
+    "year": 2007
+   }
+  },
+  {
+   "name": "Blade.Runner.1982.720p.WEB.h264-WvF",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Blade Runner",
+    "year": 1982
+   }
+  },
+  {
+   "name": "Gladiator (2000)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Gladiator",
+    "year": 2000
+   }
+  },
+  {
+   "name": "Oppenheimer (2023) 1080p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Oppenheimer",
+    "year": 2023
+   }
+  },
+  {
+   "name": "Avengers - Age of Ultron - 2015",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Avengers - Age of Ultron",
+    "year": 2015
+   }
+  },
+  {
+   "name": "Apocalypse Now (1979) 1080p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Apocalypse Now",
+    "year": 1979
+   }
+  },
+  {
+   "name": "Avengers - Endgame (2019)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Avengers - Endgame",
+    "year": 2019
+   }
+  },
+  {
+   "name": "Parasite (2019)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Parasite",
+    "year": 2019
+   }
+  },
+  {
+   "name": "Star Wars - Episode VI – Return of the Jedi (1983)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Star Wars - Episode VI – Return of the Jedi",
+    "year": 1983
+   }
+  },
+  {
+   "name": "Krieg der Sterne",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Krieg der Sterne",
+    "year": null
+   }
+  },
+  {
+   "name": "Brokeback Mountain (2005)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Brokeback Mountain",
+    "year": 2005
+   }
+  },
+  {
+   "name": "V for Vendetta (2005) 720p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "V for Vendetta",
+    "year": 2005
+   }
+  },
+  {
+   "name": "Pirates of the Caribbean – Fluch der Karibik 2 (2006)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Pirates of the Caribbean – Fluch der Karibik 2",
+    "year": 2006
+   }
+  },
+  {
+   "name": "Pirates of the Caribbean- The Curse of the Black Pearl (2003)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Pirates of the Caribbean- The Curse of the Black Pearl",
+    "year": 2003
+   }
+  },
+  {
+   "name": "Der Herr der Ringe- Die Rückkehr des Königs (2003)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Der Herr der Ringe- Die Rückkehr des Königs",
+    "year": 2003
+   }
+  },
+  {
+   "name": "Harry Potter and the Chamber of Secrets [2002]",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Harry Potter and the Chamber of Secrets",
+    "year": 2002
+   }
+  },
+  {
+   "name": "Avatar – Aufbruch nach Pandora [2009]",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Avatar – Aufbruch nach Pandora",
+    "year": 2009
+   }
+  },
+  {
+   "name": "The Dark Knight (2008)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Dark Knight",
+    "year": 2008
+   }
+  },
+  {
+   "name": "harry_potter_and_the_goblet_of_fire_2005",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "harry potter and the goblet of fire",
+    "year": 2005
+   }
+  },
+  {
+   "name": "Prince Nezha's Triumph Against Dragon King",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Prince Nezha's Triumph Against Dragon King",
+    "year": null
+   }
+  },
+  {
+   "name": "Babar- The Movie 1989",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Babar- The Movie",
+    "year": 1989
+   }
+  },
+  {
+   "name": "Asterix and the Big Fight (1989)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Asterix and the Big Fight",
+    "year": 1989
+   }
+  },
+  {
+   "name": "Peter and Little Red Riding Hood (1958) 1080p",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Peter and Little Red Riding Hood",
+    "year": 1958
+   }
+  },
+  {
+   "name": "Stvoření světa - 1957",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Stvoření světa",
+    "year": 1957
+   }
+  },
+  {
+   "name": "Erzählung.einer.weißen.Schlange.1958.German.DL.1080p.BluRay.x264-MGE",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Erzählung einer weißen Schlange",
+    "year": 1958
+   }
+  },
+  {
+   "name": "ドラえもん のび太の創世日記 (1995)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "ドラえもん のび太の創世日記",
+    "year": 1995
+   }
+  },
+  {
+   "name": "Pocahontas.1995.720p.HDTV.x264-NTb",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Pocahontas",
+    "year": 1995
+   }
+  },
+  {
+   "name": "Rotkäppchen (1995)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Rotkäppchen",
+    "year": 1995
+   }
+  },
+  {
+   "name": "Däumlings.wundersame.Reisen.und.Abenteuer.1950.German.DTS.DL.1080p.BluRay.x265-VECTOR",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Däumlings wundersame Reisen und Abenteuer",
+    "year": 1950
+   }
+  },
+  {
+   "name": "Cinderella 1950",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Cinderella",
+    "year": 1950
+   }
+  },
+  {
+   "name": "Bajaja - 1950",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Bajaja",
+    "year": 1950
+   }
+  },
+  {
+   "name": "Space.Dogs.Return.to.Earth.2020.2160p.UHD.BluRay.x265.HDR-SPARKS",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Space Dogs Return to Earth",
+    "year": 2020
+   }
+  },
+  {
+   "name": "The Croods A New Age - 2020",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Croods A New Age",
+    "year": 2020
+   }
+  },
+  {
+   "name": "Horse Julius and the Big Races (2020)",
+   "media": "movie",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Horse Julius and the Big Races",
+    "year": 2020
+   }
+  },
+  {
+   "name": "Der letzte Zeuge",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Der letzte Zeuge",
+    "year": null
+   }
+  },
+  {
+   "name": "Urmel (1996)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Urmel",
+    "year": 1996
+   }
+  },
+  {
+   "name": "Reeperbahn Spezialeinheit FD65",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Reeperbahn Spezialeinheit FD65",
+    "year": null
+   }
+  },
+  {
+   "name": "Das Internat (2020)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Das Internat",
+    "year": 2020
+   }
+  },
+  {
+   "name": "Balko",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Balko",
+    "year": null
+   }
+  },
+  {
+   "name": "Der Fahnder",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Der Fahnder",
+    "year": null
+   }
+  },
+  {
+   "name": "Love.Fool.S02E03.1080p.WEBRip.x265.10bit-DETAiLS.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Love Fool",
+    "year": null
+   }
+  },
+  {
+   "name": "Pirata & Capitano (2022)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Pirata & Capitano",
+    "year": 2022
+   }
+  },
+  {
+   "name": "Final.Destiny.S02E06.720p.HDTV.x264-AMIABLE.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Final Destiny",
+    "year": null
+   }
+  },
+  {
+   "name": "Deep Shit (2021)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Deep Shit",
+    "year": 2021
+   }
+  },
+  {
+   "name": "Röyhkeä diplomaatti",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Röyhkeä diplomaatti",
+    "year": null
+   }
+  },
+  {
+   "name": "A Rainha e a Bastarda (2022)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "A Rainha e a Bastarda",
+    "year": 2022
+   }
+  },
+  {
+   "name": "Les Dawson Forever (2016)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Les Dawson Forever",
+    "year": 2016
+   }
+  },
+  {
+   "name": "Don't Blink (2015)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Don't Blink",
+    "year": 2015
+   }
+  },
+  {
+   "name": "Chicagoland (2014)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Chicagoland",
+    "year": 2014
+   }
+  },
+  {
+   "name": "Pageant.Place.S04E10.1080p.WEBRip.x265.10bit-FuN.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Pageant Place",
+    "year": null
+   }
+  },
+  {
+   "name": "Welcome to the Occult Forest",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Welcome to the Occult Forest",
+    "year": null
+   }
+  },
+  {
+   "name": "Yılanların Öcü",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Yılanların Öcü",
+    "year": null
+   }
+  },
+  {
+   "name": "Blizzard.Race.to.the.Pole.S01E10.DVDRip.XviD-SPARKS.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Blizzard Race to the Pole",
+    "year": null
+   }
+  },
+  {
+   "name": "Wake Up",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Wake Up",
+    "year": null
+   }
+  },
+  {
+   "name": "Инспектор.Гаврилов.S04E12.1080p.BluRay.x264-YIFY.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Инспектор Гаврилов",
+    "year": null
+   }
+  },
+  {
+   "name": "Craignos - Season 1",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Craignos",
+    "year": null
+   }
+  },
+  {
+   "name": "PetoPeto-san (2005)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "PetoPeto-san",
+    "year": 2005
+   }
+  },
+  {
+   "name": "Sweet Trap",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Sweet Trap",
+    "year": null
+   }
+  },
+  {
+   "name": "День.святого.Валентина.S03E06.2160p.UHD.BluRay.x265.HDR-SPARKS.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "День святого Валентина",
+    "year": null
+   }
+  },
+  {
+   "name": "5X Comedia",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "5X Comedia",
+    "year": null
+   }
+  },
+  {
+   "name": "Всё как у людей",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Всё как у людей",
+    "year": null
+   }
+  },
+  {
+   "name": "PrankStars (2011)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "PrankStars",
+    "year": 2011
+   }
+  },
+  {
+   "name": "Devil Falls in Love with Fairy (2023)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Devil Falls in Love with Fairy",
+    "year": 2023
+   }
+  },
+  {
+   "name": "Les effrontées - le cinéma au féminin - Season 1",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Les effrontées - le cinéma au féminin",
+    "year": null
+   }
+  },
+  {
+   "name": "Die wilden Kerle (2012)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Die wilden Kerle",
+    "year": 2012
+   }
+  },
+  {
+   "name": "Löwenzahn (1981)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Löwenzahn",
+    "year": 1981
+   }
+  },
+  {
+   "name": "Jim Knopf (1999)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Jim Knopf",
+    "year": 1999
+   }
+  },
+  {
+   "name": "Liebe. Jetzt! Staffel 1",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Liebe. Jetzt!",
+    "year": null
+   }
+  },
+  {
+   "name": "Frau Jordan stellt gleich (2019)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Frau Jordan stellt gleich",
+    "year": 2019
+   }
+  },
+  {
+   "name": "ZERV - Zeit der Abrechnung",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "ZERV - Zeit der Abrechnung",
+    "year": null
+   }
+  },
+  {
+   "name": "Jack.Holborn.S04E08.DVDRip.XviD-RARBG.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Jack Holborn",
+    "year": null
+   }
+  },
+  {
+   "name": "Yukon River Run (2015)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Yukon River Run",
+    "year": 2015
+   }
+  },
+  {
+   "name": "Sunny.Ryoko.S02E11.2160p.UHD.BluRay.x265.HDR-DETAiLS.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Sunny Ryoko",
+    "year": null
+   }
+  },
+  {
+   "name": "Dessert Masters Staffel 1",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Dessert Masters",
+    "year": null
+   }
+  },
+  {
+   "name": "Strange Sex - Season 1",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Strange Sex",
+    "year": null
+   }
+  },
+  {
+   "name": "Building Australia (2013)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Building Australia",
+    "year": 2013
+   }
+  },
+  {
+   "name": "Officially Amazing (2013)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Officially Amazing",
+    "year": 2013
+   }
+  },
+  {
+   "name": "Mr. Throwback (2024)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Mr. Throwback",
+    "year": 2024
+   }
+  },
+  {
+   "name": "The Roddenberry Vault (2016)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Roddenberry Vault",
+    "year": 2016
+   }
+  },
+  {
+   "name": "The One",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The One",
+    "year": null
+   }
+  },
+  {
+   "name": "Родительское право",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Родительское право",
+    "year": null
+   }
+  },
+  {
+   "name": "Woman of Dignity Staffel 1",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Woman of Dignity",
+    "year": null
+   }
+  },
+  {
+   "name": "The Ricky Gervais Show Staffel 1",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Ricky Gervais Show",
+    "year": null
+   }
+  },
+  {
+   "name": "Pooch.Perfect.S03E05.720p.HDTV.x264-MGE.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Pooch Perfect",
+    "year": null
+   }
+  },
+  {
+   "name": "Konin Todoke ni Han wo Oshita dake desu ga",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Konin Todoke ni Han wo Oshita dake desu ga",
+    "year": null
+   }
+  },
+  {
+   "name": "The Puppet Master Hunting the Ultimate Conman (2022)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Puppet Master Hunting the Ultimate Conman",
+    "year": 2022
+   }
+  },
+  {
+   "name": "The Riches",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Riches",
+    "year": null
+   }
+  },
+  {
+   "name": "It's in the Game Madden NFL - Season 1",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "It's in the Game Madden NFL",
+    "year": null
+   }
+  },
+  {
+   "name": "Interpol Investigates (2004)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Interpol Investigates",
+    "year": 2004
+   }
+  },
+  {
+   "name": "The Birth of a Married Woman - Season 1",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Birth of a Married Woman",
+    "year": null
+   }
+  },
+  {
+   "name": "Bel Ami",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Bel Ami",
+    "year": null
+   }
+  },
+  {
+   "name": "Deadlock",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Deadlock",
+    "year": null
+   }
+  },
+  {
+   "name": "Чистые Staffel 1",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Чистые",
+    "year": null
+   }
+  },
+  {
+   "name": "Matumbo Goldberg",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Matumbo Goldberg",
+    "year": null
+   }
+  },
+  {
+   "name": "Das letzte Wort - Season 1",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Das letzte Wort",
+    "year": null
+   }
+  },
+  {
+   "name": "Para – Wir sind King (2021)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Para – Wir sind King",
+    "year": 2021
+   }
+  },
+  {
+   "name": "Even.Closer.Hautnah.S03E10.1080p.WEBRip.x265.10bit-NTb.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Even Closer Hautnah",
+    "year": null
+   }
+  },
+  {
+   "name": "SOKO 5113 (1978)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "SOKO 5113",
+    "year": 1978
+   }
+  },
+  {
+   "name": "Oderbruch.S04E04.1080p.WEB-DL.DD5.1.H.264-SPARKS.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Oderbruch",
+    "year": null
+   }
+  },
+  {
+   "name": "Oktoberfest 1900 (2020)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Oktoberfest 1900",
+    "year": 2020
+   }
+  },
+  {
+   "name": "Mythos – Die größten Rätsel der Geschichte",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Mythos – Die größten Rätsel der Geschichte",
+    "year": null
+   }
+  },
+  {
+   "name": "90's House",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "90's House",
+    "year": null
+   }
+  },
+  {
+   "name": "Cutthroat Kitchen S01",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Cutthroat Kitchen",
+    "year": null
+   }
+  },
+  {
+   "name": "Hell's Bells (1986)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Hell's Bells",
+    "year": 1986
+   }
+  },
+  {
+   "name": "Mörkt Hjärta",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Mörkt Hjärta",
+    "year": null
+   }
+  },
+  {
+   "name": "Outcasts.S02E01.2160p.UHD.BluRay.x265.HDR-MGE.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Outcasts",
+    "year": null
+   }
+  },
+  {
+   "name": "Idol The Coup S01",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Idol The Coup",
+    "year": null
+   }
+  },
+  {
+   "name": "A Crime to Remember (2013)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "A Crime to Remember",
+    "year": 2013
+   }
+  },
+  {
+   "name": "The Saint's Magic Power is Omnipotent",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Saint's Magic Power is Omnipotent",
+    "year": null
+   }
+  },
+  {
+   "name": "The Ultimate Fighter",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Ultimate Fighter",
+    "year": null
+   }
+  },
+  {
+   "name": "The Titan Games (2019)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Titan Games",
+    "year": 2019
+   }
+  },
+  {
+   "name": "The.Curse.of.Oak.Island.-.Digging.Deeper.S01E12.1080p.BluRay.x264-WvF.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Curse of Oak Island - Digging Deeper",
+    "year": null
+   }
+  },
+  {
+   "name": "The.Art.of.More.S03E11.2160p.UHD.BluRay.x265.HDR-MGE.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Art of More",
+    "year": null
+   }
+  },
+  {
+   "name": "The Playboy Club (2011)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Playboy Club",
+    "year": 2011
+   }
+  },
+  {
+   "name": "Kidnapped",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Kidnapped",
+    "year": null
+   }
+  },
+  {
+   "name": "Raeng Tawan S01",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Raeng Tawan",
+    "year": null
+   }
+  },
+  {
+   "name": "Shadowland.S01E12.1080p.WEB-DL.DD5.1.H.264-AMIABLE.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Shadowland",
+    "year": null
+   }
+  },
+  {
+   "name": "Melrose Place",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Melrose Place",
+    "year": null
+   }
+  },
+  {
+   "name": "La.Jeune.Fille.et.la.Nuit.S04E02.720p.WEB.h264-AMIABLE.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "La Jeune Fille et la Nuit",
+    "year": null
+   }
+  },
+  {
+   "name": "Will (2017)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Will",
+    "year": 2017
+   }
+  },
+  {
+   "name": "Green Acres S01",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Green Acres",
+    "year": null
+   }
+  },
+  {
+   "name": "Teen Mom Young + Pregnant",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Teen Mom Young + Pregnant",
+    "year": null
+   }
+  },
+  {
+   "name": "My Five Wives",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "My Five Wives",
+    "year": null
+   }
+  },
+  {
+   "name": "Условный мент S01",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Условный мент",
+    "year": null
+   }
+  },
+  {
+   "name": "Sisi.S03E03.1080p.WEBRip.x265.10bit-DETAiLS.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Sisi",
+    "year": null
+   }
+  },
+  {
+   "name": "Deutschland (2015)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Deutschland",
+    "year": 2015
+   }
+  },
+  {
+   "name": "Totenfrau (2022)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Totenfrau",
+    "year": 2022
+   }
+  },
+  {
+   "name": "Achtsam.Morden.S01E04.1080p.BluRay.x264-WvF.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Achtsam Morden",
+    "year": null
+   }
+  },
+  {
+   "name": "Das Signal (2024)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Das Signal",
+    "year": 2024
+   }
+  },
+  {
+   "name": "Deadly Women (2005)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Deadly Women",
+    "year": 2005
+   }
+  },
+  {
+   "name": "The.Greatest.American.Hero.S01E12.DVDRip.XviD-YIFY.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Greatest American Hero",
+    "year": null
+   }
+  },
+  {
+   "name": "The Curse of Oak Island (2014)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "The Curse of Oak Island",
+    "year": 2014
+   }
+  },
+  {
+   "name": "Farmer Wants a Wife",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Farmer Wants a Wife",
+    "year": null
+   }
+  },
+  {
+   "name": "Doctor Who (1963)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Doctor Who",
+    "year": 1963
+   }
+  },
+  {
+   "name": "Grosse.Pointe.Garden.Society.S01E06.1080p.BluRay.x264-ZeroTwo.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Grosse Pointe Garden Society",
+    "year": null
+   }
+  },
+  {
+   "name": "Pretty Hard Cases (2021)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Pretty Hard Cases",
+    "year": 2021
+   }
+  },
+  {
+   "name": "Dan Brown's The Lost Symbol",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Dan Brown's The Lost Symbol",
+    "year": null
+   }
+  },
+  {
+   "name": "Wayward.Pines.S01E09.720p.WEB.h264-TM.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Wayward Pines",
+    "year": null
+   }
+  },
+  {
+   "name": "Family Ties [tvdbid-74409]",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": 74409,
+    "title": "Family Ties",
+    "year": null
+   }
+  },
+  {
+   "name": "Wizards of Waverly Place (2007)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Wizards of Waverly Place",
+    "year": 2007
+   }
+  },
+  {
+   "name": "Simon.&.Simon.S03E06.720p.HDTV.x264-AMIABLE.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Simon & Simon",
+    "year": null
+   }
+  },
+  {
+   "name": "Wolf (2023)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Wolf",
+    "year": 2023
+   }
+  },
+  {
+   "name": "Magnum (1980)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Magnum",
+    "year": 1980
+   }
+  },
+  {
+   "name": "Dallas [tvdbid-77092]",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": 77092,
+    "title": "Dallas",
+    "year": null
+   }
+  },
+  {
+   "name": "The Flintstones [tvdbid-76171]",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": 76171,
+    "title": "The Flintstones",
+    "year": null
+   }
+  },
+  {
+   "name": "Vagrant Queen (2020)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Vagrant Queen",
+    "year": 2020
+   }
+  },
+  {
+   "name": "Doogie Howser, M.D. (1989)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Doogie Howser,",
+    "year": 1989
+   }
+  },
+  {
+   "name": "Human Resources S01",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Human Resources",
+    "year": null
+   }
+  },
+  {
+   "name": "Homicide.Life.on.the.Street.S04E03.1080p.WEBRip.x265.10bit-YIFY.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Homicide Life on the Street",
+    "year": null
+   }
+  },
+  {
+   "name": "Godless",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Godless",
+    "year": null
+   }
+  },
+  {
+   "name": "The Sticky [tvdbid-418984]",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": 418984,
+    "title": "The Sticky",
+    "year": null
+   }
+  },
+  {
+   "name": "Scooby.Doo.wo.bist.du.S03E12.German.DTS.DL.1080p.BluRay.x265-MGE.mkv",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Scooby Doo wo bist du",
+    "year": null
+   }
+  },
+  {
+   "name": "SkyMed (2022)",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "SkyMed",
+    "year": 2022
+   }
+  },
+  {
+   "name": "Surface S01",
+   "media": "series",
+   "expected": {
+    "imdb": null,
+    "tvdb": null,
+    "title": "Surface",
+    "year": null
+   }
+  }
+ ],
+ "sim": [
+  {
+   "query": "Maleficent Mistress of Evil",
+   "name": "Two Girls from the Red Star",
+   "sim": 0.25925925925925924,
+   "norm_query": "maleficent mistress of evil",
+   "norm_name": "two girls from the red star"
+  },
+  {
+   "query": "Shadowland",
+   "name": "Der Herr der Ringe- Die Rückkehr des Königs",
+   "sim": 0.11538461538461539,
+   "norm_query": "shadowland",
+   "norm_name": "der herr der ringe die ruckkehr des konigs"
+  },
+  {
+   "query": "Cradle 2 the Grave",
+   "name": "Pooch Perfect",
+   "sim": 0.25806451612903225,
+   "norm_query": "cradle 2 the grave",
+   "norm_name": "pooch perfect"
+  },
+  {
+   "query": "PetoPeto-san",
+   "name": "Cinema Paradiso",
+   "sim": 0.14814814814814814,
+   "norm_query": "petopeto san",
+   "norm_name": "cinema paradiso"
+  },
+  {
+   "query": "Sound an Alarm",
+   "name": "Mörkt Hjärta",
+   "sim": 0.3076923076923077,
+   "norm_query": "sound an alarm",
+   "norm_name": "morkt hjarta"
+  },
+  {
+   "query": "Secret Society of Second Born Royals",
+   "name": "Elevator to the Gallows",
+   "sim": 0.3389830508474576,
+   "norm_query": "secret society of second born royals",
+   "norm_name": "elevator to the gallows"
+  },
+  {
+   "query": "La Jeune Fille et la Nuit",
+   "name": "Der seidene Faden",
+   "sim": 0.38095238095238093,
+   "norm_query": "la jeune fille et la nuit",
+   "norm_name": "der seidene faden"
+  },
+  {
+   "query": "PetoPeto-san",
+   "name": "China Blue bei Tag und Nacht",
+   "sim": 0.25,
+   "norm_query": "petopeto san",
+   "norm_name": "china blue bei tag and nacht"
+  },
+  {
+   "query": "Cinderella",
+   "name": "Babar- The Movie",
+   "sim": 0.16,
+   "norm_query": "cinderella",
+   "norm_name": "babar the movie"
+  },
+  {
+   "query": "China Blue bei Tag und Nacht",
+   "name": "Craignos",
+   "sim": 0.16666666666666666,
+   "norm_query": "china blue bei tag and nacht",
+   "norm_name": "craignos"
+  },
+  {
+   "query": "The Ricky Gervais Show",
+   "name": "Jack Holborn",
+   "sim": 0.29411764705882354,
+   "norm_query": "the ricky gervais show",
+   "norm_name": "jack holborn"
+  },
+  {
+   "query": "Der Appartement Schreck",
+   "name": "Родительское право",
+   "sim": 0.04878048780487805,
+   "norm_query": "der appartement schreck",
+   "norm_name": "родительское право"
+  },
+  {
+   "query": "Santa Claus",
+   "name": "Jeanne Dielman 23 quai du Commerce 1080 Bruxelles",
+   "sim": 0.23333333333333334,
+   "norm_query": "santa claus",
+   "norm_name": "jeanne dielman 23 quai du commerce 1080 bruxelles"
+  },
+  {
+   "query": "Maleficent Mistress of Evil",
+   "name": "Scent of a Woman",
+   "sim": 0.37209302325581395,
+   "norm_query": "maleficent mistress of evil",
+   "norm_name": "scent of a woman"
+  },
+  {
+   "query": "The Trip to Bountiful",
+   "name": "Oderbruch",
+   "sim": 0.06666666666666667,
+   "norm_query": "the trip to bountiful",
+   "norm_name": "oderbruch"
+  },
+  {
+   "query": "Chalte Chalte",
+   "name": "harry potter and the goblet of fire",
+   "sim": 0.375,
+   "norm_query": "chalte chalte",
+   "norm_name": "harry potter and the goblet of fire"
+  },
+  {
+   "query": "Däumlings wundersame Reisen und Abenteuer",
+   "name": "Chicagoland",
+   "sim": 0.19230769230769232,
+   "norm_query": "daumlings wundersame reisen and abenteuer",
+   "norm_name": "chicagoland"
+  },
+  {
+   "query": "The Titan Games",
+   "name": "Scary Movie 3",
+   "sim": 0.14285714285714285,
+   "norm_query": "the titan games",
+   "norm_name": "scary movie 3"
+  },
+  {
+   "query": "Cutthroat Kitchen",
+   "name": "Blindman",
+   "sim": 0.16,
+   "norm_query": "cutthroat kitchen",
+   "norm_name": "blindman"
+  },
+  {
+   "query": "Homicide Life on the Street",
+   "name": "Jeanne Dielman 23 quai du Commerce 1080 Bruxelles",
+   "sim": 0.21052631578947367,
+   "norm_query": "homicide life on the street",
+   "norm_name": "jeanne dielman 23 quai du commerce 1080 bruxelles"
+  },
+  {
+   "query": "Reeperbahn Spezialeinheit FD65",
+   "name": "Volt",
+   "sim": 0.11764705882352941,
+   "norm_query": "reeperbahn spezialeinheit fd65",
+   "norm_name": "volt"
+  },
+  {
+   "query": "rose of cimarron",
+   "name": "The Dirty Game",
+   "sim": 0.26666666666666666,
+   "norm_query": "rose of cimarron",
+   "norm_name": "the dirty game"
+  },
+  {
+   "query": "RoboCop",
+   "name": "Breaking the Spell",
+   "sim": 0.16,
+   "norm_query": "robocop",
+   "norm_name": "breaking the spell"
+  },
+  {
+   "query": "Löwenzahn",
+   "name": "Inception",
+   "sim": 0.2222222222222222,
+   "norm_query": "lowenzahn",
+   "norm_name": "inception"
+  },
+  {
+   "query": "The Three Musketeers",
+   "name": "Asterix and the Big Fight",
+   "sim": 0.2222222222222222,
+   "norm_query": "the three musketeers",
+   "norm_name": "asterix and the big fight"
+  },
+  {
+   "query": "Doogie Howser,",
+   "name": "Solas",
+   "sim": 0.2222222222222222,
+   "norm_query": "doogie howser",
+   "norm_name": "solas"
+  },
+  {
+   "query": "Das Signal",
+   "name": "Even Closer Hautnah",
+   "sim": 0.20689655172413793,
+   "norm_query": "das signal",
+   "norm_name": "even closer hautnah"
+  },
+  {
+   "query": "Liebe. Jetzt!",
+   "name": "Melrose Place",
+   "sim": 0.3333333333333333,
+   "norm_query": "liebe jetzt",
+   "norm_name": "melrose place"
+  },
+  {
+   "query": "Confession of a Child of the Century",
+   "name": "Even Closer Hautnah",
+   "sim": 0.2545454545454545,
+   "norm_query": "confession of a child of the century",
+   "norm_name": "even closer hautnah"
+  },
+  {
+   "query": "Условный мент",
+   "name": "Maleficent Mistress of Evil",
+   "sim": 0.05,
+   "norm_query": "условный мент",
+   "norm_name": "maleficent mistress of evil"
+  },
+  {
+   "query": "Taste the Blood of Dracula",
+   "name": "Harte Ziele",
+   "sim": 0.32432432432432434,
+   "norm_query": "taste the blood of dracula",
+   "norm_name": "harte ziele"
+  },
+  {
+   "query": "Hotel",
+   "name": "Salto al vacío",
+   "sim": 0.21052631578947367,
+   "norm_query": "hotel",
+   "norm_name": "salto al vacio"
+  },
+  {
+   "query": "A King in New York",
+   "name": "The Last Fleksnes",
+   "sim": 0.2857142857142857,
+   "norm_query": "a king in new york",
+   "norm_name": "the last fleksnes"
+  },
+  {
+   "query": "Fahrt über drei Meere",
+   "name": "Gudachari 116",
+   "sim": 0.29411764705882354,
+   "norm_query": "fahrt uber drei meere",
+   "norm_name": "gudachari 116"
+  },
+  {
+   "query": "Sunny Ryoko",
+   "name": "The Awakening",
+   "sim": 0.16666666666666666,
+   "norm_query": "sunny ryoko",
+   "norm_name": "the awakening"
+  },
+  {
+   "query": "Hoover",
+   "name": "It's in the Game Madden NFL",
+   "sim": 0.125,
+   "norm_query": "hoover",
+   "norm_name": "its in the game madden nfl"
+  },
+  {
+   "query": "Captain Newman,",
+   "name": "Starman",
+   "sim": 0.47619047619047616,
+   "norm_query": "captain newman",
+   "norm_name": "starman"
+  },
+  {
+   "query": "79 A.D.",
+   "name": "harry potter and the goblet of fire",
+   "sim": 0.14634146341463414,
+   "norm_query": "79 a d",
+   "norm_name": "harry potter and the goblet of fire"
+  },
+  {
+   "query": "The Art of More",
+   "name": "The Roddenberry Vault",
+   "sim": 0.3333333333333333,
+   "norm_query": "the art of more",
+   "norm_name": "the roddenberry vault"
+  },
+  {
+   "query": "Welcome to the Occult Forest",
+   "name": "Konin Todoke ni Han wo Oshita dake desu ga",
+   "sim": 0.3142857142857143,
+   "norm_query": "welcome to the occult forest",
+   "norm_name": "konin todoke ni han wo oshita dake desu ga"
+  },
+  {
+   "query": "Der seidene Faden",
+   "name": "Bitter Moon",
+   "sim": 0.2857142857142857,
+   "norm_query": "der seidene faden",
+   "norm_name": "bitter moon"
+  },
+  {
+   "query": "Gladiator",
+   "name": "My Five Wives",
+   "sim": 0.09090909090909091,
+   "norm_query": "gladiator",
+   "norm_name": "my five wives"
+  },
+  {
+   "query": "Elevator to the Gallows",
+   "name": "harry potter and the goblet of fire",
+   "sim": 0.3793103448275862,
+   "norm_query": "elevator to the gallows",
+   "norm_name": "harry potter and the goblet of fire"
+  },
+  {
+   "query": "Bel Ami",
+   "name": "Sindbad und das Auge des Tigers",
+   "sim": 0.21052631578947367,
+   "norm_query": "bel ami",
+   "norm_name": "sindbad and das auge des tigers"
+  },
+  {
+   "query": "Reeperbahn Spezialeinheit FD65",
+   "name": "Don Bosco",
+   "sim": 0.15384615384615385,
+   "norm_query": "reeperbahn spezialeinheit fd65",
+   "norm_name": "don bosco"
+  },
+  {
+   "query": "Blunder Boys",
+   "name": "Simon & Simon",
+   "sim": 0.2962962962962963,
+   "norm_query": "blunder boys",
+   "norm_name": "simon and simon"
+  },
+  {
+   "query": "Wake Up",
+   "name": "Pirates of the Caribbean- The Curse of the Black Pearl",
+   "sim": 0.16666666666666666,
+   "norm_query": "wake up",
+   "norm_name": "pirates of the caribbean the curse of the black pearl"
+  },
+  {
+   "query": "V for Vendetta",
+   "name": "Craignos",
+   "sim": 0.09090909090909091,
+   "norm_query": "v for vendetta",
+   "norm_name": "craignos"
+  },
+  {
+   "query": "The 7th Voyage of Sinbad",
+   "name": "Sweet Trap",
+   "sim": 0.23529411764705882,
+   "norm_query": "the 7th voyage of sinbad",
+   "norm_name": "sweet trap"
+  },
+  {
+   "query": "Mythos – Die größten Rätsel der Geschichte",
+   "name": "Officially Amazing",
+   "sim": 0.1016949152542373,
+   "norm_query": "mythos die grossten ratsel der geschichte",
+   "norm_name": "officially amazing"
+  },
+  {
+   "query": "Die neuen Abenteuer der geheimnisvollen Rächer",
+   "name": "Ananas Express",
+   "sim": 0.1,
+   "norm_query": "die neuen abenteuer der geheimnisvollen racher",
+   "norm_name": "ananas express"
+  },
+  {
+   "query": "Chicagoland",
+   "name": "Pooch Perfect",
+   "sim": 0.25,
+   "norm_query": "chicagoland",
+   "norm_name": "pooch perfect"
+  },
+  {
+   "query": "Woman of Dignity",
+   "name": "The 7th Voyage of Sinbad",
+   "sim": 0.35,
+   "norm_query": "woman of dignity",
+   "norm_name": "the 7th voyage of sinbad"
+  },
+  {
+   "query": "Green Acres",
+   "name": "Je l'ai été trois fois",
+   "sim": 0.1875,
+   "norm_query": "green acres",
+   "norm_name": "je lai ete trois fois"
+  },
+  {
+   "query": "Dessert Masters",
+   "name": "The Saint's Magic Power is Omnipotent",
+   "sim": 0.35294117647058826,
+   "norm_query": "dessert masters",
+   "norm_name": "the saints magic power is omnipotent"
+  },
+  {
+   "query": "The Dark Knight",
+   "name": "Emilia Pérez",
+   "sim": 0.2222222222222222,
+   "norm_query": "the dark knight",
+   "norm_name": "emilia perez"
+  },
+  {
+   "query": "Die Witwen von Widows Peak",
+   "name": "Pooch Perfect",
+   "sim": 0.2564102564102564,
+   "norm_query": "die witwen von widows peak",
+   "norm_name": "pooch perfect"
+  },
+  {
+   "query": "Jeanne Dielman 23 quai du Commerce 1080 Bruxelles",
+   "name": "நன அவனலல",
+   "sim": 0.03508771929824561,
+   "norm_query": "jeanne dielman 23 quai du commerce 1080 bruxelles",
+   "norm_name": "நன அவனலல"
+  },
+  {
+   "query": "Godless",
+   "name": "Deep Shit",
+   "sim": 0.375,
+   "norm_query": "godless",
+   "norm_name": "deep shit"
+  },
+  {
+   "query": "Löwenzahn",
+   "name": "Dan Brown's The Lost Symbol",
+   "sim": 0.11428571428571428,
+   "norm_query": "lowenzahn",
+   "norm_name": "dan browns the lost symbol"
+  },
+  {
+   "query": "Die Schlange im Schatten des Adlers",
+   "name": "Die wilden Kerle",
+   "sim": 0.43137254901960786,
+   "norm_query": "die schlange im schatten des adlers",
+   "norm_name": "die wilden kerle"
+  },
+  {
+   "query": "It's in the Game Madden NFL",
+   "name": "The Sticky",
+   "sim": 0.2222222222222222,
+   "norm_query": "its in the game madden nfl",
+   "norm_name": "the sticky"
+  },
+  {
+   "query": "A Rainha e a Bastarda",
+   "name": "Däumlings wundersame Reisen und Abenteuer",
+   "sim": 0.3548387096774194,
+   "norm_query": "a rainha e a bastarda",
+   "norm_name": "daumlings wundersame reisen and abenteuer"
+  },
+  {
+   "query": "Craignos",
+   "name": "Teen Mom Young + Pregnant",
+   "sim": 0.17142857142857143,
+   "norm_query": "craignos",
+   "norm_name": "teen mom young and pregnant"
+  },
+  {
+   "query": "RoboCop",
+   "name": "Emilia Pérez",
+   "sim": 0.10526315789473684,
+   "norm_query": "robocop",
+   "norm_name": "emilia perez"
+  },
+  {
+   "query": "Achtsam Morden",
+   "name": "Human Resources",
+   "sim": 0.20689655172413793,
+   "norm_query": "achtsam morden",
+   "norm_name": "human resources"
+  },
+  {
+   "query": "Defiance – Für meine Brüder, die niemals aufgaben",
+   "name": "Harte Ziele",
+   "sim": 0.21052631578947367,
+   "norm_query": "defiance fur meine bruder die niemals aufgaben",
+   "norm_name": "harte ziele"
+  },
+  {
+   "query": "alien romulus",
+   "name": "La Jeune Fille et la Nuit",
+   "sim": 0.15789473684210525,
+   "norm_query": "alien romulus",
+   "norm_name": "la jeune fille et la nuit"
+  },
+  {
+   "query": "Totenfrau",
+   "name": "Löwenzahn",
+   "sim": 0.4444444444444444,
+   "norm_query": "totenfrau",
+   "norm_name": "lowenzahn"
+  },
+  {
+   "query": "Homicide Life on the Street",
+   "name": "Das letzte Wort",
+   "sim": 0.23809523809523808,
+   "norm_query": "homicide life on the street",
+   "norm_name": "das letzte wort"
+  },
+  {
+   "query": "Black Out",
+   "name": "Cinderella",
+   "sim": 0.21052631578947367,
+   "norm_query": "black out",
+   "norm_name": "cinderella"
+  },
+  {
+   "query": "Doogie Howser,",
+   "name": "Mörkt Hjärta",
+   "sim": 0.4444444444444444,
+   "norm_query": "doogie howser",
+   "norm_name": "morkt hjarta"
+  },
+  {
+   "query": "Will",
+   "name": "A Crime to Remember",
+   "sim": 0.08695652173913043,
+   "norm_query": "will",
+   "norm_name": "a crime to remember"
+  },
+  {
+   "query": "Der Herr der Ringe- Die Rückkehr des Königs",
+   "name": "Secret Society of Second Born Royals",
+   "sim": 0.1282051282051282,
+   "norm_query": "der herr der ringe die ruckkehr des konigs",
+   "norm_name": "secret society of second born royals"
+  },
+  {
+   "query": "The Art of More",
+   "name": "Cinderella",
+   "sim": 0.24,
+   "norm_query": "the art of more",
+   "norm_name": "cinderella"
+  },
+  {
+   "query": "bahubali – the beginning",
+   "name": "'68",
+   "sim": 0.0,
+   "norm_query": "bahubali the beginning",
+   "norm_name": "68"
+  },
+  {
+   "query": "Aus dem Leben eines Schrottsammlers",
+   "name": "Harte Ziele",
+   "sim": 0.21739130434782608,
+   "norm_query": "aus dem leben eines schrottsammlers",
+   "norm_name": "harte ziele"
+  },
+  {
+   "query": "Achtsam Morden",
+   "name": "Oderbruch",
+   "sim": 0.17391304347826086,
+   "norm_query": "achtsam morden",
+   "norm_name": "oderbruch"
+  },
+  {
+   "query": "Jack Holborn",
+   "name": "Malone",
+   "sim": 0.3333333333333333,
+   "norm_query": "jack holborn",
+   "norm_name": "malone"
+  },
+  {
+   "query": "Frau Jordan stellt gleich",
+   "name": "Ananas Express",
+   "sim": 0.20512820512820512,
+   "norm_query": "frau jordan stellt gleich",
+   "norm_name": "ananas express"
+  },
+  {
+   "query": "A Rainha e a Bastarda",
+   "name": "Blunder Boys",
+   "sim": 0.24242424242424243,
+   "norm_query": "a rainha e a bastarda",
+   "norm_name": "blunder boys"
+  },
+  {
+   "query": "Avatar – Aufbruch nach Pandora",
+   "name": "Hotel",
+   "sim": 0.06060606060606061,
+   "norm_query": "avatar aufbruch nach pandora",
+   "norm_name": "hotel"
+  },
+  {
+   "query": "The Birth of a Married Woman",
+   "name": "The Dark Knight",
+   "sim": 0.32558139534883723,
+   "norm_query": "the birth of a married woman",
+   "norm_name": "the dark knight"
+  },
+  {
+   "query": "The Puppet Master Hunting the Ultimate Conman",
+   "name": "Carry On Cruising",
+   "sim": 0.1935483870967742,
+   "norm_query": "the puppet master hunting the ultimate conman",
+   "norm_name": "carry on cruising"
+  },
+  {
+   "query": "Pirata & Capitano",
+   "name": "ドラえもん のび太の創世日記",
+   "sim": 0.06060606060606061,
+   "norm_query": "pirata and capitano",
+   "norm_name": "ドラえもん のび太の創世日記"
+  },
+  {
+   "query": "The Playboy Club",
+   "name": "Cinema Paradiso",
+   "sim": 0.3225806451612903,
+   "norm_query": "the playboy club",
+   "norm_name": "cinema paradiso"
+  },
+  {
+   "query": "The Bridge Is Built",
+   "name": "Der Dieb",
+   "sim": 0.2222222222222222,
+   "norm_query": "the bridge is built",
+   "norm_name": "der dieb"
+  },
+  {
+   "query": "Инспектор Гаврилов",
+   "name": "Shadowland",
+   "sim": 0.0,
+   "norm_query": "инспектор гаврилов",
+   "norm_name": "shadowland"
+  },
+  {
+   "query": "Die neuen Abenteuer der geheimnisvollen Rächer",
+   "name": "Family Ties",
+   "sim": 0.10526315789473684,
+   "norm_query": "die neuen abenteuer der geheimnisvollen racher",
+   "norm_name": "family ties"
+  },
+  {
+   "query": "Black Out",
+   "name": "Pirates of the Caribbean- The Curse of the Black Pearl",
+   "sim": 0.1935483870967742,
+   "norm_query": "black out",
+   "norm_name": "pirates of the caribbean the curse of the black pearl"
+  },
+  {
+   "query": "Deep Shit",
+   "name": "Urmel",
+   "sim": 0.14285714285714285,
+   "norm_query": "deep shit",
+   "norm_name": "urmel"
+  },
+  {
+   "query": "La Tour de Nesle",
+   "name": "Matumbo Goldberg",
+   "sim": 0.125,
+   "norm_query": "la tour de nesle",
+   "norm_name": "matumbo goldberg"
+  },
+  {
+   "query": "Doctor Who",
+   "name": "Buena Vista Social Club",
+   "sim": 0.18181818181818182,
+   "norm_query": "doctor who",
+   "norm_name": "buena vista social club"
+  },
+  {
+   "query": "The Piano Tuner of Earthquakes",
+   "name": "the little hut",
+   "sim": 0.3181818181818182,
+   "norm_query": "the piano tuner of earthquakes",
+   "norm_name": "the little hut"
+  },
+  {
+   "query": "Cradle 2 the Grave",
+   "name": "The Dirty Game",
+   "sim": 0.4375,
+   "norm_query": "cradle 2 the grave",
+   "norm_name": "the dirty game"
+  },
+  {
+   "query": "Captain Newman,",
+   "name": "The One",
+   "sim": 0.38095238095238093,
+   "norm_query": "captain newman",
+   "norm_name": "the one"
+  },
+  {
+   "query": "Der Appartement Schreck",
+   "name": "The Last Five Minutes",
+   "sim": 0.2727272727272727,
+   "norm_query": "der appartement schreck",
+   "norm_name": "the last five minutes"
+  },
+  {
+   "query": "Die neuen Abenteuer der geheimnisvollen Rächer",
+   "name": "The Playboy Club",
+   "sim": 0.12903225806451613,
+   "norm_query": "die neuen abenteuer der geheimnisvollen racher",
+   "norm_name": "the playboy club"
+  },
+  {
+   "query": "Wallace & Gromit Vergeltung mit Flügeln",
+   "name": "Cradle 2 the Grave",
+   "sim": 0.3050847457627119,
+   "norm_query": "wallace and gromit vergeltung mit flugeln",
+   "norm_name": "cradle 2 the grave"
+  },
+  {
+   "query": "La Dolce Vita",
+   "name": "Doctor Who",
+   "sim": 0.34782608695652173,
+   "norm_query": "la dolce vita",
+   "norm_name": "doctor who"
+  },
+  {
+   "query": "Melrose Place",
+   "name": "Wanted",
+   "sim": 0.10526315789473684,
+   "norm_query": "melrose place",
+   "norm_name": "wanted"
+  },
+  {
+   "query": "Achtsam Morden",
+   "name": "The Bridge Is Built",
+   "sim": 0.12121212121212122,
+   "norm_query": "achtsam morden",
+   "norm_name": "the bridge is built"
+  },
+  {
+   "query": "Even Closer Hautnah",
+   "name": "Magnum",
+   "sim": 0.16,
+   "norm_query": "even closer hautnah",
+   "norm_name": "magnum"
+  },
+  {
+   "query": "Harry Potter and the Order of the Phoenix",
+   "name": "Jim Knopf",
+   "sim": 0.12,
+   "norm_query": "harry potter and the order of the phoenix",
+   "norm_name": "jim knopf"
+  },
+  {
+   "query": "Deadlock",
+   "name": "The Art of More",
+   "sim": 0.2608695652173913,
+   "norm_query": "deadlock",
+   "norm_name": "the art of more"
+  },
+  {
+   "query": "Der Appartement Schreck",
+   "name": "Extraterrestrial",
+   "sim": 0.20512820512820512,
+   "norm_query": "der appartement schreck",
+   "norm_name": "extraterrestrial"
+  },
+  {
+   "query": "Im Namen des Vaters",
+   "name": "Blunder Boys",
+   "sim": 0.25806451612903225,
+   "norm_query": "im namen des vaters",
+   "norm_name": "blunder boys"
+  },
+  {
+   "query": "Scary Movie 3",
+   "name": "Pirates of the Caribbean- At World's End",
+   "sim": 0.27450980392156865,
+   "norm_query": "scary movie 3",
+   "norm_name": "pirates of the caribbean at worlds end"
+  },
+  {
+   "query": "Условный мент",
+   "name": "Chicagoland",
+   "sim": 0.0,
+   "norm_query": "условный мент",
+   "norm_name": "chicagoland"
+  },
+  {
+   "query": "Der Appartement Schreck",
+   "name": "Taste the Blood of Dracula",
+   "sim": 0.24489795918367346,
+   "norm_query": "der appartement schreck",
+   "norm_name": "taste the blood of dracula"
+  },
+  {
+   "query": "Letztes Jahr in Marienbad",
+   "name": "Shadowland",
+   "sim": 0.22857142857142856,
+   "norm_query": "letztes jahr in marienbad",
+   "norm_name": "shadowland"
+  },
+  {
+   "query": "The Sticky",
+   "name": "Don't Do It",
+   "sim": 0.3,
+   "norm_query": "the sticky",
+   "norm_name": "dont do it"
+  },
+  {
+   "query": "ZERV - Zeit der Abrechnung",
+   "name": "Yukon River Run",
+   "sim": 0.41025641025641024,
+   "norm_query": "zerv zeit der abrechnung",
+   "norm_name": "yukon river run"
+  },
+  {
+   "query": "Les effrontées - le cinéma au féminin",
+   "name": "Kinds of Kindness",
+   "sim": 0.11538461538461539,
+   "norm_query": "les effrontees le cinema au feminin",
+   "norm_name": "kinds of kindness"
+  },
+  {
+   "query": "Before I Go to Sleep",
+   "name": "Löwenzahn",
+   "sim": 0.13333333333333333,
+   "norm_query": "before i go to sleep",
+   "norm_name": "lowenzahn"
+  },
+  {
+   "query": "Devil Falls in Love with Fairy",
+   "name": "Der Bulle von Paris",
+   "sim": 0.3673469387755102,
+   "norm_query": "devil falls in love with fairy",
+   "norm_name": "der bulle von paris"
+  },
+  {
+   "query": "PrankStars",
+   "name": "Woman of Dignity",
+   "sim": 0.23076923076923078,
+   "norm_query": "prankstars",
+   "norm_name": "woman of dignity"
+  },
+  {
+   "query": "Wizards of Waverly Place",
+   "name": "The One",
+   "sim": 0.1935483870967742,
+   "norm_query": "wizards of waverly place",
+   "norm_name": "the one"
+  },
+  {
+   "query": "Extraterrestrial",
+   "name": "Wanted",
+   "sim": 0.2727272727272727,
+   "norm_query": "extraterrestrial",
+   "norm_name": "wanted"
+  },
+  {
+   "query": "Harte Ziele",
+   "name": "Before I Go to Sleep",
+   "sim": 0.3870967741935484,
+   "norm_query": "harte ziele",
+   "norm_name": "before i go to sleep"
+  },
+  {
+   "query": "Däumlings wundersame Reisen und Abenteuer",
+   "name": "Gladiator",
+   "sim": 0.12,
+   "norm_query": "daumlings wundersame reisen and abenteuer",
+   "norm_name": "gladiator"
+  },
+  {
+   "query": "Solas",
+   "name": "The Men Who Stare at Goats",
+   "sim": 0.25806451612903225,
+   "norm_query": "solas",
+   "norm_name": "the men who stare at goats"
+  },
+  {
+   "query": "La Jeune Fille et la Nuit",
+   "name": "Das letzte Wort",
+   "sim": 0.25,
+   "norm_query": "la jeune fille et la nuit",
+   "norm_name": "das letzte wort"
+  },
+  {
+   "query": "Urmel",
+   "name": "Maleficent Mistress of Evil",
+   "sim": 0.1875,
+   "norm_query": "urmel",
+   "norm_name": "maleficent mistress of evil"
+  },
+  {
+   "query": "Erzählung einer weißen Schlange",
+   "name": "Sunny Ryoko",
+   "sim": 0.18604651162790697,
+   "norm_query": "erzahlung einer weissen schlange",
+   "norm_name": "sunny ryoko"
+  },
+  {
+   "query": "The Last Five Minutes",
+   "name": "Emilia Pérez",
+   "sim": 0.24242424242424243,
+   "norm_query": "the last five minutes",
+   "norm_name": "emilia perez"
+  },
+  {
+   "query": "alien romulus",
+   "name": "Starman",
+   "sim": 0.2,
+   "norm_query": "alien romulus",
+   "norm_name": "starman"
+  },
+  {
+   "query": "Space Dogs Return to Earth",
+   "name": "Blindman",
+   "sim": 0.11764705882352941,
+   "norm_query": "space dogs return to earth",
+   "norm_name": "blindman"
+  },
+  {
+   "query": "Idol The Coup",
+   "name": "The Men Who Stare at Goats",
+   "sim": 0.2564102564102564,
+   "norm_query": "idol the coup",
+   "norm_name": "the men who stare at goats"
+  },
+  {
+   "query": "Sindbad und das Auge des Tigers",
+   "name": "The Trouble with Angels",
+   "sim": 0.25925925925925924,
+   "norm_query": "sindbad and das auge des tigers",
+   "norm_name": "the trouble with angels"
+  },
+  {
+   "query": "Secret Society of Second Born Royals",
+   "name": "Free Willy",
+   "sim": 0.21739130434782608,
+   "norm_query": "secret society of second born royals",
+   "norm_name": "free willy"
+  },
+  {
+   "query": "Defiance – Für meine Brüder, die niemals aufgaben",
+   "name": "Achtsam Morden",
+   "sim": 0.1,
+   "norm_query": "defiance fur meine bruder die niemals aufgaben",
+   "norm_name": "achtsam morden"
+  },
+  {
+   "query": "Sweet Trap",
+   "name": "'68",
+   "sim": 0.0,
+   "norm_query": "sweet trap",
+   "norm_name": "68"
+  },
+  {
+   "query": "Malone",
+   "name": "Sweet Trap",
+   "sim": 0.125,
+   "norm_query": "malone",
+   "norm_name": "sweet trap"
+  },
+  {
+   "query": "Blunder Boys",
+   "name": "Solas",
+   "sim": 0.23529411764705882,
+   "norm_query": "blunder boys",
+   "norm_name": "solas"
+  },
+  {
+   "query": "Interpol Investigates",
+   "name": "Magnum",
+   "sim": 0.07407407407407407,
+   "norm_query": "interpol investigates",
+   "norm_name": "magnum"
+  },
+  {
+   "query": "Bajaja",
+   "name": "Don't Do It",
+   "sim": 0.0,
+   "norm_query": "bajaja",
+   "norm_name": "dont do it"
+  },
+  {
+   "query": "The Ricky Gervais Show",
+   "name": "Der letzte Zeuge",
+   "sim": 0.2631578947368421,
+   "norm_query": "the ricky gervais show",
+   "norm_name": "der letzte zeuge"
+  },
+  {
+   "query": "Welcome to the Occult Forest",
+   "name": "Im Namen des Vaters",
+   "sim": 0.2553191489361702,
+   "norm_query": "welcome to the occult forest",
+   "norm_name": "im namen des vaters"
+  },
+  {
+   "query": "Инспектор Гаврилов",
+   "name": "Tom Yum Goong 2",
+   "sim": 0.06060606060606061,
+   "norm_query": "инспектор гаврилов",
+   "norm_name": "tom yum goong 2"
+  },
+  {
+   "query": "Two Girls from the Red Star",
+   "name": "Final Destiny",
+   "sim": 0.2,
+   "norm_query": "two girls from the red star",
+   "norm_name": "final destiny"
+  },
+  {
+   "query": "Fala Sério, Mãe!",
+   "name": "Sommer vorm Balkon",
+   "sim": 0.1875,
+   "norm_query": "fala serio mae",
+   "norm_name": "sommer vorm balkon"
+  },
+  {
+   "query": "bahubali – the beginning",
+   "name": "Bajaja",
+   "sim": 0.21428571428571427,
+   "norm_query": "bahubali the beginning",
+   "norm_name": "bajaja"
+  },
+  {
+   "query": "Der Appartement Schreck",
+   "name": "Marty",
+   "sim": 0.21428571428571427,
+   "norm_query": "der appartement schreck",
+   "norm_name": "marty"
+  },
+  {
+   "query": "Pirates of the Caribbean – Fluch der Karibik 2",
+   "name": "Creed II",
+   "sim": 0.07692307692307693,
+   "norm_query": "pirates of the caribbean fluch der karibik 2",
+   "norm_name": "creed ii"
+  },
+  {
+   "query": "rose of cimarron",
+   "name": "Chicagoland",
+   "sim": 0.2222222222222222,
+   "norm_query": "rose of cimarron",
+   "norm_name": "chicagoland"
+  },
+  {
+   "query": "The Curse of Oak Island - Digging Deeper",
+   "name": "Инспектор Гаврилов",
+   "sim": 0.03571428571428571,
+   "norm_query": "the curse of oak island digging deeper",
+   "norm_name": "инспектор гаврилов"
+  },
+  {
+   "query": "Чистые",
+   "name": "Hotel",
+   "sim": 0.0,
+   "norm_query": "чистые",
+   "norm_name": "hotel"
+  },
+  {
+   "query": "Tom Yum Goong 2",
+   "name": "The Sticky",
+   "sim": 0.24,
+   "norm_query": "tom yum goong 2",
+   "norm_name": "the sticky"
+  },
+  {
+   "query": "Game Night",
+   "name": "Blunder Boys",
+   "sim": 0.18181818181818182,
+   "norm_query": "game night",
+   "norm_name": "blunder boys"
+  },
+  {
+   "query": "Die drei Musketiere",
+   "name": "The Three Musketeers",
+   "sim": 0.6666666666666666,
+   "norm_query": "die drei musketiere",
+   "norm_name": "the three musketeers"
+  },
+  {
+   "query": "Rotkäppchen",
+   "name": "Rotkaeppchen",
+   "sim": 1.0,
+   "norm_query": "rotkappchen",
+   "norm_name": "rotkaeppchen"
+  },
+  {
+   "query": "Amélie",
+   "name": "Amelie",
+   "sim": 1.0,
+   "norm_query": "amelie",
+   "norm_name": "amelie"
+  },
+  {
+   "query": "Tom & Jerry",
+   "name": "Tom and Jerry",
+   "sim": 1.0,
+   "norm_query": "tom and jerry",
+   "norm_name": "tom and jerry"
+  },
+  {
+   "query": "Space Dogs Return to Earth",
+   "name": "Space Dogs: Return to Earth",
+   "sim": 1.0,
+   "norm_query": "space dogs return to earth",
+   "norm_name": "space dogs return to earth"
+  },
+  {
+   "query": "Москва слезам не верит",
+   "name": "Москва слезам не верит",
+   "sim": 1.0,
+   "norm_query": "москва слезам не верит",
+   "norm_name": "москва слезам не верит"
+  },
+  {
+   "query": "Ähnlich",
+   "name": "Aehnlich",
+   "sim": 1.0,
+   "norm_query": "ahnlich",
+   "norm_name": "aehnlich"
+  },
+  {
+   "query": "Fast & Furious 6",
+   "name": "Furious 6",
+   "sim": 0.6666666666666666,
+   "norm_query": "fast and furious 6",
+   "norm_name": "furious 6"
+  },
+  {
+   "query": "Les Misérables",
+   "name": "Les Miserables",
+   "sim": 1.0,
+   "norm_query": "les miserables",
+   "norm_name": "les miserables"
+  },
+  {
+   "query": "Bürgermeister",
+   "name": "Burgermeister",
+   "sim": 1.0,
+   "norm_query": "burgermeister",
+   "norm_name": "burgermeister"
+  }
+ ],
+ "ratio": [
+  {
+   "a": "maleficent mistress of evil",
+   "b": "two girls from the red star",
+   "ratio": 0.25925925925925924
+  },
+  {
+   "a": "shadowland",
+   "b": "der herr der ringe die ruckkehr des konigs",
+   "ratio": 0.11538461538461539
+  },
+  {
+   "a": "cradle 2 the grave",
+   "b": "pooch perfect",
+   "ratio": 0.25806451612903225
+  },
+  {
+   "a": "petopeto san",
+   "b": "cinema paradiso",
+   "ratio": 0.14814814814814814
+  },
+  {
+   "a": "sound an alarm",
+   "b": "morkt hjarta",
+   "ratio": 0.3076923076923077
+  },
+  {
+   "a": "secret society of second born royals",
+   "b": "elevator to the gallows",
+   "ratio": 0.3389830508474576
+  },
+  {
+   "a": "la jeune fille et la nuit",
+   "b": "der seidene faden",
+   "ratio": 0.38095238095238093
+  },
+  {
+   "a": "petopeto san",
+   "b": "china blue bei tag and nacht",
+   "ratio": 0.25
+  },
+  {
+   "a": "cinderella",
+   "b": "babar the movie",
+   "ratio": 0.16
+  },
+  {
+   "a": "china blue bei tag and nacht",
+   "b": "craignos",
+   "ratio": 0.16666666666666666
+  },
+  {
+   "a": "the ricky gervais show",
+   "b": "jack holborn",
+   "ratio": 0.29411764705882354
+  },
+  {
+   "a": "der appartement schreck",
+   "b": "родительское право",
+   "ratio": 0.04878048780487805
+  },
+  {
+   "a": "santa claus",
+   "b": "jeanne dielman 23 quai du commerce 1080 bruxelles",
+   "ratio": 0.23333333333333334
+  },
+  {
+   "a": "maleficent mistress of evil",
+   "b": "scent of a woman",
+   "ratio": 0.37209302325581395
+  },
+  {
+   "a": "the trip to bountiful",
+   "b": "oderbruch",
+   "ratio": 0.06666666666666667
+  },
+  {
+   "a": "chalte chalte",
+   "b": "harry potter and the goblet of fire",
+   "ratio": 0.375
+  },
+  {
+   "a": "daumlings wundersame reisen and abenteuer",
+   "b": "chicagoland",
+   "ratio": 0.19230769230769232
+  },
+  {
+   "a": "the titan games",
+   "b": "scary movie 3",
+   "ratio": 0.14285714285714285
+  },
+  {
+   "a": "cutthroat kitchen",
+   "b": "blindman",
+   "ratio": 0.16
+  },
+  {
+   "a": "homicide life on the street",
+   "b": "jeanne dielman 23 quai du commerce 1080 bruxelles",
+   "ratio": 0.21052631578947367
+  },
+  {
+   "a": "reeperbahn spezialeinheit fd65",
+   "b": "volt",
+   "ratio": 0.11764705882352941
+  },
+  {
+   "a": "rose of cimarron",
+   "b": "the dirty game",
+   "ratio": 0.26666666666666666
+  },
+  {
+   "a": "robocop",
+   "b": "breaking the spell",
+   "ratio": 0.16
+  },
+  {
+   "a": "lowenzahn",
+   "b": "inception",
+   "ratio": 0.2222222222222222
+  },
+  {
+   "a": "the three musketeers",
+   "b": "asterix and the big fight",
+   "ratio": 0.2222222222222222
+  },
+  {
+   "a": "doogie howser",
+   "b": "solas",
+   "ratio": 0.2222222222222222
+  },
+  {
+   "a": "das signal",
+   "b": "even closer hautnah",
+   "ratio": 0.20689655172413793
+  },
+  {
+   "a": "liebe jetzt",
+   "b": "melrose place",
+   "ratio": 0.3333333333333333
+  },
+  {
+   "a": "confession of a child of the century",
+   "b": "even closer hautnah",
+   "ratio": 0.2545454545454545
+  },
+  {
+   "a": "условный мент",
+   "b": "maleficent mistress of evil",
+   "ratio": 0.05
+  },
+  {
+   "a": "taste the blood of dracula",
+   "b": "harte ziele",
+   "ratio": 0.32432432432432434
+  },
+  {
+   "a": "hotel",
+   "b": "salto al vacio",
+   "ratio": 0.21052631578947367
+  },
+  {
+   "a": "a king in new york",
+   "b": "the last fleksnes",
+   "ratio": 0.2857142857142857
+  },
+  {
+   "a": "fahrt uber drei meere",
+   "b": "gudachari 116",
+   "ratio": 0.29411764705882354
+  },
+  {
+   "a": "sunny ryoko",
+   "b": "the awakening",
+   "ratio": 0.16666666666666666
+  },
+  {
+   "a": "hoover",
+   "b": "its in the game madden nfl",
+   "ratio": 0.125
+  },
+  {
+   "a": "captain newman",
+   "b": "starman",
+   "ratio": 0.47619047619047616
+  },
+  {
+   "a": "79 a d",
+   "b": "harry potter and the goblet of fire",
+   "ratio": 0.14634146341463414
+  },
+  {
+   "a": "the art of more",
+   "b": "the roddenberry vault",
+   "ratio": 0.3333333333333333
+  },
+  {
+   "a": "welcome to the occult forest",
+   "b": "konin todoke ni han wo oshita dake desu ga",
+   "ratio": 0.3142857142857143
+  },
+  {
+   "a": "der seidene faden",
+   "b": "bitter moon",
+   "ratio": 0.2857142857142857
+  },
+  {
+   "a": "gladiator",
+   "b": "my five wives",
+   "ratio": 0.09090909090909091
+  },
+  {
+   "a": "elevator to the gallows",
+   "b": "harry potter and the goblet of fire",
+   "ratio": 0.3793103448275862
+  },
+  {
+   "a": "bel ami",
+   "b": "sindbad and das auge des tigers",
+   "ratio": 0.21052631578947367
+  },
+  {
+   "a": "reeperbahn spezialeinheit fd65",
+   "b": "don bosco",
+   "ratio": 0.15384615384615385
+  },
+  {
+   "a": "blunder boys",
+   "b": "simon and simon",
+   "ratio": 0.2962962962962963
+  },
+  {
+   "a": "wake up",
+   "b": "pirates of the caribbean the curse of the black pearl",
+   "ratio": 0.16666666666666666
+  },
+  {
+   "a": "v for vendetta",
+   "b": "craignos",
+   "ratio": 0.09090909090909091
+  },
+  {
+   "a": "the 7th voyage of sinbad",
+   "b": "sweet trap",
+   "ratio": 0.23529411764705882
+  },
+  {
+   "a": "mythos die grossten ratsel der geschichte",
+   "b": "officially amazing",
+   "ratio": 0.1016949152542373
+  },
+  {
+   "a": "die neuen abenteuer der geheimnisvollen racher",
+   "b": "ananas express",
+   "ratio": 0.1
+  },
+  {
+   "a": "chicagoland",
+   "b": "pooch perfect",
+   "ratio": 0.25
+  },
+  {
+   "a": "woman of dignity",
+   "b": "the 7th voyage of sinbad",
+   "ratio": 0.35
+  },
+  {
+   "a": "green acres",
+   "b": "je lai ete trois fois",
+   "ratio": 0.1875
+  },
+  {
+   "a": "dessert masters",
+   "b": "the saints magic power is omnipotent",
+   "ratio": 0.35294117647058826
+  },
+  {
+   "a": "the dark knight",
+   "b": "emilia perez",
+   "ratio": 0.2222222222222222
+  },
+  {
+   "a": "die witwen von widows peak",
+   "b": "pooch perfect",
+   "ratio": 0.2564102564102564
+  },
+  {
+   "a": "jeanne dielman 23 quai du commerce 1080 bruxelles",
+   "b": "நன அவனலல",
+   "ratio": 0.03508771929824561
+  },
+  {
+   "a": "godless",
+   "b": "deep shit",
+   "ratio": 0.375
+  },
+  {
+   "a": "lowenzahn",
+   "b": "dan browns the lost symbol",
+   "ratio": 0.11428571428571428
+  },
+  {
+   "a": "die schlange im schatten des adlers",
+   "b": "die wilden kerle",
+   "ratio": 0.43137254901960786
+  },
+  {
+   "a": "its in the game madden nfl",
+   "b": "the sticky",
+   "ratio": 0.2222222222222222
+  },
+  {
+   "a": "a rainha e a bastarda",
+   "b": "daumlings wundersame reisen and abenteuer",
+   "ratio": 0.3548387096774194
+  },
+  {
+   "a": "craignos",
+   "b": "teen mom young and pregnant",
+   "ratio": 0.17142857142857143
+  },
+  {
+   "a": "robocop",
+   "b": "emilia perez",
+   "ratio": 0.10526315789473684
+  },
+  {
+   "a": "achtsam morden",
+   "b": "human resources",
+   "ratio": 0.20689655172413793
+  },
+  {
+   "a": "defiance fur meine bruder die niemals aufgaben",
+   "b": "harte ziele",
+   "ratio": 0.21052631578947367
+  },
+  {
+   "a": "alien romulus",
+   "b": "la jeune fille et la nuit",
+   "ratio": 0.15789473684210525
+  },
+  {
+   "a": "totenfrau",
+   "b": "lowenzahn",
+   "ratio": 0.4444444444444444
+  },
+  {
+   "a": "homicide life on the street",
+   "b": "das letzte wort",
+   "ratio": 0.23809523809523808
+  },
+  {
+   "a": "black out",
+   "b": "cinderella",
+   "ratio": 0.21052631578947367
+  },
+  {
+   "a": "doogie howser",
+   "b": "morkt hjarta",
+   "ratio": 0.32
+  },
+  {
+   "a": "will",
+   "b": "a crime to remember",
+   "ratio": 0.08695652173913043
+  },
+  {
+   "a": "der herr der ringe die ruckkehr des konigs",
+   "b": "secret society of second born royals",
+   "ratio": 0.1282051282051282
+  },
+  {
+   "a": "the art of more",
+   "b": "cinderella",
+   "ratio": 0.24
+  },
+  {
+   "a": "bahubali the beginning",
+   "b": "68",
+   "ratio": 0.0
+  },
+  {
+   "a": "aus dem leben eines schrottsammlers",
+   "b": "harte ziele",
+   "ratio": 0.21739130434782608
+  },
+  {
+   "a": "achtsam morden",
+   "b": "oderbruch",
+   "ratio": 0.17391304347826086
+  },
+  {
+   "a": "jack holborn",
+   "b": "malone",
+   "ratio": 0.3333333333333333
+  },
+  {
+   "a": "frau jordan stellt gleich",
+   "b": "ananas express",
+   "ratio": 0.20512820512820512
+  }
+ ],
+ "query_variants": [
+  {
+   "title": "Oak Island - Digging Deeper",
+   "variants": [
+    "Oak Island - Digging Deeper",
+    "Oak Island: Digging Deeper",
+    "Oak Island Digging Deeper"
+   ]
+  },
+  {
+   "title": "Angry Monk - Reflections on Tibet",
+   "variants": [
+    "Angry Monk - Reflections on Tibet",
+    "Angry Monk: Reflections on Tibet",
+    "Angry Monk Reflections on Tibet"
+   ]
+  },
+  {
+   "title": "Plain Title",
+   "variants": [
+    "Plain Title"
+   ]
+  },
+  {
+   "title": "A -B",
+   "variants": [
+    "A -B",
+    "A: B",
+    "A B"
+   ]
+  }
+ ]
+}

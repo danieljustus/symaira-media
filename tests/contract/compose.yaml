@@ -1,0 +1,121 @@
+# Contract test environment for M2a (phase 5 on). Only self-made content (R35): the NNTP test
+# server serves yEnc articles of MKVs made by ffmpeg, the tracker knows only our torrents.
+# CONTRACT_ENV is a host directory prepared by run.sh (fixtures, configs, download folders).
+name: symmedia-contract
+
+x-python: &python
+  image: python:3.13-alpine@sha256:1e1f6334529d1fb26a2ef619d7cffb30a7c7d7cc1cc7338ebee283a58d1aeaca
+  restart: unless-stopped
+  volumes:
+    - ./:/contract:ro
+    - ${CONTRACT_ENV}:${CONTRACT_ENV}
+
+services:
+  nntp:
+    <<: *python
+    command: ["python3", "-I", "/contract/nntpserver.py", "${CONTRACT_ENV}/fixtures/articles", "--port", "119",
+              "--user", "test", "--password", "test"]
+    ports: ["127.0.0.1:19119:119"]
+  # Primary server of the built-in engine's contract test: lacks one Big Buck Bunny article
+  # (number 4, id from make_fixtures.py), which must come from `nntp` as the backup (M2b phase 3).
+  nntp-gaps:
+    <<: *python
+    command: ["python3", "-I", "/contract/nntpserver.py", "${CONTRACT_ENV}/fixtures/articles", "--port", "119",
+              "--user", "test", "--password", "test", "--missing", "03dc62d39dea235bbb0050cd3265d4710ae03899@symaira.test"]
+    ports: ["127.0.0.1:19120:119"]
+  # Same articles over implicit TLS with a self-made certificate (prepare.py): the built-in
+  # engine trusts only public roots, so it must refuse this one (M2b phase 1).
+  nntp-tls:
+    <<: *python
+    command: ["python3", "-I", "/contract/nntpserver.py", "${CONTRACT_ENV}/fixtures/articles", "--port", "563",
+              "--user", "test", "--password", "test",
+              "--tls-cert", "${CONTRACT_ENV}/tls/cert.pem", "--tls-key", "${CONTRACT_ENV}/tls/key.pem"]
+    ports: ["127.0.0.1:19563:563"]
+  tracker:
+    <<: *python
+    command: ["python3", "-I", "/contract/tracker.py", "--port", "6969"]
+  indexer:
+    <<: *python
+    command: ["python3", "-I", "/contract/testindexer.py", "--bind", "0.0.0.0", "--port", "9117",
+              "--apikey", "contract-newznab", "--releases", "${CONTRACT_ENV}/fixtures/releases.json"]
+    ports: ["127.0.0.1:19200:9117"]
+  torznab:
+    <<: *python
+    command: ["python3", "-I", "/contract/testindexer.py", "--bind", "0.0.0.0", "--port", "9117", "--torznab",
+              "--apikey", "contract-torznab", "--releases", "${CONTRACT_ENV}/fixtures/releases.json"]
+    ports: ["127.0.0.1:19201:9117"]
+  sabnzbd:
+    image: lscr.io/linuxserver/sabnzbd@sha256:693c208f697d0b411410edd92a98b52c8c754c01f5c078a975cbc892044260f5
+    environment: [PUID=1000, PGID=1000, TZ=Etc/UTC]
+    volumes:
+      - ${CONTRACT_ENV}/config/sabnzbd:/config
+      - ${CONTRACT_ENV}/downloads/sabnzbd:/downloads
+    ports: ["127.0.0.1:19280:8080"]
+  nzbget:
+    image: lscr.io/linuxserver/nzbget@sha256:6f86d5cb17fa12c214e0c699addde8ee5b9622fbafd2f4dc2eb8f89e7251dc49
+    environment: [PUID=1000, PGID=1000, TZ=Etc/UTC, NZBGET_USER=symmedia, NZBGET_PASS=contract-nzbget]
+    volumes:
+      - ${CONTRACT_ENV}/config/nzbget:/config
+      - ${CONTRACT_ENV}/downloads/nzbget:/downloads
+    ports: ["127.0.0.1:19267:6789"]
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent@sha256:3d4c4545d51a690a0df15a2ff99038823a88a9822df8e794526447b9afbd7384
+    environment: [PUID=1000, PGID=1000, TZ=Etc/UTC, WEBUI_PORT=8080]
+    volumes:
+      - ${CONTRACT_ENV}/config/qbittorrent:/config
+      - ${CONTRACT_ENV}/downloads/qbittorrent:/downloads
+    ports: ["127.0.0.1:19281:8080"]
+  seeder:
+    image: lscr.io/linuxserver/qbittorrent@sha256:3d4c4545d51a690a0df15a2ff99038823a88a9822df8e794526447b9afbd7384
+    environment: [PUID=1000, PGID=1000, TZ=Etc/UTC, WEBUI_PORT=8080]
+    volumes:
+      - ${CONTRACT_ENV}/config/seeder:/config
+      - ${CONTRACT_ENV}/fixtures/media:/seed:ro
+    ports: ["127.0.0.1:19282:8080"]
+  # Foreign history sources (phase 7, R38): read only, library of the self-made test films with
+  # NFO files carrying the IMDb ids, so no metadata provider is contacted.
+  jellyfin:
+    image: jellyfin/jellyfin@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
+    volumes:
+      - ${CONTRACT_ENV}/config/jellyfin:/config
+      - ${CONTRACT_ENV}/foreign-library:/media:ro
+    ports: ["127.0.0.1:19296:8096"]
+  emby:
+    image: emby/embyserver@sha256:7082c63b10a2fcb3805a7eaebba407d5723bc57c085c9f0b29b7d0a702765cc1
+    environment: [UID=1000, GID=1000]
+    volumes:
+      - ${CONTRACT_ENV}/config/emby:/config
+      - ${CONTRACT_ENV}/foreign-library:/media:ro
+    ports: ["127.0.0.1:19297:8096"]
+  # Importer sources (phase 8, R07): real Sonarr, Radarr and Prowlarr with known API keys
+  # (config.xml from prepare.py), pointed at the own test indexer and SABnzbd by arr_setup.py.
+  sonarr:
+    image: lscr.io/linuxserver/sonarr@sha256:673dc4609a5672bc8e46069c86ffcea283a86b48d34a6c93d8da8c24a1b87571
+    environment: [PUID=1000, PGID=1000, TZ=Etc/UTC]
+    volumes:
+      - ${CONTRACT_ENV}/config/sonarr:/config
+      - ${CONTRACT_ENV}/arr/tv:/tv
+    ports: ["127.0.0.1:19289:8989"]
+  radarr:
+    image: lscr.io/linuxserver/radarr@sha256:51a9ac2a9eb47afc833541e5fd6c11b86eb9f810694c22fa2429e3078e9194b2
+    environment: [PUID=1000, PGID=1000, TZ=Etc/UTC]
+    volumes:
+      - ${CONTRACT_ENV}/config/radarr:/config
+      - ${CONTRACT_ENV}/arr/movies:/movies
+    ports: ["127.0.0.1:19278:7878"]
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr@sha256:431d7efebcef466e56adaa40a7a2fa2b0e85159a037b8bf465eaadbf0cf5bedf
+    environment: [PUID=1000, PGID=1000, TZ=Etc/UTC]
+    volumes:
+      - ${CONTRACT_ENV}/config/prowlarr:/config
+    ports: ["127.0.0.1:19269:9696"]
+  # Audiobookshelf takeover source (Stufe 2 phase 7, R27): read only, library of the self-made
+  # audiobooks and the EPUB from `prepare.py`; set up by `abs_setup.py` (root user, second user,
+  # library, listening progress, API token).
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf@sha256:b897c33f05972fb1bf484f7487bc878fa91ec8691335c1db6e2929c3a7658efa
+    volumes:
+      - ${CONTRACT_ENV}/abs/library:/audiobooks
+      - ${CONTRACT_ENV}/abs/config:/config
+      - ${CONTRACT_ENV}/abs/metadata:/metadata
+    ports: ["127.0.0.1:19300:80"]

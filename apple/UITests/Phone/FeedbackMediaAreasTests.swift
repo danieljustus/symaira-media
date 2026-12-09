@@ -1,0 +1,32 @@
+import XCTest
+
+/// Offline UI checks for dedicated media areas (D95, issue #76): tabs per media kind, audience
+/// filter, scoped search with "Also New", and requested items at the bottom of the media page.
+final class FeedbackMediaAreasTests: FeedbackTestCase {
+    func testMoviesAreaFiltersAndShowsRequestedSection() {
+        tab("Filme")
+        XCTAssertTrue(app.staticTexts["IN DEINER BIBLIOTHEK"].waitForExistence(timeout: 10))
+        let kids = app.buttons["Kinder"].firstMatch
+        if kids.waitForExistence(timeout: 5) {
+            kids.tap()
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Big Buck Bunny,'")).firstMatch.waitForExistence(timeout: 10))
+            let all = app.buttons["Alle"].firstMatch
+            if all.exists { all.tap() }
+        }
+        app.navigationBars.buttons["Suche"].tap()
+        app.buttons["Auch Neues"].firstMatch.tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("Coffee\n")
+        let request = app.buttons["Anfragen"].firstMatch
+        XCTAssertTrue(request.waitForExistence(timeout: 10))
+        request.tap()
+        sleep(1)
+        app.navigationBars.buttons["Zurück"].tap()
+        let requested = app.staticTexts["ANGEFRAGT"]
+        for _ in 0..<6 where !requested.exists || !requested.isHittable { app.swipeUp() }
+        XCTAssertTrue(requested.waitForExistence(timeout: 10), "requested section at bottom of Movies")
+        attach("feedback-media-area-requested")
+    }
+}

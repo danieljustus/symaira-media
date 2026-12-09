@@ -1,0 +1,84 @@
+{
+  "body": {
+    "age": null,
+    "episodes": [],
+    "files": [
+      {
+        "container": "matroska,webm",
+        "duration": 600.0,
+        "episode_id": null,
+        "id": 1,
+        "library_id": 1,
+        "markers": [
+          {
+            "end": 42.0,
+            "kind": "intro",
+            "start": 12.0
+          },
+          {
+            "end": 600.0,
+            "kind": "credits",
+            "start": 560.0
+          }
+        ],
+        "rel_path": "Big Buck Bunny/Big Buck Bunny.mkv",
+        "streams": [
+          {
+            "codec": "h264",
+            "default": true,
+            "frame_rate": 24.0,
+            "height": 1080,
+            "index": 0,
+            "kind": "video",
+            "width": 1920
+          },
+          {
+            "channels": 2,
+            "codec": "aac",
+            "default": true,
+            "index": 1,
+            "kind": "audio",
+            "language": "ger",
+            "sample_rate": 48000
+          }
+        ]
+      }
+    ],
+    "formats": [],
+    "on_watchlist": false,
+    "progress": [
+      {
+        "duration": 600.0,
+        "file_id": 1,
+        "position": 60.0,
+        "updated_at": 1767225600,
+        "watched": false
+      }
+    ],
+    "rating": null,
+    "ratings": [],
+    "schema_version": 1,
+    "seen_elsewhere": false,
+    "star_step": 0.5,
+    "stars": null,
+    "title": {
+      "added_at": 1767225600,
+      "file_count": 1,
+      "id": 1,
+      "imdb_id": null,
+      "kind": "movie",
+      "name": "Big Buck Bunny",
+      "original_name": "Big Buck Bunny",
+      "sources": {
+        "name": "wikidata"
+      },
+      "tvmaze_id": null,
+      "wikidata_id": "Q282456",
+      "year": 2008
+    }
+  },
+  "method": "GET",
+  "path": "/api/v1/titles/1",
+  "route": "/api/v1/titles/{key}",
+  "status": 200
+}

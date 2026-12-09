@@ -1,0 +1,26 @@
+{
+  "body": {
+    "items": [
+      {
+        "in_library": true,
+        "kind": "movie",
+        "last_watched_at": 1767225600,
+        "name": "Sintel",
+        "on_watchlist": true,
+        "rating": 4.0,
+        "sources": [
+          "manual"
+        ],
+        "stars": 4,
+        "title_id": 2,
+        "views": 1,
+        "year": 2010
+      }
+    ],
+    "schema_version": 1
+  },
+  "method": "GET",
+  "path": "/api/v1/history",
+  "route": "/api/v1/history",
+  "status": 200
+}

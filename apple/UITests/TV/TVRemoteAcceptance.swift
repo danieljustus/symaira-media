@@ -1,0 +1,431 @@
+import XCTest
+
+/// Apple TV acceptance with the remote (M5 phase 4, Q05, R09, R12). Runs against a real server
+/// the simulator is already signed in to (see `m5/acceptance/` outside the repo); not part of
+/// `make apple-check`. Labels are the German ones, the simulator runs in German.
+@MainActor
+final class TVRemoteAcceptance: XCTestCase {
+    private let app = XCUIApplication()
+    private let remote = XCUIRemote.shared
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        app.launch()
+        chooseProfile("Daniel")
+    }
+
+    /// Search with the remote from the Movies area: the field opens the system keyboard, the hit
+    /// opens its page.
+    func testSearchFindsATitleWithTheRemote() {
+        openTab("Filme")
+        openMediaSearch()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        moveFocus(to: field)
+        remote.press(.select)
+        app.typeText("Sintel")
+        dismissKeyboard()
+        let hit = app.buttons["Sintel, Film · 2010"]
+        XCTAssertTrue(hit.waitForExistence(timeout: 15), "library hit for the query")
+        attach("search")
+        moveFocus(to: hit)
+        remote.press(.select)
+        // The facts line under the genres (D86); a score may follow the length.
+        let facts = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '2010 · 1 Min.'")).firstMatch
+        XCTAssertTrue(facts.waitForExistence(timeout: 10))
+    }
+
+    /// Start, jump, leave and resume: the position goes to the server and comes back.
+    func testPlaySkipAndResume() throws {
+        openTitle("Sintel, Film · 2010")
+        let play = primaryAction()
+        XCTAssertTrue(play.hasFocus, "the title page starts on Play")
+        remote.press(.select)
+        let elapsed = app.otherElements["AXElapsedTime"]
+        sleep(4)
+        remote.press(.playPause)  // pause; shows the transport bar with the position
+        XCTAssertTrue(elapsed.waitForExistence(timeout: 10))
+        let before = seconds(elapsed.label)
+        remote.press(.playPause)  // play again
+        sleep(1)
+        remote.press(.right)  // while playing: jumps ten seconds ahead (paused it only previews)
+        sleep(1)
+        remote.press(.playPause)
+        XCTAssertTrue(elapsed.waitForExistence(timeout: 10))
+        let after = seconds(elapsed.label)
+        attach("player-after-skip")
+        XCTAssertGreaterThanOrEqual(after - before, 10, "skip moved \(before) → \(after)")
+        closePlayer()
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Fortsetzen bei'")).firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 15), "resume offered after leaving the player")
+        let offered = expectation(for: NSPredicate { _, _ in self.seconds(resume.label) >= after - 2 }, evaluatedWith: resume)
+        if XCTWaiter.wait(for: [offered], timeout: 15) != .completed {
+            XCTFail("offered '\(resume.label)' after skipping \(before) → \(after)")
+        }
+        attach("title-resume")
+        moveFocus(to: resume)
+        remote.press(.select)
+        sleep(3)
+        remote.press(.playPause)
+        XCTAssertTrue(elapsed.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(seconds(elapsed.label), after - 1, "resumed near \(after) s")
+        attach("player-resumed")
+        closePlayer()
+    }
+
+    /// Wish with the remote: an outside hit from the search with "Also New" gets "Anfragen" (D63, D95).
+    func testWishATitleWithTheRemote() {
+        openTab("Filme")
+        openMediaSearch()
+        let alsoNew = app.buttons["Auch Neues"].firstMatch
+        XCTAssertTrue(alsoNew.waitForExistence(timeout: 10))
+        moveFocus(to: alsoNew)
+        remote.press(.select)
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        let request = app.buttons["Anfragen"].firstMatch
+        // Open Blender films, so a repeated run finds one that is not requested yet.
+        for name in ["Cosmos Laundromat", "Sprite Fright", "Coffee Run", "Wing It!", "Charge", "Spring"] {
+            moveFocus(to: field)
+            remote.press(.select)
+            app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + name)
+            dismissKeyboard()
+            if request.waitForExistence(timeout: 20) { break }
+        }
+        XCTAssertTrue(request.exists, "outside hit with a request button")
+        moveFocus(to: request)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Angefragt"].waitForExistence(timeout: 15), "badge after the request")
+        attach("wish-requested")
+    }
+
+    /// Audiobooks with simple controls; no reader on the TV (M5 decision, spike S8).
+    func testAudiobookWithTheRemoteAndNoReader() {
+        openTab("Hörbücher")
+        let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Die Verwandlung'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        moveFocus(to: card)
+        remote.press(.select)
+        let listen = app.buttons.matching(NSPredicate(format: "label == 'Hören' OR label == 'Weiterhören'")).firstMatch
+        XCTAssertTrue(listen.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["Lesen"].exists, "no e-book reader on the TV")
+        attach("audiobook-work")
+        moveFocus(to: listen)
+        remote.press(.select)
+        let forward = app.buttons["30 Sekunden vor"]
+        XCTAssertTrue(forward.waitForExistence(timeout: 15))
+        let position = app.progressIndicators["Position"]
+        XCTAssertTrue(position.waitForExistence(timeout: 10))
+        sleep(3)
+        moveFocus(to: forward)
+        let before = seconds(position.value as? String ?? "")
+        remote.press(.select)
+        sleep(1)
+        let after = seconds(position.value as? String ?? "")
+        attach("audiobook-player")
+        // The test audiobook is 12 s long: the step stops just before the end.
+        XCTAssertGreaterThanOrEqual(after, min(before + 29, 11), "30 s step moved \(before) → \(after)")
+        let back = app.buttons["30 Sekunden zurück"]
+        moveFocus(to: back)
+        remote.press(.select)
+        sleep(1)
+        XCTAssertLessThanOrEqual(seconds(position.value as? String ?? ""), max(after - 29, 1), "back 30 s")
+        // The play/pause key of the remote flips the state, whichever it is.
+        let wasPlaying = app.buttons["Pause"].exists
+        remote.press(.playPause)
+        XCTAssertTrue(app.buttons[wasPlaying ? "Abspielen" : "Pause"].waitForExistence(timeout: 5), "play/pause key of the remote")
+        remote.press(.menu)
+    }
+
+    /// "Skip Intro" and "Next Episode" (D96) with the remote, against the markers library
+    /// (`The Last of Us` with three short episodes that share a 30 s opening at 14 s, 20 s and
+    /// 26 s and 25 s credits; outside the repo in `builds/symaira-media/markers/library`, the
+    /// profile's progress cleared before). AVKit shows the prompt as a contextual action over the
+    /// picture and gives it the focus; XCUI does not list it, so the test checks what the remote
+    /// does: Select jumps to the end of the opening, the countdown starts the next episode.
+    func testSkipIntroAndNextEpisodeWithTheRemote() {
+        openTab("Serien")
+        let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'The Last of Us'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        moveFocus(to: card)
+        remote.press(.select)
+        XCTAssertTrue(primaryAction().waitForExistence(timeout: 15))
+        moveFocus(to: primaryAction())
+        remote.press(.select)
+        let player = app.otherElements["symaira.player"]
+        XCTAssertTrue(player.waitForExistence(timeout: 15))
+        // Episode 1 from the start: inside the opening (14 s to 44 s) after about 20 s.
+        sleep(20)
+        attach("tv-skip-intro")
+        remote.press(.select)
+        sleep(2)
+        let jumped = position()
+        XCTAssertTrue((44...60).contains(jumped), "Select on Skip Intro jumped to the end of the opening (\(jumped) s)")
+        remote.press(.playPause)  // play on
+        // Credits from 114 s; the countdown runs 10 s, then episode 2 starts from its beginning.
+        sleep(UInt32(max(114 - jumped, 0)) + 3)
+        attach("tv-next-episode")
+        sleep(14)
+        attach("tv-episode-2")
+        let second = position()
+        XCTAssertLessThan(second, 30, "the countdown started episode 2 (\(second) s, episode 1 would be near its end)")
+        closePlayer()
+    }
+
+    /// Seconds played, read from AVKit's transport bar, which a pause shows; leaves it paused.
+    private func position() -> Int {
+        remote.press(.playPause)
+        let elapsed = app.otherElements["AXElapsedTime"]
+        guard elapsed.waitForExistence(timeout: 10) else {
+            XCTFail("no elapsed time")
+            return -1
+        }
+        return seconds(elapsed.label)
+    }
+
+    /// Signs a real Apple TV in with name and password when it shows the connect screen; the
+    /// runner gets the server from `TEST_RUNNER_SIGNIN_BASE`, `_NAME`, `_PASSWORD` (test values).
+    func testDeviceSignIn() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let base = env["SIGNIN_BASE"], let name = env["SIGNIN_NAME"], let password = env["SIGNIN_PASSWORD"] else {
+            throw XCTSkip("no SIGNIN_* environment")
+        }
+        let field = app.textFields["Serveradresse"]
+        guard field.waitForExistence(timeout: 10) else { return }  // already signed in
+        moveFocus(to: field)
+        remote.press(.select)
+        app.typeText(base)
+        dismissKeyboard()
+        let byPassword = app.buttons["Name und Passwort"]
+        moveFocus(to: byPassword)
+        remote.press(.select)
+        let nameField = app.textFields["Name"]
+        XCTAssertTrue(nameField.waitForExistence(timeout: 10))
+        moveFocus(to: nameField)
+        remote.press(.select)
+        app.typeText(name)
+        dismissKeyboard()
+        let secret = app.secureTextFields["Passwort"]
+        moveFocus(to: secret)
+        remote.press(.select)
+        app.typeText(password)
+        dismissKeyboard()
+        let connect = app.buttons["Verbinden"]
+        moveFocus(to: connect)
+        remote.press(.select)
+        XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 30) || app.staticTexts["Wer schaut?"].exists)
+        attach("device-signed-in")
+    }
+
+    /// Screenshot tour on whatever library the device is signed in to (real Apple TV): presses
+    /// like a person, a screenshot after each step, the focused element in the log.
+    func testDeviceTour() {
+        func shot(_ name: String) {
+            sleep(2)
+            let focused = app.descendants(matching: .any).element(matching: NSPredicate(format: "hasFocus == true"))
+            print("TOUR \(name): focus \(focused.exists ? focused.label : "none")")
+            attach("device-\(name)")
+        }
+        shot("01-start")
+        remote.press(.down)
+        shot("02-start-down")
+        remote.press(.down)
+        shot("03-start-down2")
+        remote.press(.down)
+        shot("03b-start-tonight")
+        remote.press(.right)
+        shot("03c-start-tonight-right")
+        openTab("Filme")
+        shot("04-movies")
+        for step in 1...4 {
+            remote.press(.down)
+            shot("05-movies-down\(step)")
+        }
+        remote.press(.right)
+        shot("06-movies-right")
+        remote.press(.select)
+        shot("07-title")
+        remote.press(.down)
+        shot("08-title-down")
+        remote.press(.menu)
+        shot("09-back")
+        openMediaSearch()
+        shot("10-search")
+        remote.press(.menu)
+        openTab("Einstellungen")
+        shot("11-settings")
+    }
+
+    /// Screenshot tour for the TV layout review: every page once, with the focus on a card.
+    func testScreenTour() {
+        sleep(2)
+        attach("tour-01-home")
+        remote.press(.down)
+        sleep(1)
+        attach("tour-02-home-focus")
+        // Tonight, the watchlist and newly added below (D88, D95).
+        for step in 1...3 {
+            remote.press(.down)
+            sleep(1)
+            attach("tour-02-home-shelf\(step)")
+        }
+        openTab("Filme")
+        sleep(2)
+        attach("tour-03-movies")
+        // The first film of whatever library the simulator is signed in to.
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS ', Film · '")).firstMatch
+        if card.waitForExistence(timeout: 10) {
+            moveFocus(to: card)
+            sleep(1)
+            attach("tour-04-movies-focus")
+            remote.press(.select)
+            _ = primaryAction().waitForExistence(timeout: 15)
+            sleep(1)
+            attach("tour-05-title")
+            remote.press(.down)
+            sleep(1)
+            attach("tour-06-title-marks")
+            // Ratings, cast, information and languages need focus stops, or the remote cannot
+            // scroll to them (D88).
+            for _ in 1...6 { remote.press(.down) }
+            sleep(1)
+            attach("tour-06-title-facts")
+            XCTAssertTrue(app.staticTexts["INFORMATIONEN"].isHittable, "the remote reaches the facts below the marks")
+            remote.press(.menu)
+            // No Back button on the TV: Menu closes the title page and shows the Movies area again.
+            XCTAssertTrue(card.waitForExistence(timeout: 5), "Menu leads back to Movies")
+            XCTAssertFalse(primaryAction().exists, "title page closed")
+        }
+        openMediaSearch()
+        sleep(1)
+        attach("tour-07-search")
+        let field = app.textFields.firstMatch
+        if field.waitForExistence(timeout: 10) {
+            moveFocus(to: field)
+            remote.press(.select)
+            app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + "Sintel")
+            dismissKeyboard()
+            sleep(4)
+            attach("tour-08-search-hits")
+        }
+        remote.press(.menu)
+        openTab("Aktivität")
+        sleep(2)
+        attach("tour-09-activity")
+        openTab("Einstellungen")
+        sleep(2)
+        attach("tour-10-settings")
+    }
+
+    // MARK: - Remote helpers
+
+    private func chooseProfile(_ name: String) {
+        let tile = app.buttons[name].firstMatch
+        guard tile.waitForExistence(timeout: 15), app.staticTexts["Wer schaut?"].exists else { return }
+        moveFocus(to: tile)
+        remote.press(.select)
+        if app.staticTexts["Wer schaut mit?"].waitForExistence(timeout: 3) {
+            let alone = app.buttons["Nur ich"].firstMatch
+            if alone.waitForExistence(timeout: 5) {
+                moveFocus(to: alone)
+                remote.press(.select)
+            }
+        }
+        XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 15))
+    }
+
+    private func openTab(_ name: String) {
+        let tab = app.tabBars.buttons[name]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        moveFocus(to: tab)
+        remote.press(.select)
+    }
+
+    private func openMediaSearch() {
+        let search = app.buttons["Suche"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        moveFocus(to: search)
+        remote.press(.select)
+    }
+
+    private func openTitle(_ label: String) {
+        openTab("Filme")
+        let card = app.buttons[label]
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        moveFocus(to: card)
+        remote.press(.select)
+        XCTAssertTrue(primaryAction().waitForExistence(timeout: 15))
+    }
+
+    private func primaryAction() -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == 'Abspielen' OR label BEGINSWITH 'Fortsetzen bei'")).firstMatch
+    }
+
+    /// Menu hides the transport bar first and closes the player with the next press.
+    private func closePlayer(file: StaticString = #filePath, line: UInt = #line) {
+        let player = app.otherElements["symaira.player"]
+        for _ in 0..<3 where player.exists {
+            remote.press(.menu)
+            sleep(2)
+        }
+        XCTAssertFalse(player.exists, "player still open after Menu", file: file, line: line)
+    }
+
+    /// The tvOS keyboard keeps the text when the person leaves it with Menu.
+    private func dismissKeyboard() {
+        sleep(1)
+        remote.press(.menu)
+        sleep(1)
+    }
+
+    /// Presses the direction towards the target until it has the focus, like a person would.
+    private func moveFocus(to target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        var last: CGRect?
+        var vertical = false
+        for _ in 0..<40 {
+            if target.hasFocus { return }
+            let focused = app.descendants(matching: .any).element(matching: NSPredicate(format: "hasFocus == true"))
+            guard focused.exists else {
+                remote.press(.down)
+                continue
+            }
+            // Labels may change while a page reloads ("Hören" → "Weiterhören").
+            guard target.waitForExistence(timeout: 3) else { continue }
+            let from = focused.frame, to = target.frame
+            let dx = to.midX - from.midX, dy = to.midY - from.midY
+            // The larger distance first, like a person with the remote; when that press moved
+            // nothing, the other direction (a button at the right end of the row below).
+            if from == last { vertical.toggle() } else { vertical = abs(dy) >= abs(dx) }
+            // Sideways in the tab bar switches the tab; leave it downwards first.
+            // Towards a tab: up into the tab bar first, sideways only inside it.
+            // The connect screen has no tab bar.
+            let bar = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame : .zero
+            let inTabBar = bar.contains(CGPoint(x: from.midX, y: from.midY))
+            if from != last, inTabBar != bar.contains(CGPoint(x: to.midX, y: to.midY)) { vertical = true }
+            last = from
+            if vertical {
+                remote.press(dy > 0 ? .down : .up)
+            } else {
+                remote.press(dx > 0 ? .right : .left)
+            }
+            usleep(400_000)
+        }
+        let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true"))
+        print("HIERARCHY\n" + app.debugDescription)
+        XCTFail("focus never reached \(target); focused: \(focused.allElementsBoundByIndex.map(\.debugDescription))",
+                file: file, line: line)
+    }
+
+    /// "01:05" or "1:02:03" in seconds.
+    private func seconds(_ label: String) -> Int {
+        let digits = label.split(separator: ":").compactMap { Int($0.filter(\.isNumber)) }
+        return digits.reduce(0) { $0 * 60 + $1 }
+    }
+
+    private func attach(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}

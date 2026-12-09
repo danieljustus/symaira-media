@@ -1,0 +1,20 @@
+{
+ "body": {
+  "schema_version": 1,
+  "wanted": [
+   {
+    "created_at": 1796120824,
+    "id": 1,
+    "kind": "movie",
+    "name": "Cosmos Laundromat",
+    "requested_by": "Daniel",
+    "state": "monitored",
+    "title_id": null,
+    "tvmaze_id": null,
+    "wikidata_id": "Q20968125",
+    "year": 2015
+   }
+  ]
+ },
+ "status": 200
+}

@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Symaira Media: Navigation, zwei Varianten</title>
+<style>
+  /* Symaira Liquid Topography, Dunkel-Rollen (symaira-appkit design/liquid-topography/DESIGN.md) */
+  .phone {
+    --canvas:#1C1C1B; --surface:#141413; --raised:#2B2B2A; --line:#30302E;
+    --ink:#EEEDEA; --ink2:#B0AEA9; --ink3:#97958F; --primary:#E0D2BA; --onprimary:#1A1814;
+    --positive:#93C49F; --warning:#E9BC73;
+  }
+  * { box-sizing: border-box; }
+  .wrap { display:flex; gap:28px; align-items:flex-start; flex-wrap:wrap; padding:4px 0 12px; }
+  .controls { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
+  .controls button { font:inherit; font-size:13px; padding:7px 12px; border-radius:999px; cursor:pointer;
+    border:1px solid var(--border); background:transparent; color:var(--foreground); }
+  .controls button[aria-pressed="true"] { background:var(--foreground); color:var(--card, #fff); border-color:var(--foreground); }
+  .demo { font-size:11px; color:var(--muted-foreground); margin-top:8px; }
+
+  .phone { width:360px; height:740px; border-radius:46px; background:var(--canvas); color:var(--ink);
+    border:10px solid #0b0b0a; position:relative; overflow:hidden; flex:0 0 auto;
+    font-family:-apple-system, BlinkMacSystemFont, "Inter", sans-serif; }
+  .status { height:34px; display:flex; justify-content:space-between; align-items:center; padding:0 26px; font-size:12px; font-weight:600; }
+  .screen { position:absolute; inset:34px 0 0 0; display:flex; flex-direction:column; }
+
+  /* header */
+  .head { padding:6px 18px 8px; display:flex; justify-content:space-between; align-items:center; }
+  .head h1 { font-size:24px; margin:0; letter-spacing:-0.02em; }
+  .avatar { width:30px; height:30px; border-radius:50%; background:var(--raised); display:grid; place-items:center; font-size:12px; color:var(--ink2); border:1px solid var(--line); }
+
+  /* chips / section indicator */
+  .chips { display:flex; gap:6px; padding:0 18px 10px; overflow-x:auto; scrollbar-width:none; }
+  .chips::-webkit-scrollbar { display:none; }
+  .chip { flex:0 0 auto; font:inherit; font-size:13px; padding:6px 12px; border-radius:999px; border:1px solid var(--line);
+    background:transparent; color:var(--ink2); cursor:pointer; }
+  .chip.on { background:var(--ink); color:var(--surface); border-color:var(--ink); }
+  .bigtabs { display:flex; gap:18px; padding:0 18px 8px; overflow-x:auto; scrollbar-width:none; }
+  .bigtabs::-webkit-scrollbar { display:none; }
+  .bigtab { flex:0 0 auto; font:inherit; font-size:22px; font-weight:700; letter-spacing:-0.02em; color:var(--ink3); background:none; border:0; padding:0; cursor:pointer; }
+  .bigtab.on { color:var(--ink); }
+  .dots { display:flex; gap:5px; justify-content:center; padding-bottom:6px; }
+  .dots i { width:6px; height:6px; border-radius:50%; background:var(--line); }
+  .dots i.on { background:var(--ink); }
+
+  /* pager */
+  .pager { flex:1; display:flex; overflow-x:auto; overflow-y:hidden; scroll-snap-type:x mandatory; scrollbar-width:none; }
+  .pager::-webkit-scrollbar { display:none; }
+  .page { flex:0 0 100%; scroll-snap-align:start; overflow-y:auto; padding-bottom:150px; scrollbar-width:none; }
+  .page::-webkit-scrollbar { display:none; }
+  .sec { padding:4px 0 10px; }
+  .sec h2 { font-size:15px; margin:6px 18px 8px; display:flex; justify-content:space-between; align-items:baseline; }
+  .sec h2 small { font-size:11px; color:var(--ink3); font-weight:500; }
+  .shelf { display:flex; gap:10px; overflow-x:auto; padding:0 18px; scrollbar-width:none; }
+  .shelf::-webkit-scrollbar { display:none; }
+  .tile { flex:0 0 auto; width:104px; cursor:pointer; }
+  .tile.wide { width:168px; }
+  .art { border-radius:10px; height:150px; display:flex; align-items:flex-end; padding:8px; font-size:12px; font-weight:650; color:#141413; position:relative; }
+  .tile.wide .art { height:96px; }
+  .tile.square .art { height:104px; }
+  .tile.book .art { height:150px; border-radius:4px 10px 10px 4px; }
+  .meta { font-size:11px; color:var(--ink3); margin-top:5px; line-height:1.3; }
+  .bar { position:absolute; left:8px; right:8px; bottom:6px; height:3px; border-radius:2px; background:rgba(20,20,19,.25); }
+  .bar b { display:block; height:100%; border-radius:2px; background:#141413; }
+  .badge { position:absolute; top:6px; right:6px; font-size:10px; padding:2px 6px; border-radius:999px; background:rgba(20,20,19,.78); color:var(--ink); font-weight:600; }
+  .badge.req { color:var(--warning); }
+  .badge.have { color:var(--positive); }
+  .kind { font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--ink3); }
+
+  /* bottom */
+  .mini { position:absolute; left:10px; right:10px; bottom:84px; height:52px; border-radius:14px; background:var(--raised);
+    border:1px solid var(--line); display:flex; align-items:center; gap:10px; padding:0 10px; font-size:12px; }
+  .mini .cv { width:34px; height:34px; border-radius:6px; background:#C9B79A; }
+  .mini .t { flex:1; line-height:1.25; }
+  .mini .t span { color:var(--ink3); font-size:11px; }
+  .mini button { background:none; border:0; color:var(--ink); font-size:18px; cursor:pointer; }
+  .tabbar { position:absolute; left:0; right:0; bottom:0; height:80px; background:rgba(20,20,19,.92); border-top:1px solid var(--line);
+    display:flex; justify-content:space-around; padding-top:8px; }
+  .tab { background:none; border:0; color:var(--ink3); font:inherit; font-size:10px; display:flex; flex-direction:column; align-items:center; gap:3px; cursor:pointer; width:72px; }
+  .tab svg { width:22px; height:22px; }
+  .tab.on { color:var(--ink); }
+
+  /* sheet */
+  .scrim { position:absolute; inset:0; background:rgba(0,0,0,.5); display:none; }
+  .scrim.open { display:block; }
+  .sheet { position:absolute; left:0; right:0; bottom:0; background:var(--surface); border-radius:22px 22px 0 0; padding:10px 18px 26px;
+    transform:translateY(100%); transition:transform .25s ease; border-top:1px solid var(--line); }
+  .scrim.open .sheet { transform:none; }
+  @media (prefers-reduced-motion: reduce) { .sheet { transition:none; } }
+  .grab { width:36px; height:5px; border-radius:3px; background:var(--line); margin:0 auto 12px; }
+  .sheet h3 { margin:0 0 2px; font-size:18px; }
+  .sheet .sub { font-size:12px; color:var(--ink3); margin-bottom:14px; }
+  .opt { display:flex; align-items:center; gap:10px; padding:11px 12px; border:1px solid var(--line); border-radius:12px; margin-bottom:8px; font-size:14px; cursor:pointer; }
+  .opt input { accent-color:#EEEDEA; }
+  .quota { font-size:12px; color:var(--ink2); margin:12px 0; }
+  .primary { width:100%; padding:13px; border-radius:14px; border:0; background:var(--primary); color:var(--onprimary); font:inherit; font-weight:650; font-size:15px; cursor:pointer; }
+  .fine { font-size:11px; color:var(--ink3); margin-top:10px; text-align:center; }
+  .toast { position:absolute; left:50%; top:52px; transform:translateX(-50%); background:var(--raised); border:1px solid var(--line);
+    padding:8px 14px; border-radius:999px; font-size:12px; display:none; white-space:nowrap; }
+  .toast.show { display:block; }
+
+  .notes { max-width:340px; font-size:13px; line-height:1.5; color:var(--foreground); }
+  .notes h4 { margin:0 0 6px; font-size:15px; }
+  .notes ul { margin:0 0 12px; padding-left:18px; }
+  .notes .pro { color:var(--foreground); }
+  .notes .muted { color:var(--muted-foreground); }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div class="controls" role="group" aria-label="Variante">
+  <button id="vA" aria-pressed="true">A · Bereiche swipen (deine Idee)</button>
+  <button id="vB" aria-pressed="false">B · Aufgaben unten, Medienart oben</button>
+</div>
+
+<div class="wrap">
+  <div>
+    <div class="phone" id="phone">
+      <div class="status"><span>9:41</span><span>●●● 100 %</span></div>
+      <div class="screen">
+        <div class="head"><h1 id="title">Symaira Media</h1><div class="avatar" title="Profil wechseln">AB</div></div>
+        <div id="navA"><div class="bigtabs" id="bigtabs"></div><div class="dots" id="dots"></div></div>
+        <div id="navB" hidden><div class="chips" id="chips"></div></div>
+        <div class="pager" id="pager"></div>
+      </div>
+      <div class="mini" aria-label="Läuft gerade">
+        <div class="cv"></div>
+        <div class="t">Der Hobbit, Kapitel 7<br><span>Hörbuch · noch 4 Std. 12 Min.</span></div>
+        <button aria-label="Pause">❚❚</button>
+      </div>
+      <nav class="tabbar" id="tabbar"></nav>
+      <div class="toast" id="toast" role="status"></div>
+      <div class="scrim" id="scrim">
+        <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sTitle">
+          <div class="grab"></div>
+          <h3 id="sTitle">Titel</h3>
+          <div class="sub" id="sSub"></div>
+          <div id="sOpts"></div>
+          <div class="quota" id="sQuota"></div>
+          <button class="primary" id="sGo">Anfragen</button>
+          <div class="fine">Geht an den Admin zur Freigabe. Keine Kosten, kein Kauf.</div>
+        </div>
+      </div>
+    </div>
+    <div class="demo">Nicht normativ: Umsetzung nach AppKit (Tokens, Google Sans Flex und Inter, SymairaIcon, D71). Demo-Inhalte. Cover sind Farbflächen, Metadatenquellen wie geplant (TVmaze, Wikidata, Open Library, MusicBrainz).</div>
+  </div>
+
+  <div class="notes" id="notesA">
+    <h4>A · Bereiche swipen</h4>
+    <ul>
+      <li>Jeder Bereich ist eine eigene Seite mit Start und Store. Wischen oder Titel oben antippen wechselt.</li>
+      <li>Fühlt sich an wie mehrere Apps in einer.</li>
+    </ul>
+    <h4 class="muted">Haken</h4>
+    <ul class="muted">
+      <li>Die Regale scrollen auch horizontal. Wer im Regal wischt, wechselt <i>nicht</i> den Bereich; probier es aus.</li>
+      <li>Kein „Weiter“ über alle Medien hinweg.</li>
+      <li>Auf Apple TV und Mac gibt es kein Seitenwischen; dort braucht es ohnehin Tabs oder eine Seitenleiste.</li>
+    </ul>
+  </div>
+  <div class="notes" id="notesB" hidden>
+    <h4>B · Aufgaben unten, Medienart oben</h4>
+    <ul>
+      <li>Unten steht, <b>was</b> ich tue: Start, Store, Bibliothek, Suche. Oben steht, <b>welche</b> Medien: Chips.</li>
+      <li>„Alle“ zeigt ein „Weiter“ über Video, Buch und Hörbuch hinweg. Das ist der eigentliche Vorteil der All-in-one-App.</li>
+      <li>Wischen zwischen Chips geht trotzdem, als Abkürzung.</li>
+      <li>Die Chip-Wahl gilt in allen Tabs; Chips ohne Bibliothek fehlen (D61).</li>
+      <li>Passt 1:1 auf Apple TV (Tabs oben) und Mac (Seitenleiste).</li>
+    </ul>
+    <h4 class="muted">Haken</h4>
+    <ul class="muted">
+      <li>Bereiche fühlen sich weniger eigenständig an als in A.</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+const C = ["#C9B79A","#9FB3A6","#B7A2A8","#A9B4C2","#C4A98A","#B9B38F","#A7A29A","#C2B0C7"];
+const S = {
+  video: { name:"Filme & Serien", chip:"Video",
+    cont:[["Severance","S2 · F4",62,"wide"],["Dune: Part Two","1 Std. 12 Min. übrig",40,"wide"]],
+    lib:[["Andor","Serie · 2 Staffeln"],["Past Lives","Film · 2023"],["Shōgun","Serie · 1 Staffel"],["Perfect Days","Film · 2023"]],
+    store:[["The Bear","Serie · S4 neu","Alle Staffeln|Nur neue Staffeln|Ab Staffel 1"],["Anatomie eines Falls","Film · 2023","In bester Qualität|Mit deutscher Tonspur"],["Slow Horses","Serie · 5 Staffeln","Alle Staffeln|Nur neue Staffeln"]],
+    src:"TVmaze, Wikidata" },
+  books: { name:"Bücher", chip:"Bücher", shape:"book",
+    cont:[["Der Report der Magd","Seite 212 von 395",54,"book"]],
+    lib:[["Kleine Feuer überall","Celeste Ng"],["Middlemarch","George Eliot"],["Der Steppenwolf","Hermann Hesse"]],
+    store:[["Die Verwandlung","Kafka · gemeinfrei","E-Book|E-Book und Hörbuch"],["Effi Briest","Fontane · gemeinfrei","E-Book|E-Book und Hörbuch"],["Frankenstein","Shelley · gemeinfrei","E-Book|E-Book und Hörbuch"]],
+    src:"Open Library, Wikidata" },
+  audio: { name:"Hörbücher", chip:"Hörbücher", shape:"square",
+    cont:[["Der Hobbit","Kap. 7 · 4 Std. übrig",35,"square"]],
+    lib:[["Sapiens","Hörbuch · 15 Std."],["Momo","Hörbuch · 6 Std."],["Tschick","Hörbuch · 5 Std."]],
+    store:[["Der Herr der Ringe","Hörbuch · 3 Teile","Alle Teile|Nur Teil 1"],["Die Unendliche Geschichte","Hörbuch","Ungekürzt|Gekürzt"]],
+    src:"Open Library, MusicBrainz" },
+  music: { name:"Musik", chip:"Musik", shape:"square",
+    cont:[["In Rainbows","Radiohead",0,"square"]],
+    lib:[["Blue","Joni Mitchell"],["Kind of Blue","Miles Davis"],["Random Access Memories","Daft Punk"]],
+    store:[["GNX","Kendrick Lamar · 2024","Album|Album und Singles"],["Hit Me Hard and Soft","Billie Eilish · 2024","Album"]],
+    src:"MusicBrainz" }
+};
+const KEYS = ["video","books","audio","music"];
+let variant = "A", tabB = "home", chipB = "all";
+const requested = new Set(), have = new Set(["Andor","Past Lives"]);
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let ci = 0; const col = () => C[(ci++) % C.length];
+
+function tile(t, sub, opts = {}) {
+  const shape = opts.shape || "", prog = opts.prog || 0;
+  let badge = "";
+  if (opts.store) badge = requested.has(t) ? '<span class="badge req">Angefragt</span>' : '<span class="badge">Anfragen</span>';
+  const data = opts.store ? ` data-req="${esc(t)}" data-sub="${esc(sub)}" data-opts="${esc(opts.choices)}"` : "";
+  return `<div class="tile ${shape}"${data} tabindex="0" role="button" aria-label="${esc(t)}">
+    <div class="art" style="background:${col()}">${opts.kind ? "" : ""}${esc(t)}${badge}${prog ? `<div class="bar"><b style="width:${prog}%"></b></div>` : ""}</div>
+    <div class="meta">${opts.kind ? `<span class="kind">${opts.kind}</span><br>` : ""}${esc(sub)}</div></div>`;
+}
+function shelf(title, small, items) { return `<div class="sec"><h2>${title}<small>${small || ""}</small></h2><div class="shelf">${items.join("")}</div></div>`; }
+
+function sectionPage(k) {
+  const s = S[k]; ci = KEYS.indexOf(k) * 2;
+  return `<div class="page" data-k="${k}">
+    ${shelf("Weiter", "", s.cont.map(c => tile(c[0], c[1], {shape:c[3], prog:c[2]})))}
+    ${shelf("Store: Noch nicht da", s.src, s.store.map(x => tile(x[0], x[1], {shape:s.shape, store:true, choices:x[2]})))}
+    ${shelf("In deiner Bibliothek", "", s.lib.map(x => tile(x[0], x[1], {shape:s.shape})))}
+  </div>`;
+}
+
+function pageB(k) {
+  ci = 0;
+  const keys = k === "all" ? KEYS : [k];
+  const kindOf = { video:"Video", books:"Buch", audio:"Hörbuch", music:"Musik" };
+  if (tabB === "home") {
+    const cont = keys.flatMap(x => S[x].cont.filter(c => c[2]).map(c => tile(c[0], c[1], {shape:c[3], prog:c[2], kind: k==="all" ? kindOf[x] : ""})));
+    const neu = keys.flatMap(x => S[x].lib.slice(0,2).map(l => tile(l[0], l[1], {shape:S[x].shape, kind: k==="all" ? kindOf[x] : ""})));
+    return `<div class="page" data-k="${k}">${shelf("Weiter", k==="all" ? "über alle Medien" : "", cont)}${shelf("Neu in der Bibliothek", "", neu)}
+      ${shelf("Tipp aus dem Store", "", keys.slice(0,2).flatMap(x => S[x].store.slice(0,1).map(st => tile(st[0], st[1], {shape:S[x].shape, store:true, choices:st[2], kind: k==="all" ? kindOf[x] : ""}))))}</div>`;
+  }
+  if (tabB === "store") {
+    return `<div class="page" data-k="${k}">${keys.map(x => shelf(k==="all" ? "Store · " + S[x].name : "Beliebt", S[x].src, S[x].store.map(st => tile(st[0], st[1], {shape:S[x].shape, store:true, choices:st[2]})))).join("")}
+      ${shelf("Meine Wünsche", "", requested.size ? [...requested].map(r => tile(r, "wartet auf Freigabe", {})) : ['<div class="meta" style="padding:4px 0">Noch keine Wünsche.</div>'])}</div>`;
+  }
+  if (tabB === "lib") return `<div class="page" data-k="${k}">${keys.map(x => shelf(S[x].name, S[x].lib.length + " Titel", S[x].lib.map(l => tile(l[0], l[1], {shape:S[x].shape})))).join("")}</div>`;
+  return `<div class="page" data-k="${k}"><div class="sec"><h2>Suche</h2><div class="meta" style="margin:0 18px">Findet Bibliothek und Store zugleich. Nicht vorhandene Treffer zeigen „Anfragen“.</div></div></div>`;
+}
+
+const ICON = {
+  home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  store:'<path d="M4 7h16l-1.5 12a2 2 0 0 1-2 1.8h-9a2 2 0 0 1-2-1.8z"/><path d="M9 7a3 3 0 0 1 6 0"/>',
+  lib:'<path d="M5 4v16M10 4v16M15 5l4 15"/>',
+  search:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
+  wish:'<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/>'
+};
+function tabs(list, active) {
+  $("tabbar").innerHTML = list.map(([id, label]) => `<button class="tab ${id===active?"on":""}" data-tab="${id}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">${ICON[id]}</svg>${label}</button>`).join("");
+}
+
+function render(keepScroll) {
+  const pager = $("pager"); const prev = pager.scrollLeft;
+  $("navA").hidden = variant !== "A"; $("navB").hidden = variant !== "B";
+  $("notesA").hidden = variant !== "A"; $("notesB").hidden = variant !== "B";
+  if (variant === "A") {
+    $("title").textContent = "Symaira Media";
+    $("bigtabs").innerHTML = KEYS.map((k,i) => `<button class="bigtab" data-i="${i}">${S[k].name}</button>`).join("");
+    $("dots").innerHTML = KEYS.map(() => "<i></i>").join("");
+    pager.innerHTML = KEYS.map(sectionPage).join("");
+    tabs([["home","Bereiche"],["search","Suche"],["wish","Wünsche"]], "home");
+  } else {
+    const titles = { home:"Start", store:"Store", lib:"Bibliothek", search:"Suche" };
+    $("title").textContent = titles[tabB];
+    const chipKeys = ["all", ...KEYS];
+    $("chips").innerHTML = chipKeys.map((k,i) => `<button class="chip" data-i="${i}">${k==="all" ? "Alle" : S[k].chip}</button>`).join("");
+    pager.innerHTML = chipKeys.map(pageB).join("");
+    tabs([["home","Start"],["store","Store"],["lib","Bibliothek"],["search","Suche"]], tabB);
+  }
+  pager.scrollLeft = keepScroll ? prev : 0;
+  sync();
+}
+function sync() {
+  const pager = $("pager"); const i = Math.round(pager.scrollLeft / pager.clientWidth);
+  document.querySelectorAll(".bigtab,.chip").forEach((b, j) => b.classList.toggle("on", j === i));
+  document.querySelectorAll("#dots i").forEach((d, j) => d.classList.toggle("on", j === i));
+  const on = document.querySelector(".bigtab.on,.chip.on"); if (on) on.scrollIntoView({block:"nearest", inline:"nearest"});
+}
+function goTo(i) { const p = $("pager"); p.scrollTo({ left: i * p.clientWidth, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
+
+$("pager").addEventListener("scroll", () => { clearTimeout(window._t); window._t = setTimeout(sync, 60); });
+document.addEventListener("click", e => {
+  const b = e.target.closest(".bigtab,.chip"); if (b) return goTo(+b.dataset.i);
+  const t = e.target.closest(".tab");
+  if (t && variant === "B") { tabB = t.dataset.tab; return render(true); }
+  if (t && variant === "A" && t.dataset.tab !== "home") return toast(t.dataset.tab === "wish" ? `${requested.size} Wünsche offen` : "Suche über alle Bereiche");
+  const r = e.target.closest("[data-req]");
+  if (r) return openSheet(r.dataset.req, r.dataset.sub, r.dataset.opts);
+  if (e.target.id === "scrim") closeSheet();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") closeSheet();
+  if (e.key === "Enter" && e.target.matches("[data-req]")) e.target.click();
+});
+
+let current = null;
+function openSheet(t, sub, opts) {
+  current = t;
+  $("sTitle").textContent = t; $("sSub").textContent = sub;
+  $("sOpts").innerHTML = opts.split("|").map((o,i) => `<label class="opt"><input type="radio" name="o" ${i?"":"checked"}> ${esc(o)}</label>`).join("");
+  $("sGo").textContent = requested.has(t) ? "Wunsch zurückziehen" : "Anfragen";
+  $("sQuota").innerHTML = `Noch <b>${Math.max(0, 3 - requested.size)} von 5</b> Wünschen diese Woche frei`; // static demo numbers
+  $("scrim").classList.add("open"); $("sGo").focus();
+}
+function closeSheet() { $("scrim").classList.remove("open"); }
+$("sGo").addEventListener("click", () => {
+  if (requested.has(current)) { requested.delete(current); toast("Wunsch zurückgezogen"); }
+  else { requested.add(current); toast("Angefragt · wartet auf Freigabe"); }
+  closeSheet(); render(true);
+});
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(window._tt); window._tt = setTimeout(() => t.classList.remove("show"), 1800); }
+
+function setVariant(v) { variant = v; $("vA").setAttribute("aria-pressed", v==="A"); $("vB").setAttribute("aria-pressed", v==="B"); render(false); }
+$("vA").onclick = () => setVariant("A"); $("vB").onclick = () => setVariant("B");
+setVariant(location.hash.startsWith("#B") ? "B" : "A");
+// Capture states for headless checks: #A-sheet, #B-store
+if (location.hash.endsWith("-store")) { tabB = "store"; render(false); }
+if (location.hash.endsWith("-sheet")) { const r = document.querySelector("[data-req]"); requested.add("The Bear"); render(false); openSheet(r.dataset.req, r.dataset.sub, r.dataset.opts); }
+</script>
+</body>
+</html>

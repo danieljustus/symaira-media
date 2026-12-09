@@ -1,0 +1,2431 @@
+//! Playback (phase 7, ADR 0002): decision with reason, direct file with byte ranges, HLS with the
+//! server's own playlists and fMP4 segments cut by ffmpeg per request, progress per profile, stream
+//! limits, and a token check on every segment (R09 to R12, R51, R53).
+
+use std::collections::VecDeque;
+use std::io::{Read, Seek, SeekFrom};
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::Extension;
+use axum::Json;
+use axum::extract::connect_info::ConnectInfo;
+use axum::extract::{Path as UrlPath, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use symmedia_domain::permissions::{Permission, PermissionSet};
+use symmedia_domain::playback::{
+    self as decision, Capabilities, FileInfo, Mode, Policy, SeekPoint, Segment, StreamInfo,
+    StreamKind as DecisionKind, Variant,
+};
+
+use crate::access::SessionToken;
+use crate::accounts::Caller;
+use crate::api::{self, ApiError, JsonBody};
+use crate::auth;
+use crate::keyframes;
+use crate::library::library_scope;
+use crate::probe::{Stream, StreamKind};
+use crate::server::AppState;
+use crate::store::{Store, StoreError};
+
+/// A playback counts as running while its player fetched something within this window.
+pub const ACTIVE_SECS: i64 = 120;
+/// Largest answer to a request without an end (no range or `bytes=a-`); players ask for the
+/// rest. A closed range is answered in full, AVFoundation rejects anything shorter.
+const RANGE_CHUNK: u64 = 8 << 20;
+/// Frame colour properties of every video transcode (SDR, BT.709, limited range).
+const SDR_FRAMES: &str =
+    "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+/// Read size while streaming a direct-play range.
+const READ_BLOCK: usize = 256 << 10;
+/// ffmpeg gets this long for one segment before it is killed.
+const SEGMENT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Host transcoding setup (S2 sets the defaults per host class).
+#[derive(Clone, Debug)]
+pub struct Transcoding {
+    pub ffmpeg: PathBuf,
+    /// H.264 encoder ffmpeg offers here (`h264_videotoolbox`, `libopenh264`), `None` without one.
+    pub encoder: Option<String>,
+    /// ffmpeg has `zscale` and `tonemap`, so HDR sources become SDR with proper colours.
+    pub tonemap: bool,
+    pub max_video: usize,
+    pub max_audio: usize,
+}
+
+impl Default for Transcoding {
+    fn default() -> Self {
+        Self {
+            ffmpeg: PathBuf::from("ffmpeg"),
+            encoder: None,
+            tonemap: false,
+            max_video: 1,
+            max_audio: 4,
+        }
+    }
+}
+
+/// Picks the first usable H.264 encoder ffmpeg reports. LGPL builds have no libx264 (D40).
+pub fn detect_encoder(ffmpeg: &Path) -> Option<String> {
+    let output = Command::new(ffmpeg)
+        .args(["-hide_banner", "-encoders"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let listing = String::from_utf8_lossy(&output.stdout);
+    let has = |name: &str| {
+        listing
+            .lines()
+            .any(|l| l.split_whitespace().nth(1) == Some(name))
+    };
+    ["h264_videotoolbox", "libopenh264"]
+        .into_iter()
+        .find(|e| has(e))
+        .map(str::to_owned)
+}
+
+/// Whether ffmpeg offers the filters for HDR to SDR tone mapping (`zscale` needs libzimg).
+pub fn detect_tonemap(ffmpeg: &Path) -> bool {
+    let Ok(output) = Command::new(ffmpeg)
+        .args(["-hide_banner", "-filters"])
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    let listing = String::from_utf8_lossy(&output.stdout);
+    let has = |name: &str| {
+        listing
+            .lines()
+            .any(|l| l.split_whitespace().nth(1) == Some(name))
+    };
+    has("zscale") && has("tonemap")
+}
+
+/// Default concurrent video transcodes per host class (spike S2, `research/spikes/s2/limits.json`):
+/// Apple Silicon with VideoToolbox 3, everything else 1 (unmeasured hosts get the safe value;
+/// the Linux software value was measured only in a VM on Apple Silicon and does not transfer).
+pub fn default_video_transcodes(encoder: Option<&str>) -> usize {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64"))
+        && encoder == Some("h264_videotoolbox")
+    {
+        3
+    } else {
+        1
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PlayableFile {
+    pub id: i64,
+    pub library_id: i64,
+    pub path: PathBuf,
+    pub size: u64,
+    pub mtime: i64,
+    pub container: String,
+    pub duration: f64,
+    pub streams: Vec<Stream>,
+    pub languages: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PlayRow {
+    pub id: i64,
+    pub session_hash: String,
+    pub file_id: i64,
+    pub mode: Mode,
+    pub video_stream: u32,
+    pub audio_stream: Option<u32>,
+    pub video_kbps: Option<u32>,
+    pub init: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Progress {
+    pub file_id: i64,
+    pub position: f64,
+    pub duration: Option<f64>,
+    pub watched: bool,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ContinueItem {
+    #[serde(flatten)]
+    pub progress: Progress,
+    pub title_id: i64,
+    pub title: String,
+    pub kind: String,
+    pub season: Option<u32>,
+    pub episode: Option<u32>,
+    /// The episode's id, so the apps can open the series at it.
+    pub episode_id: Option<i64>,
+    pub episode_name: Option<String>,
+    /// Cover art of the title, as in `TitleSummary`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poster: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
+}
+
+struct NewPlay<'a> {
+    token: &'a str,
+    session_hash: &'a str,
+    account_id: i64,
+    profile_id: Option<i64>,
+    file_id: i64,
+    watch_session_id: Option<i64>,
+    decision: &'a decision::Decision,
+    remote: bool,
+}
+
+impl Store {
+    /// A file the caller may play: in their libraries and, under an age limit, of a title
+    /// whose age is known and within it (R14).
+    pub fn playable_file(
+        &self,
+        file_id: i64,
+        rights: &PermissionSet,
+    ) -> Result<Option<PlayableFile>, StoreError> {
+        let sql = format!(
+            "SELECT f.id, f.library_id, l.path, f.rel_path, f.size, f.mtime, f.container, f.duration, f.streams,
+                    l.preferred_languages, l.required_languages
+             FROM media_file f JOIN library l ON l.id = f.library_id
+             WHERE f.id = ?1 AND f.probe_error IS NULL AND l.kind IN ('movie', 'series'){}{}",
+            library_scope(&rights.libraries, "f.library_id"),
+            crate::ratings::age_scope(rights.max_age, "f.title_id")
+        );
+        Ok(self
+            .conn()
+            .query_row(&sql, [file_id], |row| {
+                let root: String = row.get(2)?;
+                let rel: String = row.get(3)?;
+                let streams: String = row.get(8)?;
+                let mut languages: Vec<String> =
+                    serde_json::from_str(&row.get::<_, String>(9)?).unwrap_or_default();
+                languages.extend(
+                    serde_json::from_str::<Vec<String>>(&row.get::<_, String>(10)?)
+                        .unwrap_or_default(),
+                );
+                Ok(PlayableFile {
+                    id: row.get(0)?,
+                    library_id: row.get(1)?,
+                    path: Path::new(&root).join(rel),
+                    size: row.get::<_, i64>(4)?.max(0) as u64,
+                    mtime: row.get(5)?,
+                    container: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                    duration: row.get::<_, Option<f64>>(7)?.unwrap_or(0.0),
+                    streams: serde_json::from_str(&streams).unwrap_or_default(),
+                    languages,
+                })
+            })
+            .optional()?)
+    }
+
+    fn cached_seek_points(
+        &self,
+        file: &PlayableFile,
+    ) -> Result<Option<Vec<SeekPoint>>, StoreError> {
+        let points: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT points FROM seek_index WHERE file_id = ?1 AND size = ?2 AND mtime = ?3",
+                params![file.id, file.size as i64, file.mtime],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(points.and_then(|p| serde_json::from_str(&p).ok()))
+    }
+
+    fn store_seek_points(
+        &self,
+        file: &PlayableFile,
+        points: &[SeekPoint],
+    ) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT INTO seek_index (file_id, size, mtime, points, created_at) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (file_id) DO UPDATE SET size = excluded.size, mtime = excluded.mtime,
+                points = excluded.points, created_at = excluded.created_at",
+            params![file.id, file.size as i64, file.mtime, serde_json::to_string(points)?, auth::now()],
+        )?;
+        Ok(())
+    }
+
+    fn create_play(&self, new: &NewPlay<'_>) -> Result<i64, StoreError> {
+        let now = auth::now();
+        // One stream per signed-in device: a new start replaces the device's previous one.
+        self.conn().execute(
+            "UPDATE play_session SET ended_at = ?2 WHERE session_hash = ?1 AND ended_at IS NULL",
+            params![new.session_hash, now],
+        )?;
+        self.conn().execute(
+            "INSERT INTO play_session (token_hash, session_hash, account_id, profile_id, file_id, watch_session_id, mode, reason,
+                video_stream, audio_stream, video_kbps, remote, started_at, last_seen_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
+            params![
+                auth::token_hash(new.token),
+                new.session_hash,
+                new.account_id,
+                new.profile_id,
+                new.file_id,
+                new.watch_session_id,
+                new.decision.mode.as_str(),
+                new.decision.reason,
+                new.decision.video,
+                new.decision.audio,
+                new.decision.video_kbps,
+                new.remote,
+                now
+            ],
+        )?;
+        Ok(self.conn().last_insert_rowid())
+    }
+
+    /// Running playbacks of an account on other devices than `session_hash`.
+    /// All devices inside one active watch session count together as one stream (issue #78).
+    fn active_streams(
+        &self,
+        account_id: i64,
+        session_hash: &str,
+        watch_session_id: Option<i64>,
+        now: i64,
+    ) -> Result<i64, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(DISTINCT CASE
+                 WHEN watch_session_id IS NOT NULL THEN 'ws:' || watch_session_id
+                 ELSE 'ps:' || id
+             END)
+             FROM play_session
+             WHERE account_id = ?1 AND session_hash != ?2
+               AND ended_at IS NULL AND last_seen_at > ?3
+               AND (?4 IS NULL OR watch_session_id IS NULL OR watch_session_id != ?4)",
+            params![
+                account_id,
+                session_hash,
+                now - ACTIVE_SECS,
+                watch_session_id
+            ],
+            |row| row.get(0),
+        )?)
+    }
+
+    fn active_mode(&self, mode: Mode, session_hash: &str, now: i64) -> Result<i64, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM play_session WHERE mode = ?1 AND session_hash != ?2
+             AND ended_at IS NULL AND last_seen_at > ?3",
+            params![mode.as_str(), session_hash, now - ACTIVE_SECS],
+            |row| row.get(0),
+        )?)
+    }
+
+    fn play_by_token(&self, token: &str) -> Result<Option<PlayRow>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id, session_hash, file_id, mode, video_stream, audio_stream, video_kbps, init_segment
+                 FROM play_session WHERE token_hash = ?1 AND ended_at IS NULL",
+                [auth::token_hash(token)],
+                |row| {
+                    let mode: String = row.get(3)?;
+                    Ok(PlayRow {
+                        id: row.get(0)?,
+                        session_hash: row.get(1)?,
+                        file_id: row.get(2)?,
+                        mode: Mode::parse(&mode).unwrap_or(Mode::Remux),
+                        video_stream: row.get(4)?,
+                        audio_stream: row.get(5)?,
+                        video_kbps: row.get(6)?,
+                        init: row.get(7)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    fn touch_play(&self, id: i64) -> Result<(), StoreError> {
+        self.conn().execute(
+            "UPDATE play_session SET last_seen_at = ?2 WHERE id = ?1",
+            params![id, auth::now()],
+        )?;
+        Ok(())
+    }
+
+    fn set_init(&self, id: i64, init: &[u8]) -> Result<(), StoreError> {
+        self.conn().execute(
+            "UPDATE play_session SET init_segment = ?2 WHERE id = ?1",
+            params![id, init],
+        )?;
+        Ok(())
+    }
+
+    fn end_play(&self, token: &str, session_hash: &str) -> Result<bool, StoreError> {
+        Ok(self.conn().execute(
+            "UPDATE play_session SET ended_at = ?3 WHERE token_hash = ?1 AND session_hash = ?2 AND ended_at IS NULL",
+            params![auth::token_hash(token), session_hash, auth::now()],
+        )? == 1)
+    }
+
+    pub fn save_progress(
+        &self,
+        profile_id: i64,
+        file_id: i64,
+        position: f64,
+        duration: Option<f64>,
+    ) -> Result<(), StoreError> {
+        let watched = duration.is_some_and(|d| decision::is_watched(position, d));
+        let was_watched: bool = self
+            .conn()
+            .query_row(
+                "SELECT watched FROM progress WHERE profile_id = ?1 AND file_id = ?2",
+                params![profile_id, file_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(false);
+        self.conn().execute(
+            "INSERT INTO progress (profile_id, file_id, position, duration, watched, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (profile_id, file_id) DO UPDATE SET position = excluded.position,
+                duration = COALESCE(excluded.duration, duration),
+                watched = MAX(watched, excluded.watched), updated_at = excluded.updated_at",
+            params![
+                profile_id,
+                file_id,
+                position,
+                duration,
+                watched,
+                auth::now()
+            ],
+        )?;
+        // The history keeps one entry per transition to watched (R16).
+        if watched && !was_watched {
+            self.record_local_view(profile_id, file_id)?;
+        }
+        Ok(())
+    }
+
+    pub fn progress_for_files(
+        &self,
+        profile_id: i64,
+        file_ids: &[i64],
+    ) -> Result<Vec<Progress>, StoreError> {
+        if file_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let list: Vec<String> = file_ids.iter().map(i64::to_string).collect();
+        let sql = format!(
+            "SELECT file_id, position, duration, watched, updated_at FROM progress
+             WHERE profile_id = ?1 AND file_id IN ({})",
+            list.join(", ")
+        );
+        let mut stmt = self.conn().prepare(&sql)?;
+        let rows = stmt.query_map([profile_id], progress_from_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Started, unfinished files of a profile, newest first, inside the caller's libraries (R11).
+    pub fn continue_watching(
+        &self,
+        profile_id: i64,
+        rights: &PermissionSet,
+    ) -> Result<Vec<ContinueItem>, StoreError> {
+        let sql = format!(
+            "SELECT p.file_id, p.position, p.duration, p.watched, p.updated_at,
+                    t.id, t.name, t.kind, e.season, e.number, e.name,
+                    (SELECT version FROM artwork a WHERE a.title_id = t.id AND a.kind = 'poster'),
+                    (SELECT version FROM artwork a WHERE a.title_id = t.id AND a.kind = 'backdrop'),
+                    (SELECT version FROM artwork a WHERE a.title_id = t.id AND a.kind = 'logo'),
+                    e.nfo_name, f.episode_id
+             FROM progress p
+             JOIN media_file f ON f.id = p.file_id
+             JOIN title t ON t.id = f.title_id
+             LEFT JOIN episode e ON e.id = f.episode_id
+             WHERE p.profile_id = ?1 AND p.watched = 0 AND p.position >= 10{}{}
+             ORDER BY p.updated_at DESC LIMIT 20",
+            library_scope(&rights.libraries, "f.library_id"),
+            crate::ratings::age_scope(rights.max_age, "t.id")
+        );
+        let language = self.language()?;
+        let mut stmt = self.conn().prepare(&sql)?;
+        let rows = stmt.query_map([profile_id], |row| {
+            Ok(ContinueItem {
+                progress: progress_from_row(row)?,
+                title_id: row.get(5)?,
+                title: row.get(6)?,
+                kind: row.get(7)?,
+                season: row.get(8)?,
+                episode: row.get(9)?,
+                episode_id: row.get(15)?,
+                episode_name: crate::catalog::shown_episode_name(
+                    row.get(14)?,
+                    row.get(10)?,
+                    &language,
+                ),
+                poster: crate::artwork::art_url(
+                    row.get(5)?,
+                    crate::artwork::ArtKind::Poster,
+                    row.get(11)?,
+                ),
+                backdrop: crate::artwork::art_url(
+                    row.get(5)?,
+                    crate::artwork::ArtKind::Backdrop,
+                    row.get(12)?,
+                ),
+                logo: crate::artwork::art_url(
+                    row.get(5)?,
+                    crate::artwork::ArtKind::Logo,
+                    row.get(13)?,
+                ),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    fn profile_languages(&self, profile_id: i64) -> Result<Vec<String>, StoreError> {
+        let raw: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT languages FROM profile WHERE id = ?1",
+                [profile_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(raw
+            .and_then(|r| serde_json::from_str(&r).ok())
+            .unwrap_or_default())
+    }
+}
+
+fn progress_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Progress> {
+    Ok(Progress {
+        file_id: row.get(0)?,
+        position: row.get(1)?,
+        duration: row.get(2)?,
+        watched: row.get::<_, i64>(3)? != 0,
+        updated_at: row.get(4)?,
+    })
+}
+
+/// Requests count as remote unless they come from a private or loopback address. Behind a local
+/// reverse proxy the rightmost non-private `X-Forwarded-For` address decides (R26); an
+/// unparseable or empty forwarded header fails closed as remote.
+pub fn is_remote(peer: Option<IpAddr>, headers: &HeaderMap) -> bool {
+    let Some(peer) = peer else { return false };
+    if !is_private(peer) {
+        return true;
+    }
+    let mut forwarded = Vec::new();
+    for raw in headers.get_all("x-forwarded-for") {
+        let Ok(text) = raw.to_str() else {
+            return true;
+        };
+        forwarded.push(text);
+    }
+    if forwarded.is_empty() {
+        return false;
+    }
+    let mut saw_ip = false;
+    for value in forwarded.into_iter().rev() {
+        for raw in value.rsplit(',') {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(ip) = trimmed.parse::<IpAddr>() else {
+                return true;
+            };
+            saw_ip = true;
+            if !is_private(ip) {
+                return true;
+            }
+        }
+    }
+    !saw_ip
+}
+
+fn is_private(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_private(IpAddr::V4(v4));
+            }
+            let first = v6.segments()[0];
+            v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// ISO 639-2 has two codes for some languages; ffprobe reports either.
+fn language_variants(code: &str) -> Vec<String> {
+    let alias = match code {
+        "ger" => Some("deu"),
+        "deu" => Some("ger"),
+        "fre" => Some("fra"),
+        "fra" => Some("fre"),
+        "dut" => Some("nld"),
+        "nld" => Some("dut"),
+        "de" => Some("ger"),
+        "en" => Some("eng"),
+        _ => None,
+    };
+    let mut out = vec![code.to_owned()];
+    if let Some(a) = alias {
+        out.push(a.to_owned());
+        if a == "ger" {
+            out.push("deu".to_owned());
+        }
+    }
+    out
+}
+
+fn file_info(file: &PlayableFile) -> FileInfo {
+    FileInfo {
+        container: file.container.clone(),
+        streams: file
+            .streams
+            .iter()
+            .map(|s| StreamInfo {
+                index: s.index,
+                kind: match s.kind {
+                    StreamKind::Video => DecisionKind::Video,
+                    StreamKind::Audio => DecisionKind::Audio,
+                    _ => DecisionKind::Other,
+                },
+                codec: s.codec.clone(),
+                language: s.language.clone(),
+                default: s.default,
+                color_transfer: s.color_transfer.clone(),
+                sample_rate: s.sample_rate,
+            })
+            .collect(),
+        duration: file.duration,
+        size: file.size,
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct StartPlayback {
+    file_id: i64,
+    #[serde(default)]
+    capabilities: Capabilities,
+    /// ISO 639-2 code to prefer for this playback (`ger`, `eng`).
+    audio_language: Option<String>,
+    /// Optional profiles of the same account watching along on this device (issue #77).
+    #[serde(default)]
+    profile_ids: Option<Vec<i64>>,
+    /// Optional active watch session id so multiple devices share one stream slot (issue #78).
+    #[serde(default)]
+    watch_session_id: Option<i64>,
+}
+
+pub(crate) async fn start_playback(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Extension(SessionToken(login)): Extension<SessionToken>,
+    connect: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    JsonBody(body): JsonBody<StartPlayback>,
+) -> Result<Response, ApiError> {
+    let remote = is_remote(connect.map(|Extension(ConnectInfo(a))| a.ip()), &headers);
+    let session_hash = auth::token_hash(&login);
+    let now = auth::now();
+    let effective = &caller.effective;
+    let (file, profile_languages, server_language, others) =
+        state.with_store(|s| -> Result<_, ApiError> {
+            let file = match body.profile_ids.as_deref() {
+                Some(ids) if !ids.is_empty() => {
+                    let (_, combined) =
+                        crate::together::resolve_together_profiles(s, &caller, ids)?;
+                    crate::together::check_playable_with_age(s, body.file_id, effective, &combined)?
+                        .0
+                }
+                _ => s
+                    .playable_file(body.file_id, effective)
+                    .map_err(ApiError::internal)?
+                    .ok_or_else(ApiError::not_found)?,
+            };
+            if let Some(ws_id) = body.watch_session_id {
+                crate::watch_session::verify_member_for_playback(s, &caller, ws_id, body.file_id)?;
+            }
+            let profile_languages = match caller.profile {
+                Some(p) => s.profile_languages(p).map_err(ApiError::internal)?,
+                None => Vec::new(),
+            };
+            let language = s.language().map_err(ApiError::internal)?;
+            let others = s
+                .active_streams(caller.account.id, &session_hash, body.watch_session_id, now)
+                .map_err(ApiError::internal)?;
+            Ok((file, profile_languages, language, others))
+        })??;
+    if let Some(max) = effective.streams_max
+        && others >= i64::from(max)
+    {
+        return Err(ApiError::conflict(
+            "stream_limit_reached",
+            "the account already plays its maximum number of streams",
+        )
+        .with_details(json!({ "limit": max, "running": others })));
+    }
+    let mut preferred: Vec<String> = Vec::new();
+    for code in body
+        .audio_language
+        .iter()
+        .chain(profile_languages.iter())
+        .chain(file.languages.iter())
+        .chain(std::iter::once(&server_language))
+    {
+        for v in language_variants(code) {
+            if !preferred.contains(&v) {
+                preferred.push(v);
+            }
+        }
+    }
+    let transcoding = state.transcoding();
+    let policy = Policy {
+        may_transcode_video: effective.has(Permission::PlayTranscode),
+        remote_bitrate_kbps: effective.bitrate_remote_max_kbps,
+        remote,
+        encoder_available: transcoding.encoder.is_some(),
+    };
+    let info = file_info(&file);
+    let chosen = decision::decide(&info, &body.capabilities, &preferred, &policy).map_err(|r| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            r.code,
+            "this file cannot be played on this device",
+        )
+        .with_details(json!({ "reason": r.reason }))
+    })?;
+    let limit = match chosen.mode {
+        Mode::VideoTranscode => Some(transcoding.max_video),
+        Mode::AudioTranscode => Some(transcoding.max_audio),
+        _ => None,
+    };
+    let token = auth::new_token().map_err(ApiError::internal)?;
+    let (resume, markers, next) = state.with_store(|s| -> Result<_, ApiError> {
+        if let Some(limit) = limit {
+            let running = s
+                .active_mode(chosen.mode, &session_hash, now)
+                .map_err(ApiError::internal)?;
+            if running >= limit as i64 {
+                return Err(ApiError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "transcode_capacity",
+                    "the server is converting as many streams as it can",
+                )
+                .with_details(json!({ "mode": chosen.mode, "limit": limit })));
+            }
+        }
+        s.create_play(&NewPlay {
+            token: &token,
+            session_hash: &session_hash,
+            account_id: caller.account.id,
+            profile_id: caller.profile,
+            file_id: file.id,
+            watch_session_id: body.watch_session_id,
+            decision: &chosen,
+            remote,
+        })
+        .map_err(ApiError::internal)?;
+        let resume = match caller.profile {
+            Some(p) => s
+                .progress_for_files(p, &[file.id])
+                .map_err(ApiError::internal)?
+                .into_iter()
+                .next(),
+            None => None,
+        };
+        // "Skip intro" and "Next episode" (D96).
+        let markers = s
+            .file_markers(&[file.id])
+            .map_err(ApiError::internal)?
+            .remove(&file.id)
+            .unwrap_or_default();
+        let next = s
+            .next_episode(file.id, effective)
+            .map_err(ApiError::internal)?;
+        Ok((resume, markers, next))
+    })??;
+    let base = format!("/api/v1/stream/{token}");
+    let url = if chosen.mode == Mode::Direct {
+        format!("{base}/file")
+    } else {
+        format!("{base}/master.m3u8")
+    };
+    let audio_tracks: Vec<Value> = file
+        .streams
+        .iter()
+        .filter(|s| s.kind == StreamKind::Audio)
+        .map(|s| json!({ "index": s.index, "codec": s.codec, "language": s.language, "channels": s.channels, "title": s.title }))
+        .collect();
+    Ok((
+        StatusCode::CREATED,
+        api::ok(json!({
+            "playback": token,
+            "mode": chosen.mode,
+            "reason": chosen.reason,
+            "url": url,
+            "duration": file.duration,
+            "audio_stream": chosen.audio,
+            "audio_tracks": audio_tracks,
+            "resume": resume,
+            "remote": remote,
+            "markers": markers,
+            "next": next,
+        })),
+    )
+        .into_response())
+}
+
+pub(crate) async fn end_playback(
+    State(state): State<AppState>,
+    Extension(SessionToken(login)): Extension<SessionToken>,
+    UrlPath(key): UrlPath<String>,
+) -> Result<StatusCode, ApiError> {
+    let ended = state
+        .with_store(|s| s.end_play(&key, &auth::token_hash(&login)))?
+        .map_err(ApiError::internal)?;
+    if ended {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SaveProgress {
+    file_id: i64,
+    position: f64,
+    duration: Option<f64>,
+    /// Optional profiles of the same account watching together on one device (issue #77).
+    #[serde(default)]
+    profile_ids: Option<Vec<i64>>,
+}
+
+pub(crate) fn validate_position(position: f64, duration: Option<f64>) -> Result<(), ApiError> {
+    if !position.is_finite()
+        || position < 0.0
+        || duration.is_some_and(|d| !d.is_finite() || d < 0.0)
+    {
+        return Err(ApiError::invalid(
+            "position and duration must be non-negative seconds",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) async fn save_progress(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    JsonBody(body): JsonBody<SaveProgress>,
+) -> Result<StatusCode, ApiError> {
+    validate_position(body.position, body.duration)?;
+    let profile = caller
+        .profile
+        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    state.with_store(|s| -> Result<(), ApiError> {
+        match body.profile_ids.as_deref() {
+            Some(ids) if !ids.is_empty() => {
+                let (profiles, combined) =
+                    crate::together::resolve_together_profiles(s, &caller, ids)?;
+                crate::together::check_playable_with_age(
+                    s,
+                    body.file_id,
+                    &caller.effective,
+                    &combined,
+                )?;
+                for target in profiles {
+                    s.save_progress(target.id, body.file_id, body.position, body.duration)
+                        .map_err(ApiError::internal)?;
+                }
+                Ok(())
+            }
+            _ => {
+                s.playable_file(body.file_id, &caller.effective)
+                    .map_err(ApiError::internal)?
+                    .ok_or_else(ApiError::not_found)?;
+                s.save_progress(profile, body.file_id, body.position, body.duration)
+                    .map_err(ApiError::internal)
+            }
+        }
+    })??;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(crate) async fn continue_watching(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+) -> Result<Json<Value>, ApiError> {
+    let (items, books) = match caller.profile {
+        Some(p) => state
+            .with_store(|s| -> Result<_, crate::store::StoreError> {
+                Ok((
+                    s.continue_watching(p, &caller.effective)?,
+                    s.continue_books(p, &caller.effective)?,
+                ))
+            })?
+            .map_err(ApiError::internal)?,
+        None => (Vec::new(), Vec::new()),
+    };
+    // Agents get no images (ADR 0006).
+    let (mut items, mut books) = (items, books);
+    if caller.agent_key.is_some() {
+        items
+            .iter_mut()
+            .for_each(|i| (i.poster, i.backdrop, i.logo) = (None, None, None));
+        books
+            .iter_mut()
+            .for_each(|b| (b.poster, b.backdrop, b.logo) = (None, None, None));
+    }
+    Ok(api::ok(json!({ "items": items, "books": books })))
+}
+
+/// Everything below `/api/v1/stream/{token}/`: checked on every request, so a locked account or a
+/// removed library stops the stream with the next segment (R53).
+pub(crate) async fn stream(
+    State(state): State<AppState>,
+    UrlPath((token, name)): UrlPath<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let now = auth::now();
+    let (play, file) = state.with_store(|s| -> Result<_, ApiError> {
+        let play = s
+            .play_by_token(&token)
+            .map_err(ApiError::internal)?
+            .ok_or_else(ApiError::not_found)?;
+        let caller = s
+            .caller_for_hash(&play.session_hash, now)
+            .map_err(ApiError::internal)?
+            .ok_or_else(ApiError::unauthenticated)?;
+        if !caller.effective.has(Permission::Play) {
+            return Err(ApiError::forbidden());
+        }
+        let file = s
+            .playable_file(play.file_id, &caller.effective)
+            .map_err(ApiError::internal)?
+            .ok_or_else(ApiError::forbidden)?;
+        s.touch_play(play.id).map_err(ApiError::internal)?;
+        Ok((play, file))
+    })??;
+    match name.as_str() {
+        "file" if play.mode == Mode::Direct => direct(&file, &headers).await,
+        "master.m3u8" if play.mode != Mode::Direct => {
+            let segments = segments(&state, &file).await?;
+            Ok(playlist(decision::master_playlist(
+                &variant(&file, &play, &segments),
+                "media.m3u8",
+            )))
+        }
+        "media.m3u8" if play.mode != Mode::Direct => {
+            let segments = segments(&state, &file).await?;
+            Ok(playlist(decision::media_playlist(&segments)))
+        }
+        "init.mp4" if play.mode != Mode::Direct => {
+            let init = match play.init.clone() {
+                Some(init) => init,
+                None => {
+                    let segments = segments(&state, &file).await?;
+                    if play.mode == Mode::AudioTranscode {
+                        cut(&state, &file, &play, &init_plan(&segments), 0).await?.0
+                    } else {
+                        // A video transcode shares the cut with `0.m4s` (see `Rendered`).
+                        render(&state, &file, &play, &segments, 0).await?.0.clone()
+                    }
+                }
+            };
+            Ok(bytes("video/mp4", init))
+        }
+        other if play.mode != Mode::Direct => {
+            let index: usize = other
+                .strip_suffix(".m4s")
+                .and_then(|n| n.parse().ok())
+                .ok_or_else(ApiError::not_found)?;
+            let segments = segments(&state, &file).await?;
+            if index >= segments.len() {
+                return Err(ApiError::not_found());
+            }
+            let cut = render(&state, &file, &play, &segments, index).await?;
+            Ok(bytes("video/iso.segment", cut.1.clone()))
+        }
+        _ => Err(ApiError::not_found()),
+    }
+}
+
+fn playlist(body: String) -> Response {
+    let mut response = body.into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/vnd.apple.mpegurl"),
+    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn bytes(content_type: &'static str, data: Vec<u8>) -> Response {
+    let mut response = data.into_response();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn segments(state: &AppState, file: &PlayableFile) -> Result<Vec<Segment>, ApiError> {
+    let cached = state
+        .with_store(|s| s.cached_seek_points(file))?
+        .map_err(ApiError::internal)?;
+    let points = match cached {
+        Some(points) => points,
+        None => {
+            let (ffprobe, path) = (state.ffprobe().to_path_buf(), file.path.clone());
+            let points =
+                tokio::task::spawn_blocking(move || keyframes::seek_points(&ffprobe, &path))
+                    .await
+                    .map_err(ApiError::internal)?
+                    .map_err(|e| {
+                        ApiError::new(
+                            StatusCode::CONFLICT,
+                            "unsupported_media",
+                            format!("no seek index: {e}"),
+                        )
+                    })?;
+            state
+                .with_store(|s| s.store_seek_points(file, &points))?
+                .map_err(ApiError::internal)?;
+            points
+        }
+    };
+    Ok(decision::plan_segments(&points, file.duration, file.size))
+}
+
+fn variant(file: &PlayableFile, play: &PlayRow, segments: &[Segment]) -> Variant {
+    let video = file.streams.iter().find(|s| s.index == play.video_stream);
+    let audio = play
+        .audio_stream
+        .and_then(|i| file.streams.iter().find(|s| s.index == i));
+    let (peak, average) = decision::bandwidth(segments, file.size, file.duration);
+    let mut codecs = Vec::new();
+    let (mut width, mut height, mut range) = (
+        video.and_then(|v| v.width),
+        video.and_then(|v| v.height),
+        decision::video_range(video.and_then(|v| v.color_transfer.as_deref())),
+    );
+    let (peak, average) = match play.mode {
+        Mode::VideoTranscode => {
+            let kbps = u64::from(play.video_kbps.unwrap_or(8000));
+            codecs.push(decision::TRANSCODE_VIDEO_CODEC.to_owned());
+            if let (Some(w), Some(h)) = (width, height) {
+                let (w, h) = decision::transcode_size(w, h);
+                (width, height) = (Some(w), Some(h));
+            }
+            range = "SDR";
+            ((kbps + AAC_KBPS) * 1500, (kbps + AAC_KBPS) * 1000)
+        }
+        _ => {
+            if let Some(v) = video
+                && let Some(c) = decision::codec_string(&v.codec, v.profile.as_deref(), v.level)
+            {
+                codecs.push(c);
+            }
+            if play.mode == Mode::AudioTranscode && audio.is_some() {
+                // ponytail: Source sizes include audio, but not the new AAC track. Budget its
+                // full bitrate conservatively until encoded segment sizes can be measured.
+                (peak + AAC_KBPS * 1500, average + AAC_KBPS * 1000)
+            } else {
+                (peak, average)
+            }
+        }
+    };
+    match (play.mode, audio) {
+        (Mode::Remux | Mode::Direct, Some(a)) => {
+            if let Some(c) = decision::codec_string(&a.codec, a.profile.as_deref(), None) {
+                codecs.push(c);
+            }
+        }
+        (_, Some(_)) => codecs.push("mp4a.40.2".to_owned()),
+        (_, None) => {}
+    }
+    Variant {
+        codecs,
+        width,
+        height,
+        frame_rate: video.and_then(|v| v.frame_rate),
+        range,
+        peak_bps: peak,
+        average_bps: average,
+    }
+}
+
+/// Constant shift of all segment timestamps. The first segment otherwise starts with negative
+/// decode times (B-frame delay, AAC priming); ffmpeg writes those as huge unsigned `tfdt` values,
+/// which AVPlayer tolerates but MSE players (hls.js) read as a 74-hour timeline.
+pub const TS_OFFSET: f64 = 10.0;
+
+/// Sample rate of transcoded audio, and samples per AAC frame.
+const AAC_RATE: i64 = 48_000;
+const AAC_FRAME: i64 = 1024;
+const AAC_KBPS: u64 = 192;
+
+/// First AAC frame boundary at or after `t` seconds (source time), in samples. Every segment
+/// puts its transcoded audio on this one grid, so consecutive cuts meet without gap or overlap.
+fn aac_grid(t: f64) -> i64 {
+    ((t * AAC_RATE as f64 - 1e-3) / AAC_FRAME as f64).ceil() as i64 * AAC_FRAME
+}
+
+/// Audio of one segment: exactly the packets from its start up to the next segment's start.
+///
+/// Each segment is its own ffmpeg run, and without this the cuts overlapped by 70 to 120 ms at
+/// every boundary (a copy cut starts with the audio packets before its cue, an AAC encode with
+/// its priming). AVPlayer plays the doubled samples, its audio clock falls behind the video
+/// (about 3 %), and after a while the sound stutters and drops out.
+///
+/// Copied audio keeps the source's packets, so the packet timestamps decide: a segment keeps what
+/// starts in `[start, next)`. Transcoded audio is decoded from a second input a second early,
+/// cut on the [`aac_grid`] two frames before the start (the encoder warms up on them and on its
+/// priming frame) and the encoded packets outside the segment's grid range are dropped.
+fn audio_args(a: &mut Vec<String>, seg: &Segment, first: bool, next: Option<f64>, copy: bool) {
+    let mut drop = Vec::new();
+    if copy {
+        if !first {
+            drop.push(format!("lt(pts*tb\\,{:.6})", seg.start));
+        }
+        if let Some(next) = next {
+            drop.push(format!("gte(pts*tb\\,{next:.6})"));
+        }
+        a.extend(["-c:a".into(), "copy".into()]);
+    } else {
+        let keep_from = if first { 0 } else { aac_grid(seg.start) };
+        let mut trim = format!("atrim=start_pts={}", keep_from - 2 * AAC_FRAME);
+        drop.push(format!("lt(pts\\,{keep_from})"));
+        if let Some(next) = next {
+            let keep_to = aac_grid(next);
+            trim.push_str(&format!(":end_pts={}", keep_to + 2 * AAC_FRAME));
+            drop.push(format!("gte(pts\\,{keep_to})"));
+        }
+        // The first segment starts at 0 on the grid even when the source's audio starts a little
+        // later (silence before it); the encoder's priming frame is dropped there too.
+        let resample = if first {
+            "aresample=48000:async=1:first_pts=0"
+        } else {
+            "aresample=48000"
+        };
+        // The trimmed samples are renumbered from the grid point they start on. Decoded frames
+        // carry the source's millisecond timestamps, so without this the encoded packets sat a
+        // few dozen samples off the grid, and the drop below lost or doubled a 21 ms frame at
+        // every third boundary (a DTS film: 13 lost, 23 doubled in 119 boundaries). AVPlayer
+        // plays the audio back to back, so the sound fell 0.18 s behind the picture every
+        // 12 minutes and was visibly late after about 40 (2026-11-18).
+        let base = if first { 0 } else { keep_from - 2 * AAC_FRAME };
+        a.extend([
+            "-af".into(),
+            format!("{resample},{trim},asetpts=N+{base}"),
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            format!("{AAC_KBPS}k"),
+            "-ac".into(),
+            "2".into(),
+            "-ar".into(),
+            AAC_RATE.to_string(),
+        ]);
+    }
+    if !drop.is_empty() {
+        a.extend(["-bsf:a".into(), format!("noise=drop={}", drop.join("+"))]);
+    }
+}
+
+/// Second input for transcoded audio: from a second before the segment to two AAC frames past
+/// the next segment's grid start (see [`audio_args`]).
+fn audio_input(a: &mut Vec<String>, file: &Path, seg: &Segment, first: bool, next: Option<f64>) {
+    if !first {
+        a.extend(["-ss".into(), format!("{:.3}", (seg.start - 1.0).max(0.0))]);
+    }
+    if let Some(next) = next {
+        let end = (aac_grid(next) + 2 * AAC_FRAME) as f64 / AAC_RATE as f64 + 0.1;
+        a.extend(["-to".into(), format!("{end:.3}")]);
+    }
+    a.extend(["-i".into(), file.to_string_lossy().into_owned()]);
+}
+
+/// ffmpeg arguments for one segment; `next` is the following segment's start (`None` for the
+/// last). Segments start on cue points: ffmpeg backs a seek off by up to 0.13 s when the video has
+/// B-frames, so copy modes seek 0.2 s past the start (still before the next cue) and land exactly
+/// on it. Timestamps are those of the source (`-copyts`) plus [`TS_OFFSET`]; the init segment is
+/// identical for every segment (no edit list). The video input stops at the segment's end (an
+/// input `-to`, so the transcoded audio can read past it).
+pub fn segment_args(
+    file: &Path,
+    seg: &Segment,
+    first: bool,
+    next: Option<f64>,
+    play: &PlayRow,
+    video: &Stream,
+    transcoding: &Transcoding,
+) -> Vec<String> {
+    let (mode, audio, video_kbps) = (play.mode, play.audio_stream, play.video_kbps);
+    let mut a: Vec<String> = ["-nostdin", "-v", "error"].map(String::from).to_vec();
+    let end = seg.start + seg.duration;
+    if mode == Mode::AudioTranscode {
+        a.push("-noaccurate_seek".into());
+    }
+    // Where the encoder is VideoToolbox (macOS) the decoder can be too: a 4K HEVC segment cuts
+    // about three times faster and the frames are the same; ffmpeg falls back to software when
+    // the hardware cannot decode the stream (issue #46).
+    if mode == Mode::VideoTranscode
+        && transcoding
+            .encoder
+            .as_deref()
+            .is_some_and(|e| e.ends_with("_videotoolbox"))
+    {
+        a.extend(["-hwaccel".into(), "videotoolbox".into()]);
+    }
+    if !first {
+        let offset = if mode == Mode::VideoTranscode {
+            0.0
+        } else {
+            0.2f64.min(seg.duration / 2.0)
+        };
+        a.extend(["-ss".into(), format!("{:.3}", seg.start + offset)]);
+    }
+    // `-to` refers to source time (`-copyts`); the offset only shifts what is written.
+    a.extend([
+        "-to".into(),
+        format!("{end:.3}"),
+        "-i".into(),
+        file.to_string_lossy().into_owned(),
+    ]);
+    let copy_audio = mode == Mode::Remux;
+    if audio.is_some() && !copy_audio {
+        audio_input(&mut a, file, seg, first, next);
+    }
+    a.extend([
+        "-copyts".into(),
+        "-output_ts_offset".into(),
+        format!("{TS_OFFSET:.0}"),
+    ]);
+    a.extend(["-map".into(), format!("0:{}", video.index)]);
+    if let Some(audio) = audio {
+        let input = if copy_audio { 0 } else { 1 };
+        a.extend(["-map".into(), format!("{input}:{audio}")]);
+    }
+    // Matroska chapters would become a text track in the fMP4, AVPlayer then refuses the
+    // stream (CoreMedia -12862, found with the S1 files in M3 phase 4).
+    a.extend(["-map_chapters".into(), "-1".into()]);
+    match mode {
+        Mode::VideoTranscode => {
+            let kbps = video_kbps.unwrap_or(8000);
+            let size = video
+                .width
+                .zip(video.height)
+                .map(|(w, h)| decision::transcode_size(w, h));
+            let hdr = decision::video_range(video.color_transfer.as_deref()) != "SDR";
+            let filters = match size {
+                // HDR to SDR as in the usual zimg chain (linear light, BT.709 primaries, Hable
+                // curve), scaled in the first step: float tone mapping at 4K takes twice as long.
+                Some((w, h)) if hdr && transcoding.tonemap => format!(
+                    "zscale=w={w}:h={h}:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,\
+                     tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv"
+                ),
+                Some((w, h)) => format!("scale={w}:{h}"),
+                None => "scale=-2:'min(ih,1080)'".to_owned(),
+            };
+            a.extend([
+                "-c:v".into(),
+                transcoding
+                    .encoder
+                    .as_deref()
+                    .unwrap_or("libopenh264")
+                    .into(),
+                "-b:v".into(),
+                format!("{kbps}k"),
+                "-maxrate".into(),
+                format!("{}k", kbps * 3 / 2),
+                "-bufsize".into(),
+                format!("{}k", kbps * 2),
+                "-vf".into(),
+                // `setparams` marks the frames BT.709: without the zscale chain they keep PQ and
+                // BT.2020, the output flags below do not override that, and AVPlayer refuses PQ in
+                // a variant announced as SDR (CoreMedia -12927, M3 phase 4).
+                format!("{filters},format=yuv420p,{SDR_FRAMES},setsar=1"),
+                "-tag:v".into(),
+                "avc1".into(),
+            ]);
+            // The output is SDR BT.709 either way; without tone mapping an HDR source looks pale
+            // but plays (logged once at start, see `main`).
+            a.extend(
+                [
+                    "-color_primaries",
+                    "bt709",
+                    "-color_trc",
+                    "bt709",
+                    "-colorspace",
+                    "bt709",
+                ]
+                .map(String::from),
+            );
+        }
+        _ => {
+            a.extend(["-c:v".into(), "copy".into()]);
+            match video.codec.as_str() {
+                "hevc" => {
+                    // The copied stream must say the level the playlist announces: the Apple TV
+                    // checks both. The sizes and bit rates of a 6.2 BD encode fit 5.1 anyway.
+                    if video
+                        .level
+                        .is_some_and(|l| l > decision::HLS_MAX_HEVC_LEVEL)
+                    {
+                        a.extend([
+                            "-bsf:v".into(),
+                            format!(
+                                "hevc_metadata=level={:.1}",
+                                f64::from(decision::HLS_MAX_HEVC_LEVEL) / 30.0
+                            ),
+                        ]);
+                    }
+                    a.extend(["-tag:v".into(), "hvc1".into()]);
+                }
+                "h264" => a.extend(["-tag:v".into(), "avc1".into()]),
+                _ => {}
+            }
+        }
+    }
+    if audio.is_some() {
+        audio_args(&mut a, seg, first, next, copy_audio);
+    }
+    a.extend(
+        [
+            "-use_editlist",
+            "0",
+            "-avoid_negative_ts",
+            "disabled",
+            "-f",
+            "mp4",
+            "-movflags",
+            "+frag_keyframe+empty_moov+default_base_moof+frag_discont+delay_moov",
+            "pipe:1",
+        ]
+        .map(String::from)
+        .to_vec(),
+    );
+    a
+}
+
+/// Splits fragmented MP4 output into the init segment (ftyp, moov) and the media segment (moof, mdat).
+pub fn split_fmp4(data: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let (mut init, mut media) = (Vec::new(), Vec::new());
+    let mut i = 0usize;
+    while i + 8 <= data.len() {
+        let size32 = u32::from_be_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as u64;
+        let kind = &data[i + 4..i + 8];
+        let size = match size32 {
+            1 if i + 16 <= data.len() => {
+                u64::from_be_bytes(data[i + 8..i + 16].try_into().unwrap_or([0; 8]))
+            }
+            0 => (data.len() - i) as u64,
+            s => s,
+        } as usize;
+        if size < 8 || i + size > data.len() {
+            return Err("truncated MP4 box".into());
+        }
+        let boxed = &data[i..i + size];
+        match kind {
+            b"ftyp" | b"moov" => init.extend_from_slice(boxed),
+            b"moof" | b"mdat" => media.extend_from_slice(boxed),
+            _ => {}
+        }
+        i += size;
+    }
+    if init.is_empty() || media.is_empty() {
+        return Err("ffmpeg produced no fragment".into());
+    }
+    Ok((init, media))
+}
+
+/// Runs ffmpeg and returns its output; kills it when `cancel` turns true (issue #46).
+fn run_ffmpeg(ffmpeg: &Path, args: &[String], cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+    let mut child = Command::new(ffmpeg)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("ffmpeg could not be started: {e}"))?;
+    let mut stdout = child.stdout.take().ok_or("no stdout")?;
+    let mut stderr = child.stderr.take().ok_or("no stderr")?;
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        stdout.read_to_end(&mut out).map(|_| out)
+    });
+    let errors = std::thread::spawn(move || {
+        let mut out = String::new();
+        let _ = stderr.read_to_string(&mut out);
+        out
+    });
+    let deadline = Instant::now() + SEGMENT_TIMEOUT;
+    let status = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) => break status,
+            None if Instant::now() > deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("ffmpeg timed out".into());
+            }
+            None if cancel.load(Ordering::Relaxed) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("cancelled: the request went away".into());
+            }
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+    };
+    let out = reader
+        .join()
+        .map_err(|_| "reader panicked".to_owned())?
+        .map_err(|e| e.to_string())?;
+    let message = errors.join().unwrap_or_default();
+    if !status.success() {
+        return Err(format!("ffmpeg failed: {}", message.trim()));
+    }
+    Ok(out)
+}
+
+/// Length of the cut that only serves the init segment.
+const INIT_CUT: f64 = 1.0;
+
+/// Segments for cutting the init segment of an audio transcode: the first second of the first
+/// segment, followed by the rest so the cut stays bounded. `ftyp` and `moov` come out byte for
+/// byte as from the whole first segment (checked on a DTS film, DTS to AAC), but the 4K cut took
+/// 2.3 s on an Intel Mac mini instead of 0.14 s and ran next to the cut of the segment the player
+/// starts with. Only there: the encoder reads its own audio input, whereas a remux copies the
+/// audio packets of the one input, and a file that stores them late has none in the first
+/// second; ffmpeg then writes the `moov` without the AC-3 setup and AVPlayer waits forever
+/// (an AC-3 film in the tvOS simulator).
+fn init_plan(segments: &[Segment]) -> [Segment; 2] {
+    let first = &segments[0];
+    let short = first.duration.min(INIT_CUT);
+    [
+        Segment {
+            start: first.start,
+            duration: short,
+            bytes: None,
+        },
+        Segment {
+            start: first.start + short,
+            duration: (first.duration - short).max(0.0),
+            bytes: None,
+        },
+    ]
+}
+
+/// Init and media part of one cut segment.
+type Cut = Arc<(Vec<u8>, Vec<u8>)>;
+
+/// Video transcodes per playback: recently cut segments and a queue.
+///
+/// Cuts are shared by playback and index: `init.mp4` and `0.m4s` come from the same cut, and a
+/// player asking twice starts one ffmpeg, not two. Cuts of one playback run one after another:
+/// AVPlayer prefetches several segments at once, three parallel 4K HDR cuts took 11 to 12 s each,
+/// longer than the segments last, and AVPlayer gave up on them (-12889); in a queue each takes
+/// about 3 s (M3 phase 4). The queue serves the earliest waiting segment first, and a request
+/// that goes away (AVPlayer cancels its prefetches on a seek) leaves the queue and kills its
+/// ffmpeg, so a seek no longer waits behind cuts nobody wants (issue #46). Failed cuts are not
+/// kept.
+#[derive(Default)]
+pub struct Rendered {
+    cells: Mutex<VecDeque<((i64, usize), CutCell)>>,
+    lanes: Mutex<VecDeque<(i64, Lane)>>,
+}
+
+type CutCell = Arc<tokio::sync::OnceCell<Cut>>;
+type Lane = Arc<LaneQueue>;
+
+/// One playback's cuts, one at a time, the lowest waiting segment index first.
+#[derive(Default)]
+pub struct LaneQueue {
+    state: Mutex<LaneState>,
+    changed: tokio::sync::Notify,
+}
+
+#[derive(Default)]
+struct LaneState {
+    busy: bool,
+    /// Indices of the requests waiting for their turn (one entry per request).
+    waiting: Vec<usize>,
+}
+
+/// A request's place in the queue; leaving early (dropped request) gives the place up.
+struct LaneWaiter<'a> {
+    lane: &'a LaneQueue,
+    index: Option<usize>,
+}
+
+/// The right to cut; the next waiting request goes on when it is dropped.
+struct LaneTurn<'a>(&'a LaneQueue);
+
+impl LaneQueue {
+    fn state(&self) -> std::sync::MutexGuard<'_, LaneState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    async fn turn(&self, index: usize) -> LaneTurn<'_> {
+        self.state().waiting.push(index);
+        let mut waiter = LaneWaiter {
+            lane: self,
+            index: Some(index),
+        };
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            {
+                let mut state = self.state();
+                if !state.busy && state.waiting.iter().min() == Some(&index) {
+                    state.busy = true;
+                    if let Some(at) = state.waiting.iter().position(|i| *i == index) {
+                        state.waiting.swap_remove(at);
+                    }
+                    waiter.index = None;
+                    return LaneTurn(self);
+                }
+            }
+            changed.await;
+        }
+    }
+}
+
+impl Drop for LaneWaiter<'_> {
+    fn drop(&mut self) {
+        if let Some(index) = self.index {
+            let mut state = self.lane.state();
+            if let Some(at) = state.waiting.iter().position(|i| *i == index) {
+                state.waiting.swap_remove(at);
+            }
+            drop(state);
+            self.lane.changed.notify_waiters();
+        }
+    }
+}
+
+impl Drop for LaneTurn<'_> {
+    fn drop(&mut self) {
+        self.0.state().busy = false;
+        self.0.changed.notify_waiters();
+    }
+}
+
+/// Sets the flag when the request's future is dropped, so its ffmpeg gets killed.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Cuts kept. Only video transcodes go through here (1080p, about 10 to 30 MB per cut); remux
+/// cuts are cheap to repeat and can be 50 MB and more in 4K.
+const RENDERED_KEEP: usize = 6;
+/// Playbacks with a queue; older ones have ended long ago.
+const LANES_KEEP: usize = 32;
+
+/// Entry for `key`, created and appended when missing; the oldest beyond `keep` are dropped.
+fn entry<K: PartialEq, V: Clone + Default>(
+    list: &Mutex<VecDeque<(K, V)>>,
+    key: K,
+    keep: usize,
+) -> V {
+    let mut list = list.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, value)) = list.iter().find(|(k, _)| *k == key) {
+        return value.clone();
+    }
+    let value = V::default();
+    list.push_back((key, value.clone()));
+    while list.len() > keep {
+        list.pop_front();
+    }
+    value
+}
+
+impl Rendered {
+    fn cell(&self, key: (i64, usize)) -> CutCell {
+        entry(&self.cells, key, RENDERED_KEEP)
+    }
+
+    fn lane(&self, play: i64) -> Lane {
+        entry(&self.lanes, play, LANES_KEEP)
+    }
+}
+
+/// One segment, cut once and shared (see [`Rendered`]).
+async fn render(
+    state: &AppState,
+    file: &PlayableFile,
+    play: &PlayRow,
+    segments: &[Segment],
+    index: usize,
+) -> Result<Cut, ApiError> {
+    if play.mode != Mode::VideoTranscode {
+        return cut(state, file, play, segments, index).await.map(Arc::new);
+    }
+    let rendered = state.rendered();
+    let cell = rendered.cell((play.id, index));
+    cell.get_or_try_init(|| async {
+        let lane = rendered.lane(play.id);
+        let _turn = lane.turn(index).await;
+        cut(state, file, play, segments, index).await.map(Arc::new)
+    })
+    .await
+    .cloned()
+}
+
+/// Cuts one segment; caches the init segment with the playback on first use.
+async fn cut(
+    state: &AppState,
+    file: &PlayableFile,
+    play: &PlayRow,
+    segments: &[Segment],
+    index: usize,
+) -> Result<(Vec<u8>, Vec<u8>), ApiError> {
+    let video = file
+        .streams
+        .iter()
+        .find(|s| s.index == play.video_stream)
+        .cloned()
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::CONFLICT,
+                "unsupported_media",
+                "video stream missing",
+            )
+        })?;
+    let transcoding = state.transcoding();
+    let args = segment_args(
+        &file.path,
+        &segments[index],
+        index == 0,
+        segments.get(index + 1).map(|s| s.start),
+        play,
+        &video,
+        transcoding,
+    );
+    let _permit = if play.mode == Mode::VideoTranscode {
+        Some(
+            state
+                .video_permits()
+                .acquire()
+                .await
+                .map_err(ApiError::internal)?,
+        )
+    } else {
+        None
+    };
+    let ffmpeg = transcoding.ffmpeg.clone();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let _cancel = CancelOnDrop(cancel.clone());
+    let last = index + 1 == segments.len();
+    let end = segments[index].start + segments[index].duration;
+    let (init, media) = tokio::task::spawn_blocking(move || {
+        let (init, media) = run_ffmpeg(&ffmpeg, &args, &cancel).and_then(|out| split_fmp4(&out))?;
+        if last {
+            return Ok((init, media));
+        }
+        // Video is mapped first, so it is track 1.
+        let scale = crate::fmp4::timescales(&init)?
+            .into_iter()
+            .find(|(id, _)| *id == 1)
+            .map(|(_, s)| s)
+            .ok_or("no video track in init segment")?;
+        let media = crate::fmp4::trim_video_tail(&media, 1, scale, end + TS_OFFSET)?;
+        Ok::<_, String>((init, media))
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(|e| {
+        let _ = symaira_core_log::default_logger().warn(format!("segment {index} failed: {e}"));
+        ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "segment_failed",
+            "the segment could not be produced",
+        )
+    })?;
+    if play.init.is_none() {
+        state
+            .with_store(|s| s.set_init(play.id, &init))?
+            .map_err(ApiError::internal)?;
+    }
+    Ok((init, media))
+}
+
+/// Which bytes to send for a `Range` header value: `(start, end, partial)`, `None` when
+/// unsatisfiable. Without a range or with an open end at most [`RANGE_CHUNK`] goes out.
+pub fn served_range(range: Option<&str>, size: u64) -> Option<(u64, u64, bool)> {
+    let Some(value) = range else {
+        return Some(if size <= RANGE_CHUNK {
+            (0, size.saturating_sub(1), false)
+        } else {
+            (0, RANGE_CHUNK - 1, true)
+        });
+    };
+    let (start, end) = parse_range(value, size)?;
+    let open = value
+        .strip_prefix("bytes=")
+        .and_then(|s| s.split(',').next())
+        .is_some_and(|s| s.trim().ends_with('-'));
+    Some(if open {
+        (start, end.min(start + RANGE_CHUNK - 1), true)
+    } else {
+        (start, end, true)
+    })
+}
+
+/// Bytes `start..=end` of a file, read on the blocking pool and handed over in blocks.
+struct FileRange(tokio::sync::mpsc::Receiver<std::io::Result<axum::body::Bytes>>);
+
+impl futures_core::Stream for FileRange {
+    type Item = std::io::Result<axum::body::Bytes>;
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        self.0.poll_recv(cx)
+    }
+}
+
+fn file_range(mut f: std::fs::File, start: u64, end: u64) -> FileRange {
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    tokio::task::spawn_blocking(move || {
+        if let Err(e) = f.seek(SeekFrom::Start(start)) {
+            let _ = tx.blocking_send(Err(e));
+            return;
+        }
+        let mut left = end + 1 - start;
+        while left > 0 {
+            let mut buf = vec![0u8; READ_BLOCK.min(left as usize)];
+            let item = f.read_exact(&mut buf).map(|()| buf.into());
+            let failed = item.is_err();
+            // The player went away when the receiver is gone.
+            if tx.blocking_send(item).is_err() || failed {
+                return;
+            }
+            left -= READ_BLOCK.min(left as usize) as u64;
+        }
+    });
+    FileRange(rx)
+}
+
+/// Direct play with byte ranges, streamed from disk.
+async fn direct(file: &PlayableFile, headers: &HeaderMap) -> Result<Response, ApiError> {
+    let mime = if file.container.contains("mp4") || file.container.contains("mov") {
+        "video/mp4"
+    } else {
+        "application/octet-stream"
+    };
+    serve_file(file.path.clone(), file.size, mime, headers).await
+}
+
+/// A file from disk with byte ranges (direct play, books and audiobooks).
+pub(crate) async fn serve_file(
+    path: std::path::PathBuf,
+    size: u64,
+    mime: &'static str,
+    headers: &HeaderMap,
+) -> Result<Response, ApiError> {
+    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let Some((start, end, partial)) = served_range(range, size) else {
+        let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+        if let Ok(v) = HeaderValue::from_str(&format!("bytes */{size}")) {
+            response.headers_mut().insert(header::CONTENT_RANGE, v);
+        }
+        return Ok(response);
+    };
+    let unreadable = |_| {
+        ApiError::new(
+            StatusCode::CONFLICT,
+            "file_unreadable",
+            "the file cannot be read",
+        )
+    };
+    let f = tokio::task::spawn_blocking(move || std::fs::File::open(path))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(unreadable)?;
+    let mut response = axum::body::Body::from_stream(file_range(f, start, end)).into_response();
+    let h = response.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&(end + 1 - start).to_string()) {
+        h.insert(header::CONTENT_LENGTH, v);
+    }
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    if partial {
+        *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+        if let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{end}/{size}")) {
+            response.headers_mut().insert(header::CONTENT_RANGE, v);
+        }
+    }
+    Ok(response)
+}
+
+/// `bytes=a-b`, `bytes=a-`, `bytes=-n`; `None` when unsatisfiable. Multiple ranges use the first.
+pub fn parse_range(value: &str, size: u64) -> Option<(u64, u64)> {
+    let spec = value.strip_prefix("bytes=")?.split(',').next()?.trim();
+    let (a, b) = spec.split_once('-')?;
+    if size == 0 {
+        return None;
+    }
+    let (start, end) = match (a.trim(), b.trim()) {
+        ("", n) => {
+            let n: u64 = n.parse().ok()?;
+            (size.saturating_sub(n.min(size)), size - 1)
+        }
+        (a, "") => (a.parse().ok()?, size - 1),
+        (a, b) => (a.parse().ok()?, b.parse::<u64>().ok()?.min(size - 1)),
+    };
+    (start <= end && start < size).then_some((start, end))
+}
+
+#[cfg(all(test, unix))]
+mod flow {
+    use axum::Router;
+    use axum::http::StatusCode;
+    use serde_json::{Value, json};
+    use symmedia_domain::permissions::Template;
+
+    use crate::accounts::AccountKind;
+    use crate::auth;
+    use crate::server::testing::*;
+    use crate::server::{AppState, router};
+
+    const SAMPLE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/keyframes_2s.mkv"
+    );
+
+    fn tools_present() -> bool {
+        ["ffmpeg", "ffprobe"].iter().all(|t| {
+            std::process::Command::new(t)
+                .arg("-version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+        })
+    }
+
+    async fn call(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        token: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        send(app, request(method, uri, Some(token), body)).await
+    }
+
+    async fn get_bytes(app: &Router, uri: &str) -> (StatusCode, Vec<u8>, String) {
+        use http_body_util::BodyExt;
+        let response = send_raw(app, get_req(uri)).await;
+        let status = response.status();
+        let kind = response
+            .headers()
+            .get("content-type")
+            .map(|v| v.to_str().unwrap().to_owned())
+            .unwrap_or_default();
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec();
+        (status, body, kind)
+    }
+
+    fn login(state: &AppState, account: i64) -> String {
+        let token = auth::new_token().unwrap();
+        state
+            .with_store(|s| s.create_session(account, &token))
+            .unwrap()
+            .unwrap();
+        token
+    }
+
+    /// Phase 7 with real ffmpeg on a real (generated) Matroska file: decision, own playlists,
+    /// segments, progress, stream limit and the per-segment token check (R09 to R11, R51, R53).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn playback_flow_with_real_ffmpeg() {
+        if !tools_present() {
+            eprintln!("SKIPPED playback_flow_with_real_ffmpeg: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        let (_dir, state) = state();
+        let state = state.with_ffprobe("ffprobe".into());
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let media = tempfile::tempdir().unwrap();
+        let film = media.path().join("Film (2020)");
+        std::fs::create_dir_all(&film).unwrap();
+        std::fs::copy(SAMPLE, film.join("Film.mkv")).unwrap();
+        let (_, created) = call(&app, "POST", "/api/v1/libraries", &owner,
+            json!({"name": "Filme", "kind": "movie", "path": media.path(), "preferred_languages": ["ger"]})).await;
+        let library = created["id"].as_i64().unwrap();
+        crate::server::testing::scan(&app, &state, &owner, library).await;
+        let (_, files) = call(
+            &app,
+            "GET",
+            &format!("/api/v1/libraries/{library}/files"),
+            &owner,
+            json!(null),
+        )
+        .await;
+        let file = files["files"][0]["id"].as_i64().unwrap();
+
+        // A device without HLS cannot take a Matroska file.
+        let (status, body) = call(
+            &app,
+            "POST",
+            "/api/v1/playback",
+            &owner,
+            json!({"file_id": file, "capabilities": {"hls": false}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["error"]["details"]["reason"], "needs_hls");
+
+        let (status, play) = call(
+            &app,
+            "POST",
+            "/api/v1/playback",
+            &owner,
+            json!({"file_id": file, "capabilities": {"video": ["h264"], "audio": ["aac"]}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{play}");
+        assert_eq!(
+            (play["mode"].as_str(), play["reason"].as_str()),
+            (Some("remux"), Some("container_matroska"))
+        );
+        let base = play["url"]
+            .as_str()
+            .unwrap()
+            .trim_end_matches("master.m3u8")
+            .to_owned();
+
+        let (status, master, kind) = get_bytes(&app, &format!("{base}master.m3u8")).await;
+        assert_eq!(
+            (status, kind.as_str()),
+            (StatusCode::OK, "application/vnd.apple.mpegurl")
+        );
+        let master = String::from_utf8(master).unwrap();
+        assert!(
+            master.contains("CODECS=\"avc1.4D000B,mp4a.40.2\",RESOLUTION=160x90"),
+            "{master}"
+        );
+        let (_, media_pl, _) = get_bytes(&app, &format!("{base}media.m3u8")).await;
+        let media_pl = String::from_utf8(media_pl).unwrap();
+        assert!(
+            media_pl.contains("#EXTINF:6.000,\n0.m4s\n#EXTINF:4.021,\n1.m4s\n#EXT-X-ENDLIST"),
+            "{media_pl}"
+        );
+        let (status, init, _) = get_bytes(&app, &format!("{base}init.mp4")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(&init[4..8], b"ftyp");
+        for n in 0..2 {
+            let (status, seg, kind) = get_bytes(&app, &format!("{base}{n}.m4s")).await;
+            assert_eq!(
+                (status, kind.as_str()),
+                (StatusCode::OK, "video/iso.segment")
+            );
+            assert_eq!(&seg[4..8], b"moof");
+            // MSE players reject negative decode times (B-frames, AAC priming) as huge values.
+            let times = crate::fmp4::decode_times(&seg).unwrap();
+            assert!(
+                !times.is_empty() && times.iter().all(|(_, t)| *t >= 0),
+                "segment {n}: {times:?}"
+            );
+        }
+        let (status, _, _) = get_bytes(&app, &format!("{base}2.m4s")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // Progress and "continue watching" for the active profile (R11).
+        let (status, _) = call(
+            &app,
+            "PUT",
+            "/api/v1/progress",
+            &owner,
+            json!({"file_id": file, "position": -1}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = call(
+            &app,
+            "PUT",
+            "/api/v1/progress",
+            &owner,
+            json!({"file_id": file, "position": 4.5, "duration": 10.0}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, again) = call(
+            &app,
+            "POST",
+            "/api/v1/playback",
+            &owner,
+            json!({"file_id": file, "capabilities": {"video": ["h264"], "audio": ["aac"]}}),
+        )
+        .await;
+        assert_eq!(again["resume"]["position"], 4.5);
+        // The new playback of this device replaced the old one.
+        let (status, _, _) = get_bytes(&app, &format!("{base}0.m4s")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // Stream limit across devices (R51), and a lock ends the stream at the next segment (R53).
+        let mut set = Template::WatchOnly.permission_set();
+        set.streams_max = Some(1);
+        let guest = state
+            .with_store(|s| s.create_account("Gast", AccountKind::Guest, "x", &set))
+            .unwrap()
+            .unwrap();
+        let (phone, tv) = (login(&state, guest), login(&state, guest));
+        let body = json!({"file_id": file, "capabilities": {"video": ["h264"], "audio": ["aac"]}});
+        let (status, first) = call(&app, "POST", "/api/v1/playback", &phone, body.clone()).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (status, refused) = call(&app, "POST", "/api/v1/playback", &tv, body.clone()).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(refused["error"]["code"], "stream_limit_reached");
+        let guest_base = first["url"]
+            .as_str()
+            .unwrap()
+            .trim_end_matches("master.m3u8")
+            .to_owned();
+        let (status, _, _) = get_bytes(&app, &format!("{guest_base}0.m4s")).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = call(
+            &app,
+            "POST",
+            &format!("/api/v1/accounts/{guest}/disable"),
+            &owner,
+            json!(null),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, _, _) = get_bytes(&app, &format!("{guest_base}1.m4s")).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        // Ending a playback is final.
+        let token = again["playback"].as_str().unwrap();
+        let (status, _) = call(
+            &app,
+            "DELETE",
+            &format!("/api/v1/playback/{token}"),
+            &owner,
+            json!(null),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, _, _) = get_bytes(&app, &format!("/api/v1/stream/{token}/master.m3u8")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // The continue list knows only matched titles; this test has no metadata source.
+        let (status, items) = call(&app, "GET", "/api/v1/continue", &owner, json!(null)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(items["items"].as_array().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranges() {
+        assert_eq!(parse_range("bytes=0-", 100), Some((0, 99)));
+        assert_eq!(parse_range("bytes=10-19", 100), Some((10, 19)));
+        assert_eq!(parse_range("bytes=-10", 100), Some((90, 99)));
+        assert_eq!(parse_range("bytes=90-200", 100), Some((90, 99)));
+        assert_eq!(parse_range("bytes=100-", 100), None);
+        assert_eq!(parse_range("items=0-1", 100), None);
+    }
+
+    #[test]
+    fn rendered_shares_cuts_and_keeps_few() {
+        let rendered = Rendered::default();
+        let first = rendered.cell((1, 0));
+        assert!(
+            Arc::ptr_eq(&first, &rendered.cell((1, 0))),
+            "init and 0.m4s share a cut"
+        );
+        assert!(!Arc::ptr_eq(&first, &rendered.cell((2, 0))), "per playback");
+        for i in 1..=RENDERED_KEEP {
+            rendered.cell((1, i));
+        }
+        assert!(
+            !Arc::ptr_eq(&first, &rendered.cell((1, 0))),
+            "oldest cut dropped"
+        );
+        let lane = rendered.lane(7);
+        assert!(
+            Arc::ptr_eq(&lane, &rendered.lane(7)),
+            "one queue per playback"
+        );
+        assert!(!Arc::ptr_eq(&lane, &rendered.lane(8)));
+    }
+
+    #[tokio::test]
+    async fn lane_serves_the_earliest_segment_first_and_forgets_dropped_requests() {
+        let lane = Arc::new(LaneQueue::default());
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let first = lane.turn(5).await;
+        let mut tasks = Vec::new();
+        // A prefetch that AVPlayer cancels, then the seek target and the segment after it, in
+        // the order AVPlayer asked for them.
+        let cancelled = {
+            let lane = lane.clone();
+            tokio::spawn(async move {
+                let _turn = lane.turn(1).await;
+                unreachable!("a dropped request never gets its turn");
+            })
+        };
+        for index in [9, 8] {
+            let (lane, order) = (lane.clone(), order.clone());
+            tasks.push(tokio::spawn(async move {
+                let _turn = lane.turn(index).await;
+                order.lock().unwrap().push(index);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }));
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        cancelled.abort();
+        let _ = cancelled.await;
+        drop(first);
+        for task in tasks {
+            task.await.unwrap();
+        }
+        assert_eq!(*order.lock().unwrap(), vec![8, 9]);
+        assert!(lane.state().waiting.is_empty() && !lane.state().busy);
+    }
+
+    #[test]
+    fn ffmpeg_is_killed_when_the_request_goes_away() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(CancelOnDrop(flag));
+        });
+        let started = Instant::now();
+        let result = run_ffmpeg(Path::new("/bin/sleep"), &["30".to_owned()], &cancel);
+        assert!(result.unwrap_err().starts_with("cancelled"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn closed_ranges_are_served_in_full() {
+        let size = 3 * RANGE_CHUNK;
+        // AVFoundation asks for the whole file as a closed range and wants all of it.
+        let whole = format!("bytes=0-{}", size - 1);
+        assert_eq!(served_range(Some(&whole), size), Some((0, size - 1, true)));
+        assert_eq!(served_range(Some("bytes=0-1"), size), Some((0, 1, true)));
+        // Open ends and no range at all stay chunked.
+        assert_eq!(
+            served_range(Some("bytes=10-"), size),
+            Some((10, 10 + RANGE_CHUNK - 1, true))
+        );
+        assert_eq!(served_range(None, size), Some((0, RANGE_CHUNK - 1, true)));
+        assert_eq!(served_range(None, 100), Some((0, 99, false)));
+        assert_eq!(
+            served_range(Some("bytes=-10"), size),
+            Some((size - 10, size - 1, true))
+        );
+        assert_eq!(served_range(Some(&format!("bytes={size}-")), size), None);
+    }
+
+    #[test]
+    fn remote_detection() {
+        let none = HeaderMap::new();
+        assert!(!is_remote(None, &none));
+        assert!(!is_remote(Some("192.168.1.5".parse().unwrap()), &none));
+        assert!(is_remote(Some("100.101.1.2".parse().unwrap()), &none));
+        let mut proxied = HeaderMap::new();
+        proxied.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("203.0.113.9, 10.0.0.1"),
+        );
+        assert!(is_remote(Some("127.0.0.1".parse().unwrap()), &proxied));
+        assert!(!is_remote(Some("::1".parse().unwrap()), &none));
+        // A public peer cannot pretend to be local.
+        let mut fake = HeaderMap::new();
+        fake.insert("x-forwarded-for", HeaderValue::from_static("192.168.0.2"));
+        assert!(is_remote(Some("203.0.113.9".parse().unwrap()), &fake));
+    }
+
+    #[test]
+    fn spoofed_forwarded_for_hops_cannot_hide_a_remote_client() {
+        let local = Some("127.0.0.1".parse().unwrap());
+        let mut spoofed = HeaderMap::new();
+        spoofed.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("127.0.0.1, 198.51.100.7"),
+        );
+        assert!(is_remote(local, &spoofed));
+
+        let mut multi = HeaderMap::new();
+        multi.append("x-forwarded-for", HeaderValue::from_static("127.0.0.1"));
+        multi.append("x-forwarded-for", HeaderValue::from_static("198.51.100.7"));
+        assert!(is_remote(local, &multi));
+
+        let mut malformed = HeaderMap::new();
+        malformed.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("127.0.0.1, not-an-ip"),
+        );
+        assert!(is_remote(local, &malformed));
+
+        let mut lan_via_proxy = HeaderMap::new();
+        lan_via_proxy.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("192.168.178.20, 127.0.0.1"),
+        );
+        assert!(!is_remote(local, &lan_via_proxy));
+    }
+
+    #[test]
+    fn copy_segments_seek_past_the_cue() {
+        let video = Stream {
+            index: 0,
+            kind: StreamKind::Video,
+            codec: "hevc".into(),
+            profile: None,
+            level: None,
+            language: None,
+            title: None,
+            channels: None,
+            width: None,
+            height: None,
+            pix_fmt: None,
+            color_transfer: None,
+            frame_rate: None,
+            sample_rate: None,
+            default: true,
+        };
+        let seg = Segment {
+            start: 12.0,
+            duration: 6.0,
+            bytes: None,
+        };
+        let mut play = PlayRow {
+            id: 1,
+            session_hash: String::new(),
+            file_id: 1,
+            mode: Mode::Remux,
+            video_stream: 0,
+            audio_stream: Some(1),
+            video_kbps: None,
+            init: None,
+        };
+        let args = segment_args(
+            Path::new("/m/a.mkv"),
+            &seg,
+            false,
+            Some(18.0),
+            &play,
+            &video,
+            &Transcoding::default(),
+        );
+        let joined = args.join(" ");
+        assert!(joined.contains("-ss 12.200 -to 18.000 -i /m/a.mkv -copyts -output_ts_offset 10 -map 0:0 -map 0:1 -map_chapters -1 -c:v copy -tag:v hvc1 -c:a copy"), "{joined}");
+        // A level above what HLS allows is rewritten in the copied stream.
+        let high = Stream {
+            level: Some(186),
+            ..video.clone()
+        };
+        let joined = segment_args(
+            Path::new("/m/a.mkv"),
+            &seg,
+            false,
+            Some(18.0),
+            &play,
+            &high,
+            &Transcoding::default(),
+        )
+        .join(" ");
+        assert!(
+            joined.contains("-c:v copy -bsf:v hevc_metadata=level=5.1 -tag:v hvc1"),
+            "{joined}"
+        );
+        // Copied audio keeps exactly the packets that start inside the segment.
+        assert!(
+            joined.contains("-bsf:a noise=drop=lt(pts*tb\\,12.000000)+gte(pts*tb\\,18.000000)"),
+            "{joined}"
+        );
+        play.mode = Mode::AudioTranscode;
+        let args = segment_args(
+            Path::new("/m/a.mkv"),
+            &seg,
+            true,
+            Some(18.0),
+            &play,
+            &video,
+            &Transcoding::default(),
+        );
+        let joined = args.join(" ");
+        assert!(
+            joined.starts_with("-nostdin -v error -noaccurate_seek -to 18.000 -i /m/a.mkv -to 18.148 -i /m/a.mkv -copyts"),
+            "{joined}"
+        );
+        // First segment: the grid starts at 0, the priming frame goes, the end is the grid point
+        // at or after 18 s (18 s is 864000 samples, a multiple of 1024 is 864256).
+        assert!(joined.contains("-map 0:0 -map 1:1"), "{joined}");
+        assert!(joined.contains("-af aresample=48000:async=1:first_pts=0,atrim=start_pts=-2048:end_pts=866304,asetpts=N+0 -c:a aac -b:a 192k -ac 2 -ar 48000 -bsf:a noise=drop=lt(pts\\,0)+gte(pts\\,864256)"), "{joined}");
+        // A later segment decodes its audio from a second early and starts on the same grid
+        // point the one before ended on.
+        let joined = segment_args(
+            Path::new("/m/a.mkv"),
+            &Segment {
+                start: 18.0,
+                duration: 6.0,
+                bytes: None,
+            },
+            false,
+            None,
+            &play,
+            &video,
+            &Transcoding::default(),
+        )
+        .join(" ");
+        assert!(
+            joined.contains("-ss 17.000 -i /m/a.mkv -copyts"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("-af aresample=48000,atrim=start_pts=862208,asetpts=N+862208 -c:a aac"),
+            "{joined}"
+        );
+        assert!(joined.contains("noise=drop=lt(pts\\,864256) "), "{joined}");
+        // HDR 4K scope for an SDR screen: tone mapped, fitted into 1920x1080, tagged BT.709.
+        play.mode = Mode::VideoTranscode;
+        let hdr = Stream {
+            width: Some(3840),
+            height: Some(1608),
+            color_transfer: Some("smpte2084".into()),
+            ..video.clone()
+        };
+        let tonemap = Transcoding {
+            tonemap: true,
+            ..Transcoding::default()
+        };
+        let joined = segment_args(
+            Path::new("/m/a.mkv"),
+            &seg,
+            true,
+            Some(18.0),
+            &play,
+            &hdr,
+            &tonemap,
+        )
+        .join(" ");
+        assert!(joined.contains("-vf zscale=w=1920:h=804:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709,setsar=1"), "{joined}");
+        assert!(joined.contains("-color_primaries bt709 -color_trc bt709 -colorspace bt709"));
+        // Without the filters the picture is only scaled, but still marked BT.709.
+        let joined = segment_args(
+            Path::new("/m/a.mkv"),
+            &seg,
+            true,
+            Some(18.0),
+            &play,
+            &hdr,
+            &Transcoding::default(),
+        )
+        .join(" ");
+        assert!(
+            joined.contains(&format!(
+                "-vf scale=1920:804,format=yuv420p,{SDR_FRAMES},setsar=1"
+            )),
+            "{joined}"
+        );
+        assert!(
+            !joined.contains("-hwaccel"),
+            "software encoder, software decoder"
+        );
+        // With VideoToolbox encoding the decoder runs on it too, before the input (issue #46).
+        let toolbox = Transcoding {
+            encoder: Some("h264_videotoolbox".into()),
+            ..Transcoding::default()
+        };
+        let joined = segment_args(
+            Path::new("/m/a.mkv"),
+            &seg,
+            true,
+            Some(18.0),
+            &play,
+            &hdr,
+            &toolbox,
+        )
+        .join(" ");
+        assert!(
+            joined.starts_with("-nostdin -v error -hwaccel videotoolbox -to 18.000 -i /m/a.mkv -to 18.148 -i /m/a.mkv"),
+            "{joined}"
+        );
+        play.mode = Mode::Remux;
+        let joined = segment_args(
+            Path::new("/m/a.mkv"),
+            &seg,
+            true,
+            Some(18.0),
+            &play,
+            &hdr,
+            &toolbox,
+        )
+        .join(" ");
+        assert!(!joined.contains("-hwaccel"), "remux decodes nothing");
+    }
+
+    #[test]
+    fn init_cut_is_the_first_second_and_stays_bounded() {
+        let seg = |start: f64, duration: f64| Segment {
+            start,
+            duration,
+            bytes: None,
+        };
+        let plan = init_plan(&[seg(0.0, 6.131), seg(6.131, 6.465)]);
+        assert_eq!((plan[0].start, plan[0].duration), (0.0, 1.0));
+        // The second entry gives the cut its end (`next`), so the audio input stops there.
+        assert_eq!(plan[1].start, 1.0);
+        let short = init_plan(&[seg(0.0, 0.5)]);
+        assert_eq!(
+            (short[0].duration, short[1].start, short[1].duration),
+            (0.5, 0.5, 0.0)
+        );
+    }
+
+    #[test]
+    fn splits_init_and_media() {
+        let boxed = |kind: &[u8], body: usize| {
+            let mut b = ((8 + body) as u32).to_be_bytes().to_vec();
+            b.extend_from_slice(kind);
+            b.extend(std::iter::repeat_n(0u8, body));
+            b
+        };
+        let mut data = boxed(b"ftyp", 4);
+        data.extend(boxed(b"moov", 10));
+        data.extend(boxed(b"moof", 3));
+        data.extend(boxed(b"mdat", 20));
+        data.extend(boxed(b"mfra", 2));
+        let (init, media) = split_fmp4(&data).unwrap();
+        assert_eq!(init.len(), 12 + 18);
+        assert_eq!(media.len(), 11 + 28);
+        assert!(split_fmp4(&data[..20]).is_err());
+    }
+}

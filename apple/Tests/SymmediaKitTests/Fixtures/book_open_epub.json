@@ -1,0 +1,64 @@
+{
+ "body": {
+  "container": "epub",
+  "epub": {
+   "language": "de",
+   "spine": [
+    {
+     "path": "OEBPS/wrap0000.html",
+     "size": 436,
+     "url": "/api/v1/book/<book_open_epub-token>/epub/OEBPS/wrap0000.html"
+    },
+    {
+     "path": "OEBPS/380337140494991823_22367-h-0.htm.html",
+     "size": 78537,
+     "url": "/api/v1/book/<book_open_epub-token>/epub/OEBPS/380337140494991823_22367-h-0.htm.html"
+    },
+    {
+     "path": "OEBPS/380337140494991823_22367-h-1.htm.html",
+     "size": 53762,
+     "url": "/api/v1/book/<book_open_epub-token>/epub/OEBPS/380337140494991823_22367-h-1.htm.html"
+    },
+    {
+     "path": "OEBPS/380337140494991823_22367-h-2.htm.html",
+     "size": 20338,
+     "url": "/api/v1/book/<book_open_epub-token>/epub/OEBPS/380337140494991823_22367-h-2.htm.html"
+    }
+   ],
+   "toc": [
+    {
+     "fragment": "pgepubid00000",
+     "spine": 1,
+     "title": "DIE VERWANDLUNG"
+    },
+    {
+     "fragment": "pgepubid00001",
+     "spine": 1,
+     "title": "I."
+    },
+    {
+     "fragment": "pgepubid00002",
+     "spine": 1,
+     "title": "II."
+    },
+    {
+     "fragment": "pgepubid00003",
+     "spine": 2,
+     "title": "III."
+    },
+    {
+     "fragment": "pg-footer-heading",
+     "spine": 3,
+     "title": "THE FULL PROJECT GUTENBERG™ LICENSE"
+    }
+   ]
+  },
+  "file_id": 1,
+  "format": "ebook",
+  "schema_version": 1,
+  "title_id": 1,
+  "token": "<book_open_epub-token>",
+  "url": "/api/v1/book/<book_open_epub-token>/file"
+ },
+ "status": 201
+}

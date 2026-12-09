@@ -1,0 +1,2 @@
+/* Text of the local network prompt (macOS). */
+"NSLocalNetworkUsageDescription" = "Symaira Media Server meldet sich im lokalen Netzwerk an, damit deine Geräte ihn finden.";

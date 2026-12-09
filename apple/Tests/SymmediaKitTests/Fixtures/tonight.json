@@ -1,0 +1,29 @@
+{
+ "body": {
+  "candidates": [
+   {
+    "kind": "movie",
+    "name": "Tears of Steel",
+    "reasons": [
+     {
+      "code": "watchlist",
+      "profiles": [
+       "Daniel"
+      ]
+     },
+     {
+      "code": "new"
+     }
+    ],
+    "title_id": 5,
+    "year": 2012
+   }
+  ],
+  "max_age": null,
+  "profiles": [
+   1
+  ],
+  "schema_version": 1
+ },
+ "status": 200
+}

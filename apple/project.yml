@@ -1,0 +1,327 @@
+# Xcode project of the Apple apps (M3, ADR 0012). Generate with `xcodegen generate` in apple/
+# (make apple-check does it). Logic and screens live in the Swift package next to this file; the
+# app targets stay thin.
+name: SymairaMedia
+options:
+  minimumXcodeGenVersion: 2.42.0
+  deploymentTarget:
+    macOS: "15.0"
+    iOS: "18.0"
+    tvOS: "18.0"
+packages:
+  SymairaMediaPackages:
+    path: .
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.5.0"
+    CURRENT_PROJECT_VERSION: "35"
+    DEVELOPMENT_TEAM: M4744F3TAA
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    ENABLE_HARDENED_RUNTIME: YES
+targets:
+  SymairaMedia:
+    type: application
+    # Universal app (M4, ADR 0007): iPhone, iPad and Mac from one target.
+    platform: auto
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: App/SymairaMedia
+      # Layered family icon taken over from symaira-watch (absorbed by this product).
+      - path: App/AppIcon.icon
+    dependencies:
+      - package: SymairaMediaPackages
+        product: MediaApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.symaira.media
+        PRODUCT_NAME: Symaira Media
+        # The Mac app runs sandboxed; iOS apps always are and reject the sandbox keys.
+        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: App/SymairaMedia/SymairaMedia.entitlements
+        CODE_SIGN_ENTITLEMENTS[sdk=iphone*]: App/SymairaMedia/SymairaMedia-iOS.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.entertainment
+    info:
+      path: App/SymairaMedia/Info.plist
+      properties:
+        CFBundleDisplayName: Symaira Media
+        CFBundleIconName: AppIcon
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, de]
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSApplicationCategoryType: public.app-category.entertainment
+        ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: Symaira Media finds your media server in the local network.
+        NSBonjourServices: [_symmedia._tcp]
+        # Servers in the home network speak plain HTTP to .local names and addresses; remote
+        # access always goes through TLS (R26), so no general exception.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.symaira.media.link
+            CFBundleURLSchemes: [symmedia]
+        # EPUB and PDF open from Finder, Files and Mail into the server's book library (D91);
+        # Alternate, so the system's own book and PDF apps stay the default.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: EPUB Book
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.idpf.epub-container]
+          - CFBundleTypeName: PDF Document
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.adobe.pdf]
+        # Read in place (security-scoped), so no copy lands in the app; macOS requires YES.
+        LSSupportsOpeningDocumentsInPlace: true
+        # Handoff of the open book between Mac, iPhone and iPad (D91).
+        NSUserActivityTypes: [com.symaira.media.reading]
+        # iPhone and iPad (M4); the Mac ignores these keys.
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown,
+           UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # Picture in Picture and AirPlay keep playing in the background.
+        UIBackgroundModes: [audio]
+  # Self-build variant (ADR 0007, D42, D79): same app record, provider history on the iPhone,
+  # uploaded only as "TestFlight Internal Only". WebPage for the provider sign-in needs iOS 26.
+  SymairaMediaSelbstbau:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: App/SymairaMediaSelbstbau
+      - path: App/AppIcon.icon
+    dependencies:
+      - package: SymairaMediaPackages
+        product: MediaApp
+      - package: SymairaMediaPackages
+        product: ProviderHistory
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.symaira.media
+        # Own bundle name, so it never overwrites the App Store build in the products folder.
+        PRODUCT_NAME: Symaira Media Selbstbau
+        CODE_SIGN_ENTITLEMENTS: App/SymairaMedia/SymairaMedia-iOS.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: App/SymairaMediaSelbstbau/Info.plist
+      properties:
+        CFBundleDisplayName: Symaira Media
+        CFBundleIconName: AppIcon
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, de]
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSApplicationCategoryType: public.app-category.entertainment
+        ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: Symaira Media finds your media server in the local network.
+        NSBonjourServices: [_symmedia._tcp]
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.symaira.media.link
+            CFBundleURLSchemes: [symmedia]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: EPUB Book
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.idpf.epub-container]
+          - CFBundleTypeName: PDF Document
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.adobe.pdf]
+        LSSupportsOpeningDocumentsInPlace: true
+        NSUserActivityTypes: [com.symaira.media.reading]
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown,
+           UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIBackgroundModes: [audio]
+  # Apple TV (M5, D10, D82): own target with the same bundle id, so it joins the app record as
+  # the tvOS platform; logic and screens come from the same package (spike S8).
+  SymairaMediaTV:
+    type: application
+    platform: tvOS
+    sources:
+      - path: App/SymairaMediaTV
+    dependencies:
+      - package: SymairaMediaPackages
+        product: MediaApp
+      - target: SymairaMediaTVTopShelf
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.symaira.media
+        # Own bundle name, so it never overwrites the iOS build in the products folder.
+        PRODUCT_NAME: Symaira Media TV
+        TARGETED_DEVICE_FAMILY: "3"
+        # tvOS needs layered brand assets, built from AppIcon.icon by scripts/tv-brand-assets.py.
+        ASSETCATALOG_COMPILER_APPICON_NAME: App Icon & Top Shelf Image
+        # The App Group carries the continue-watching row to the Top Shelf extension.
+        CODE_SIGN_ENTITLEMENTS: App/SymairaMediaTV/SymairaMediaTV.entitlements
+    info:
+      path: App/SymairaMediaTV/Info.plist
+      properties:
+        CFBundleDisplayName: Symaira Media
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, de]
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSApplicationCategoryType: public.app-category.entertainment
+        ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: Symaira Media finds your media server in the local network.
+        NSBonjourServices: [_symmedia._tcp]
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        # symmedia://play and symmedia://title from the Top Shelf.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.symaira.media.link
+            CFBundleURLSchemes: [symmedia]
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]
+  # Top Shelf of the Apple TV app: the continue-watching row on the Home Screen, read from the App
+  # Group container the app writes (TopShelfKit); no network, no token.
+  SymairaMediaTVTopShelf:
+    type: app-extension
+    platform: tvOS
+    sources:
+      - path: App/SymairaMediaTVTopShelf
+    dependencies:
+      - package: SymairaMediaPackages
+        product: TopShelfKit
+      - sdk: TVServices.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.symaira.media.topshelf
+        PRODUCT_NAME: SymairaMediaTVTopShelf
+        TARGETED_DEVICE_FAMILY: "3"
+        CODE_SIGN_ENTITLEMENTS: App/SymairaMediaTVTopShelf/SymairaMediaTVTopShelf.entitlements
+    info:
+      path: App/SymairaMediaTVTopShelf/Info.plist
+      properties:
+        CFBundleDisplayName: Symaira Media
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        # App Store validation rejects a 64-bit extension without it.
+        UIRequiredDeviceCapabilities: [arm64]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.tv-top-shelf
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ContentProvider"
+  # Apple TV acceptance with the remote (M5 phase 4): XCUIRemote against a real server the
+  # simulator is signed in to; own scheme, not part of make apple-check.
+  SymairaMediaTVUITests:
+    type: bundle.ui-testing
+    platform: tvOS
+    sources:
+      - path: UITests/TV
+    dependencies:
+      - target: SymairaMediaTV
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.symaira.media.tv-uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: SymairaMediaTV
+  # Screenshot tour on iPhone and iPad against a real server (layout review); own scheme, not
+  # part of make apple-check.
+  SymairaMediaPhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests/Phone
+    dependencies:
+      - target: SymairaMedia
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.symaira.media.phone-uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: SymairaMedia
+        TARGETED_DEVICE_FAMILY: "1,2"
+  # Gate G-S1 on a real Apple TV: the S1 measurement inside the app on the device (own scheme,
+  # not part of make apple-check, needs a paired Apple TV and a server; see the test file).
+  SymairaMediaTVDeviceTests:
+    type: bundle.unit-test
+    platform: tvOS
+    sources:
+      - path: DeviceTests/TV
+    dependencies:
+      - target: SymairaMediaTV
+      - package: SymairaMediaPackages
+        product: S1Measure
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.symaira.media.tv-devicetests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Symaira Media TV.app/Symaira Media TV"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  SymmediaServer:
+    type: application
+    platform: macOS
+    sources:
+      - path: App/SymmediaServer
+    dependencies:
+      - package: SymairaMediaPackages
+        product: ServerApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.symaira.media.server
+        PRODUCT_NAME: Symaira Media Server
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.entertainment
+    info:
+      path: App/SymmediaServer/Info.plist
+      properties:
+        CFBundleDisplayName: Symaira Media Server
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, de]
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSApplicationCategoryType: public.app-category.entertainment
+        # Menu bar only, no Dock icon (ADR 0008).
+        LSUIElement: true
+        # The embedded server announces itself via Bonjour and answers devices in the network.
+        NSLocalNetworkUsageDescription: Symaira Media Server announces itself in the local network so your devices find it.
+        NSBonjourServices: [_symmedia._tcp]
+schemes:
+  SymairaMedia:
+    build:
+      targets:
+        SymairaMedia: all
+  SymmediaServer:
+    build:
+      targets:
+        SymmediaServer: all
+  SymairaMediaSelbstbau:
+    build:
+      targets:
+        SymairaMediaSelbstbau: all
+  SymairaMediaTV:
+    build:
+      targets:
+        SymairaMediaTV: all
+  SymairaMediaTVAcceptance:
+    build:
+      targets:
+        SymairaMediaTV: all
+    test:
+      targets:
+        - SymairaMediaTVUITests
+  SymairaMediaPhoneTour:
+    build:
+      targets:
+        SymairaMedia: all
+    test:
+      targets:
+        - SymairaMediaPhoneUITests
+  SymairaMediaTVDevice:
+    build:
+      targets:
+        SymairaMediaTV: all
+    test:
+      targets:
+        - SymairaMediaTVDeviceTests
