@@ -1159,6 +1159,50 @@ mod tests {
             .for_each(|t| assert_eq!(*t, 2, "only the film is left"));
     }
 
+    /// Markers come from the episodes next to a file: a file that moves to another title or
+    /// episode (a match corrected by hand, a file linked to its episode later) is analysed
+    /// again, while a match run that keeps its place leaves the result alone.
+    #[test]
+    fn a_file_that_moves_is_analysed_again() {
+        let (_dir, state) = crate::server::testing::state();
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO library (id, name, kind, path, created_at) VALUES
+                        (1, 'Serien', 'series', '/nowhere', 1);
+                     INSERT INTO title (id, kind, name, created_at, updated_at, authors) VALUES
+                        (1, 'series', 'Wrong', 1, 1, '[]'), (2, 'series', 'Right', 1, 1, '[]');
+                     INSERT INTO episode (id, title_id, season, number) VALUES
+                        (1, 1, 1, 1), (2, 2, 1, 6), (3, 2, 1, 7), (4, 2, 1, 8);
+                     INSERT INTO media_file (id, library_id, rel_path, size, mtime, container,
+                        duration, streams, scanned_at, title_id, episode_id, match_state) VALUES
+                        (11, 1, 'x - S01E06.mkv', 10, 5, 'matroska,webm', 600, '[]', 1, 1, 1, 'matched'),
+                        (12, 1, 'x - S01E07.mkv', 10, 5, 'matroska,webm', 600, '[]', 1, 2, 3, 'matched'),
+                        (13, 1, 'x - S01E08.mkv', 10, 5, 'matroska,webm', 600, '[]', 1, 2, NULL, 'matched');",
+                )?;
+                let analyse_all = |s: &Store| -> Result<(), StoreError> {
+                    for title in [1, 2] {
+                        for file in s.analysis_files(title)? {
+                            s.put_markers(&file, &[])?;
+                        }
+                    }
+                    Ok(())
+                };
+                analyse_all(s)?;
+                assert!(s.markers_due(10)?.is_empty());
+                s.assign_file(12, 2, Some(3), "auto")?;
+                assert!(s.markers_due(10)?.is_empty(), "same place, nothing to do");
+                s.assign_file(11, 2, Some(2), "manual")?;
+                assert_eq!(s.markers_due(10)?, vec![2], "moved to the other series");
+                analyse_all(s)?;
+                assert_eq!(s.relink_episodes(2)?, 1);
+                assert_eq!(s.markers_due(10)?, vec![2], "linked to its episode later");
+                Ok::<_, StoreError>(())
+            })
+            .unwrap()
+            .unwrap();
+    }
+
     /// Real episodes, when a folder with them is named (not in `make check`):
     /// `SYMMEDIA_MARKER_SAMPLES=<dir> cargo test -p symmedia --lib markers::tests::real -- --ignored --nocapture`.
     /// Files sorted by name count as consecutive episodes of one season per name prefix.

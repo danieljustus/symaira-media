@@ -280,10 +280,16 @@ impl Store {
                 continue;
             };
             if let Some(episode) = map.resolve(season, number) {
-                linked += self.conn().execute(
+                let changed = self.conn().execute(
                     "UPDATE media_file SET episode_id = ?2 WHERE id = ?1 AND episode_id IS NULL",
                     params![file_id, episode],
                 )?;
+                if changed > 0 {
+                    // Analysed without its episode so far (see `assign_file`).
+                    self.conn()
+                        .execute("DELETE FROM file_markers WHERE file_id = ?1", [file_id])?;
+                }
+                linked += changed;
             }
         }
         Ok(linked)
@@ -383,6 +389,13 @@ impl Store {
         episode_id: Option<i64>,
         reason: &str,
     ) -> Result<(), StoreError> {
+        // Intro and credits come from the episodes next to the file (D96): one that moves to
+        // another title or episode is analysed again.
+        self.conn().execute(
+            "DELETE FROM file_markers WHERE file_id = ?1 AND EXISTS (SELECT 1 FROM media_file
+             WHERE id = ?1 AND (title_id IS NOT ?2 OR episode_id IS NOT ?3))",
+            params![file_id, title_id, episode_id],
+        )?;
         self.conn().execute(
             "UPDATE media_file SET match_state = 'matched', title_id = ?2, episode_id = ?3,
                 match_reason = ?4, match_candidates = '[]', match_checked_at = ?5 WHERE id = ?1",
