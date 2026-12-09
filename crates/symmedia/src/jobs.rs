@@ -212,6 +212,20 @@ pub fn enqueue_match(state: &AppState, library_id: i64, again: bool) -> Result<i
     Ok(id)
 }
 
+/// Queues a job at `at` unless one with its key is open, and wakes the runner. Nothing happens
+/// without a data directory (a bare store in tests).
+pub fn enqueue(state: &AppState, kind: &str, key: &str, payload: &Value, at: i64) {
+    if state.data_dir().is_none() {
+        return;
+    }
+    let queued = state
+        .with_store(|s| s.enqueue_job(kind, key, payload, at))
+        .map(|r| r.is_ok());
+    if matches!(queued, Ok(true)) {
+        wake(state);
+    }
+}
+
 /// Starts the runner if needed (only inside a tokio runtime) and tells it to look for work.
 pub fn wake(state: &AppState) {
     let jobs = state.jobs();
@@ -388,10 +402,7 @@ async fn execute(state: &AppState, job: &Job) -> Result<Value, String> {
     let library_id = job.payload["library_id"]
         .as_i64()
         .ok_or("missing library_id")?;
-    let library = state
-        .with_store(|s| s.library(library_id, &Libraries::All))
-        .map_err(|e| e.message().to_owned())?
-        .map_err(|e| e.to_string())?;
+    let library = state.db(|s| s.library(library_id, &Libraries::All))?;
     // A removed library ends its jobs quietly.
     let Some(library) = library else {
         return Ok(json!({ "skipped": "library removed" }));

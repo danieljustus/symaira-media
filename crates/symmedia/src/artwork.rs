@@ -1326,13 +1326,6 @@ fn tvmaze_images(net: &dyn Net, tvmaze_id: i64) -> Result<[Option<String>; 2], F
 // The lookup of one title
 // ---------------------------------------------------------------------------------------
 
-fn db<T>(state: &AppState, f: impl FnOnce(&Store) -> Result<T, StoreError>) -> Result<T, String> {
-    state
-        .with_store(|s| f(s))
-        .map_err(|e| e.message().to_owned())?
-        .map_err(|e| e.to_string())
-}
-
 /// Copies an image into the data directory: `artwork/<title>/<kind>.<ext>`.
 fn store_copy(
     data_dir: &Path,
@@ -1387,7 +1380,7 @@ pub fn refresh_title(state: &AppState, title_id: i64, network: bool) -> Result<V
     let Some(data_dir) = state.data_dir() else {
         return Ok(json!({ "skipped": "no data directory" }));
     };
-    let (title, files, mut current, key, language) = db(state, |s| {
+    let (title, files, mut current, key, language) = state.db(|s| {
         Ok((
             s.art_title(title_id)?,
             s.art_files(title_id)?,
@@ -1418,14 +1411,14 @@ pub fn refresh_title(state: &AppState, title_id: i64, network: bool) -> Result<V
         let slot = kind.index();
         match find_local(&files, kind).and_then(|p| local_art(&p)) {
             Some(art) if current[slot].as_ref() != Some(&art) => {
-                db(state, |s| s.put_artwork(title_id, kind, &art))?;
+                state.db(|s| s.put_artwork(title_id, kind, &art))?;
                 if let Some(old) = current[slot].replace(art) {
                     forget_copy(data_dir, &old);
                 }
             }
             Some(_) => {}
             None if current[slot].as_ref().is_some_and(|a| a.source == "local") => {
-                db(state, |s| s.drop_artwork(title_id, kind))?;
+                state.db(|s| s.drop_artwork(title_id, kind))?;
                 current[slot] = None;
                 // Only an image the network may replace is worth another lookup.
                 lost_local |= online.contains(&kind);
@@ -1441,11 +1434,11 @@ pub fn refresh_title(state: &AppState, title_id: i64, network: bool) -> Result<V
             .as_ref()
             .is_none_or(|a| a.source != "local" && a.source != "embedded")
     {
-        let sources = db(state, |s| s.embedded_sources(title_id))?;
+        let sources = state.db(|s| s.embedded_sources(title_id))?;
         let ffmpeg = state.transcoding().ffmpeg.clone();
         if let Some(bytes) = embedded_cover(&ffmpeg, &sources) {
             let art = store_copy(data_dir, title_id, ArtKind::Poster, "embedded", &bytes)?;
-            db(state, |s| s.put_artwork(title_id, ArtKind::Poster, &art))?;
+            state.db(|s| s.put_artwork(title_id, ArtKind::Poster, &art))?;
             if let Some(old) = current[0].replace(art.clone()) {
                 // The copy has the same name when the extension matches: it was just replaced.
                 if old.path != art.path {
@@ -1460,12 +1453,12 @@ pub fn refresh_title(state: &AppState, title_id: i64, network: bool) -> Result<V
     // fetched here. A text that is there is never replaced by an empty or older one.
     let mut overview_now = title.has_overview;
     if !overview_now && let Some(text) = find_local_overview(&files) {
-        db(state, |s| s.set_overview(title_id, &text))?;
+        state.db(|s| s.set_overview(title_id, &text))?;
         overview_now = true;
     }
     if !network {
         if lost_local {
-            db(state, |s| s.mark_lookup_due(title_id))?;
+            state.db(|s| s.mark_lookup_due(title_id))?;
         }
         return Ok(json!({ "local": true }));
     }
@@ -1504,7 +1497,7 @@ pub fn refresh_title(state: &AppState, title_id: i64, network: bool) -> Result<V
                     ) {
                         Ok(Some(bytes)) => {
                             let art = store_copy(data_dir, title_id, kind, "tmdb", &bytes)?;
-                            db(state, |s| s.put_artwork(title_id, kind, &art))?;
+                            state.db(|s| s.put_artwork(title_id, kind, &art))?;
                             current[kind.index()] = Some(art);
                         }
                         Ok(None) => {}
@@ -1515,7 +1508,7 @@ pub fn refresh_title(state: &AppState, title_id: i64, network: bool) -> Result<V
                     }
                 }
                 if let Some(text) = info.overview.filter(|_| !overview_now) {
-                    db(state, |s| s.set_overview(title_id, &text))?;
+                    state.db(|s| s.set_overview(title_id, &text))?;
                     overview_now = true;
                 }
             }
@@ -1544,7 +1537,7 @@ pub fn refresh_title(state: &AppState, title_id: i64, network: bool) -> Result<V
                     match download(net, Host::Tvmaze, url, &[]) {
                         Ok(Some(bytes)) => {
                             let art = store_copy(data_dir, title_id, *kind, "tvmaze", &bytes)?;
-                            db(state, |s| s.put_artwork(title_id, *kind, &art))?;
+                            state.db(|s| s.put_artwork(title_id, *kind, &art))?;
                             current[kind.index()] = Some(art);
                         }
                         Ok(None) => {}
@@ -1568,7 +1561,7 @@ pub fn refresh_title(state: &AppState, title_id: i64, network: bool) -> Result<V
         match openlibrary_cover(net, Host::OpenLibrary, olid, "L") {
             Ok(Some(bytes)) => {
                 let art = store_copy(data_dir, title_id, ArtKind::Poster, "openlibrary", &bytes)?;
-                db(state, |s| s.put_artwork(title_id, ArtKind::Poster, &art))?;
+                state.db(|s| s.put_artwork(title_id, ArtKind::Poster, &art))?;
                 current[0] = Some(art);
             }
             Ok(None) => {}
@@ -1590,7 +1583,7 @@ pub fn refresh_title(state: &AppState, title_id: i64, network: bool) -> Result<V
     } else {
         Some(auth::now() + NONE_RETRY_SECS)
     };
-    db(state, |s| s.record_lookup(title_id, next, wants_tmdb))?;
+    state.db(|s| s.record_lookup(title_id, next, wants_tmdb))?;
     Ok(json!({
         "poster": current[0].as_ref().map(|a| a.source.as_str()),
         "backdrop": current[1].as_ref().map(|a| a.source.as_str()),
@@ -1619,15 +1612,7 @@ fn sweep_key(library: Option<i64>) -> String {
 }
 
 fn enqueue(state: &AppState, kind: &str, key: &str, payload: &Value) {
-    if state.data_dir().is_none() {
-        return;
-    }
-    let queued = state
-        .with_store(|s| s.enqueue_job(kind, key, payload, auth::now()))
-        .map(|r| r.is_ok());
-    if matches!(queued, Ok(true)) {
-        crate::jobs::wake(state);
-    }
+    crate::jobs::enqueue(state, kind, key, payload, auth::now());
 }
 
 /// Queues the lookup of everything that was never looked up or is due again (new titles after a
@@ -1666,7 +1651,7 @@ fn backfill(state: &AppState) -> Result<Value, String> {
     if state.data_dir().is_none() {
         return Ok(json!({ "skipped": "no data directory" }));
     }
-    let due = db(state, |s| s.artwork_due(auth::now(), 100_000))?;
+    let due = state.db(|s| s.artwork_due(auth::now(), 100_000))?;
     for id in &due {
         enqueue(
             state,
@@ -1680,7 +1665,7 @@ fn backfill(state: &AppState) -> Result<Value, String> {
 
 /// Reads the local image files of the titles; no network.
 fn sweep(state: &AppState, library: Option<i64>) -> Result<Value, String> {
-    let ids = db(state, |s| s.art_titles_in(library))?;
+    let ids = state.db(|s| s.art_titles_in(library))?;
     for id in &ids {
         refresh_title(state, *id, false)?;
     }
@@ -1977,7 +1962,7 @@ fn discover_cover(
     let net = state.net();
     let fetched = match kind {
         "movie" => {
-            let (key, language) = db(state, |s| Ok((s.tmdb_key(), s.language()?)))?;
+            let (key, language) = state.db(|s| Ok((s.tmdb_key(), s.language()?)))?;
             let Some(key) = key else { return Ok(None) };
             tmdb_find_poster(net, &key, &language, id).and_then(|path| match path {
                 Some(path) => download(
@@ -2086,7 +2071,7 @@ fn person_photo(
             return Ok(Some((bytes, mime)));
         }
     }
-    let Some(file) = db(state, |s| s.person_photo_file(qid))? else {
+    let Some(file) = state.db(|s| s.person_photo_file(qid))? else {
         return Ok(None);
     };
     let url = format!(

@@ -198,6 +198,16 @@ impl AppState {
             .map_err(|_| ApiError::internal("store mutex poisoned"))?;
         Ok(f(&mut guard))
     }
+
+    /// A store call for background work, its errors as text.
+    pub(crate) fn db<T>(
+        &self,
+        f: impl FnOnce(&Store) -> Result<T, crate::store::StoreError>,
+    ) -> Result<T, String> {
+        self.with_store(|s| f(s))
+            .map_err(|e| e.message().to_owned())?
+            .map_err(|e| e.to_string())
+    }
 }
 
 fn api_routes() -> Router<AppState> {

@@ -142,13 +142,6 @@ impl Store {
     }
 }
 
-fn db<T>(state: &AppState, f: impl FnOnce(&Store) -> Result<T, StoreError>) -> Result<T, String> {
-    state
-        .with_store(|s| f(s))
-        .map_err(|e| e.message().to_owned())?
-        .map_err(|e| e.to_string())
-}
-
 /// Marks a title as being fetched, so a page opened twice asks Wikidata once.
 struct Flight<'a>(&'a Mutex<HashSet<i64>>, i64);
 
@@ -172,7 +165,7 @@ impl Drop for Flight<'_> {
 /// Fetches the facts of a title and stores them (or the time to try again). Blocking.
 pub(crate) fn refresh(state: &AppState, title_id: i64, qid: &str, kind: Kind) -> Option<Facts> {
     let _flight = Flight::enter(state.facts_flight(), title_id)?;
-    let language = db(state, |s| s.language()).unwrap_or_else(|_| "en".into());
+    let language = state.db(|s| s.language()).unwrap_or_else(|_| "en".into());
     let now = auth::now();
     let result = Catalog::new(state.metadata(), &language).title_facts(qid, kind);
     let (fetched, again) = match result {
@@ -184,9 +177,7 @@ pub(crate) fn refresh(state: &AppState, title_id: i64, qid: &str, kind: Kind) ->
             (None, RETRY_SECS)
         }
     };
-    if let Err(e) = db(state, |s| {
-        s.put_title_facts(title_id, fetched.as_ref(), now + again)
-    }) {
+    if let Err(e) = state.db(|s| s.put_title_facts(title_id, fetched.as_ref(), now + again)) {
         let _ = symaira_core_log::default_logger()
             .warn(format!("title facts {title_id}: not stored: {e}"));
     }
@@ -218,7 +209,7 @@ pub(crate) async fn get_discover_facts(
     let worker = state.clone();
     let qid = query.wikidata_id;
     let job = tokio::task::spawn_blocking(move || {
-        let language = db(&worker, |s| s.language()).unwrap_or_else(|_| "en".into());
+        let language = worker.db(|s| s.language()).unwrap_or_else(|_| "en".into());
         let fetched = match Catalog::new(worker.metadata(), &language).title_facts(&qid, kind) {
             Ok(fetched) => fetched?,
             Err(e) => {
@@ -227,7 +218,7 @@ pub(crate) async fn get_discover_facts(
                 return None;
             }
         };
-        if let Err(e) = db(&worker, |s| s.put_person_photos(&fetched.photos)) {
+        if let Err(e) = worker.db(|s| s.put_person_photos(&fetched.photos)) {
             let _ = symaira_core_log::default_logger()
                 .warn(format!("discover facts {qid}: portraits not stored: {e}"));
         }
@@ -263,21 +254,13 @@ pub fn enqueue_backfill(state: &AppState) {
 }
 
 fn enqueue(state: &AppState, kind: &str, key: &str, payload: &Value) {
-    if state.data_dir().is_none() {
-        return;
-    }
-    let queued = state
-        .with_store(|s| s.enqueue_job(kind, key, payload, auth::now()))
-        .map(|r| r.is_ok());
-    if matches!(queued, Ok(true)) {
-        crate::jobs::wake(state);
-    }
+    crate::jobs::enqueue(state, kind, key, payload, auth::now());
 }
 
 /// Runs a facts job; `None` when the kind is not one of them.
 pub fn run_job(state: &AppState, kind: &str, payload: &Value) -> Option<Result<Value, String>> {
     match kind {
-        "facts_backfill" => Some(db(state, |s| s.facts_due()).map(|due| {
+        "facts_backfill" => Some(state.db(|s| s.facts_due()).map(|due| {
             for id in &due {
                 enqueue(
                     state,
@@ -290,7 +273,7 @@ pub fn run_job(state: &AppState, kind: &str, payload: &Value) -> Option<Result<V
         })),
         "facts" => Some((|| {
             let id = payload["title_id"].as_i64().ok_or("missing title_id")?;
-            let Some((qid, kind)) = db(state, |s| s.title_source(id))? else {
+            let Some((qid, kind)) = state.db(|s| s.title_source(id))? else {
                 return Ok(json!({ "skipped": "no Wikidata id" }));
             };
             // A failed fetch is stored with its retry time; the job itself never fails.
@@ -311,7 +294,7 @@ pub(crate) async fn facts_for(
     kind: &str,
 ) -> Option<Facts> {
     let qid = qid?;
-    let cached = db(state, |s| s.title_facts(title_id)).ok().flatten();
+    let cached = state.db(|s| s.title_facts(title_id)).ok().flatten();
     // Facts cached in an older shape (no people ids, no reception) count as stale once.
     if let Some(c) = &cached
         && c.refresh_at > auth::now()

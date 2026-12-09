@@ -754,22 +754,7 @@ pub fn enqueue(state: &AppState) {
 }
 
 fn enqueue_at(state: &AppState, at: i64) {
-    if state.data_dir().is_none() {
-        return;
-    }
-    let queued = state
-        .with_store(|s| s.enqueue_job(SWEEP_KEY, SWEEP_KEY, &json!({}), at))
-        .map(|r| r.is_ok());
-    if matches!(queued, Ok(true)) {
-        crate::jobs::wake(state);
-    }
-}
-
-fn db<T>(state: &AppState, f: impl FnOnce(&Store) -> Result<T, StoreError>) -> Result<T, String> {
-    state
-        .with_store(|s| f(s))
-        .map_err(|e| e.message().to_owned())?
-        .map_err(|e| e.to_string())
+    crate::jobs::enqueue(state, SWEEP_KEY, SWEEP_KEY, &json!({}), at);
 }
 
 /// One sweep run (blocking): analyses titles until the budget is spent, then queues itself
@@ -795,7 +780,7 @@ pub fn sweep(state: &AppState) -> Result<Value, String> {
     // A title that fails to store would come back forever; it is skipped for this run.
     let mut skipped: Vec<i64> = Vec::new();
     loop {
-        let due = db(state, |s| s.markers_due(skipped.len() + 1))?;
+        let due = state.db(|s| s.markers_due(skipped.len() + 1))?;
         let Some(title) = due.into_iter().find(|t| !skipped.contains(t)) else {
             return Ok(json!({ "titles": titles, "files": files, "markers": found }));
         };
@@ -803,7 +788,7 @@ pub fn sweep(state: &AppState) -> Result<Value, String> {
             enqueue_at(state, auth::now() + 5);
             return Ok(json!({ "titles": titles, "files": files, "markers": found, "more": true }));
         }
-        let list = db(state, |s| s.analysis_files(title))?;
+        let list = state.db(|s| s.analysis_files(title))?;
         let results = analyse(
             &list,
             &|path| {
@@ -813,7 +798,7 @@ pub fn sweep(state: &AppState) -> Result<Value, String> {
             },
             &|path, audio, start, len| ffmpeg_decode(&ffmpeg, path, audio, start, len),
         );
-        let stored = db(state, |s| {
+        let stored = state.db(|s| {
             for (id, markers) in &results {
                 if let Some(file) = list.iter().find(|f| f.id == *id) {
                     s.put_markers(file, markers)?;
