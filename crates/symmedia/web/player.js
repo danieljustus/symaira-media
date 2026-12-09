@@ -151,10 +151,15 @@ function updatePrompt() {
   clearInterval(ticker);
   ticker = null;
   countdown = COUNTDOWN;
+  const focused = document.activeElement;
   promptBox.hidden = !next;
   skipButton.hidden = next !== "skip";
   nextButton.hidden = next !== "next";
   creditsButton.hidden = next !== "next" || video.ended;
+  // Keep keyboard focus in the player when its focused action disappears.
+  if (promptBox.contains(focused) && (promptBox.hidden || focused.hidden)) {
+    video.focus({ preventScroll: true });
+  }
   if (next !== "next") return;
   renderNext();
   // Counts only while the picture plays or the file has ended, so a pause stops it.
