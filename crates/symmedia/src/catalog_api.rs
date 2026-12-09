@@ -413,8 +413,16 @@ pub(crate) async fn apply_match(
     })
     .await
     .map_err(ApiError::internal)??;
-    crate::artwork::enqueue_backfill(state);
+    after_match(state);
     Ok(json!({ "title_id": title_id, "files": assigned }))
+}
+
+/// What newly matched files need next, after an automatic match run and a match by hand alike:
+/// cover art, the facts (scores on the covers) and the intro and credits analysis.
+pub(crate) fn after_match(state: &AppState) {
+    crate::artwork::enqueue_backfill(state);
+    crate::title_facts::enqueue_backfill(state);
+    crate::markers::enqueue(state);
 }
 
 /// Undoes a match; the file stays unmatched and automatic runs leave it alone.
@@ -1193,5 +1201,70 @@ mod tests {
         )
         .await;
         assert_eq!(uk["episodes"][0]["name"], "Дві сестри");
+    }
+
+    /// A match confirmed by hand queues what an automatic match run queues: cover art, the facts
+    /// and the intro and credits analysis, so the file does not wait for the next scan.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_match_by_hand_queues_art_facts_and_markers() {
+        let tools = tempfile::tempdir().unwrap();
+        let http = Arc::new(Recorded::from_fixture(FIXTURE));
+        let (dir, state) = state();
+        let state: AppState = state
+            .with_data_dir(dir.path().to_path_buf())
+            .with_ffprobe(fake_ffprobe(tools.path()))
+            .with_metadata(http.clone());
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let media = tempfile::tempdir().unwrap();
+        let films = media.path().join("Filme");
+        touch(&films, "The Awakening/The Awakening.mkv");
+        let (status, created) = call(
+            &app,
+            "POST",
+            "/api/v1/libraries",
+            &owner,
+            json!({"name": "Filme", "kind": "movie", "path": films}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        crate::server::testing::scan(&app, &state, &owner, created["id"].as_i64().unwrap()).await;
+        let (_, unmatched) =
+            call(&app, "GET", "/api/v1/files/unmatched", &owner, json!(null)).await;
+        let file = unmatched["files"][0]["id"].as_i64().unwrap();
+        let last_job = |state: &AppState| -> i64 {
+            state
+                .with_store(|s| {
+                    s.conn()
+                        .query_row("SELECT COALESCE(MAX(id), 0) FROM job", [], |r| r.get(0))
+                })
+                .unwrap()
+                .unwrap()
+        };
+        let before = last_job(&state);
+
+        let (status, body) = call(
+            &app,
+            "POST",
+            &format!("/api/v1/files/{file}/match"),
+            &owner,
+            json!({"wikidata_id": "Q2474154"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        for key in ["artwork_backfill", "facts_backfill", "markers"] {
+            let queued: i64 = state
+                .with_store(|s| {
+                    s.conn().query_row(
+                        "SELECT COUNT(*) FROM job
+                         WHERE key = ?1 AND (id > ?2 OR state IN ('pending', 'leased'))",
+                        rusqlite::params![key, before],
+                        |r| r.get(0),
+                    )
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!(queued, 1, "{key} after a match by hand");
+        }
     }
 }

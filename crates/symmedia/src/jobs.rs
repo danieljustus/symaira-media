@@ -415,10 +415,7 @@ async fn execute(state: &AppState, job: &Job) -> Result<Value, String> {
             })
             .await
             .map_err(|e| e.to_string())?;
-            // New titles get their cover art and their facts (scores on the covers).
-            crate::artwork::enqueue_backfill(state);
-            crate::title_facts::enqueue_backfill(state);
-            crate::markers::enqueue(state);
+            crate::catalog_api::after_match(state);
             let summary = format!(
                 "match run for library {library_id}: {} matched, {} unmatched",
                 report.matched_files, report.unmatched_files
