@@ -1861,6 +1861,16 @@
         }
       }
     },
+    "Found and handed to the download; it starts once the downloads ahead of it are done.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gefunden und an den Download übergeben; er beginnt, sobald die Downloads davor fertig sind."
+          }
+        }
+      }
+    },
     "Free space unknown": {
       "localizations": {
         "de": {

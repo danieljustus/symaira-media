@@ -40,6 +40,12 @@ import Testing
         #expect(Format.requestExplanation(request) == L("The server searches but downloads nothing: shadow mode is on."))
         request.downloadState = nil
         request.wantedState = "downloading"
+        #expect(Format.requestExplanation(request) == nil, "the progress says enough")
+        // TestFlight feedback ANf5IXZJo2SGtXLhXHL3gIU: a queued download says what it waits for.
+        request.downloadState = "queued"
+        #expect(Format.requestStage(request).text == L("Queued"))
+        #expect(Format.requestExplanation(request) == L("Found and handed to the download; it starts once the downloads ahead of it are done."))
+        request.downloadState = nil
         request.progress = 0.42
         #expect(Format.requestStage(request).text.contains("42"))
         request.wantedState = "available"

@@ -28,6 +28,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   (`"Name" - "Name.part35.rar" yEnc (1/66)`) name the file after the second part. Before, every
   file of such a post had the release name, so PAR2 files went unrecognised and RAR volumes were
   joined in the wrong order.
+- Requests: a queued download says what it waits for in the apps ("it starts once the downloads
+  ahead of it are done"); the web request list showed "searching" for it.
 
 ## [0.5.0] - 2026-12-08
 

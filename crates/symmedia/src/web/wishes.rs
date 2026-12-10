@@ -463,7 +463,7 @@ pub(crate) async fn requests(ctx: Ctx) -> Result<Response, PageError> {
                                         (Some("monitored"), Some("shadow")) => if ctx.lang == super::Lang::De { "Schattenbetrieb: Suche ohne Download" } else { "Shadow mode: search without downloads" },
                                         (Some("downloading"), Some("paused")) => t.acq.download_paused,
                                         (Some("downloading"), Some("completed")) => t.acq.download_importing,
-                                        (Some("downloading"), Some("queued")) => t.wanted_monitored,
+                                        (Some("downloading"), Some("queued")) => t.acq.download_queued,
                                         (Some(state), _) => wanted_state(&ctx, state),
                                         _ => request_state(&ctx, &r.state),
                                     })

@@ -393,11 +393,15 @@ extension Format {
     }
 
     /// Why a wish is not in the library yet, in a sentence (TestFlight feedback
-    /// AOkjUBttLV6l1Jr8KGlAmLI, AFu-K1WS6sPFXbid5jze3LI); nil where the badge says enough.
+    /// AOkjUBttLV6l1Jr8KGlAmLI, AFu-K1WS6sPFXbid5jze3LI, ANf5IXZJo2SGtXLhXHL3gIU); nil where
+    /// the badge says enough.
     static func requestExplanation(_ request: WishRequest) -> String? {
         if request.state == "proposed" { return L("Waits until someone with the right approves it.") }
         guard request.state == "executed" else { return nil }
         if inShadowMode(request) { return L("The server searches but downloads nothing: shadow mode is on.") }
+        if request.wantedState == "downloading", request.downloadState == "queued" {
+            return L("Found and handed to the download; it starts once the downloads ahead of it are done.")
+        }
         return request.wantedState == "monitored"
             ? L("The server is looking for a fitting release; the download starts once it finds one.")
             : nil
