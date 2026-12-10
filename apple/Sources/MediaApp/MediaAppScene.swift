@@ -143,6 +143,9 @@ struct PlayerWindow: View {
     @State private var togetherViewId: Int?
     @State private var watchSync = WatchSessionSync()
     @State private var showsWatchSession = false
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
 
     private var otherProfiles: [Profile] {
         guard let list = model.profiles, list.active?.isChild != true else { return [] }
@@ -157,10 +160,27 @@ struct PlayerWindow: View {
         return extras.isEmpty ? [] : [active.id] + extras
     }
 
+    #if !os(tvOS)
+    private var showsHeader: Bool {
+        !otherProfiles.isEmpty || (!model.isDemo && model.me?.account.kind != "guest") || watchSync.session != nil
+    }
+    #endif
+
+    #if os(iOS)
+    /// iPhone and iPad: the header floats over the player instead of a bar above it (TestFlight
+    /// feedback ACCR6hxsLM0LvzEqjJpGQm0) and steps aside while the picture runs; AVKit has no
+    /// place for own buttons on iOS. Pausing brings it back with AVKit's controls.
+    private var showsFloatingHeader: Bool {
+        guard showsHeader else { return false }
+        guard let session else { return true }
+        return session.state != .playing
+    }
+    #endif
+
     var body: some View {
         VStack(spacing: 0) {
-            #if !os(tvOS)
-            if !otherProfiles.isEmpty || (!model.isDemo && model.me?.account.kind != "guest") || watchSync.session != nil {
+            #if os(macOS)
+            if showsHeader {
                 playerHeaderBar
             }
             #endif
@@ -209,6 +229,19 @@ struct PlayerWindow: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #if os(iOS)
+            .overlay(alignment: .top) {
+                if showsFloatingHeader {
+                    playerHeaderBar
+                        .environment(\.colorScheme, .dark)
+                        // Below AVKit's own top row (close, Picture in Picture, volume); in
+                        // landscape that row sits lower relative to the (zero) safe area.
+                        .padding(.top, verticalSizeClass == .compact ? SymairaSpacing.spacious + SymairaSpacing.section : SymairaSpacing.spacious)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: showsFloatingHeader)
+            #endif
         }
         .background(SymairaTokens.canvas)
         .navigationTitle(title)
@@ -316,7 +349,9 @@ struct PlayerWindow: View {
         }
         .padding(.horizontal, SymairaSpacing.medium)
         .padding(.vertical, SymairaSpacing.small)
+        #if os(macOS)
         .background(SymairaTokens.surface)
+        #endif
     }
 
     private func toggleCompanion(_ profileId: Int) async {

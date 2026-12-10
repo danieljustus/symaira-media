@@ -30,6 +30,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   joined in the wrong order.
 - Requests: a queued download says what it waits for in the apps ("it starts once the downloads
   ahead of it are done"); the web request list showed "searching" for it.
+- iPhone and iPad player: no bar above the picture any more. "Watch Together" and "Watching
+  with?" float over the player while it starts, pauses or ends and step aside while it plays.
 
 ## [0.5.0] - 2026-12-08
 
