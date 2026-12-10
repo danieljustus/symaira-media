@@ -127,6 +127,9 @@ pub enum LanguageEvidence {
     Multi,
     /// No language in the name; the indexer serves one language and names it (issue #100).
     Indexer,
+    /// No language in the name; the episode title is German (`episode_title_language`), alone
+    /// or together with other episodes of the same series from the same indexer.
+    EpisodeTitle,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +160,9 @@ pub struct Release {
     /// PROPER, REPACK or RERIP: a fixed release.
     pub fixed: bool,
     pub group: Option<String>,
+    /// Words after the episode number up to the first tag, lowercase: the episode's title.
+    #[serde(default)]
+    pub episode_title: Vec<String>,
 }
 
 impl Release {
@@ -503,11 +509,22 @@ pub fn parse(name: &str) -> Release {
         disc_image: false,
         fixed: false,
         group,
+        episode_title: Vec::new(),
     };
     let mut multi = false;
     let mut pending_languages: Vec<&'static str> = Vec::new();
     let mut complete = false;
+    // 0: before the episode number, 1: in the episode title, 2: past it.
+    let mut episode_title = 0;
     for (i, &t) in tokens.iter().enumerate().skip(title_end) {
+        if episode_title == 1 {
+            if is_tag(t) {
+                episode_title = 2;
+            } else {
+                release.episode_title.push(t.to_owned());
+                continue;
+            }
+        }
         if let Some(langs) = is_language_tag(i).then(|| language(t)).flatten() {
             pending_languages.extend_from_slice(langs);
             continue;
@@ -524,10 +541,13 @@ pub fn parse(name: &str) -> Release {
         if let Some((s, e)) = season_episode(t).filter(|_| release.season.is_none()) {
             release.season = Some(s);
             release.episodes = e;
+            episode_title = episode_title.max(1);
         } else if let Some(e) = absolute_episode(t).filter(|_| release.episodes.is_empty()) {
             release.episodes.push(e);
+            episode_title = episode_title.max(1);
         } else if i == title_end && bare_episode(i) && release.episodes.is_empty() {
             release.episodes.push(t.parse().unwrap_or_default());
+            episode_title = episode_title.max(1);
         } else if let Some(ep) = t
             .strip_prefix('e')
             .filter(|_| release.season.is_some() && !release.episodes.is_empty())
@@ -577,13 +597,63 @@ pub fn parse(name: &str) -> Release {
     release.languages.dedup();
     release.language_evidence = if multi {
         LanguageEvidence::Multi
-    } else if release.languages.is_empty() {
+    } else if !release.languages.is_empty() {
+        LanguageEvidence::Tagged
+    } else if german_signals(&release.episode_title) >= 2 {
+        release.languages.push("ger".into());
+        LanguageEvidence::EpisodeTitle
+    } else {
         release.languages.push("eng".into());
         LanguageEvidence::Assumed
-    } else {
-        LanguageEvidence::Tagged
     };
     release
+}
+
+/// German words that are no English (or French) words; one alone proves little ("Das Boot").
+const GERMAN_WORDS: &[&str] = &[
+    "der", "das", "dem", "ein", "eine", "einen", "einem", "einer", "eines", "und", "mit", "im",
+    "aus", "nach", "fuer", "für", "gegen", "wo", "ist", "bist", "nicht", "zum", "zur", "vom",
+    "beim", "auf", "ueber", "über", "unter", "wer", "ich", "wir", "ihr", "sein", "seine", "seinen",
+    "mein", "meine", "dein", "deine", "kein", "keine", "keinen", "haben", "sind", "wird", "oder",
+    "aber", "auch", "noch", "schon", "nur", "sich", "uns", "euch", "dich", "mich", "zwischen",
+    "ohne", "durch", "bei", "bis",
+];
+
+const ENGLISH_WORDS: &[&str] = &[
+    "the", "of", "and", "a", "an", "to", "is", "my", "your", "with", "for", "from", "on", "at",
+    "it", "you", "me", "we", "our", "his", "her", "this", "that", "are", "was", "be",
+];
+
+/// German marks in an episode title: German function words, umlauts and German word endings.
+/// Any English function word makes it zero, so mixed or English titles never count.
+///
+/// ponytail: a word list, not a language model; it reads German episode titles of a dubbed
+/// series, nothing else. A real detector or German episode titles from open sources would
+/// replace it.
+pub fn german_signals(words: &[String]) -> usize {
+    if words.iter().any(|w| ENGLISH_WORDS.contains(&w.as_str())) {
+        return 0;
+    }
+    words
+        .iter()
+        .filter(|w| {
+            let long = w.chars().count() >= 6;
+            GERMAN_WORDS.contains(&w.as_str())
+                || w.contains(['ß', 'ä', 'ö', 'ü'])
+                || (long
+                    && ["ung", "ungen", "heit", "keit", "schaft"]
+                        .iter()
+                        .any(|e| w.ends_with(e)))
+                || ["schl", "schm", "schn", "schr", "schw"]
+                    .iter()
+                    .any(|p| w.starts_with(p))
+        })
+        .count()
+}
+
+/// Whether an episode title has an English function word.
+pub fn english_episode_title(words: &[String]) -> bool {
+    words.iter().any(|w| ENGLISH_WORDS.contains(&w.as_str()))
 }
 
 /// Lowercase letters and digits only, umlauts transliterated; for comparing titles.
@@ -687,6 +757,46 @@ mod tests {
         assert_eq!(
             parse("Ocean's 11 2001 1080p BluRay x264-GRP").title,
             "Ocean's 11"
+        );
+    }
+
+    /// Issue #10: a dubbed series counted through without seasons and without a language tag;
+    /// two German marks in the episode title make it German, one or an English word do not.
+    #[test]
+    fn german_episode_titles_count_as_german() {
+        let r = parse("Zauberwald.-.E41.-.Wo.ist.der.Schatz");
+        assert_eq!(
+            (r.title.as_str(), r.season, r.episodes.clone()),
+            ("Zauberwald", None, vec![41])
+        );
+        assert_eq!(r.episode_title, ["wo", "ist", "der", "schatz"]);
+        assert_eq!(
+            (r.language_evidence, r.languages.clone()),
+            (LanguageEvidence::EpisodeTitle, vec!["ger".to_owned()])
+        );
+        let one = parse("Zauberwald.-.E49.-.Heimkehr");
+        assert_eq!(
+            (one.language_evidence, one.episode_title.clone()),
+            (LanguageEvidence::Assumed, vec!["heimkehr".to_owned()])
+        );
+        for name in [
+            "Show.S01E02.Wo.Hu.Cang.Long.720p.WEB.x264-GRP",
+            "Show.S01E02.Le.Secret.du.Chateau.des.Rois.720p.WEB.x264-GRP",
+            "Show.S01E03.Schmuck.of.the.Year.der.Woche.720p.WEB.x264-GRP",
+        ] {
+            assert_eq!(
+                parse(name).language_evidence,
+                LanguageEvidence::Assumed,
+                "{name}"
+            );
+        }
+        // The title ends at the first tag; a tagged name keeps its tag.
+        let tagged = parse("Show.S01E02.Der.Tag.der.Rache.GERMAN.720p.WEB.x264-GRP");
+        assert_eq!(tagged.episode_title, ["der", "tag", "der", "rache"]);
+        assert_eq!(tagged.language_evidence, LanguageEvidence::Tagged);
+        assert_eq!(
+            parse("Film.2020.1080p.BluRay.x264-GRP").episode_title,
+            Vec::<String>::new()
         );
     }
 

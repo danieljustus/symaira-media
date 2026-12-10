@@ -375,6 +375,7 @@ pub const DE: AcqTexts = AcqTexts {
     value_words: &[
         ("assumed", "vermutet, kein Sprachkürzel im Namen"),
         ("indexer", "vom Indexer festgelegt"),
+        ("episode_title", "aus dem deutschen Episodentitel"),
         ("tagged", "im Namen genannt"),
         ("line", "Line Dub"),
         ("mic", "Mic Dub"),
@@ -586,6 +587,7 @@ pub const EN: AcqTexts = AcqTexts {
     value_words: &[
         ("assumed", "assumed, no language tag in the name"),
         ("indexer", "set by the indexer"),
+        ("episode_title", "from the German episode title"),
         ("tagged", "named in the release"),
         ("line", "line dub"),
         ("mic", "mic dub"),

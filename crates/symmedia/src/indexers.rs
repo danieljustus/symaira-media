@@ -718,7 +718,8 @@ impl Store {
         let mut stmt = self.conn().prepare(
             "SELECT e.season, e.number, EXISTS (SELECT 1 FROM media_file f WHERE f.episode_id = e.id),
                 coalesce(e.airdate <= date('now'), 0)
-             FROM episode e JOIN title t ON t.id = e.title_id WHERE t.tvmaze_id = ?1",
+             FROM episode e JOIN title t ON t.id = e.title_id WHERE t.tvmaze_id = ?1
+             ORDER BY e.season, e.number",
         )?;
         let mut held = EpisodesHeld {
             unplaced: self.conn().query_row(
@@ -738,6 +739,9 @@ impl Store {
             ))
         })? {
             let (season, number, present, aired) = row?;
+            if season > 0 {
+                held.order.push((season, number));
+            }
             if aired {
                 held.known.insert((season, number));
             }
@@ -757,6 +761,8 @@ pub(crate) struct EpisodesHeld {
     /// Files of the series the catalog could not place on an episode (another numbering, such
     /// as absolute episodes against TVmaze's yearly seasons): what is held is then unknown.
     unplaced: bool,
+    /// Regular episodes (no specials) in catalog order, for episodes counted through (#10).
+    order: Vec<(u32, u32)>,
 }
 
 impl EpisodesHeld {
@@ -775,6 +781,10 @@ impl EpisodesHeld {
             return false;
         }
         match (release.season, &release.episodes[..]) {
+            // An episode counted through without seasons ("E41") is the 41st regular episode.
+            (None, [number]) if *number > 0 && (*number as usize) <= self.order.len() => {
+                !self.present.contains(&self.order[*number as usize - 1])
+            }
             (None, _) => self.present.is_empty(),
             (Some(season), []) => !self.present.iter().any(|&(s, _)| s == season),
             (Some(season), episodes) => episodes
@@ -2585,6 +2595,30 @@ mod tests {
         assert_eq!(settled, (0, 1));
     }
 
+    /// Issue #10: an episode counted through without seasons is the nth regular episode.
+    #[test]
+    fn fills_gap_maps_episodes_counted_through() {
+        let mut held = EpisodesHeld {
+            order: vec![(1, 1), (1, 2), (2, 1), (2, 2)],
+            ..EpisodesHeld::default()
+        };
+        held.known.extend(held.order.iter().copied());
+        held.present.extend([(1, 1), (2, 1)]);
+        let gap = |name: &str| held.fills_gap(&release::parse(name));
+        assert!(
+            !gap("Zauberwald.-.E03.-.Wo.ist.der.Schatz"),
+            "E03 is S02E01, held"
+        );
+        assert!(
+            gap("Zauberwald.-.E04.-.Die.Nacht.der.Entscheidung"),
+            "E04 is S02E02, missing"
+        );
+        assert!(
+            !gap("Zauberwald.-.E09.-.Heimkehr"),
+            "past the known episodes"
+        );
+    }
+
     #[test]
     fn fills_gap_needs_an_episode_the_library_lacks() {
         let mut held = EpisodesHeld::default();
@@ -2600,6 +2634,7 @@ mod tests {
             known: [(1, 1), (1, 2)].into(),
             present: [(1, 1)].into(),
             unplaced: false,
+            order: vec![(1, 1), (1, 2)],
         };
         assert!(!partly.fills_gap(&release::parse("Show.S01.German.1080p.WEB.h264-X")));
         assert!(partly.fills_gap(&release::parse("Show.S01E02.German.1080p.WEB.h264-X")));

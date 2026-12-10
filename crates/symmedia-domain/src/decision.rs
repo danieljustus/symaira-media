@@ -183,7 +183,18 @@ pub fn evaluate(
     blocked: Option<&str>,
     candidate: Candidate,
 ) -> Verdict {
-    let mut release = release::parse(&candidate.name);
+    let release = release::parse(&candidate.name);
+    evaluate_release(rules, target, existing, blocked, candidate, release)
+}
+
+fn evaluate_release(
+    rules: &Rules,
+    target: &Target,
+    existing: Option<Existing>,
+    blocked: Option<&str>,
+    candidate: Candidate,
+    mut release: Release,
+) -> Verdict {
     if release.language_evidence == LanguageEvidence::Assumed {
         // An indexer that serves one language knows better than a guess (issue #100).
         if let Some(language) = &candidate.default_language {
@@ -301,7 +312,10 @@ pub fn evaluate(
     }
     match release.language_evidence {
         LanguageEvidence::Multi => to_verify.push("languages".into()),
-        LanguageEvidence::Tagged | LanguageEvidence::Assumed | LanguageEvidence::Indexer => {
+        LanguageEvidence::Tagged
+        | LanguageEvidence::Assumed
+        | LanguageEvidence::Indexer
+        | LanguageEvidence::EpisodeTitle => {
             let missing: Vec<String> = rules
                 .required_languages
                 .iter()
@@ -319,6 +333,7 @@ pub fn evaluate(
                             match release.language_evidence {
                                 LanguageEvidence::Assumed => "assumed",
                                 LanguageEvidence::Indexer => "indexer",
+                                LanguageEvidence::EpisodeTitle => "episode_title",
                                 _ => "tagged",
                             }
                             .into(),
@@ -461,15 +476,57 @@ pub fn choose(
     candidates: Vec<Candidate>,
     blocked: impl Fn(&str) -> Option<String>,
 ) -> Vec<Verdict> {
+    let mut releases: Vec<Release> = candidates.iter().map(|c| release::parse(&c.name)).collect();
+    german_episode_groups(&candidates, &mut releases);
     let mut verdicts: Vec<Verdict> = candidates
         .into_iter()
-        .map(|c| {
+        .zip(releases)
+        .map(|(c, r)| {
             let reason = blocked(&c.name);
-            evaluate(rules, target, existing, reason.as_deref(), c)
+            evaluate_release(rules, target, existing, reason.as_deref(), c, r)
         })
         .collect();
     verdicts.sort_by_key(|v| (!v.accepted(), -v.score));
     verdicts
+}
+
+/// Episodes of one series from one indexer, all without a language tag but with an episode
+/// title: when at least three of them have clearly German titles and none an English one, the
+/// others are German too. A dubbed series names many episodes by a single word ("Rückkehr")
+/// that a word list cannot read alone (issue #10).
+fn german_episode_groups(candidates: &[Candidate], releases: &mut [Release]) {
+    let untagged = |r: &Release| {
+        matches!(
+            r.language_evidence,
+            LanguageEvidence::Assumed | LanguageEvidence::EpisodeTitle
+        ) && !r.episodes.is_empty()
+            && !r.episode_title.is_empty()
+    };
+    let mut groups: BTreeMap<(&str, String), Vec<usize>> = BTreeMap::new();
+    for (i, (c, r)) in candidates.iter().zip(releases.iter()).enumerate() {
+        if untagged(r) {
+            groups
+                .entry((c.indexer.as_str(), release::title_key(&r.title)))
+                .or_default()
+                .push(i);
+        }
+    }
+    for members in groups.values() {
+        let german = members
+            .iter()
+            .filter(|&&i| releases[i].language_evidence == LanguageEvidence::EpisodeTitle)
+            .count();
+        let english = members
+            .iter()
+            .any(|&i| release::english_episode_title(&releases[i].episode_title));
+        if german < 3 || english {
+            continue;
+        }
+        for &i in members {
+            releases[i].languages = vec!["ger".into()];
+            releases[i].language_evidence = LanguageEvidence::EpisodeTitle;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -629,5 +686,73 @@ mod tests {
             cand(c),
         );
         assert_eq!(rejected_by(&v), vec!["blocklisted"]);
+    }
+
+    /// Issue #10: episodes of one series from one indexer without a language tag; three
+    /// clearly German titles carry the single-word ones, another indexer and an English title
+    /// do not.
+    #[test]
+    fn german_episode_titles_carry_their_group() {
+        let target = Target {
+            names: vec!["Zauberwald".into()],
+            series: true,
+            original_language: Some("jpn".into()),
+            ..Target::default()
+        };
+        let at = |name: &str, indexer: &str| Candidate {
+            indexer: indexer.into(),
+            ..cand(name)
+        };
+        let group = [
+            "Zauberwald.-.E01.-.Wo.ist.der.Schatz",
+            "Zauberwald.-.E02.-.Die.Nacht.der.Entscheidung",
+            "Zauberwald.-.E03.-.Das.Dorf.im.Eis",
+            "Zauberwald.-.E04.-.Heimkehr",
+        ];
+        let verdicts = choose(
+            &rules(),
+            &target,
+            None,
+            group
+                .iter()
+                .map(|n| at(n, "A"))
+                .chain([at("Zauberwald.-.E05.-.Heimkehr", "B")])
+                .collect(),
+            |_| None,
+        );
+        let accepted = |name: &str| {
+            verdicts
+                .iter()
+                .find(|v| v.candidate.name == name)
+                .unwrap()
+                .accepted()
+        };
+        for name in group {
+            assert!(accepted(name), "{name}: {verdicts:#?}");
+        }
+        assert!(
+            !accepted("Zauberwald.-.E05.-.Heimkehr"),
+            "another indexer is another group"
+        );
+        let mixed = choose(
+            &rules(),
+            &target,
+            None,
+            group
+                .iter()
+                .chain(&["Zauberwald.-.E06.-.The.Return"])
+                .map(|n| at(n, "A"))
+                .collect(),
+            |_| None,
+        );
+        let single = mixed
+            .iter()
+            .find(|v| v.candidate.name.ends_with("E04.-.Heimkehr"))
+            .unwrap();
+        assert!(
+            !single.accepted(),
+            "an English title in the group stops the inference"
+        );
+        assert_eq!(single.rejections[0].values["evidence"], "assumed");
     }
 }

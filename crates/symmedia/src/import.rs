@@ -160,6 +160,13 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
     );
     let mut files = pick_files(&source, wish.kind, &download.name)
         .map_err(|e| format!("{}: {e}", source.display()))?;
+    // A whole series by an episode counted through without seasons ("E41"): the largest file,
+    // placed once the catalog says which season that is (issue #10).
+    let absolute = absolute_episode(&wish, &download.name);
+    if files.is_empty() && absolute.is_some() {
+        files = pick_files(&source, LibraryKind::Movie, &download.name)
+            .map_err(|e| format!("{}: {e}", source.display()))?;
+    }
     if let Some(scope) = &wish.scope {
         let missing = if wish.replacement.is_some() {
             scope.episodes.clone()
@@ -249,6 +256,28 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
         Some(t) => t,
         None => ensure_title(state, &wish)?,
     };
+    if let Some(number) = absolute {
+        let episode = state
+            .with_store(|s| episode_by_absolute(s, title_id, number))
+            .map_err(store_err)?
+            .map_err(|e| e.to_string())?;
+        let Some(episode) = episode else {
+            return reject(
+                state,
+                &download,
+                &[finding(
+                    "episode_mismatch",
+                    &[
+                        ("expected", format!("E{number}")),
+                        ("files", listing(&source)),
+                    ],
+                )],
+            );
+        };
+        for (_, slot, _) in &mut checked {
+            slot.get_or_insert(episode);
+        }
+    }
     let may_move = download.protocol == "usenet";
     let mut placed = Vec::new();
     for (path, episode, probe) in &checked {
@@ -672,6 +701,36 @@ pub(crate) fn pick_files(
         // ponytail: book wishes come with Stufe 2 phase 6.
         LibraryKind::Book | LibraryKind::Audiobook => Vec::new(),
     })
+}
+
+/// The episode number of a download for a whole series that counts its episodes through
+/// without seasons (`Name.-.E41.-.Title`); `None` for anything else.
+fn absolute_episode(wish: &Wish, release: &str) -> Option<u32> {
+    if wish.kind != LibraryKind::Series || wish.scope.is_some() || wish.replacement.is_some() {
+        return None;
+    }
+    let parsed = symmedia_domain::release::parse(release);
+    match (parsed.season, &parsed.episodes[..]) {
+        (None, [number]) if *number > 0 => Some(*number),
+        _ => None,
+    }
+}
+
+/// Season and episode of the `number`th regular episode of a title (specials, season 0, left
+/// out), in the order of the catalog.
+pub(crate) fn episode_by_absolute(
+    s: &Store,
+    title_id: i64,
+    number: u32,
+) -> Result<Option<(u32, u32)>, StoreError> {
+    Ok(s.conn()
+        .query_row(
+            "SELECT season, number FROM episode WHERE title_id = ?1 AND season > 0
+             ORDER BY season, number LIMIT 1 OFFSET ?2",
+            params![title_id, i64::from(number) - 1],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
 }
 
 /// Characters no file system of the household accepts become spaces. Shared with adding a book
@@ -1571,6 +1630,45 @@ mod tests {
         env.state
             .with_store(|s| s.conn().query_row(sql, [], |r| r.get(0)).unwrap())
             .unwrap()
+    }
+
+    /// Issue #10: a whole series whose release counts its episodes through without seasons;
+    /// E03 is the third regular episode (S02E01), E09 does not exist.
+    #[test]
+    fn an_episode_counted_through_lands_in_its_season() {
+        let env = env();
+        env.state
+            .with_store(|s| {
+                s.conn()
+                    .execute_batch(
+                        "UPDATE library SET kind = 'series';
+             UPDATE title SET kind = 'series', name = 'Serie', wikidata_id = NULL, tvmaze_id = 7;
+             UPDATE wanted SET kind = 'series', name = 'Serie', wikidata_id = NULL, tvmaze_id = 7;
+             INSERT INTO episode (id, title_id, season, number)
+                 VALUES (1,1,0,1),(2,1,1,1),(3,1,1,2),(4,1,2,1),(5,1,2,2);",
+                    )
+                    .unwrap()
+            })
+            .unwrap();
+        let (missing, _) = completed(&env, "Serie.-.E09.-.Wo.ist.der.Schatz", "torrent", b"ninth");
+        assert_eq!(
+            run(&env.state, missing).unwrap()["rejected"][0]["rule"],
+            "episode_mismatch"
+        );
+        let (id, _) = completed(
+            &env,
+            "Serie.-.E03.-.Die.Nacht.der.Entscheidung",
+            "torrent",
+            b"third",
+        );
+        let out = run(&env.state, id).unwrap();
+        assert!(out["rejected"].is_null(), "{out}");
+        assert!(
+            env.root
+                .join("Serie/Staffel 02/Serie - S02E01.mkv")
+                .is_file(),
+            "{out}"
+        );
     }
 
     #[test]
