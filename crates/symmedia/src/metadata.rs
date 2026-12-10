@@ -767,32 +767,18 @@ impl<'a> Catalog<'a> {
                 let results = self.tvmaze("/search/shows", &[("q", query.to_owned())])?;
                 for r in results.as_array().into_iter().flatten() {
                     let s = &r["show"];
-                    let (Some(id), Some(name)) = (s["id"].as_i64(), s["name"].as_str()) else {
+                    let Some(name) = s["name"].as_str() else {
                         continue;
                     };
-                    hits.push((
-                        matching::sim(query, &[name.to_owned()]),
-                        s["weight"].as_u64().unwrap_or(0) as u32,
-                        Found {
-                            kind,
-                            name: name.to_owned(),
-                            year: premiered(s).first().copied(),
-                            wikidata_id: None,
-                            tvmaze_id: Some(id),
-                            authors: Vec::new(),
-                            extra: Extra {
-                                scores: s["rating"]["average"]
-                                    .as_f64()
-                                    .map(|a| Score {
-                                        source: "tvmaze",
-                                        value: format!("{a:.1}/10"),
-                                    })
-                                    .into_iter()
-                                    .collect(),
-                                ..Extra::default()
-                            },
-                        },
-                    ));
+                    if let Some(hit) = tvmaze_hit(s, name.to_owned()) {
+                        hits.push((matching::sim(query, &[name]), hit.0, hit.1));
+                    }
+                }
+                // TVmaze mostly knows the original title only ("Pokémon Concierge" for "Die
+                // Pokémon-Concierge", TestFlight feedback AE14KPNqvmJH0f5WP460hKs). Display
+                // only: a Wikidata failure leaves the TVmaze hits.
+                if !hits.iter().any(|h| h.0 >= SIM_SURE) {
+                    let _ = self.series_from_wikidata(query, &mut hits);
                 }
                 self.series_extra(&mut hits);
             }
@@ -902,6 +888,43 @@ impl<'a> Catalog<'a> {
         // Newest first; the search's relevance order stays within a year (stable sort).
         works.sort_by_key(|w| std::cmp::Reverse(w.year));
         Ok(Some((name, works)))
+    }
+
+    /// Series found by their German or alternative title on Wikidata items with a TVmaze id
+    /// (P8600): raises the similarity of hits TVmaze already returned and adds the strongest
+    /// few it missed, named by their label and completed from TVmaze.
+    fn series_from_wikidata(
+        &self,
+        query: &str,
+        hits: &mut Vec<(f64, u32, Found)>,
+    ) -> Result<(), MetaError> {
+        let ids = self.wd_candidates(&[query.to_owned()], "haswbstatement:P8600")?;
+        let entities = self.entities(&ids)?;
+        let mut missing: Vec<(f64, i64, String)> = Vec::new();
+        for id in &ids {
+            let Some(e) = entities.get(id) else { continue };
+            let sim = matching::sim(query, &names_of(e));
+            for value in claim_vals(e, "P8600") {
+                let Some(mz) = value.as_str().and_then(|v| v.parse::<i64>().ok()) else {
+                    continue;
+                };
+                if let Some(hit) = hits.iter_mut().find(|h| h.2.tvmaze_id == Some(mz)) {
+                    hit.0 = hit.0.max(sim);
+                } else if let Some(name) = self.label(e)
+                    && !missing.iter().any(|m| m.1 == mz)
+                {
+                    missing.push((sim, mz, name));
+                }
+            }
+        }
+        missing.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        for (sim, mz, name) in missing.into_iter().take(3) {
+            let show = self.tvmaze(&format!("/shows/{mz}"), &[])?;
+            if let Some((weight, found)) = tvmaze_hit(&show, name) {
+                hits.push((sim, weight, found));
+            }
+        }
+        Ok(())
     }
 
     /// Age ratings and critics' scores of series hits from the Wikidata items that carry their
@@ -1381,6 +1404,32 @@ fn sitelinks(e: &Value) -> u32 {
     e["sitelinks"].as_object().map_or(0, |m| m.len() as u32)
 }
 
+/// A series hit from a TVmaze show under the given name, with its TVmaze weight.
+fn tvmaze_hit(show: &Value, name: String) -> Option<(u32, Found)> {
+    Some((
+        show["weight"].as_u64().unwrap_or(0) as u32,
+        Found {
+            kind: Kind::Series,
+            name,
+            year: premiered(show).first().copied(),
+            wikidata_id: None,
+            tvmaze_id: Some(show["id"].as_i64()?),
+            authors: Vec::new(),
+            extra: Extra {
+                scores: show["rating"]["average"]
+                    .as_f64()
+                    .map(|a| Score {
+                        source: "tvmaze",
+                        value: format!("{a:.1}/10"),
+                    })
+                    .into_iter()
+                    .collect(),
+                ..Extra::default()
+            },
+        },
+    ))
+}
+
 fn premiered(show: &Value) -> Vec<i32> {
     show["premiered"]
         .as_str()
@@ -1615,6 +1664,48 @@ mod tests {
         assert_eq!(found[0].name, "Narnia");
         assert_eq!(found[0].authors, ["C. S. Lewis"]);
         assert_eq!(found[0].extra.openlibrary_id.as_deref(), Some("OL1W"));
+    }
+
+    /// TVmaze that knows a series only by its original title, and Wikidata whose item for it
+    /// carries the German title and the TVmaze id (P8600).
+    struct GermanSeries;
+
+    impl Http for GermanSeries {
+        fn get_json(
+            &self,
+            url: &str,
+            params: &[(&str, String)],
+        ) -> Result<Option<serde_json::Value>, MetaError> {
+            use serde_json::json;
+            let param = |k: &str| params.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
+            if url.ends_with("/search/shows") {
+                return Ok(Some(json!([])));
+            }
+            if url.ends_with("/shows/67218") {
+                return Ok(Some(json!({"id": 67218, "name": "Pokémon Concierge",
+                    "premiered": "2023-12-28", "weight": 80, "rating": {"average": 7.9}})));
+            }
+            Ok(Some(match param("action").as_deref() {
+                Some("wbsearchentities") => json!({"search": [{"id": "Q7"}]}),
+                Some("query") => json!({"query": {"search": []}}),
+                _ => json!({"entities": {"Q7": {
+                    "labels": {"de": {"value": "Die Pokémon-Concierge"},
+                        "en": {"value": "Pokémon Concierge"}},
+                    "claims": {"P8600": [{"mainsnak": {"datavalue": {"value": "67218"}}}]}}}}),
+            }))
+        }
+    }
+
+    /// TestFlight feedback AE14KPNqvmJH0f5WP460hKs: the German title of a series finds it.
+    #[test]
+    fn discover_finds_series_by_their_german_title() {
+        let found = Catalog::new(&GermanSeries, "de")
+            .discover("Die Pokémon-Concierge", super::Kind::Series)
+            .unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].name, "Die Pokémon-Concierge");
+        assert_eq!(found[0].tvmaze_id, Some(67218));
+        assert_eq!(found[0].year, Some(2023));
     }
 
     /// Wikidata with an actor (Q5) who played in a film (Q10), a series with a TVmaze id (Q11)
