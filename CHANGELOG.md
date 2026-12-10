@@ -18,6 +18,17 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   the end. Downloads move on to the next downloaded episode. `GET /titles/{id}` carries
   `markers` per file, `POST /playback` also `markers` and `next`.
 
+### Fixes
+
+- Built-in Usenet engine: a post whose early parts declare a smaller file than later parts reach
+  no longer stalls the queue. The file grows to the part; before, every such part rested the
+  news server for 30 seconds and was fetched again forever, and every download behind it stayed
+  queued.
+- Built-in Usenet engine: subjects that quote the release first and the file second
+  (`"Name" - "Name.part35.rar" yEnc (1/66)`) name the file after the second part. Before, every
+  file of such a post had the release name, so PAR2 files went unrecognised and RAR volumes were
+  joined in the wrong order.
+
 ## [0.5.0] - 2026-12-08
 
 ### Features

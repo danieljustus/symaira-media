@@ -25,12 +25,26 @@ impl File {
     /// The file name: the quoted part of the subject (`[1/9] - "a.rar" yEnc (1/14)`), else the
     /// subject without the trailing `yEnc (x/y)`.
     pub fn name(&self) -> String {
-        let s = self.subject.as_str();
-        if let Some(quoted) = s.split('"').nth(1).filter(|q| !q.trim().is_empty()) {
-            return quoted.trim().to_owned();
+        if let Some(quoted) = self.quoted_name() {
+            return quoted.to_owned();
         }
+        let s = self.subject.as_str();
         let s = s.find(" yEnc").map_or(s, |at| &s[..at]);
         s.trim().to_owned()
+    }
+
+    /// The last quoted part of the subject: posters that quote the release first name the
+    /// file second (`"Name" - "Name.part35.rar" yEnc (1/66)`; TestFlight feedback
+    /// ANf5IXZJo2SGtXLhXHL3gIU). With the first one, every file of the post had one name.
+    pub fn quoted_name(&self) -> Option<&str> {
+        let parts: Vec<&str> = self.subject.split('"').collect();
+        // Odd parts are quoted; the last part has no closing quote.
+        parts[..parts.len() - 1]
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .map(|q| q.trim())
+            .rfind(|q| !q.is_empty())
     }
 
     pub fn bytes(&self) -> u64 {
@@ -238,6 +252,22 @@ mod tests {
         assert_eq!(nzb.bytes(), 305);
         assert_eq!(nzb.files[1].name(), "Film.vol00+01.par2");
         assert!(nzb.files[1].is_repair_volume() && !f.is_par2());
+    }
+
+    #[test]
+    fn release_then_file_in_quotes_names_the_file() {
+        let file = |subject: &str| File {
+            subject: subject.into(),
+            groups: Vec::new(),
+            segments: Vec::new(),
+        };
+        let f = file(r#"[12/82] - "Film.2022.German" - "Film.2022.German.part35.rar" yEnc (1/66)"#);
+        assert_eq!(f.name(), "Film.2022.German.part35.rar");
+        let par = file(r#""Film.2022.German" - "Film.2022.German.vol015+016.par2" yEnc (1/65)"#);
+        assert!(par.is_repair_volume());
+        assert_eq!(file(r#""a.rar" - "" yEnc"#).name(), "a.rar");
+        assert_eq!(file(r#"x "a.rar" "unclosed yEnc"#).name(), "a.rar");
+        assert_eq!(file("plain.mkv yEnc (1/2)").quoted_name(), None);
     }
 
     #[test]

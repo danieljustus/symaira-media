@@ -254,12 +254,7 @@ fn load_job(dir: &str, xml: &[u8], done: &[i64]) -> Result<Job, String> {
     let mut segs = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for (i, f) in parsed.files.iter().enumerate() {
-        let quoted = f
-            .subject
-            .split('"')
-            .nth(1)
-            .is_some_and(|q| !q.trim().is_empty());
-        let name = quoted.then(|| {
+        let name = f.quoted_name().is_some().then(|| {
             let mut n = safe_name(&f.name(), i);
             if !seen.insert(n.clone()) {
                 n = format!("{n}.{i}");
@@ -500,9 +495,16 @@ fn write_part(
             }
         }
     };
+    // Some posts declare a smaller `size=` in early parts than later parts reach. The file
+    // grows to the part; refusing it rested the server and fetched the same article again
+    // forever, which held up every download behind it (TestFlight feedback
+    // ANf5IXZJo2SGtXLhXHL3gIU). Under the engine lock, so a shorter part never shrinks it.
     let end = part.begin - 1 + part.data.len() as u64;
-    if end > handle.metadata()?.len() {
-        return Err(std::io::Error::other("part beyond the end of the file"));
+    {
+        let _inner = engine.lock();
+        if end > handle.metadata()?.len() {
+            handle.set_len(end)?;
+        }
     }
     handle.write_all_at(&part.data, part.begin - 1)
 }
@@ -1387,6 +1389,51 @@ mod tests {
         assert_eq!(
             st.error.as_deref(),
             Some("1 of 6 articles are on none of the news servers, no PAR2 to repair them")
+        );
+        shutdown(&state);
+    }
+
+    /// Early parts that declare a smaller file than later parts reach: the file grows and the
+    /// download completes instead of fetching the same article forever.
+    #[test]
+    fn parts_reaching_past_the_declared_size_grow_the_file() {
+        let original = data(30_000);
+        let articles: Vec<_> = original
+            .chunks(5_000)
+            .enumerate()
+            .map(|(n, chunk)| {
+                let begin = n * 5_000 + 1;
+                // size= says only as much as this part reaches.
+                let body =
+                    testing::yenc_article("Film.mkv", begin + chunk.len() - 1, begin, n + 1, chunk);
+                (format!("g-{n}@test"), body)
+            })
+            .collect();
+        let segs: String = articles
+            .iter()
+            .enumerate()
+            .map(|(n, (id, body))| {
+                format!(
+                    r#"<segment bytes="{}" number="{}">{id}</segment>"#,
+                    body.len(),
+                    n + 1
+                )
+            })
+            .collect();
+        let nzb = format!(
+            r#"<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file subject="&quot;Film&quot; - &quot;Film.mkv&quot; yEnc (1/6)"><groups><group>a.b.test</group></groups><segments>{segs}</segments></file></nzb>"#
+        );
+        let port = crate::nntp::testing::serve_with("u", "p", articles, Duration::ZERO).0;
+        let (_dir, state) = state();
+        add_server(&state, "Haupt", port, 0, 1);
+        let downloads = tempfile::tempdir().unwrap();
+        let id = add(&state, &client(downloads.path()), "Film", nzb.as_bytes()).unwrap();
+        let st = wait_final(&state, &id);
+        assert_eq!(st.state, ItemState::Completed, "{st:?}");
+        let path = PathBuf::from(st.path.unwrap()).join("Film.mkv");
+        assert!(
+            std::fs::read(path).unwrap() == original,
+            "named after the file, bit-equal"
         );
         shutdown(&state);
     }
