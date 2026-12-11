@@ -160,7 +160,7 @@ struct PlayerWindow: View {
         return extras.isEmpty ? [] : [active.id] + extras
     }
 
-    #if !os(tvOS)
+    #if os(iOS)
     private var showsHeader: Bool {
         !otherProfiles.isEmpty || (!model.isDemo && model.me?.account.kind != "guest") || watchSync.session != nil
     }
@@ -179,11 +179,6 @@ struct PlayerWindow: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            #if os(macOS)
-            if showsHeader {
-                playerHeaderBar
-            }
-            #endif
             if !watchSync.disconnectedNames.isEmpty {
                 SymairaNotice(
                     message: String(format: L("Device disconnected: %@"), watchSync.disconnectedNames.joined(separator: ", ")),
@@ -267,15 +262,26 @@ struct PlayerWindow: View {
         }
     }
 
-    /// Apple TV: "Watch Together" lives in AVKit's transport bar instead of a bar above the
-    /// picture (TestFlight feedback AHeW_FMZJ1FaSwl5PUNMP9U); it names the companions once a
-    /// session runs. Other platforms show `playerHeaderBar`.
+    /// Apple TV and Mac: "Watch Together" lives in AVKit's own controls instead of a bar above the
+    /// picture (TestFlight feedback AHeW_FMZJ1FaSwl5PUNMP9U, ACVQ7O-v4t2Gn5nYrGVRdjU); it names the
+    /// companions once a session runs. On the Mac the action menu also picks who watches along.
+    /// iPhone and iPad show `playerHeaderBar`.
     private var playerActions: [PlayerAction] {
-        #if os(tvOS)
-        guard !model.isDemo, model.me?.account.kind != "guest" else { return [] }
-        let names = watchSync.companionNames(excluding: model.profiles?.activeProfileId)
-        let title = names.isEmpty ? L("Watch Together") : String(format: L("Together with %@"), names.joined(separator: ", "))
-        return [PlayerAction(title: title, icon: .sync) { showsWatchSession = true }]
+        #if os(tvOS) || os(macOS)
+        var actions: [PlayerAction] = []
+        if !model.isDemo, model.me?.account.kind != "guest" {
+            let names = watchSync.companionNames(excluding: model.profiles?.activeProfileId)
+            let title = names.isEmpty ? L("Watch Together") : String(format: L("Together with %@"), names.joined(separator: ", "))
+            actions.append(PlayerAction(title: title, icon: .sync) { showsWatchSession = true })
+        }
+        #if os(macOS)
+        for profile in otherProfiles {
+            actions.append(PlayerAction(
+                title: profile.name, icon: .user, checked: selectedProfiles.contains(profile.id), section: L("Watching with?")
+            ) { Task { await toggleCompanion(profile.id) } })
+        }
+        #endif
+        return actions
         #else
         return []
         #endif
@@ -315,7 +321,7 @@ struct PlayerWindow: View {
         current = PlayRequest(titleId: active.titleId, fileId: fileId, profileIds: model.watchingProfileIds)
     }
 
-    #if !os(tvOS)
+    #if os(iOS)
     private var playerHeaderBar: some View {
         HStack(spacing: SymairaSpacing.small) {
             if !otherProfiles.isEmpty {
@@ -349,11 +355,10 @@ struct PlayerWindow: View {
         }
         .padding(.horizontal, SymairaSpacing.medium)
         .padding(.vertical, SymairaSpacing.small)
-        #if os(macOS)
-        .background(SymairaTokens.surface)
-        #endif
     }
+    #endif
 
+    #if !os(tvOS)
     private func toggleCompanion(_ profileId: Int) async {
         if selectedProfiles.contains(profileId) {
             selectedProfiles.remove(profileId)

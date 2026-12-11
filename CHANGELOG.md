@@ -67,6 +67,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   YouTube app; without the app it says so (D98). The search for new films also finds animated
   short and feature films.
 - Mac player: one loading spinner instead of two on macOS 26 and later.
+- Mac player: no bar above the picture any more. "Watch Together" and "Watching with?" sit in
+  the menu of the player's own controls, next to Picture in Picture.
 
 ## [0.5.0] - 2026-12-08
 

@@ -3,20 +3,30 @@ import SwiftUI
 import SymairaTheme
 import SymmediaKit
 
-/// An extra button in the player's own controls; on the Apple TV it sits in AVKit's transport bar,
-/// so nothing covers the picture while the controls are hidden (TestFlight feedback
-/// AHeW_FMZJ1FaSwl5PUNMP9U). Other platforms ignore it and keep their own header.
+/// An extra button in the player's own controls, so nothing covers the picture while the controls
+/// are hidden: on the Apple TV in AVKit's transport bar (TestFlight feedback
+/// AHeW_FMZJ1FaSwl5PUNMP9U), on the Mac in the action menu of AVKit's controls (TestFlight
+/// feedback ACVQ7O-v4t2Gn5nYrGVRdjU). iPhone and iPad ignore it and keep their own header.
 public struct PlayerAction {
     public let title: String
     public let icon: SymairaIcon
     /// The one opaque button of a prompt (NN-4); the others are glass.
     public let prominent: Bool
+    /// A switch (a companion profile); `nil` for a plain action. Mac menu only.
+    public let checked: Bool?
+    /// Heading of the group the action belongs to in the Mac menu; `nil` for the first group.
+    public let section: String?
     public let handler: @MainActor () -> Void
 
-    public init(title: String, icon: SymairaIcon, prominent: Bool = false, handler: @escaping @MainActor () -> Void) {
+    public init(
+        title: String, icon: SymairaIcon, prominent: Bool = false, checked: Bool? = nil, section: String? = nil,
+        handler: @escaping @MainActor () -> Void
+    ) {
         self.title = title
         self.icon = icon
         self.prominent = prominent
+        self.checked = checked
+        self.section = section
         self.handler = handler
     }
 }
@@ -163,6 +173,49 @@ struct NativePlayer: NSViewRepresentable {
 
     func updateNSView(_ view: AVPlayerView, context: Context) {
         if view.player !== player { view.player = player }
+        context.coordinator.actions = actions
+        view.actionPopUpButtonMenu = actions.isEmpty ? nil : context.coordinator.menu()
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// Builds the action menu: plain actions first, then each section under its heading.
+    @MainActor final class Coordinator: NSObject {
+        var actions: [PlayerAction] = []
+
+        func menu() -> NSMenu {
+            // Names the entry in the controls' overflow menu, which AVKit otherwise calls "Other".
+            let menu = NSMenu(title: actions.first.map { $0.section ?? $0.title } ?? "")
+            var section: String?
+            for (index, action) in actions.enumerated() {
+                if action.section != section {
+                    section = action.section
+                    if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+                    if let section { menu.addItem(.sectionHeader(title: section)) }
+                }
+                let item = NSMenuItem(title: action.title, action: #selector(run(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = index
+                item.image = Self.image(action.icon)
+                if let checked = action.checked { item.state = checked ? .on : .off }
+                menu.addItem(item)
+            }
+            return menu
+        }
+
+        /// AppKit wants an `NSImage`; the Symaira icon drawn once as a template, tinted by the menu.
+        private static func image(_ icon: SymairaIcon) -> NSImage? {
+            let renderer = ImageRenderer(content: Image(symairaIcon: icon, size: 16))
+            renderer.scale = 2
+            let image = renderer.nsImage
+            image?.isTemplate = true
+            return image
+        }
+
+        @objc func run(_ item: NSMenuItem) {
+            guard actions.indices.contains(item.tag) else { return }
+            actions[item.tag].handler()
+        }
     }
 }
 #else
