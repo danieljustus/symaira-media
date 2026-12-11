@@ -58,6 +58,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   ahead of it are done"); the web request list showed "searching" for it.
 - iPhone and iPad player: no bar above the picture any more. "Watch Together" and "Watching
   with?" float over the player while it starts, pauses or ends and step aside while it plays.
+- iPhone and iPad: picking seasons and episodes for a series request no longer says the
+  account may not; signed-in devices may read a series' episode list.
 
 ## [0.5.0] - 2026-12-08
 

@@ -92,6 +92,9 @@ pub const DEVICE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/v1/discover"),
     ("GET", "/api/v1/discover/artwork/{kind}/{key}"),
     ("GET", "/api/v1/discover/facts"),
+    // The seasons and episodes a series request can pick from (TestFlight feedback
+    // AL1zEqdri9XqtSJ7Fcw0LE8: without it the app's sheet said the account may not).
+    ("GET", "/api/v1/series/{key}/episodes"),
     ("GET", "/api/v1/wanted"),
     ("POST", "/api/v1/wanted"),
     ("GET", "/api/v1/requests"),
