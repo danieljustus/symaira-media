@@ -130,6 +130,9 @@ pub enum LanguageEvidence {
     /// No language in the name; the episode title is German (`episode_title_language`), alone
     /// or together with other episodes of the same series from the same indexer.
     EpisodeTitle,
+    /// No language in the name, but the wish's German title and "DL": the German scene's mark
+    /// for the German dub plus the original (issue #13).
+    GermanTitleDl,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +155,10 @@ pub struct Release {
     pub language_evidence: LanguageEvidence,
     /// "DL": the local dub plus the original language.
     pub dual_language: bool,
+    /// "DL" as its own tag (not "WEB.DL"); the German scene writes it, "DUAL" and "ML" are
+    /// international.
+    #[serde(default)]
+    pub dl_tag: bool,
     /// Subtitle languages named before "SUBBED"; they say nothing about the audio.
     pub subtitles: Vec<String>,
     pub poor_dub: Option<PoorDub>,
@@ -504,6 +511,7 @@ pub fn parse(name: &str) -> Release {
         languages: Vec::new(),
         language_evidence: LanguageEvidence::Assumed,
         dual_language: false,
+        dl_tag: false,
         subtitles: Vec::new(),
         poor_dub: None,
         disc_image: false,
@@ -578,7 +586,10 @@ pub fn parse(name: &str) -> Release {
                 release.hdr = true;
                 release.dolby_vision = true;
             }
-            "dl" | "ml" | "dual" => release.dual_language = true,
+            "dl" | "ml" | "dual" => {
+                release.dual_language = true;
+                release.dl_tag |= t == "dl" && (i == 0 || tokens[i - 1] != "web");
+            }
             "multi" => multi = true,
             "ld" | "linedubbed" => release.poor_dub = Some(PoorDub::Line),
             "md" | "micdubbed" => release.poor_dub = Some(PoorDub::Mic),

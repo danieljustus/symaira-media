@@ -20,6 +20,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Fixes
 
+- Acquisition: a release without a language tag that carries the wish's German title and "DL"
+  (the German scene's mark for the German dub plus the original) counts as German with the
+  original sound instead of an assumed English. "DUAL", "WEB.DL" and English titles keep the
+  old reading.
 - Web "Anfragen": one list grouped by state (downloading, searching, done) instead of three
   overlapping lists that showed the same wish twice with different states. Progress, remaining
   time ("~ 8 h 55 min" instead of "535 min 3 s") and pause or stop sit on the wish itself; done

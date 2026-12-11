@@ -196,8 +196,18 @@ fn evaluate_release(
     mut release: Release,
 ) -> Verdict {
     if release.language_evidence == LanguageEvidence::Assumed {
+        // The wish's (German) title plus "DL" is a German release with the original sound
+        // (issue #13). ponytail: the wish name is the German label on a German server; on an
+        // English one a "DL" release under the English title counts too, which German scene
+        // naming makes rare. Upgrade path: a separate German label on the target.
+        if release.dl_tag && names_match(target, &release) {
+            release.languages = vec!["ger".into()];
+            if let Some(original) = target.original_language.as_ref().filter(|o| *o != "ger") {
+                release.languages.push(original.clone());
+            }
+            release.language_evidence = LanguageEvidence::GermanTitleDl;
         // An indexer that serves one language knows better than a guess (issue #100).
-        if let Some(language) = &candidate.default_language {
+        } else if let Some(language) = &candidate.default_language {
             release.languages = vec![language.clone()];
             release.language_evidence = LanguageEvidence::Indexer;
         } else if let Some(original) = &target.original_language {
@@ -315,7 +325,8 @@ fn evaluate_release(
         LanguageEvidence::Tagged
         | LanguageEvidence::Assumed
         | LanguageEvidence::Indexer
-        | LanguageEvidence::EpisodeTitle => {
+        | LanguageEvidence::EpisodeTitle
+        | LanguageEvidence::GermanTitleDl => {
             let missing: Vec<String> = rules
                 .required_languages
                 .iter()
@@ -334,6 +345,7 @@ fn evaluate_release(
                                 LanguageEvidence::Assumed => "assumed",
                                 LanguageEvidence::Indexer => "indexer",
                                 LanguageEvidence::EpisodeTitle => "episode_title",
+                                LanguageEvidence::GermanTitleDl => "german_title_dl",
                                 _ => "tagged",
                             }
                             .into(),
@@ -639,6 +651,36 @@ mod tests {
             cand("Achtsam.Morden.S02E01.iTALiAN.1080p.NF.WEB-DL.H.264-X"),
         );
         assert_eq!(rejected_by(&v), vec!["language_missing"]);
+    }
+
+    /// Issue #13: the German title plus "DL" is German with the original sound, even without
+    /// "German" in the name; "DUAL", "WEB.DL" or an English title are not.
+    #[test]
+    fn german_title_with_dl_is_german() {
+        let mut target = movie("Kikis kleiner Lieferservice", 1989);
+        target.original_language = Some("jpn".into());
+        let v = evaluate(
+            &rules(),
+            &target,
+            None,
+            None,
+            cand("Kikis.kleiner.Lieferservice.1989.JAP.BluRay.1080p.AVC.DTSMA.DL.Remux-X"),
+        );
+        assert!(!rejected_by(&v).contains(&"language_missing"), "{v:?}");
+        assert_eq!(v.release.language_evidence, LanguageEvidence::GermanTitleDl);
+        assert_eq!(v.release.languages, vec!["ger", "jpn"]);
+        for name in [
+            "Kikis.kleiner.Lieferservice.1989.1080p.DUAL.BluRay.x264-X",
+            "Kikis.kleiner.Lieferservice.1989.1080p.WEB.DL.h264-X",
+        ] {
+            let v = evaluate(&rules(), &target, None, None, cand(name));
+            assert!(rejected_by(&v).contains(&"language_missing"), "{name}");
+        }
+        // Found by id under its English title: still a guess, not German.
+        let mut c = cand("Kikis.Delivery.Service.1989.1080p.BluRay.DL.x265-X");
+        c.id_match = true;
+        let v = evaluate(&rules(), &target, None, None, c);
+        assert!(rejected_by(&v).contains(&"language_missing"), "{v:?}");
     }
 
     #[test]
