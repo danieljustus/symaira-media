@@ -79,11 +79,14 @@ enum TitleFormat {
 }
 
 /// The facts below the content: trailer, ratings, cast and crew, information, languages. The
-/// Apple TV shows them too (D88), without the trailer: tvOS has no browser for the YouTube link.
+/// Apple TV shows them too (D88); its trailer opens in the YouTube app (TestFlight feedback
+/// AD-C-QHLDo2LM8NoC3AX5Vo), since tvOS has no browser.
 struct TitleFactsSections: View {
     let detail: TitleDetail
     let mainFile: MediaFile?
     @Environment(\.openURL) private var openURL
+    /// The Apple TV has no YouTube app to open the trailer in.
+    @State private var trailerUnavailable = false
     /// The person whose titles are open in a sheet (TestFlight feedback ABcddT7BFrSbirVp6eVVtIs,
     /// AB0bhOufZl8bwn8K6Jm2bYo).
     @State private var person: PersonRef?
@@ -93,9 +96,7 @@ struct TitleFactsSections: View {
     var body: some View {
         VStack(alignment: .leading, spacing: SymairaSpacing.xLarge) {
             if let reception = facts.reception { receptionSection(reception) }
-            #if !os(tvOS)
             if let trailer = facts.trailer { trailerSection(trailer) }
-            #endif
             if !facts.writtenBy.isEmpty { authorsSection }
             if !facts.cast.isEmpty || !facts.directors.isEmpty { castSection }
             informationSection
@@ -136,11 +137,10 @@ struct TitleFactsSections: View {
 
     // MARK: Trailer
 
-    #if !os(tvOS)
     private func trailerSection(_ trailer: Trailer) -> some View {
         VStack(alignment: .leading, spacing: SymairaSpacing.small) {
             heading(L("TRAILER"))
-            Button { openURL(trailer.url) } label: {
+            Button { open(trailer) } label: {
                 VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
                     let artwork = detail.title.backdrop ?? detail.title.poster
                     // Without artwork the placeholder itself is the play affordance; the round
@@ -148,7 +148,7 @@ struct TitleFactsSections: View {
                     ArtworkView(path: artwork, kind: .backdrop) {
                         ArtworkPlaceholder(icon: .play, name: detail.title.name)
                     }
-                    .frame(width: ShelfTile.wide, height: ShelfTile.wide * 9 / 16)
+                    .frame(width: Self.trailerWidth, height: Self.trailerWidth * 9 / 16)
                     .overlay {
                         if artwork != nil {
                             Image(symairaIcon: .play)
@@ -159,18 +159,51 @@ struct TitleFactsSections: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: SymairaRadius.control, style: .continuous))
+                    #if os(tvOS)
+                    // The still takes the system focus like the TV's poster lockups.
+                    .hoverEffect(.highlight)
+                    #endif
                     Text(L("Watch the Trailer")).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink)
                     Text(L("Opens YouTube")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
                 }
             }
+            #if os(tvOS)
+            .buttonStyle(.borderless)
+            #else
             .buttonStyle(TileButtonStyle())
+            #endif
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L("Watch the Trailer"))
             .accessibilityHint(L("Opens YouTube"))
             .accessibilityAddTraits(.isButton)
+            if trailerUnavailable {
+                Text(L("The trailer needs the YouTube app on this Apple TV."))
+                    .symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+                    .tvFocusStop()
+            }
         }
     }
-    #endif
+
+    private static var trailerWidth: CGFloat {
+        #if os(tvOS)
+        TVTile.shelfWidth
+        #else
+        ShelfTile.wide
+        #endif
+    }
+
+    private func open(_ trailer: Trailer) {
+        #if os(tvOS)
+        // The YouTube app takes the full watch URL with its own scheme; the short form
+        // youtube://watch?v= only opens its home screen.
+        var components = URLComponents(url: trailer.url, resolvingAgainstBaseURL: false)
+        components?.scheme = "youtube"
+        guard let url = components?.url else { return }
+        openURL(url) { accepted in trailerUnavailable = !accepted }
+        #else
+        openURL(trailer.url)
+        #endif
+    }
 
     // MARK: Cast and crew
 

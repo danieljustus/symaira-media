@@ -5371,6 +5371,16 @@
         }
       }
     },
+    "The trailer needs the YouTube app on this Apple TV.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für den Trailer braucht dieses Apple TV die YouTube-App."
+          }
+        }
+      }
+    },
     "The video could not be played. Try again; if it keeps failing, tell the server owner.": {
       "localizations": {
         "de": {

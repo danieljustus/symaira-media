@@ -63,6 +63,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - Title pages: only a YouTube video that Wikidata marks as trailer or teaser, or a short one
   (up to 5 minutes) without a role, counts as the trailer; whole films and documentaries no
   longer show behind "Watch the Trailer". Cached facts are fetched again once.
+- Apple TV: the title page shows the trailer like iPhone, iPad and Mac and opens it in the
+  YouTube app; without the app it says so (D98). The search for new films also finds animated
+  short and feature films.
 
 ## [0.5.0] - 2026-12-08
 

@@ -41,6 +41,10 @@ const FILM_CLASSES: &[&str] = &[
     "Q52162262",
     "Q112158242",
     "Q1361932",
+    // Animated short and feature films: an animated short without a director in Wikidata was
+    // not found by its title (TestFlight feedback AD-C-QHLDo2LM8NoC3AX5Vo).
+    "Q17517379",
+    "Q29168811",
 ];
 const SERIES_CLASSES: &[&str] = &[
     "Q5398426",
@@ -1706,6 +1710,17 @@ mod tests {
         assert_eq!(found[0].name, "Die Pokémon-Concierge");
         assert_eq!(found[0].tvmaze_id, Some(67218));
         assert_eq!(found[0].year, Some(2023));
+    }
+
+    /// TestFlight feedback AD-C-QHLDo2LM8NoC3AX5Vo: an animated short film without a director
+    /// in Wikidata counts as a film.
+    #[test]
+    fn animated_short_films_are_films() {
+        use serde_json::json;
+        let of = |class: &str| json!({"claims": {"P31": [{"mainsnak": {"datavalue": {"value": {"id": class}}}}]}});
+        assert!(super::is_film(&of("Q17517379")));
+        assert!(super::is_film(&of("Q29168811")));
+        assert!(!super::is_film(&of("Q5")));
     }
 
     /// Wikidata with an actor (Q5) who played in a film (Q10), a series with a TVmaze id (Q11)
