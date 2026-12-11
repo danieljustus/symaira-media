@@ -66,6 +66,7 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - Apple TV: the title page shows the trailer like iPhone, iPad and Mac and opens it in the
   YouTube app; without the app it says so (D98). The search for new films also finds animated
   short and feature films.
+- Mac player: one loading spinner instead of two on macOS 26 and later.
 
 ## [0.5.0] - 2026-12-08
 

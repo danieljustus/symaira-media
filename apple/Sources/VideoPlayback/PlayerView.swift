@@ -60,17 +60,13 @@ public struct PlayerView: View {
             #endif
             switch session.state {
             case .idle, .loading:
-                // AVPlayerViewController shows its own spinner once it has the player; a second
-                // one on top of it looked broken on the Apple TV. AVPlayerView on the Mac has none.
-                #if os(macOS)
-                ProgressView(String(localized: "Starting playback…", bundle: .module))
-                    .environment(\.colorScheme, .dark)
-                #else
-                if session.player == nil {
+                // AVKit shows its own spinner once it has the player; a second one on top of it
+                // looked broken on the Apple TV and on the Mac (seen on macOS 27, TestFlight
+                // feedback AIfyMBstxSF2Of7HBUnYjyk). Older Macs keep the app's own.
+                if session.player == nil || !Self.playerShowsSpinner {
                     ProgressView(String(localized: "Starting playback…", bundle: .module))
                         .environment(\.colorScheme, .dark)
                 }
-                #endif
             case let .failed(code, _):
                 SymairaNotice(message: failureText(code), tone: .critical)
                     .frame(maxWidth: 480 * SymairaMetrics.platformScale)
@@ -95,6 +91,16 @@ public struct PlayerView: View {
                 onStopped()
             }
         }
+    }
+
+    /// Whether AVKit draws a loading spinner of its own while the item loads.
+    private static var playerShowsSpinner: Bool {
+        #if os(macOS)
+        if #available(macOS 26, *) { return true }
+        return false
+        #else
+        return true
+        #endif
     }
 }
 
