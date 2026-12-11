@@ -2636,9 +2636,9 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "par2-rs"
-version = "0.15.1"
+version = "0.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae6074d4876b10df5c67a65fc2a794355e7166dbee65d17f6ff54c02bd131cb9"
+checksum = "e4c9949c2e9e8cafc94d92c23b66b861a5da8488f1666c16e23ffe50b22bb774"
 dependencies = [
  "blake3",
  "bytes",

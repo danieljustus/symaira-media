@@ -40,7 +40,7 @@ quick-xml = "=0.42.0"
 rustls = { version = "=0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 webpki-roots = "=1.0.12"
 # Usenet post-processing (M2b phase 4, D73): pure Rust crypto, no aws-lc C library.
-par2-rs = { version = "=0.15.1", default-features = false, features = ["crypto-rust"] }
+par2-rs = { version = "=0.15.2", default-features = false, features = ["crypto-rust"] }
 unrar-rs = { version = "=0.16.11", default-features = false, features = ["crypto-rust"] }
 # Volumes as file descriptors for the extraction helper (#51, D94) without unsafe code. Apache-2.0.
 command-fds = { version = "=0.3.4", default-features = false }
