@@ -671,17 +671,21 @@ pub fn open_epub(path: &Path) -> Result<Epub, String> {
                 .find(|(_, t)| t == "application/x-dtbncx+xml")
                 .map(|(p, _)| p.clone())
         });
+    // The table of contents is optional: one that is too large (a Bible with an entry per
+    // verse) or broken leaves the book without chapters instead of making it unreadable.
     let mut toc = Vec::new();
     if let Some(nav) = &nav
-        && let Some(bytes) = read_entry(&mut archive, nav)?
+        && let Ok(Some(bytes)) = read_entry(&mut archive, nav)
+        && let Ok(doc) = tree(&bytes)
     {
-        toc = nav_toc(&tree(&bytes)?, nav);
+        toc = nav_toc(&doc, nav);
     }
     if toc.is_empty()
         && let Some(ncx) = &ncx
-        && let Some(bytes) = read_entry(&mut archive, ncx)?
+        && let Ok(Some(bytes)) = read_entry(&mut archive, ncx)
+        && let Ok(doc) = tree(&bytes)
     {
-        toc = ncx_toc(&tree(&bytes)?, ncx);
+        toc = ncx_toc(&doc, ncx);
     }
     let drm = match read_entry(&mut archive, "META-INF/encryption.xml")? {
         Some(bytes) => encrypted_content(&tree(&bytes)?),
@@ -1211,6 +1215,29 @@ mod tests {
                 ("Teil 1", "text/c 1.xhtml#t1")
             ]
         );
+    }
+
+    #[test]
+    fn an_oversized_table_of_contents_leaves_the_book_readable() {
+        let opf = r#"<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0">
+          <metadata><dc:title>Die Bibel</dc:title></metadata>
+          <manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+            <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest>
+          <spine toc="ncx"><itemref idref="c1"/></spine></package>"#;
+        let ncx = format!("<ncx>{}</ncx>", " ".repeat(MAX_XML as usize + 1));
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "b.epub",
+            &epub(&[
+                ("META-INF/container.xml", CONTAINER),
+                ("content.opf", opf),
+                ("toc.ncx", &ncx),
+            ]),
+        );
+        let (_, meta) = read_ebook(dir.path(), "b.epub").unwrap();
+        assert_eq!(meta.title.as_deref(), Some("Die Bibel"));
+        assert!(meta.chapters.is_empty());
     }
 
     #[test]

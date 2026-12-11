@@ -20,6 +20,11 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Fixes
 
+- Books: an EPUB whose table of contents is too large (a Bible with an entry per verse) or
+  broken is read without chapters instead of being rejected as unreadable.
+- Web: the library's notice about unmatched files and the list under media folders count the
+  same files; unreadable files show up there with the reason instead of being hidden, so the
+  notice no longer leads to an empty list.
 - Acquisition: a release without a language tag that carries the wish's German title and "DL"
   (the German scene's mark for the German dub plus the original) counts as German with the
   original sound instead of an assumed English. "DUAL", "WEB.DL" and English titles keep the

@@ -62,10 +62,6 @@ pub(crate) async fn libraries(ctx: Ctx) -> Result<Response, PageError> {
             }
             Ok(busy)
         })?;
-    let unmatched: Vec<_> = unmatched
-        .into_iter()
-        .filter(|f| f.probe_error.is_none())
-        .collect();
     let content = html! {
         @for library in &libraries {
             (library_card(&ctx, library, running.contains(&library.id), html! {
@@ -140,6 +136,15 @@ pub(crate) async fn libraries(ctx: Ctx) -> Result<Response, PageError> {
                     tbody {
                         @for file in unmatched.iter().take(UNMATCHED_SHOWN) {
                             @let candidates: Vec<StoredCandidate> = serde_json::from_value(file.match_candidates.clone()).unwrap_or_default();
+                            // An unreadable file cannot be matched; it shows why, and a new scan reads it again.
+                            @if let Some(error) = &file.probe_error {
+                                tr {
+                                    td.code { (file.rel_path) }
+                                    td.caption { (t.unmatched_unreadable) br; span.code { (error) } }
+                                    td {}
+                                    td {}
+                                }
+                            } @else {
                             tr {
                                 td.code { (file.rel_path) }
                                 td.caption { (file.match_reason.as_deref().unwrap_or("–")) }
@@ -164,6 +169,7 @@ pub(crate) async fn libraries(ctx: Ctx) -> Result<Response, PageError> {
                                         }
                                     }))
                                 }
+                            }
                             }
                         }
                     }
