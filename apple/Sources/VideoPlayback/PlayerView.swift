@@ -39,20 +39,25 @@ public struct PlayerView: View {
     private let onStopped: () -> Void
     private let actions: [PlayerAction]
     private let prompts: [PlayerAction]
+    private let onPictureTap: ((_ onControl: Bool) -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     /// `failureText` turns a server error code into a sentence for the person (localized by the app).
     /// `onStopped` runs once the last position is on the server, so pages can show where to resume.
     /// `prompts` are "Skip Intro" and "Next Episode" (D96): buttons over the bottom right of the
     /// picture, on the Apple TV AVKit's contextual actions, which take the remote's focus.
+    /// `onPictureTap` (iPhone and iPad) hears every tap on the player, `true` when it hit one of
+    /// AVKit's controls: AVKit does not say when its controls show, the app follows the taps.
     public init(
         session: PlaybackSession, failureText: @escaping (String) -> String, actions: [PlayerAction] = [],
-        prompts: [PlayerAction] = [], onStopped: @escaping () -> Void = {}
+        prompts: [PlayerAction] = [], onPictureTap: ((_ onControl: Bool) -> Void)? = nil,
+        onStopped: @escaping () -> Void = {}
     ) {
         self.session = session
         self.failureText = failureText
         self.actions = actions
         self.prompts = prompts
+        self.onPictureTap = onPictureTap
         self.onStopped = onStopped
     }
 
@@ -60,7 +65,7 @@ public struct PlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let player = session.player {
-                NativePlayer(player: player, actions: actions, prompts: prompts, onClose: { dismiss() })
+                NativePlayer(player: player, actions: actions, prompts: prompts, onClose: { dismiss() }, onTap: onPictureTap)
                     .ignoresSafeArea()
             }
             #if !os(tvOS)
@@ -161,6 +166,8 @@ struct NativePlayer: NSViewRepresentable {
     var prompts: [PlayerAction] = []
     /// Only the tvOS player closes itself (Menu on the remote); on the Mac the window does.
     var onClose: () -> Void = {}
+    /// iPhone and iPad only; the Mac's controls carry the actions themselves.
+    var onTap: ((Bool) -> Void)?
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
@@ -224,17 +231,26 @@ struct NativePlayer: UIViewControllerRepresentable {
     var actions: [PlayerAction] = []
     var prompts: [PlayerAction] = []
     var onClose: () -> Void = {}
+    var onTap: ((Bool) -> Void)?
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = player
         controller.delegate = context.coordinator
+        #if os(iOS)
+        // Listens beside AVKit's own gestures without taking a touch from them.
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        controller.view.addGestureRecognizer(tap)
+        #endif
         return controller
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
         if controller.player !== player { controller.player = player }
         context.coordinator.onClose = onClose
+        context.coordinator.onTap = onTap
         #if os(tvOS)
         // Rebuilt only when a label changes, so a focused transport bar button keeps its focus.
         let labels = actions.map { "\($0.title)|\($0.icon.rawValue)" }
@@ -277,12 +293,17 @@ struct NativePlayer: UIViewControllerRepresentable {
 
     final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
         var onClose: () -> Void
+        var onTap: ((Bool) -> Void)?
         var actions: [PlayerAction] = []
         var labels: [String] = []
         var prompts: [PlayerAction] = []
         var promptLabels: [String] = []
 
         init(onClose: @escaping () -> Void) { self.onClose = onClose }
+
+        #if os(iOS)
+        @objc func tapped() { onTap?(false) }
+        #endif
 
         #if os(tvOS)
         /// Menu on the remote: the embedded controller would dismiss the SwiftUI presentation
@@ -293,6 +314,28 @@ struct NativePlayer: UIViewControllerRepresentable {
             return false
         }
         #endif
+    }
+}
+#endif
+
+#if os(iOS)
+extension NativePlayer.Coordinator: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+
+    /// A touch on one of AVKit's controls keeps them up instead of hiding them: report it and let
+    /// the control have it.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var view = touch.view
+        while let current = view, current !== g.view {
+            if current is UIControl {
+                onTap?(true)
+                return false
+            }
+            view = current.superview
+        }
+        return true
     }
 }
 #endif

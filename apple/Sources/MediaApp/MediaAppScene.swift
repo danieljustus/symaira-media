@@ -145,6 +145,12 @@ struct PlayerWindow: View {
     @State private var showsWatchSession = false
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    /// Follows AVKit's controls: shown at the start and with a tap on the picture, hidden after
+    /// `headerSeconds` or with the next tap (TestFlight feedback AFISvmtHassVWohfbjWH5eM).
+    @State private var headerShown = true
+    /// Restarts the countdown to hide the header.
+    @State private var headerTicket = 0
+    private static let headerSeconds: Duration = .seconds(4)
     #endif
 
     private var otherProfiles: [Profile] {
@@ -168,12 +174,20 @@ struct PlayerWindow: View {
 
     #if os(iOS)
     /// iPhone and iPad: the header floats over the player instead of a bar above it (TestFlight
-    /// feedback ACCR6hxsLM0LvzEqjJpGQm0) and steps aside while the picture runs; AVKit has no
-    /// place for own buttons on iOS. Pausing brings it back with AVKit's controls.
+    /// feedback ACCR6hxsLM0LvzEqjJpGQm0). AVKit has no place for own buttons on iOS and does not
+    /// say when its controls show, so the header follows the taps on the picture instead.
+    ///
+    /// ponytail: mirrors AVKit's timing from the taps, so it can be off for a moment (a swipe or a
+    /// keyboard shows the controls without a tap). Upgrade path: an AVKit API for own controls.
     private var showsFloatingHeader: Bool {
-        guard showsHeader else { return false }
-        guard let session else { return true }
-        return session.state != .playing
+        showsHeader && headerShown
+    }
+
+    /// A tap on the picture shows or hides the header like AVKit's controls; a tap on one of
+    /// AVKit's controls keeps it up. Either way the countdown starts again.
+    private func pictureTapped(onControl: Bool) {
+        headerShown = onControl || !headerShown
+        headerTicket += 1
     }
     #endif
 
@@ -202,7 +216,7 @@ struct PlayerWindow: View {
                             return L("This title is above the age limit of one of the watching profiles.")
                         }
                         return AppModel.text(forCode: code)
-                    }, actions: playerActions, prompts: prompts(session), onStopped: {
+                    }, actions: playerActions, prompts: prompts(session), onPictureTap: pictureTapHandler, onStopped: {
                         let viewId = togetherViewId
                         togetherViewId = nil
                         Task {
@@ -236,6 +250,11 @@ struct PlayerWindow: View {
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: showsFloatingHeader)
+            .task(id: headerTicket) {
+                guard headerShown else { return }
+                try? await Task.sleep(for: Self.headerSeconds)
+                if !Task.isCancelled { headerShown = false }
+            }
             #endif
         }
         .background(SymairaTokens.canvas)
@@ -243,6 +262,10 @@ struct PlayerWindow: View {
         .task(id: active) { await load() }
         .onChange(of: session?.state) { _, newState in
             guard let session, let newState else { return }
+            #if os(iOS)
+            // AVKit shows its controls at the end of the file.
+            if newState == .ended { headerShown = true }
+            #endif
             if newState == .ready, let wsId = active.watchSessionId, watchSync.session == nil {
                 Task { await watchSync.attach(sessionId: wsId, playback: session, model: model) }
                 return
@@ -260,6 +283,14 @@ struct PlayerWindow: View {
                 WatchSessionSheet(fileId: active.fileId, playback: session, sync: watchSync)
             }
         }
+    }
+
+    private var pictureTapHandler: ((Bool) -> Void)? {
+        #if os(iOS)
+        return { pictureTapped(onControl: $0) }
+        #else
+        return nil
+        #endif
     }
 
     /// Apple TV and Mac: "Watch Together" lives in AVKit's own controls instead of a bar above the
@@ -360,6 +391,9 @@ struct PlayerWindow: View {
 
     #if !os(tvOS)
     private func toggleCompanion(_ profileId: Int) async {
+        #if os(iOS)
+        headerTicket += 1
+        #endif
         if selectedProfiles.contains(profileId) {
             selectedProfiles.remove(profileId)
             model.watchingWith.remove(profileId)

@@ -69,6 +69,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - Mac player: one loading spinner instead of two on macOS 26 and later.
 - Mac player: no bar above the picture any more. "Watch Together" and "Watching with?" sit in
   the menu of the player's own controls, next to Picture in Picture.
+- iPhone and iPad player: "Watch Together" and "Watching with?" show and hide together with
+  the player's controls (a tap on the picture) instead of only while it is paused.
 
 ## [0.5.0] - 2026-12-08
 
