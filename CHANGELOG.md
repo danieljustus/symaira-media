@@ -60,6 +60,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   with?" float over the player while it starts, pauses or ends and step aside while it plays.
 - iPhone and iPad: picking seasons and episodes for a series request no longer says the
   account may not; signed-in devices may read a series' episode list.
+- Title pages: only a YouTube video that Wikidata marks as trailer or teaser, or a short one
+  (up to 5 minutes) without a role, counts as the trailer; whole films and documentaries no
+  longer show behind "Watch the Trailer". Cached facts are fetched again once.
 
 ## [0.5.0] - 2026-12-08
 

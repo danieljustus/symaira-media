@@ -4681,7 +4681,8 @@ mod tests {
                 let e = match id {
                     "Q478212" => json!({"labels": {"en": {"value": "Sunshine"}}, "claims": {
                         "P136": [item("Q471839")], "P161": [role], "P57": [item("Q20")],
-                        "P1651": [{"rank": "normal", "mainsnak": {"datavalue": {"value": "KDiNiQQaUnU"}}}]}}),
+                        "P1651": [{"rank": "normal", "mainsnak": {"datavalue": {"value": "KDiNiQQaUnU"}},
+                            "qualifiers": {"P3831": [{"datavalue": {"value": {"id": "Q622550"}}}]}}]}}),
                     "Q1" => json!({"labels": {"en": {"value": "Cillian Murphy"}}, "claims": {
                         "P18": [{"rank": "normal", "mainsnak": {"datavalue": {"value": "Cillian Murphy 2014.jpg"}}}]}}),
                     "Q10" => label("Capa"),

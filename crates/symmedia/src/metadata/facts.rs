@@ -30,7 +30,15 @@ const RECEPTION_MAX: usize = 450;
 /// Shape of the cached facts; facts cached in an older shape are fetched again once.
 /// 2: people carry their Wikidata id, the reception passage.
 /// 3: book authors with their Wikidata id.
-pub const FACTS_VERSION: u32 = 3;
+/// 4: only trailers count as the trailer, not every YouTube video of the title.
+pub const FACTS_VERSION: u32 = 4;
+/// "Object of statement has role" values that mark a YouTube video as a trailer: trailer, teaser
+/// trailer.
+const TRAILER_ROLES: &[&str] = &["Q622550", "Q110996780"];
+/// A YouTube video without a role counts as a trailer up to this length: Wikidata mostly lists
+/// whole films (TestFlight feedback AAvFPyM6zPIlbqu-Z_bUFQY: a 82-minute documentary showed as
+/// the trailer), trailers run one to three minutes.
+const TRAILER_MAX_SECS: f64 = 300.0;
 
 /// What the title page shows besides the overview. Empty lists mean "not known".
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +155,56 @@ fn ranked<'a>(e: &'a Value, property: &str) -> Vec<&'a Value> {
         .collect();
     claims.sort_by_key(|c| c["rank"].as_str() != Some("preferred"));
     claims
+}
+
+/// The trailer among a title's YouTube videos (P1651): one marked as trailer or teaser (P3831),
+/// else a short one without a role. Whole films, clips and excerpts are no trailer.
+fn trailer(e: &Value) -> Option<Trailer> {
+    let videos: Vec<(&str, &Value)> = ranked(e, "P1651")
+        .into_iter()
+        .filter_map(|c| {
+            Some((
+                c["mainsnak"]["datavalue"]["value"].as_str()?,
+                &c["qualifiers"],
+            ))
+        })
+        .filter(|(id, _)| youtube_id(id))
+        .collect();
+    let roles = |q: &Value| -> Vec<String> {
+        q["P3831"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| item_id(&r["datavalue"]["value"]).map(str::to_owned))
+            .collect()
+    };
+    let marked = videos
+        .iter()
+        .find(|(_, q)| roles(q).iter().any(|r| TRAILER_ROLES.contains(&r.as_str())));
+    let short = || {
+        videos
+            .iter()
+            .find(|(_, q)| roles(q).is_empty() && seconds(q).is_some_and(|s| s <= TRAILER_MAX_SECS))
+    };
+    marked.or_else(short).map(|(id, _)| Trailer {
+        youtube_id: (*id).to_owned(),
+        url: format!("https://www.youtube.com/watch?v={id}"),
+    })
+}
+
+/// The duration qualifier (P2047) in seconds; `None` without one or in an unknown unit.
+fn seconds(qualifiers: &Value) -> Option<f64> {
+    let value = &qualifiers["P2047"].as_array()?.first()?["datavalue"]["value"];
+    let amount: f64 = value["amount"]
+        .as_str()?
+        .trim_start_matches('+')
+        .parse()
+        .ok()?;
+    match value["unit"].as_str()?.rsplit('/').next()? {
+        "Q11574" => Some(amount),
+        "Q7727" => Some(amount * 60.0),
+        _ => None,
+    }
 }
 
 /// A YouTube video id is 11 characters of letters, digits, `-` and `_`.
@@ -547,14 +605,7 @@ impl Catalog<'_> {
                 qid: Some(id),
             });
         }
-        let trailer = ranked(e, "P1651")
-            .into_iter()
-            .filter_map(|c| c["mainsnak"]["datavalue"]["value"].as_str())
-            .find(|id| youtube_id(id))
-            .map(|id| Trailer {
-                youtube_id: id.to_owned(),
-                url: format!("https://www.youtube.com/watch?v={id}"),
-            });
+        let trailer = trailer(e);
         Fetched {
             facts: Facts {
                 genres,
@@ -589,6 +640,17 @@ mod tests {
         json!({"mainsnak": {"datavalue": {"value": {"id": id}}}, "rank": "normal"})
     }
 
+    /// Qualifier "object of statement has role" (P3831).
+    fn role(id: &str) -> Value {
+        json!({"datavalue": {"value": {"id": id}}})
+    }
+
+    /// Qualifier "duration" (P2047) in seconds.
+    fn seconds(secs: u32) -> Value {
+        json!({"datavalue": {"value": {"amount": format!("+{secs}"),
+            "unit": "http://www.wikidata.org/entity/Q11574"}}})
+    }
+
     fn named(label: &str) -> Value {
         json!({"labels": {"de": {"value": label}}})
     }
@@ -614,9 +676,16 @@ mod tests {
             "P272": [item("Q30"), item("Q31")],
             "P495": [item("Q183"), item("Q145")],
             "P1651": [
-                {"rank": "deprecated", "mainsnak": {"datavalue": {"value": "AAAAAAAAAAA"}}},
-                {"rank": "normal", "mainsnak": {"datavalue": {"value": "not a video id"}}},
-                {"rank": "normal", "mainsnak": {"datavalue": {"value": "KDiNiQQaUnU"}}},
+                {"rank": "deprecated", "mainsnak": {"datavalue": {"value": "AAAAAAAAAAA"}},
+                    "qualifiers": {"P3831": [role("Q622550")]}},
+                {"rank": "normal", "mainsnak": {"datavalue": {"value": "not a video id"}},
+                    "qualifiers": {"P3831": [role("Q622550")]}},
+                {"rank": "normal", "mainsnak": {"datavalue": {"value": "FullFilm001"}},
+                    "qualifiers": {"P2047": [seconds(6154)]}},
+                {"rank": "normal", "mainsnak": {"datavalue": {"value": "AClipClip01"}},
+                    "qualifiers": {"P3831": [role("Q128696755")], "P2047": [seconds(120)]}},
+                {"rank": "normal", "mainsnak": {"datavalue": {"value": "KDiNiQQaUnU"}},
+                    "qualifiers": {"P3831": [role("Q622550")], "P2047": [seconds(161)]}},
             ],
             "P444": [{"rank": "normal",
                 "qualifiers": {
@@ -720,7 +789,7 @@ mod tests {
                 youtube_id: "KDiNiQQaUnU".into(),
                 url: "https://www.youtube.com/watch?v=KDiNiQQaUnU".into()
             }),
-            "deprecated and malformed ids are skipped"
+            "deprecated and malformed ids, whole films and clips are skipped"
         );
         assert_eq!(
             f.scores,
@@ -729,6 +798,31 @@ mod tests {
                 value: "76%".into()
             }]
         );
+    }
+
+    /// TestFlight feedback AAvFPyM6zPIlbqu-Z_bUFQY: the only YouTube video of a film was an
+    /// 82-minute documentary and showed as its trailer. Without a role only a short video counts.
+    #[test]
+    fn only_short_videos_without_a_role_count_as_trailer() {
+        let film = |videos: Value| json!({"claims": {"P1651": videos}});
+        let video = |id: &str, qualifiers: Value| json!({"rank": "normal", "mainsnak": {"datavalue": {"value": id}}, "qualifiers": qualifiers});
+        let documentary = video("nnM3ruIubWo", json!({"P2047": [seconds(4909)]}));
+        let unknown_length = video("NoLength001", json!({}));
+        let short = video("ShortVid001", json!({"P2047": [seconds(150)]}));
+        assert_eq!(
+            trailer(&film(json!([documentary.clone(), unknown_length]))),
+            None
+        );
+        assert_eq!(
+            trailer(&film(json!([documentary, short]))).map(|t| t.youtube_id),
+            Some("ShortVid001".to_owned())
+        );
+        let minutes = video(
+            "TwoMinutes1",
+            json!({"P2047": [{"datavalue": {"value": {"amount": "+2",
+                "unit": "http://www.wikidata.org/entity/Q7727"}}}]}),
+        );
+        assert!(trailer(&film(json!([minutes]))).is_some());
     }
 
     #[test]
