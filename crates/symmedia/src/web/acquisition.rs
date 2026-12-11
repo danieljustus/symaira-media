@@ -338,6 +338,11 @@ pub const DE: AcqTexts = AcqTexts {
         ("languages_unknown", "Sprachen unbekannt"),
         ("fixed_release", "korrigiertes Release"),
         ("languages", "Sprachen"),
+        ("no_video_file", "keine Videodatei gefunden"),
+        ("no_book_file", "keine Buchdatei gefunden"),
+        ("no_audio", "keine Tonspur"),
+        ("drm_protected", "kopiergeschützt"),
+        ("unreadable", "Datei nicht lesbar"),
     ],
     sources: [
         (Source::Cam, "Kino-Mitschnitt"),
@@ -550,6 +555,11 @@ pub const EN: AcqTexts = AcqTexts {
         ("languages_unknown", "languages unknown"),
         ("fixed_release", "fixed release"),
         ("languages", "languages"),
+        ("no_video_file", "no video file found"),
+        ("no_book_file", "no book file found"),
+        ("no_audio", "no audio track"),
+        ("drm_protected", "copy protected"),
+        ("unreadable", "file unreadable"),
     ],
     sources: [
         (Source::Cam, "Cinema recording"),
@@ -903,8 +913,80 @@ pub(crate) fn device_section(ctx: &Ctx, devices: &[DeviceProfile]) -> Markup {
     }
 }
 
+/// A stored block reason in words: `import rejected: rule (values); rule` names the rules, the
+/// raw text with file lists stays behind "Details".
+fn block_reason(ctx: &Ctx, reason: &str) -> String {
+    let de = ctx.lang == super::Lang::De;
+    let a = ctx.t.acq;
+    let rules = |rest: &str| {
+        rest.split("; ")
+            .map(|part| a.rule(part.split(" (").next().unwrap_or(part).trim()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if let Some(rest) = reason.strip_prefix("import rejected: ") {
+        format!(
+            "{}: {}",
+            if de {
+                "Import abgelehnt"
+            } else {
+                "Import rejected"
+            },
+            rules(rest)
+        )
+    } else if let Some(rest) = reason.strip_prefix("download failed: ") {
+        // ponytail: only the engine's most common failure is worded; others keep its text.
+        let rest = if de && rest.starts_with("encrypted archive") {
+            "verschlüsseltes Archiv, Passwort fehlt"
+        } else {
+            rest
+        };
+        format!(
+            "{}: {rest}",
+            if de {
+                "Download fehlgeschlagen"
+            } else {
+                "Download failed"
+            }
+        )
+    } else {
+        reason.to_owned()
+    }
+}
+
+fn blocklist_row(ctx: &Ctx, e: &BlockEntry) -> Markup {
+    let a = ctx.t.acq;
+    let short = block_reason(ctx, &e.reason);
+    html! {
+        tr {
+            td {
+                (release_name(&e.name))
+                p.caption {
+                    time data-ts=(e.created_at) {}
+                    @if let Some(by) = &e.created_by { " · " (by) }
+                }
+            }
+            td.reason {
+                (short)
+                @if e.reason.contains(" (") && e.reason.starts_with("import rejected: ") {
+                    details { summary { "Details" } p.caption.code { (e.reason) } }
+                }
+            }
+            td {
+                form data-api=(format!("/api/v1/blocklist/{}", e.id)) data-method="DELETE" data-next="reload" {
+                    button.btn.secondary.small type="submit" { (icon("close")) (a.unblock) }
+                    p.form-status role="status" aria-live="polite" {}
+                }
+            }
+        }
+    }
+}
+
 fn blocklist_section(ctx: &Ctx, entries: &[BlockEntry]) -> Markup {
     let a = ctx.t.acq;
+    let de = ctx.lang == super::Lang::De;
+    // The newest entries matter; hundreds of old ones would make the page endless.
+    const SHOWN: usize = 15;
     html! {
         section.card aria-labelledby="blocklist-heading" {
             h2.card-heading #blocklist-heading { (a.blocklist_heading) " · " (entries.len()) }
@@ -915,34 +997,30 @@ fn blocklist_section(ctx: &Ctx, entries: &[BlockEntry]) -> Markup {
                 table.list #blocklist {
                     thead { tr { th { (a.col_release) } th { (a.reason) } th {} } }
                     tbody {
-                        @for e in entries {
-                            tr {
-                                td {
-                                    (release_name(&e.name))
-                                    p.caption {
-                                        time data-ts=(e.created_at) {}
-                                        @if let Some(by) = &e.created_by { " · " (by) }
-                                    }
-                                }
-                                td { (e.reason) }
-                                td {
-                                    form data-api=(format!("/api/v1/blocklist/{}", e.id)) data-method="DELETE" data-next="reload" {
-                                        button.btn.secondary type="submit" { (icon("close")) (a.unblock) }
-                                        p.form-status role="status" aria-live="polite" {}
-                                    }
-                                }
+                        @for e in entries.iter().take(SHOWN) { (blocklist_row(ctx, e)) }
+                    }
+                }
+                @if entries.len() > SHOWN {
+                    details {
+                        summary { (if de { "Ältere anzeigen" } else { "Show older" }) " · " (entries.len() - SHOWN) }
+                        table.list {
+                            tbody {
+                                @for e in entries.iter().skip(SHOWN) { (blocklist_row(ctx, e)) }
                             }
                         }
                     }
                 }
             }
-            (api_form("/api/v1/blocklist", "POST", "reload", html! {
-                div.row {
-                    (field(a.col_release, None, html! { input type="text" name="name" maxlength="300" required spellcheck="false"; }))
-                    (field(a.reason, None, html! { input type="text" name="reason" maxlength="500" required; }))
-                }
-                button.btn.secondary type="submit" { (icon("lock")) (a.block) }
-            }))
+            details {
+                summary { (a.block) }
+                (api_form("/api/v1/blocklist", "POST", "reload", html! {
+                    div.row {
+                        (field(a.col_release, None, html! { input type="text" name="name" maxlength="300" required spellcheck="false"; }))
+                        (field(a.reason, None, html! { input type="text" name="reason" maxlength="500" required; }))
+                    }
+                    button.btn.secondary type="submit" { (icon("lock")) (a.block) }
+                }))
+            }
         }
     }
 }
@@ -1202,7 +1280,7 @@ fn source_status(ctx: &Ctx, source: &crate::eapi::Source, now: i64) -> Markup {
     }
 }
 
-fn decisions_section(ctx: &Ctx, wanted: i64, name: &str, decisions: &[StoredDecision]) -> Markup {
+fn decisions_section(ctx: &Ctx, wanted: i64, decisions: &[StoredDecision]) -> Markup {
     let a = ctx.t.acq;
     let mut runs: Vec<(&str, i64, Vec<&StoredDecision>)> = Vec::new();
     for d in decisions {
@@ -1220,13 +1298,13 @@ fn decisions_section(ctx: &Ctx, wanted: i64, name: &str, decisions: &[StoredDeci
     };
     html! {
         section.card aria-labelledby="decisions-heading" {
-            h2.card-heading #decisions-heading { (a.decisions_heading) ": " (name) }
+            h2.card-heading #decisions-heading { (a.decisions_heading) }
             (api_form(&format!("/api/v1/wanted/{wanted}/search"), "POST", "reload", html! {
                 button.btn.secondary type="submit" { (icon("search")) (a.search_now) }
             }))
             @if runs.is_empty() { p.caption { (a.decisions_none) } }
             @for (run, at, rows) in runs.iter().take(3) {
-                h3.section-label { (a.run) " " time data-ts=(at) {} " · " span.code { (run) } }
+                h3.section-label { (a.run) " " time data-ts=(at) {} @if ctx.advanced() { " · " span.code { (run) } } }
                 table.list.decision-run {
                     thead { tr { th { (a.col_release) } th { (a.col_outcome) } th { (a.col_reasons) } } }
                     tbody {
@@ -1288,7 +1366,7 @@ pub(super) fn download_controls(ctx: &Ctx, id: i64, paused: bool) -> Markup {
     html! {
         (api_form(&endpoint, "PATCH", "reload", html! {
             input type="hidden" name="paused" data-type="bool" value=((!paused).to_string());
-            button.btn.small type="submit" { (if paused { a.resume_download } else { a.pause_download }) }
+            button.btn.small type="submit" { (icon(if paused { "play" } else { "pause" })) (if paused { a.resume_download } else { a.pause_download }) }
         }))
         form data-api=(&endpoint) data-method="DELETE" data-next="reload" data-confirm=(a.cancel_confirm) {
             button.btn.small type="submit" { (icon("close")) (a.cancel) }
@@ -1314,7 +1392,7 @@ fn queue_section(ctx: &Ctx, downloads: &[Download]) -> Markup {
                                     (release_name(&d.name))
                                     p.caption {
                                         (d.client_name.as_deref().unwrap_or("–")) " · " time data-ts=(d.created_at) {}
-                                        @if let Some(path) = d.imported_path.as_ref().or(d.local_path.as_ref()) { br; span.code { (path) } }
+                                        @if ctx.advanced() && let Some(path) = d.imported_path.as_ref().or(d.local_path.as_ref()) { br; span.code { (path) } }
                                     }
                                 }
                                 td {
@@ -1333,7 +1411,7 @@ fn queue_section(ctx: &Ctx, downloads: &[Download]) -> Markup {
                                         p.caption {
                                             (format!("{:.0} %", d.progress * 100.0))
                                             @if let Some(seconds) = d.eta_seconds.filter(|_| !d.paused && d.updated_at >= crate::auth::now() - 30) {
-                                                " · ~ " (seconds / 60) " min " (seconds % 60) " s"
+                                                " · " (super::wishes::eta(seconds))
                                             }
                                         }
                                     }
@@ -1495,13 +1573,33 @@ pub(crate) async fn page(ctx: Ctx, Query(q): Query<CheckQuery>) -> Result<Respon
         })?,
         None => None,
     };
+    // A wish's decisions are their own short page, reached from "Anfragen" (no detour through
+    // the whole acquisition setup).
+    if let (Some(id), Some((name, list))) = (q.wanted, &decisions) {
+        let de = ctx.lang == super::Lang::De;
+        let content = html! {
+            p { a.btn.secondary.small href="/requests" { (icon("back")) (if de { "Zurück zu den Anfragen" } else { "Back to requests" }) } }
+            (decisions_section(&ctx, id, list))
+        };
+        return Ok(shell(
+            &ctx,
+            Head {
+                title: name,
+                subtitle: Some(if de {
+                    "Was der Server gefunden hat und warum er es genommen oder abgelehnt hat."
+                } else {
+                    "What the server found and why it took or declined it."
+                }),
+                nav: Nav::Requests,
+                scripts: &[],
+            },
+            content,
+        ));
+    }
     let check = check_section(&ctx, &q)?;
     let quality = ctx.store(|s| s.default_download_height())?;
     let de = ctx.lang == super::Lang::De;
     let content = html! {
-        @if let (Some(id), Some((name, list))) = (q.wanted, &decisions) {
-            (decisions_section(&ctx, id, name, list))
-        }
         (queue_section(&ctx, &downloads))
         (indexers_section(&ctx, &indexers))
         @if ctx.advanced() {
@@ -1548,6 +1646,41 @@ mod tests {
 
     use crate::server::router;
     use crate::server::testing::*;
+
+    /// The blocklist names the rule in words and keeps hundreds of old entries folded away, so
+    /// the setup page stays short (UI review: a 45,000 px blocklist).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn blocklist_reads_in_words_and_folds_old_entries() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        state
+            .with_store(|s| {
+                for i in 0..20 {
+                    s.conn().execute(
+                        "INSERT INTO blocklist (release_key, name, reason, created_at)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        rusqlite::params![
+                            format!("k{i}"),
+                            format!("Film.{i}.2020.German.DL.1080p.WEB.h264-X"),
+                            "import rejected: no_video_file (files a1b2c3 (12 bytes), path /x)",
+                            1_700_000_000 - i,
+                        ],
+                    )?;
+                }
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+        let (status, html) = page(&app, "/manage/acquisition", Some(&owner)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            html.contains("Import abgelehnt: keine Videodatei gefunden")
+                || html.contains("Import rejected: no video file found"),
+            "{html}"
+        );
+        assert!(html.contains("Ältere anzeigen") || html.contains("Show older"));
+    }
 
     /// Phase 3: the "Direktquellen" section exists only in the advanced view, is managed through
     /// the page's API (create, pause, delete) and never shows the password.

@@ -10,6 +10,7 @@ use symmedia_domain::permissions::{Permission, RequestKind};
 
 use super::pages::{api_form, empty, field};
 use super::{Ctx, Head, Nav, PageError, icon, shell};
+use crate::downloads::Download;
 use crate::wanted::{DiscoverHit, FormatStatus, Wanted, WishRequest};
 use symmedia_domain::books::BookFormat;
 
@@ -359,17 +360,101 @@ fn title_line(ctx: &Ctx, request: &WishRequest) -> (String, Option<i64>) {
     (name, request.title["year"].as_i64())
 }
 
-/// When the last search of a wish ran and what it found (#91), as a caption fragment.
+/// When the last search of a wish ran and what it found (#91), as a caption fragment. The plain
+/// view says whether anything fit; the raw counts stay in the advanced view (D76).
 fn last_search_line(ctx: &Ctx, w: &Wanted) -> Markup {
     let de = ctx.lang == super::Lang::De;
+    let advanced = ctx.advanced();
     html! {
         @if let Some(at) = w.last_search_at {
-            " · " (if de { "Zuletzt gesucht" } else { "Last searched" }) " " time data-ts=(at) {}
+            (if de { "Zuletzt gesucht" } else { "Last searched" }) " " time data-ts=(at) {}
             @if let Some(candidates) = w.last_search_candidates {
-                " · " (candidates)
-                @if de { " Treffer" } @else if candidates == 1 { " hit" } @else { " hits" }
-                @if let Some(accepted) = w.last_search_accepted.filter(|a| *a > 0) {
-                    ", " (accepted) (if de { " angenommen" } else { " accepted" })
+                @let accepted = w.last_search_accepted.unwrap_or(0);
+                @if advanced {
+                    " · " (candidates)
+                    @if de { " Treffer" } @else if candidates == 1 { " hit" } @else { " hits" }
+                    @if accepted > 0 { ", " (accepted) (if de { " angenommen" } else { " accepted" }) }
+                } @else if candidates == 0 {
+                    " · " (if de { "nichts gefunden" } else { "nothing found" })
+                } @else if accepted == 0 {
+                    " · " (if de { "nichts Passendes" } else { "nothing suitable" })
+                }
+            }
+        }
+    }
+}
+
+/// `~ 8 h 55 min`, `~ 12 min` or `< 1 min`: a remaining time people read at a glance.
+pub(super) fn eta(seconds: i64) -> String {
+    if seconds < 60 {
+        return "< 1 min".to_owned();
+    }
+    let minutes = (seconds + 30) / 60;
+    if minutes >= 60 {
+        format!("~ {} h {} min", minutes / 60, minutes % 60)
+    } else {
+        format!("~ {minutes} min")
+    }
+}
+
+/// The download behind a wish that is being fetched, if any: the running one first.
+fn active_download(downloads: &[Download], wanted: i64) -> Option<&Download> {
+    let mine = || {
+        downloads
+            .iter()
+            .filter(move |d| d.wanted_id == Some(wanted))
+    };
+    mine()
+        .find(|d| d.state == "downloading" && !d.paused)
+        .or_else(|| mine().next())
+}
+
+fn wish_row(ctx: &Ctx, w: &Wanted, download: Option<&Download>, by: bool) -> Markup {
+    let t = ctx.t;
+    let de = ctx.lang == super::Lang::De;
+    let manager = ctx.has(Permission::AcquisitionManage);
+    html! {
+        li {
+            div {
+                strong { (w.name) @if let Some(scope) = &w.scope { " · " (scope.label()) } @if let Some(l) = format_label(ctx, w.format.as_deref()) { " · " (l) } } @if let Some(y) = w.year { " (" (y) ")" }
+                p.caption {
+                    @match download {
+                        Some(d) if d.paused => { (t.acq.download_paused) }
+                        Some(d) if d.state == "completed" => { (t.acq.download_importing) }
+                        Some(d) if d.state == "queued" || (d.state == "downloading" && d.progress <= 0.0) => {
+                            (if de { "wartet auf den Download" } else { "waiting to download" })
+                        }
+                        Some(d) => {
+                            (if de { "lädt" } else { "downloading" }) " · " (format!("{:.0} %", d.progress * 100.0))
+                            @if let Some(seconds) = d.eta_seconds.filter(|_| d.updated_at >= crate::auth::now() - 30) {
+                                " · " (if de { "noch " } else { "" }) (eta(seconds))
+                            }
+                        }
+                        // In the "searching" group the state goes without saying; the search does not.
+                        None if w.state == "monitored" && w.last_search_at.is_some() => { (last_search_line(ctx, w)) }
+                        None if w.state == "monitored" => { (if de { "noch nicht gesucht" } else { "not searched yet" }) }
+                        None => { (wanted_state(ctx, &w.state)) }
+                    }
+                    @if by { " · " (t.requested_by) " " (w.requested_by.as_deref().unwrap_or("–")) }
+                }
+                @if let Some(d) = download.filter(|d| d.state == "downloading" && d.progress > 0.0) {
+                    progress value=(format!("{:.3}", d.progress)) max="1" {}
+                }
+            }
+            div.actions {
+                @if let Some(id) = w.title_id {
+                    a.btn.secondary.small href=(format!("/titles/{id}")) {
+                        (icon("play"))
+                        (if w.state == "available" { t.play } else if de { "Zum Titel" } else { "Open title" })
+                    }
+                }
+                @if manager && let Some(d) = download.filter(|d| matches!(d.state.as_str(), "queued" | "downloading")) {
+                    (super::acquisition::download_controls(ctx, d.id, d.paused))
+                }
+                @if manager && w.state != "available" {
+                    a.btn.secondary.small href=(format!("/manage/acquisition?wanted={}", w.id)) {
+                        "Details"
+                    }
                 }
             }
         }
@@ -378,44 +463,71 @@ fn last_search_line(ctx: &Ctx, w: &Wanted) -> Markup {
 
 pub(crate) async fn requests(ctx: Ctx) -> Result<Response, PageError> {
     let t = ctx.t;
+    let de = ctx.lang == super::Lang::De;
     let caller = ctx.caller()?;
     let approver = ctx.has(Permission::Approve);
     let manager = ctx.has(Permission::AcquisitionManage);
     let all = approver || manager;
     let mine = (!all).then_some(caller.account.id);
-    let (requests, wanted): (Vec<WishRequest>, Vec<Wanted>) =
-        ctx.store(|s| Ok((s.wish_requests(mine, None)?, s.wanted_list(mine)?)))?;
-    let (open, decided): (Vec<&WishRequest>, Vec<&WishRequest>) =
-        requests.iter().partition(|r| r.state == "proposed");
+    let (requests, wanted, downloads): (Vec<WishRequest>, Vec<Wanted>, Vec<Download>) =
+        ctx.store(|s| {
+            Ok((
+                s.wish_requests(mine, None)?,
+                s.wanted_list(mine)?,
+                s.downloads(&["queued", "downloading", "completed"])?,
+            ))
+        })?;
+    let open: Vec<&WishRequest> = requests.iter().filter(|r| r.state == "proposed").collect();
+    // An approved request lives on as its wish below; only the ones that went nowhere stay here.
+    let declined: Vec<&WishRequest> = requests
+        .iter()
+        .filter(|r| matches!(r.state.as_str(), "rejected" | "failed"))
+        .take(20)
+        .collect();
+    // Who asked only matters once more than one person asks.
+    let by = all && {
+        let mut names: Vec<&str> = wanted
+            .iter()
+            .filter_map(|w| w.requested_by.as_deref())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names.len() > 1
+    };
+    let loading: Vec<&Wanted> = wanted.iter().filter(|w| w.state == "downloading").collect();
+    let searching: Vec<&Wanted> = wanted.iter().filter(|w| w.state == "monitored").collect();
+    let done: Vec<&Wanted> = wanted
+        .iter()
+        .filter(|w| !matches!(w.state.as_str(), "downloading" | "monitored"))
+        .collect();
     let content = html! {
-        section.card aria-labelledby="open-requests" {
-            h2.card-heading #open-requests { (t.request_open_heading) " · " (open.len()) }
-            @if open.is_empty() {
-                p.caption { (t.requests_none_open) }
-            }
-            ul.plain {
-                @for r in &open {
-                    @let (name, year) = title_line(&ctx, r);
-                    li {
-                        div {
-                            strong { (name) } @if let Some(y) = year { " (" (y) ")" }
-                            p.caption {
-                                (t.requested_by) " " (r.requested_by.as_deref().unwrap_or("–"))
-                                " · " time data-ts=(r.created_at) {}
-                                @if !r.note.is_empty() { " · " (r.note) }
+        @if !open.is_empty() {
+            section.card aria-labelledby="open-requests" {
+                h2.card-heading #open-requests { (t.request_open_heading) " · " (open.len()) }
+                ul.plain {
+                    @for r in &open {
+                        @let (name, year) = title_line(&ctx, r);
+                        li {
+                            div {
+                                strong { (name) } @if let Some(y) = year { " (" (y) ")" }
+                                p.caption {
+                                    (t.requested_by) " " (r.requested_by.as_deref().unwrap_or("–"))
+                                    " · " time data-ts=(r.created_at) {}
+                                    @if !r.note.is_empty() { " · " (r.note) }
+                                }
                             }
-                        }
-                        @if approver {
-                            div.actions {
-                                @if r.title["replacement"].is_null() || ctx.has(Permission::LibraryDelete) {
-                                    (api_form(&format!("/api/v1/requests/{}/approve", r.id), "POST", "reload", html! {
-                                        button.btn.primary type="submit" { (icon("confirm")) (t.approve) }
+                            @if approver {
+                                div.actions {
+                                    @if r.title["replacement"].is_null() || ctx.has(Permission::LibraryDelete) {
+                                        (api_form(&format!("/api/v1/requests/{}/approve", r.id), "POST", "reload", html! {
+                                            button.btn.primary type="submit" { (icon("confirm")) (t.approve) }
+                                        }))
+                                    }
+                                    (api_form(&format!("/api/v1/requests/{}/reject", r.id), "POST", "reload", html! {
+                                        (field(t.reject_reason, None, html! { input type="text" name="reason" maxlength="500"; }))
+                                        button.btn.secondary type="submit" { (icon("close")) (t.reject) }
                                     }))
                                 }
-                                (api_form(&format!("/api/v1/requests/{}/reject", r.id), "POST", "reload", html! {
-                                    (field(t.reject_reason, None, html! { input type="text" name="reason" maxlength="500"; }))
-                                    button.btn.secondary type="submit" { (icon("close")) (t.reject) }
-                                }))
                             }
                         }
                     }
@@ -423,60 +535,48 @@ pub(crate) async fn requests(ctx: Ctx) -> Result<Response, PageError> {
             }
         }
         section.card #wanted-activity data-live-section aria-labelledby="wanted-list" {
-            h2.card-heading #wanted-list { (t.wanted_heading) " · " (wanted.len()) }
+            h2.card-heading #wanted-list { (if de { "In Arbeit" } else { "In progress" }) " · " (loading.len() + searching.len()) }
             @if wanted.is_empty() {
                 p.caption { (t.wanted_none) }
+            } @else if loading.is_empty() && searching.is_empty() {
+                p.caption { (if de { "Gerade wird nichts gesucht oder geladen." } else { "Nothing is being searched or downloaded right now." }) }
             }
-            ul.plain {
-                @for w in &wanted {
-                    li {
-                        div {
-                            strong { (w.name) @if let Some(scope) = &w.scope { " · " (scope.label()) } @if let Some(l) = format_label(&ctx, w.format.as_deref()) { " · " (l) } } @if let Some(y) = w.year { " (" (y) ")" }
-                            p.caption {
-                                (wanted_state(&ctx, &w.state))
-                                @if all { " · " (t.requested_by) " " (w.requested_by.as_deref().unwrap_or("–")) }
-                                (last_search_line(&ctx, w))
-                            }
-                        }
-                        @if let Some(id) = w.title_id {
-                            a.btn.secondary href=(format!("/titles/{id}")) { (icon("play")) (t.status_present) }
-                        } @else if ctx.has(Permission::AcquisitionManage) {
-                            a.btn.secondary href=(format!("/manage/acquisition?wanted={}#decisions-heading", w.id)) {
-                                (icon("history")) (t.acq.decisions_heading)
-                            }
-                        }
-                    }
+            @if !loading.is_empty() {
+                h3.section-label { (if de { "Wird geladen" } else { "Downloading" }) " · " (loading.len()) }
+                ul.plain.wishes {
+                    @for w in &loading { (wish_row(&ctx, w, active_download(&downloads, w.id), by)) }
+                }
+            }
+            @if !searching.is_empty() {
+                h3.section-label { (if de { "Wird gesucht" } else { "Searching" }) " · " (searching.len()) }
+                p.caption { (if de { "Der Server sucht regelmäßig weiter und lädt, sobald eine passende Fassung auftaucht." } else { "The server keeps searching and downloads as soon as a suitable version shows up." }) }
+                ul.plain.wishes {
+                    @for w in &searching { (wish_row(&ctx, w, None, by)) }
                 }
             }
         }
-        @if !decided.is_empty() {
-            section.card #request-activity data-live-section aria-labelledby="decided" {
-                h2.card-heading #decided { (t.request_decided_heading) }
+        @if !done.is_empty() {
+            details.card #wanted-done {
+                summary.card-heading { (if de { "Fertig" } else { "Done" }) " · " (done.len()) }
+                ul.plain.wishes {
+                    @for w in &done { (wish_row(&ctx, w, None, by)) }
+                }
+            }
+        }
+        @if !declined.is_empty() {
+            details.card #request-activity {
+                summary.card-heading { (if de { "Abgelehnt" } else { "Declined" }) " · " (declined.len()) }
                 ul.plain {
-                    @for r in decided.iter().take(50) {
+                    @for r in &declined {
                         @let (name, year) = title_line(&ctx, r);
                         li {
                             div {
                                 strong { (name) } @if let Some(y) = year { " (" (y) ")" }
                                 p.caption {
-                                    (match (r.wanted_state.as_deref(), r.download_state.as_deref()) {
-                                        (Some("monitored"), Some("shadow")) => if ctx.lang == super::Lang::De { "Schattenbetrieb: Suche ohne Download" } else { "Shadow mode: search without downloads" },
-                                        (Some("downloading"), Some("paused")) => t.acq.download_paused,
-                                        (Some("downloading"), Some("completed")) => t.acq.download_importing,
-                                        (Some("downloading"), Some("queued")) => t.acq.download_queued,
-                                        (Some(state), _) => wanted_state(&ctx, state),
-                                        _ => request_state(&ctx, &r.state),
-                                    })
-                                    @if r.wanted_state.as_deref() == Some("downloading") {
-                                        @if let Some(progress) = r.progress { " · " (format!("{:.0} %", progress * 100.0)) }
-                                        @if let Some(seconds) = r.eta_seconds { " · ~ " (seconds / 60) " min " (seconds % 60) " s" }
-                                    }
+                                    (request_state(&ctx, &r.state))
                                     @if let Some(by) = &r.decided_by { " · " (by) }
                                     @if let Some(reason) = r.result.as_ref().and_then(|v| v["reason"].as_str()).filter(|s| !s.is_empty()) { " · " (reason) }
                                 }
-                            }
-                            @if manager && let Some(id) = r.active_download_id {
-                                div.actions { (super::acquisition::download_controls(&ctx, id, r.download_state.as_deref() == Some("paused"))) }
                             }
                         }
                     }
@@ -535,8 +635,45 @@ mod tests {
             "the time is shown for the client to format"
         );
         assert!(
-            html.contains("0 Treffer") || html.contains("0 hits"),
+            html.contains("nichts gefunden") || html.contains("nothing found"),
             "an empty result is stated"
         );
+        assert!(
+            html.contains("Wird gesucht") || html.contains("Searching"),
+            "the wish sits in its group"
+        );
+        assert!(!html.contains("open-requests"), "no empty approval card");
+
+        // A wish's details are their own page under "Anfragen", not the whole setup page.
+        let id: i64 = state
+            .with_store(|s| {
+                s.conn()
+                    .query_row("SELECT id FROM wanted", [], |r| r.get(0))
+            })
+            .unwrap()
+            .unwrap();
+        let (status, html) = page(
+            &app,
+            &format!("/manage/acquisition?wanted={id}"),
+            Some(&owner),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains("Der alte Film") && html.contains("decisions-heading"));
+        assert!(
+            !html.contains("blocklist-heading"),
+            "no setup sections around it"
+        );
+        assert!(
+            html.contains(r#"href="/requests" aria-current="page""#),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn remaining_time_reads_at_a_glance() {
+        assert_eq!(super::eta(20), "< 1 min");
+        assert_eq!(super::eta(12 * 60 + 10), "~ 12 min");
+        assert_eq!(super::eta(535 * 60 + 3), "~ 8 h 55 min");
     }
 }

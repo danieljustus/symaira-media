@@ -112,7 +112,8 @@ dl.facts dd { margin: 0; font-variant-numeric: tabular-nums; }
 /* Cards keep their own height: a posterless card is not stretched to a cover's row. */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); align-items: start; gap: var(--sym-space-md); }
 .grid .card { margin: 0; }
-a.card { display: flex; flex-direction: column; gap: var(--sym-space-xs); min-height: 112px; text-decoration: none; }
+/* A card without a title page (history, watchlist) keeps the same stacked layout as a link card. */
+a.card, div.card.title-card { display: flex; flex-direction: column; gap: var(--sym-space-xs); min-height: 112px; text-decoration: none; }
 a.card:hover { border-color: var(--sym-ink-3); }
 /* Cover art in its real ratio: the width and height attributes reserve the slot while the image
    loads (poster_aspect); only a cover without a known ratio keeps the 2:3 crop. No image, no slot. */
@@ -220,6 +221,14 @@ table.list { width: 100%; border-collapse: collapse; }
 table.list th { text-align: left; font-size: 12.5px; font-weight: 600; color: var(--sym-ink-3); }
 table.list th, table.list td { padding: var(--sym-space-sm); border-bottom: 1px solid var(--sym-line); vertical-align: top; }
 table.list form { margin: 0; }
+/* Long machine text (file lists, hashes) wraps inside its cell instead of pushing the buttons out. */
+table.list td.reason { overflow-wrap: anywhere; }
+#queue td:first-child { width: 45%; }
+ul.wishes li { justify-content: space-between; padding: var(--sym-space-xs) 0; border-top: 1px solid var(--sym-line); }
+ul.wishes li:first-child { border-top: 0; }
+ul.wishes li > div:first-child { flex: 1 1 auto; min-width: 0; }
+ul.wishes progress { max-width: 24rem; }
+ul.wishes .actions { flex-wrap: wrap; justify-content: flex-end; }
 /* Acquisition */
 .row { display: flex; flex-wrap: wrap; gap: var(--sym-space-md); align-items: flex-end; }
 .row > .field { flex: 1; min-width: 120px; }

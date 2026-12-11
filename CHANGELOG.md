@@ -20,6 +20,23 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Fixes
 
+- Web "Anfragen": one list grouped by state (downloading, searching, done) instead of three
+  overlapping lists that showed the same wish twice with different states. Progress, remaining
+  time ("~ 8 h 55 min" instead of "535 min 3 s") and pause or stop sit on the wish itself; done
+  and declined wishes are folded away, the empty approval card is gone, and a wish whose title
+  is still incomplete no longer says "Schon da". The plain view says "nichts gefunden" or
+  "nichts Passendes" instead of raw hit counts.
+- Web: a wish's decisions open as their own short page under "Anfragen" instead of the top of
+  the whole acquisition setup page, which also added "Erwerb" to the sidebar.
+- Web "Erwerb": the blocklist shows its newest 15 entries and folds the rest away (one server
+  had 236 entries and a 45,000 px page); reasons read in words ("Import abgelehnt: keine
+  Videodatei gefunden") with the raw file list behind "Details", and long reasons no longer
+  push the unblock button out of the table. Download paths in the queue and run ids in the
+  decisions are advanced view only.
+- Web title page: file paths, "Bildqualität ersetzen" and the age override with every country's
+  rating are advanced view only (D76); the plain view states the age in one line.
+- Web history and watchlist: titles that left the library are laid out like the others, and
+  the library source reads "Hier gesehen" so it no longer contradicts "Nicht in der Bibliothek".
 - Built-in Usenet engine: a post whose early parts declare a smaller file than later parts reach
   no longer stalls the queue. The file grows to the part; before, every such part rested the
   news server for 30 seconds and was fetched again forever, and every download behind it stayed

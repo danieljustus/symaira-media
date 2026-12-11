@@ -128,8 +128,6 @@ pub struct WishRequest {
     pub progress: Option<f64>,
     pub download_state: Option<String>,
     pub eta_seconds: Option<i64>,
-    #[serde(skip)]
-    pub(crate) active_download_id: Option<i64>,
     /// The catalog title once the wish is in the library, so the apps can open it.
     pub title_id: Option<i64>,
 }
@@ -511,8 +509,7 @@ impl Store {
                      WHEN w.state = 'monitored' AND ?3 THEN 'shadow'
                      ELSE active.state END,
                 CASE WHEN active.updated_at >= unixepoch() - 30 AND NOT active.paused
-                     THEN active.eta_seconds END,
-                CASE WHEN active.state IN ('queued', 'downloading') THEN active.id END
+                     THEN active.eta_seconds END
              FROM command c LEFT JOIN account a ON a.id = c.account_id
              LEFT JOIN account d ON d.id = c.decided_by
              LEFT JOIN wanted w ON w.id = (SELECT MAX(id) FROM wanted WHERE command_id = c.id)
@@ -552,7 +549,6 @@ impl Store {
                 title_id: r.get(12)?,
                 download_state: r.get(13)?,
                 eta_seconds: r.get(14)?,
-                active_download_id: r.get(15)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

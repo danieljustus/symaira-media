@@ -339,9 +339,9 @@ fn file_row(
     html! {
         div.file-row {
             div.file-info {
-                span.card-title {
-                    @if let Some(path) = &file.rel_path { span.code { (path) } }
-                    @else { (file.container.as_deref().unwrap_or("")) }
+                // The file path is for people who manage folders (D76); everyone else sees the facts.
+                @if ctx.advanced() && let Some(path) = &file.rel_path {
+                    span.card-title { span.code { (path) } }
                 }
                 span.card-meta {
                     @if let Some(d) = file.duration { (duration(d)) " · " }
@@ -512,6 +512,7 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
         None
     };
     let may_replace = ctx.has(Permission::LibraryDelete)
+        && ctx.advanced()
         && match title.summary.kind.as_str() {
             "movie" => title.wikidata_id.is_some() && ctx.has(Permission::RequestMovie),
             "series" => title.tvmaze_id.is_some() && ctx.has(Permission::RequestSeries),
@@ -615,30 +616,41 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
                 }
             }
         }
-        section.card #age {
-            h2.card-heading { (t.age_rating) }
-            p {
+        // The plain view states the age; country systems and the override are advanced (D76).
+        @if ctx.advanced() {
+            section.card #age {
+                h2.card-heading { (t.age_rating) }
+                p {
+                    @match age {
+                        Some(a) => { span.badge { (a) "+" } }
+                        None => { span.badge.tone-warning { (icon("lock")) (t.age_unknown) } }
+                    }
+                    @if !rating_labels.is_empty() { span.caption { " · " (rating_labels.join(", ")) } }
+                    @if manual.is_some() { span.caption { " · " (t.age_manual) } }
+                }
+                p.caption { (t.age_footer) }
+                @if parent {
+                    (api_form(&format!("/api/v1/titles/{}/age", title.summary.id), "PUT", "reload", html! {
+                        div.inline-field {
+                            input type="number" name="min_age" min="0" max="21" data-type="int" required
+                                value=[manual] placeholder="0–21" aria-label=(t.age_set);
+                            button.btn.secondary.small type="submit" { (t.age_set) }
+                        }
+                    }))
+                    @if manual.is_some() {
+                        form data-api=(format!("/api/v1/titles/{}/age", title.summary.id)) data-method="DELETE" data-next="reload" {
+                            button.btn.secondary.small type="submit" { (t.age_clear) }
+                            p.form-status role="status" aria-live="polite" {}
+                        }
+                    }
+                }
+            }
+        } @else {
+            p.caption #age {
+                (t.age_rating) ": "
                 @match age {
                     Some(a) => { span.badge { (a) "+" } }
                     None => { span.badge.tone-warning { (icon("lock")) (t.age_unknown) } }
-                }
-                @if !rating_labels.is_empty() { span.caption { " · " (rating_labels.join(", ")) } }
-                @if manual.is_some() { span.caption { " · " (t.age_manual) } }
-            }
-            p.caption { (t.age_footer) }
-            @if parent {
-                (api_form(&format!("/api/v1/titles/{}/age", title.summary.id), "PUT", "reload", html! {
-                    div.inline-field {
-                        input type="number" name="min_age" min="0" max="21" data-type="int" required
-                            value=[manual] placeholder="0–21" aria-label=(t.age_set);
-                        button.btn.secondary.small type="submit" { (t.age_set) }
-                    }
-                }))
-                @if manual.is_some() {
-                    form data-api=(format!("/api/v1/titles/{}/age", title.summary.id)) data-method="DELETE" data-next="reload" {
-                        button.btn.secondary.small type="submit" { (t.age_clear) }
-                        p.form-status role="status" aria-live="polite" {}
-                    }
                 }
             }
         }
