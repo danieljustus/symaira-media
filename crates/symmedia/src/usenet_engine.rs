@@ -158,15 +158,9 @@ impl Inner {
             }
             let pick = job
                 .focus
-                .and_then(|f| {
-                    job.segs
-                        .get(f..)?
-                        .iter()
-                        .position(|s| eligible(s))
-                        .map(|i| i + f)
-                })
+                .and_then(|f| job.segs.get(f..)?.iter().position(&eligible).map(|i| i + f))
                 .or_else(|| job.segs.iter().position(|s| s.head && eligible(s)))
-                .or_else(|| job.segs.iter().position(|s| eligible(s)));
+                .or_else(|| job.segs.iter().position(&eligible));
             if let Some(i) = pick {
                 job.segs[i].state = SegState::InFlight;
                 job.started = true;

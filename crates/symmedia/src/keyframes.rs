@@ -128,8 +128,13 @@ impl<R: Read + Seek> Reader<R> {
 
 /// Cue points of the first video track of a Matroska file.
 pub fn matroska_cues(path: &Path) -> io::Result<Vec<SeekPoint>> {
+    matroska_cues_in(File::open(path)?)
+}
+
+/// [`matroska_cues`] from any source, such as a film that is still downloading (D99).
+pub fn matroska_cues_in(source: impl Read + Seek) -> io::Result<Vec<SeekPoint>> {
     let mut r = Reader {
-        inner: BufReader::new(File::open(path)?),
+        inner: BufReader::new(source),
     };
     let (id, size, start) = r.header()?;
     if id != EBML {

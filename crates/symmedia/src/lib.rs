@@ -70,6 +70,7 @@ pub mod torrent_engine;
 pub mod unrar;
 pub mod usenet;
 pub mod usenet_engine;
+pub mod usenet_stream;
 pub mod wanted;
 #[cfg(test)]
 mod wanted_acceptance;

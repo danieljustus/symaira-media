@@ -682,6 +682,7 @@ impl Store {
              JOIN library l ON l.id = f.library_id
              LEFT JOIN file_markers m ON m.file_id = f.id
              WHERE f.title_id IS NOT NULL AND f.probe_error IS NULL AND l.kind IN ('movie', 'series')
+               AND f.stream_download_id IS NULL
                AND (m.file_id IS NULL OR m.size != f.size OR m.mtime != f.mtime OR m.version != ?1)
              ORDER BY f.title_id LIMIT ?2",
         )?;
@@ -696,6 +697,7 @@ impl Store {
              FROM media_file f JOIN library l ON l.id = f.library_id
              LEFT JOIN episode e ON e.id = f.episode_id
              WHERE f.title_id = ?1 AND f.probe_error IS NULL AND l.kind IN ('movie', 'series')
+               AND f.stream_download_id IS NULL
              ORDER BY f.id",
         )?;
         let rows = stmt.query_map([title_id], |r| {

@@ -134,6 +134,8 @@ pub struct PlayableFile {
     pub duration: f64,
     pub streams: Vec<Stream>,
     pub languages: Vec<String>,
+    /// The film still downloads; it plays from the Usenet engine (D99).
+    pub stream: Option<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -199,7 +201,7 @@ impl Store {
     ) -> Result<Option<PlayableFile>, StoreError> {
         let sql = format!(
             "SELECT f.id, f.library_id, l.path, f.rel_path, f.size, f.mtime, f.container, f.duration, f.streams,
-                    l.preferred_languages, l.required_languages
+                    l.preferred_languages, l.required_languages, f.stream_download_id
              FROM media_file f JOIN library l ON l.id = f.library_id
              WHERE f.id = ?1 AND f.probe_error IS NULL AND l.kind IN ('movie', 'series'){}{}",
             library_scope(&rights.libraries, "f.library_id"),
@@ -227,6 +229,7 @@ impl Store {
                     duration: row.get::<_, Option<f64>>(7)?.unwrap_or(0.0),
                     streams: serde_json::from_str(&streams).unwrap_or_default(),
                     languages,
+                    stream: row.get(11)?,
                 })
             })
             .optional()?)
@@ -919,7 +922,7 @@ pub(crate) async fn stream(
         Ok((play, file))
     })??;
     match name.as_str() {
-        "file" if play.mode == Mode::Direct => direct(&file, &headers).await,
+        "file" if play.mode == Mode::Direct => direct(&state, &file, &headers).await,
         "master.m3u8" if play.mode != Mode::Direct => {
             let segments = segments(&state, &file).await?;
             Ok(playlist(decision::master_playlist(
@@ -993,17 +996,24 @@ async fn segments(state: &AppState, file: &PlayableFile) -> Result<Vec<Segment>,
         Some(points) => points,
         None => {
             let (ffprobe, path) = (state.ffprobe().to_path_buf(), file.path.clone());
-            let points =
-                tokio::task::spawn_blocking(move || keyframes::seek_points(&ffprobe, &path))
-                    .await
-                    .map_err(ApiError::internal)?
-                    .map_err(|e| {
-                        ApiError::new(
-                            StatusCode::CONFLICT,
-                            "unsupported_media",
-                            format!("no seek index: {e}"),
-                        )
-                    })?;
+            let (stream, st) = (file.stream, state.clone());
+            let points = tokio::task::spawn_blocking(move || match stream {
+                // Only the cues' articles, never a scan of the whole film.
+                Some(d) => {
+                    let source = st.streams().source(&st, d).map_err(std::io::Error::other)?;
+                    crate::usenet_stream::seek_points(&st, &source)
+                }
+                None => keyframes::seek_points(&ffprobe, &path),
+            })
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(|e| {
+                ApiError::new(
+                    StatusCode::CONFLICT,
+                    "unsupported_media",
+                    format!("no seek index: {e}"),
+                )
+            })?;
             state
                 .with_store(|s| s.store_seek_points(file, &points))?
                 .map_err(ApiError::internal)?;
@@ -1615,7 +1625,7 @@ async fn cut(
         })?;
     let transcoding = state.transcoding();
     let args = segment_args(
-        &file.path,
+        &input(state, file)?,
         &segments[index],
         index == 0,
         segments.get(index + 1).map(|s| s.start),
@@ -1706,7 +1716,7 @@ impl futures_core::Stream for FileRange {
     }
 }
 
-fn file_range(mut f: std::fs::File, start: u64, end: u64) -> FileRange {
+fn file_range(mut f: impl Read + Seek + Send + 'static, start: u64, end: u64) -> FileRange {
     let (tx, rx) = tokio::sync::mpsc::channel(4);
     tokio::task::spawn_blocking(move || {
         if let Err(e) = f.seek(SeekFrom::Start(start)) {
@@ -1728,19 +1738,75 @@ fn file_range(mut f: std::fs::File, start: u64, end: u64) -> FileRange {
     FileRange(rx)
 }
 
-/// Direct play with byte ranges, streamed from disk.
-async fn direct(file: &PlayableFile, headers: &HeaderMap) -> Result<Response, ApiError> {
+/// What ffmpeg reads: the file, or the loopback URL of a film still downloading (D99).
+fn input(state: &AppState, file: &PlayableFile) -> Result<PathBuf, ApiError> {
+    match file.stream {
+        None => Ok(file.path.clone()),
+        Some(d) => state
+            .streams()
+            .url(state, d)
+            .map(PathBuf::from)
+            .map_err(ApiError::internal),
+    }
+}
+
+/// Direct play with byte ranges, streamed from disk or from a film still downloading.
+async fn direct(
+    state: &AppState,
+    file: &PlayableFile,
+    headers: &HeaderMap,
+) -> Result<Response, ApiError> {
     let mime = if file.container.contains("mp4") || file.container.contains("mov") {
         "video/mp4"
     } else {
         "application/octet-stream"
     };
-    serve_file(file.path.clone(), file.size, mime, headers).await
+    let Some(download) = file.stream else {
+        return serve_file(file.path.clone(), file.size, mime, headers).await;
+    };
+    let st = state.clone();
+    let source = tokio::task::spawn_blocking(move || st.streams().source(&st, download))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(|e| ApiError::new(StatusCode::CONFLICT, "file_unreadable", e))?;
+    let size = source.size;
+    serve_reader(
+        crate::usenet_stream::Cursor::new(state, source),
+        size,
+        mime,
+        headers,
+    )
 }
 
 /// A file from disk with byte ranges (direct play, books and audiobooks).
 pub(crate) async fn serve_file(
     path: std::path::PathBuf,
+    size: u64,
+    mime: &'static str,
+    headers: &HeaderMap,
+) -> Result<Response, ApiError> {
+    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    if served_range(range, size).is_none() {
+        // Answered without opening the file.
+        return serve_reader(std::io::Cursor::new(Vec::new()), size, mime, headers);
+    }
+    let unreadable = |_| {
+        ApiError::new(
+            StatusCode::CONFLICT,
+            "file_unreadable",
+            "the file cannot be read",
+        )
+    };
+    let f = tokio::task::spawn_blocking(move || std::fs::File::open(path))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(unreadable)?;
+    serve_reader(f, size, mime, headers)
+}
+
+/// Byte ranges of any seekable source.
+fn serve_reader(
+    f: impl Read + Seek + Send + 'static,
     size: u64,
     mime: &'static str,
     headers: &HeaderMap,
@@ -1753,17 +1819,6 @@ pub(crate) async fn serve_file(
         }
         return Ok(response);
     };
-    let unreadable = |_| {
-        ApiError::new(
-            StatusCode::CONFLICT,
-            "file_unreadable",
-            "the file cannot be read",
-        )
-    };
-    let f = tokio::task::spawn_blocking(move || std::fs::File::open(path))
-        .await
-        .map_err(ApiError::internal)?
-        .map_err(unreadable)?;
     let mut response = axum::body::Body::from_stream(file_range(f, start, end)).into_response();
     let h = response.headers_mut();
     if let Ok(v) = HeaderValue::from_str(&(end + 1 - start).to_string()) {

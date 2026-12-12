@@ -87,37 +87,7 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
                 return Ok(None);
             };
             let wish = match d.wanted_id {
-                Some(w) => s
-                    .conn()
-                    .query_row(
-                        "SELECT id, kind, name, year, wikidata_id, tvmaze_id, title_id, format,
-                                authors, (SELECT json_extract(payload, '$.quality_height')
-                                          FROM command WHERE id = wanted.command_id), scope, replacement
-                         FROM wanted WHERE id = ?1",
-                        [w],
-                        |r| {
-                            let kind: String = r.get(1)?;
-                            Ok(Wish {
-                                id: r.get(0)?,
-                                kind: LibraryKind::parse(&kind),
-                                name: r.get(2)?,
-                                year: r.get(3)?,
-                                wikidata: r.get(4)?,
-                                tvmaze: r.get(5)?,
-                                title_id: r.get(6)?,
-                                format: r
-                                    .get::<_, Option<String>>(7)?
-                                    .as_deref()
-                                    .and_then(BookFormat::parse),
-                                authors: serde_json::from_str(&r.get::<_, String>(8)?)
-                                    .unwrap_or_default(),
-                                quality_height: r.get(9)?,
-                                scope: crate::wanted_scope::json_column(r, 10)?,
-                                replacement: crate::wanted_scope::json_column(r, 11)?,
-                            })
-                        },
-                    )
-                    .optional()?,
+                Some(w) => wish_by_id(s, w)?,
                 None => None,
             };
             Ok(Some((d, wish)))
@@ -132,26 +102,7 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
     if let Some(format) = wish.format {
         return run_book(state, &download, &wish, format);
     }
-    let kind_str = wish.kind.as_str();
-    let (library, mut rules) = state
-        .with_store(|s| -> Result<_, StoreError> {
-            let library = wish
-                .replacement
-                .as_ref()
-                .map(|r| r.library_id)
-                .or_else(|| wish.scope.as_ref().and_then(|s| s.library_id));
-            let Some((library_id, rules)) = s.rules_for(kind_str, library)? else {
-                return Ok(None);
-            };
-            Ok(s.library(library_id, &Libraries::All)?.map(|l| (l, rules)))
-        })
-        .map_err(store_err)?
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("no {kind_str} library to import into"))?;
-    if wish.quality_height.is_some() {
-        // Match the requested quality below with both dimensions. Keep the codec and audio rules.
-        rules.profile.min_height = 0;
-    }
+    let (library, rules) = library_for(state, &wish)?;
     let source = PathBuf::from(
         download
             .local_path
@@ -467,7 +418,105 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
         "import",
         json!({ "download_id": download.id, "state": "imported", "title_id": title_id, "files": placed.len() }),
     );
+    crate::usenet_stream::sweep(state);
     Ok(json!({ "imported": placed, "title_id": title_id }))
+}
+
+fn wish_by_id(s: &Store, id: i64) -> rusqlite::Result<Option<Wish>> {
+    s.conn()
+        .query_row(
+            "SELECT id, kind, name, year, wikidata_id, tvmaze_id, title_id, format,
+                    authors, (SELECT json_extract(payload, '$.quality_height')
+                              FROM command WHERE id = wanted.command_id), scope, replacement
+             FROM wanted WHERE id = ?1",
+            [id],
+            |r| {
+                let kind: String = r.get(1)?;
+                Ok(Wish {
+                    id: r.get(0)?,
+                    kind: LibraryKind::parse(&kind),
+                    name: r.get(2)?,
+                    year: r.get(3)?,
+                    wikidata: r.get(4)?,
+                    tvmaze: r.get(5)?,
+                    title_id: r.get(6)?,
+                    format: r
+                        .get::<_, Option<String>>(7)?
+                        .as_deref()
+                        .and_then(BookFormat::parse),
+                    authors: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(),
+                    quality_height: r.get(9)?,
+                    scope: crate::wanted_scope::json_column(r, 10)?,
+                    replacement: crate::wanted_scope::json_column(r, 11)?,
+                })
+            },
+        )
+        .optional()
+}
+
+/// The library a wish lands in and the rules its files must pass.
+fn library_for(
+    state: &AppState,
+    wish: &Wish,
+) -> Result<(Library, symmedia_domain::decision::Rules), String> {
+    let kind_str = wish.kind.as_str();
+    let (library, mut rules) = state
+        .with_store(|s| -> Result<_, StoreError> {
+            let library = wish
+                .replacement
+                .as_ref()
+                .map(|r| r.library_id)
+                .or_else(|| wish.scope.as_ref().and_then(|s| s.library_id));
+            let Some((library_id, rules)) = s.rules_for(kind_str, library)? else {
+                return Ok(None);
+            };
+            Ok(s.library(library_id, &Libraries::All)?.map(|l| (l, rules)))
+        })
+        .map_err(store_err)?
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("no {kind_str} library to import into"))?;
+    if wish.quality_height.is_some() {
+        // Match the requested quality below with both dimensions. Keep the codec and audio rules.
+        rules.profile.min_height = 0;
+    }
+    Ok((library, rules))
+}
+
+/// Where a film that plays while it downloads will land, checked like its import (D99): same
+/// library, rules and path, so the import later takes the provisional row over. Films only.
+pub(crate) fn stream_target(
+    state: &AppState,
+    wanted_id: i64,
+    member: &Path,
+    probe: &Probe,
+) -> Result<(i64, String, i64), String> {
+    let wish = state
+        .with_store(|s| wish_by_id(s, wanted_id))
+        .map_err(store_err)?
+        .map_err(|e| e.to_string())?
+        .ok_or("the wish is gone")?;
+    if wish.kind != LibraryKind::Movie
+        || wish.format.is_some()
+        || wish.scope.is_some()
+        || wish.replacement.is_some()
+    {
+        return Err("only new films play while they download".into());
+    }
+    let (library, rules) = library_for(state, &wish)?;
+    let mut findings = check::check(&rules, &tracks(probe));
+    if let Some(expected) = wish.quality_height
+        && !matches_quality(probe, expected)
+    {
+        findings.push(finding("resolution", &[("expected", expected.to_string())]));
+    }
+    if !findings.is_empty() {
+        return Err(summary(&findings));
+    }
+    let title_id = match wish.title_id {
+        Some(t) => t,
+        None => ensure_title(state, &wish)?,
+    };
+    Ok((library.id, target_rel(&wish, None, member), title_id))
 }
 
 fn matches_quality(probe: &Probe, expected: u32) -> bool {
@@ -586,6 +635,7 @@ fn reject(state: &AppState, d: &Download, findings: &[Finding]) -> Result<Value,
         .map_err(store_err)?
         .map_err(|e| e.to_string())?;
     tidy_client(state, d);
+    crate::usenet_stream::sweep(state);
     let _ = symaira_core_log::default_logger()
         .warn(format!("download {}: {reason}; release blocked", d.id));
     crate::status::emit(
@@ -1420,6 +1470,7 @@ fn run_book(
         "import",
         json!({ "download_id": download.id, "state": "imported", "title_id": title_id, "files": placed.len() }),
     );
+    crate::usenet_stream::sweep(state);
     Ok(json!({ "imported": placed, "title_id": title_id }))
 }
 

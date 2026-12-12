@@ -285,7 +285,7 @@ impl Store {
                         AND json_extract(value, '$.sample_rate') IS NULL))
                  AND (book IS NULL OR (json_extract(book, '$.title') NOT IN ('Importiert', 'Unbekannt')
                       AND COALESCE(json_extract(book, '$.authors[0]'), '') NOT IN ('Importiert', 'Unbekannt')))
-             FROM media_file WHERE library_id = ?1",
+             FROM media_file WHERE library_id = ?1 AND stream_download_id IS NULL",
         )?;
         let rows = stmt.query_map([library_id], |row| {
             Ok((
@@ -385,7 +385,8 @@ const UPSERT_FILE: &str = "INSERT INTO media_file (library_id, rel_path, size, m
      ON CONFLICT (library_id, rel_path) DO UPDATE SET
         size = excluded.size, mtime = excluded.mtime, container = excluded.container,
         duration = excluded.duration, streams = excluded.streams,
-        probe_error = excluded.probe_error, scanned_at = excluded.scanned_at, book = excluded.book";
+        probe_error = excluded.probe_error, scanned_at = excluded.scanned_at, book = excluded.book,
+        stream_download_id = NULL";
 
 /// A file found on disk.
 #[derive(Clone, Debug, PartialEq, Eq)]

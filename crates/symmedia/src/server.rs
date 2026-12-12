@@ -45,6 +45,8 @@ pub struct AppState {
     usenet: Arc<std::sync::OnceLock<Arc<crate::usenet_engine::Engine>>>,
     /// Built-in torrent engine, started on first use and rebuilt when its settings change.
     torrent: Arc<Mutex<Option<Arc<crate::torrent_engine::Engine>>>>,
+    /// Films playing while they download (D99).
+    streams: Arc<crate::usenet_stream::Hub>,
     /// Wrong pairing codes in the current window (M3).
     pairing_failures: Arc<crate::devices::CodeFailures>,
     /// Wrong codes typed on the `/link` page (M5), apart from pairing so neither locks the other.
@@ -76,6 +78,7 @@ impl AppState {
             events: crate::status::channel(),
             usenet: Arc::default(),
             torrent: Arc::default(),
+            streams: Arc::default(),
             pairing_failures: Arc::default(),
             link_failures: Arc::default(),
             watch_join_failures: Arc::default(),
@@ -110,6 +113,10 @@ impl AppState {
 
     pub(crate) fn usenet_engine(&self) -> &std::sync::OnceLock<Arc<crate::usenet_engine::Engine>> {
         &self.usenet
+    }
+
+    pub(crate) fn streams(&self) -> &crate::usenet_stream::Hub {
+        &self.streams
     }
 
     pub(crate) fn torrent_engine(&self) -> &Mutex<Option<Arc<crate::torrent_engine::Engine>>> {

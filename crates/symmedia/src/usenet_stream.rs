@@ -1,0 +1,939 @@
+//! Watching a film while the built-in Usenet engine downloads it (D99).
+//!
+//! A download's film is either a plain Matroska file or the one stored member of a RAR set
+//! (read in place, D100). [`Source`] reads it at any offset: it waits for the articles there,
+//! pulls them forward in the engine's queue, and reads an article no server has as zeros. ffmpeg
+//! and ffprobe reach it through a small HTTP service on `127.0.0.1` with a random secret in the
+//! path; Rust code (Matroska cues, direct play) reads it through [`Cursor`].
+//!
+//! Once the first articles are in, [`consider`] probes the film, checks it against the rules
+//! its import will apply and records a provisional `media_file` row at the path the import will
+//! use (`stream_download_id` set). From then on it plays like any other file; the import takes
+//! the row over (same id, progress kept), a failed download removes it.
+//!
+//! Plain threads like the engine: reads block until the articles are there.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rusqlite::{OptionalExtension, params};
+use serde_json::json;
+use symmedia_domain::playback::SeekPoint;
+
+use crate::auth;
+use crate::downloads::{ClientKind, Download};
+use crate::rar_layout::{self, Piece};
+use crate::server::AppState;
+use crate::store::StoreError;
+use crate::usenet_engine::{self, Span};
+
+/// How long one read waits for its articles before it gives up.
+const READ_WAIT: Duration = Duration::from_secs(90);
+/// How long preparing waits for the first article of every file.
+const HEADS_WAIT: Duration = Duration::from_secs(15 * 60);
+/// Largest request head the loopback service reads.
+const MAX_HEAD: usize = 8 << 10;
+/// Read size while serving.
+const BLOCK: usize = 256 << 10;
+/// A file at least this share of the release counts as the film, not a sample.
+const MAIN_SHARE: f64 = 0.5;
+
+/// Streams of this server: the loopback service and the sources built so far.
+#[derive(Default)]
+pub struct Hub {
+    service: Mutex<Option<(u16, String)>>,
+    sources: Mutex<HashMap<i64, Arc<Source>>>,
+    /// Downloads being prepared or already looked at in this run.
+    considered: Mutex<HashSet<i64>>,
+}
+
+/// A download's film, readable at any offset while it downloads.
+pub struct Source {
+    job: i64,
+    dir: PathBuf,
+    /// Engine file index and name on disk of each volume (one for a plain file).
+    volumes: Vec<(usize, String)>,
+    pieces: Vec<Piece>,
+    /// Offset in the film where each piece starts.
+    starts: Vec<u64>,
+    pub size: u64,
+    /// Name of the film file (the RAR member or the plain file).
+    pub name: String,
+    /// Open volumes. They keep working after post-processing renames or removes the files.
+    handles: Mutex<HashMap<usize, Arc<File>>>,
+}
+
+impl Source {
+    fn new(
+        job: i64,
+        dir: PathBuf,
+        volumes: Vec<(usize, String)>,
+        name: String,
+        pieces: Vec<Piece>,
+    ) -> Self {
+        let mut starts = Vec::with_capacity(pieces.len());
+        let mut size = 0;
+        for p in &pieces {
+            starts.push(size);
+            size += p.len;
+        }
+        Self {
+            job,
+            dir,
+            volumes,
+            pieces,
+            starts,
+            size,
+            name,
+            handles: Mutex::default(),
+        }
+    }
+
+    fn handle(&self, state: &AppState, volume: usize) -> io::Result<Arc<File>> {
+        let mut handles = self.handles.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(h) = handles.get(&volume) {
+            return Ok(h.clone());
+        }
+        let (file, name) = &self.volumes[volume];
+        let f = match usenet_engine::open_file(state, self.job, *file) {
+            Ok(f) => f,
+            // The engine let go of the job: the volume is complete on disk, unless the
+            // extraction removed it already (then the import takes over shortly).
+            Err(_) => File::open(self.dir.join(name))?,
+        };
+        let f = Arc::new(f);
+        handles.insert(volume, f.clone());
+        Ok(f)
+    }
+
+    /// Reads at `offset` of the film; fewer bytes than asked at a piece or article boundary,
+    /// zeros for an article no server has, `Ok(0)` at the end.
+    pub fn read_at(&self, state: &AppState, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        if offset >= self.size || buf.is_empty() {
+            return Ok(0);
+        }
+        let i = self.starts.partition_point(|&s| s <= offset) - 1;
+        let piece = &self.pieces[i];
+        let within = offset - self.starts[i];
+        let at = piece.offset + within;
+        let want = (buf.len() as u64).min(piece.len - within);
+        let file = self.volumes[piece.volume].0;
+        let n = match usenet_engine::wait_span(state, self.job, file, at, READ_WAIT) {
+            Ok(Span::Data(n)) => n.min(want) as usize,
+            Ok(Span::Gap(n)) => {
+                let n = n.min(want) as usize;
+                buf[..n].fill(0);
+                return Ok(n);
+            }
+            Ok(Span::End) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "volume shorter than its archive header says",
+                ));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => want as usize,
+            Err(e) => return Err(e),
+        };
+        self.handle(state, piece.volume)?.read_at(&mut buf[..n], at)
+    }
+}
+
+/// A [`Source`] as `Read + Seek`.
+pub struct Cursor {
+    state: AppState,
+    source: Arc<Source>,
+    pos: u64,
+}
+
+impl Cursor {
+    pub fn new(state: &AppState, source: Arc<Source>) -> Self {
+        Self {
+            state: state.clone(),
+            source,
+            pos: 0,
+        }
+    }
+}
+
+impl Read for Cursor {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.source.read_at(&self.state, self.pos, buf)?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for Cursor {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let pos = match to {
+            SeekFrom::Start(p) => Some(p),
+            SeekFrom::End(d) => self.source.size.checked_add_signed(d),
+            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
+        }
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "seek before the start"))?;
+        self.pos = pos;
+        Ok(pos)
+    }
+}
+
+fn is_matroska(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".mkv")
+}
+
+/// The film of a running job: a plain Matroska file, or the stored member of its RAR set.
+fn build(state: &AppState, job: i64) -> Result<Source, String> {
+    usenet_engine::wait_heads(state, job, HEADS_WAIT).map_err(|e| e.to_string())?;
+    let (dir, files) =
+        usenet_engine::files(state, job).ok_or("the download is no longer running")?;
+    let total: u64 = files
+        .iter()
+        .filter(|f| !f.par2)
+        .filter_map(|f| f.size)
+        .sum();
+    let ready: Vec<(usize, String, u64)> = files
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !f.par2 && f.head_done)
+        .filter_map(|(i, f)| Some((i, f.name.clone()?, f.size?)))
+        .collect();
+    if let Some((i, name, size)) = ready
+        .iter()
+        .filter(|(_, n, s)| is_matroska(n) && *s as f64 >= total as f64 * MAIN_SHARE)
+        .max_by_key(|(_, _, s)| *s)
+    {
+        let piece = Piece {
+            volume: 0,
+            offset: 0,
+            len: *size,
+        };
+        return Ok(Source::new(
+            job,
+            dir,
+            vec![(*i, name.clone())],
+            name.clone(),
+            vec![piece],
+        ));
+    }
+    // The head of every file, read through a one-piece source each.
+    let mut volumes = Vec::new();
+    for (i, name, size) in &ready {
+        let len = (*size).min(rar_layout::HEAD as u64);
+        let one = Source::new(
+            job,
+            dir.clone(),
+            vec![(*i, name.clone())],
+            name.clone(),
+            vec![Piece {
+                volume: 0,
+                offset: 0,
+                len,
+            }],
+        );
+        let mut head = Vec::with_capacity(len as usize);
+        Cursor::new(state, Arc::new(one))
+            .read_to_end(&mut head)
+            .map_err(|e| format!("{name}: {e}"))?;
+        if rar_layout::is_rar(&head) {
+            volumes.push((*i, name.clone(), head));
+        }
+    }
+    if volumes.is_empty() {
+        return Err("neither a Matroska file nor a RAR set".into());
+    }
+    // RAR5 numbers its volumes; RAR4 sets go by name (an obfuscated RAR4 set fails the layout).
+    if volumes
+        .iter()
+        .all(|(_, _, h)| rar_layout::volume_number(h).is_some())
+    {
+        volumes.sort_by_key(|(_, _, h)| rar_layout::volume_number(h));
+    } else {
+        volumes.sort_by(|a, b| {
+            usenet_engine::volume_key(&a.1)
+                .cmp(&usenet_engine::volume_key(&b.1))
+                .then_with(|| a.1.cmp(&b.1))
+        });
+    }
+    let heads: Vec<&[u8]> = volumes.iter().map(|(_, _, h)| h.as_slice()).collect();
+    let member = rar_layout::layout(&heads)?;
+    if !is_matroska(&member.name) {
+        return Err(format!("{}: not a Matroska file", member.name));
+    }
+    let name = Path::new(&member.name.replace('\\', "/"))
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or("the member has no name")?;
+    Ok(Source::new(
+        job,
+        dir,
+        volumes.into_iter().map(|(i, n, _)| (i, n)).collect(),
+        name,
+        member.pieces,
+    ))
+}
+
+/// The engine job of a download on the built-in Usenet engine.
+fn job_of(state: &AppState, download_id: i64) -> Option<i64> {
+    state
+        .with_store(|s| {
+            s.conn()
+                .query_row(
+                    "SELECT d.client_ref FROM download d JOIN download_client c ON c.id = d.client_id
+                     WHERE d.id = ?1 AND c.kind = 'usenet'",
+                    [download_id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+        })
+        .ok()?
+        .ok()?
+        .and_then(|r| r.parse().ok())
+}
+
+impl Hub {
+    /// The film of a download, built on first use (blocking: it may wait for first articles).
+    pub fn source(&self, state: &AppState, download_id: i64) -> Result<Arc<Source>, String> {
+        if let Some(s) = self.lock_sources().get(&download_id) {
+            return Ok(s.clone());
+        }
+        let job = job_of(state, download_id).ok_or("not a download of the built-in engine")?;
+        let source = Arc::new(build(state, job)?);
+        Ok(self
+            .lock_sources()
+            .entry(download_id)
+            .or_insert(source)
+            .clone())
+    }
+
+    fn lock_sources(&self) -> std::sync::MutexGuard<'_, HashMap<i64, Arc<Source>>> {
+        self.sources.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Forgets the sources of downloads that no longer stream (their handles close).
+    fn retain(&self, streaming: &HashSet<i64>) {
+        self.lock_sources().retain(|id, _| streaming.contains(id));
+    }
+
+    /// URL ffmpeg and ffprobe read a download's film from; starts the service on first use.
+    pub fn url(&self, state: &AppState, download_id: i64) -> io::Result<String> {
+        let mut service = self.service.lock().unwrap_or_else(|p| p.into_inner());
+        if service.is_none() {
+            *service = Some(serve(state)?);
+        }
+        let (port, secret) = service.as_ref().expect("set above");
+        Ok(format!("http://127.0.0.1:{port}/{secret}/{download_id}"))
+    }
+}
+
+// Loopback service ---------------------------------------------------------------------------
+
+fn serve(state: &AppState) -> io::Result<(u16, String)> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let port = listener.local_addr()?.port();
+    let secret = auth::new_token().map_err(|_| io::Error::other("no random source"))?;
+    let (state, key) = (state.clone(), secret.clone());
+    std::thread::Builder::new()
+        .name("stream-service".into())
+        .spawn(move || {
+            for conn in listener.incoming().flatten() {
+                let (state, key) = (state.clone(), key.clone());
+                let _ = std::thread::Builder::new()
+                    .name("stream-request".into())
+                    .spawn(move || {
+                        let _ = answer(&state, &key, conn);
+                    });
+            }
+        })?;
+    Ok((port, secret))
+}
+
+/// One request: `GET` or `HEAD /<secret>/<download id>` with an optional byte range.
+fn answer(state: &AppState, secret: &str, conn: TcpStream) -> io::Result<()> {
+    conn.set_read_timeout(Some(Duration::from_secs(30)))?;
+    let mut reader = BufReader::new(conn.try_clone()?);
+    let mut head = Vec::new();
+    loop {
+        let before = head.len();
+        reader
+            .by_ref()
+            .take(MAX_HEAD as u64)
+            .read_until(b'\n', &mut head)?;
+        if head.len() == before || head.len() >= MAX_HEAD {
+            return Ok(());
+        }
+        if head.ends_with(b"\r\n\r\n") || head.ends_with(b"\n\n") {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(&head);
+    let mut lines = text.lines();
+    let mut request = lines.next().unwrap_or_default().split(' ');
+    let (method, target) = (
+        request.next().unwrap_or_default(),
+        request.next().unwrap_or_default(),
+    );
+    let range = lines.find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim()
+            .eq_ignore_ascii_case("range")
+            .then(|| v.trim().to_owned())
+    });
+    let mut out = conn;
+    let mut parts = target.trim_start_matches('/').splitn(2, '/');
+    let download = match (
+        parts.next(),
+        parts.next().and_then(|id| id.parse::<i64>().ok()),
+    ) {
+        (Some(s), Some(id)) if s == secret && matches!(method, "GET" | "HEAD") => id,
+        _ => {
+            return out.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    };
+    let source = match state.streams().source(state, download) {
+        Ok(s) => s,
+        Err(_) => {
+            return out.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    };
+    let size = source.size;
+    let (start, end, partial) = match range.as_deref() {
+        None => (0, size.saturating_sub(1), false),
+        Some(r) => match crate::playback::parse_range(r, size) {
+            Some((a, b)) => (a, b, true),
+            None => {
+                return out.write_all(
+                    format!(
+                        "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                );
+            }
+        },
+    };
+    let len = if size == 0 { 0 } else { end + 1 - start };
+    let status = if partial {
+        "206 Partial Content"
+    } else {
+        "200 OK"
+    };
+    let mut response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: video/x-matroska\r\nAccept-Ranges: bytes\r\nContent-Length: {len}\r\nConnection: close\r\n"
+    );
+    if partial {
+        response.push_str(&format!("Content-Range: bytes {start}-{end}/{size}\r\n"));
+    }
+    response.push_str("\r\n");
+    out.write_all(response.as_bytes())?;
+    if method == "HEAD" {
+        return Ok(());
+    }
+    let mut buf = vec![0u8; BLOCK];
+    let mut pos = start;
+    while pos <= end && len > 0 {
+        let want = ((end + 1 - pos) as usize).min(BLOCK);
+        let n = source.read_at(state, pos, &mut buf[..want])?;
+        if n == 0 {
+            break;
+        }
+        // The player went away (it seeked elsewhere) when this fails.
+        out.write_all(&buf[..n])?;
+        pos += n as u64;
+    }
+    Ok(())
+}
+
+// Provisional library rows -------------------------------------------------------------------
+
+/// Called by the download poll for each running download: a film wish on the built-in Usenet
+/// engine gets prepared once per server run, in its own thread.
+pub fn consider(state: &AppState, d: &Download, kind: ClientKind) {
+    if kind != ClientKind::Usenet
+        || d.protocol != "usenet"
+        || !matches!(d.state.as_str(), "queued" | "downloading")
+    {
+        return;
+    }
+    let Some(wanted) = d.wanted_id else {
+        return;
+    };
+    if !state
+        .streams()
+        .considered
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(d.id)
+    {
+        return;
+    }
+    let (state, id) = (state.clone(), d.id);
+    let _ = std::thread::Builder::new()
+        .name(format!("stream-prepare-{id}"))
+        .spawn(move || {
+            let log = symaira_core_log::default_logger();
+            match prepare(&state, id, wanted) {
+                Ok(Some(file)) => {
+                    let _ = log.info(format!(
+                        "download {id}: playable while downloading (file {file})"
+                    ));
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let _ = log.info(format!(
+                        "download {id}: not playable before the import: {e}"
+                    ));
+                }
+            }
+        });
+}
+
+/// Builds the film, probes it, checks it like the import would and records the provisional
+/// row. `Ok(None)` when the download already has one.
+fn prepare(state: &AppState, download_id: i64, wanted_id: i64) -> Result<Option<i64>, String> {
+    let existing: Option<i64> = state
+        .with_store(|s| {
+            s.conn()
+                .query_row(
+                    "SELECT id FROM media_file WHERE stream_download_id = ?1",
+                    [download_id],
+                    |r| r.get(0),
+                )
+                .optional()
+        })
+        .map_err(|e| e.message().to_owned())?
+        .map_err(|e| e.to_string())?;
+    if existing.is_some() {
+        return Ok(None);
+    }
+    let hub = state.streams();
+    let source = hub.source(state, download_id)?;
+    let mut magic = [0u8; 4];
+    Cursor::new(state, source.clone())
+        .read_exact(&mut magic)
+        .map_err(|e| e.to_string())?;
+    if magic != [0x1A, 0x45, 0xDF, 0xA3] {
+        return Err(format!("{}: not a Matroska file", source.name));
+    }
+    let url = hub.url(state, download_id).map_err(|e| e.to_string())?;
+    let probe = crate::probe::run(state.ffprobe(), Path::new(&url)).map_err(|e| e.to_string())?;
+    // HLS needs the cues; reading them through the cursor fetches only their articles.
+    let points = seek_points(state, &source).map_err(|e| format!("no seek index: {e}"))?;
+    let (library_id, rel, title_id) =
+        crate::import::stream_target(state, wanted_id, Path::new(&source.name), &probe)?;
+    let now = auth::now();
+    let file = state
+        .with_store(|s| -> Result<Option<i64>, StoreError> {
+            let tx = s.conn().unchecked_transaction()?;
+            // The download may have ended meanwhile; a file at the target already plays.
+            let running: bool = s.conn().query_row(
+                "SELECT EXISTS (SELECT 1 FROM download WHERE id = ?1 AND state IN ('queued', 'downloading'))
+                 AND NOT EXISTS (SELECT 1 FROM media_file WHERE library_id = ?2 AND rel_path = ?3)",
+                params![download_id, library_id, rel],
+                |r| r.get(0),
+            )?;
+            if !running {
+                return Ok(None);
+            }
+            s.conn().execute(
+                "INSERT INTO media_file (library_id, rel_path, size, mtime, container, duration, streams,
+                     scanned_at, stream_download_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?4, ?8)",
+                params![
+                    library_id,
+                    rel,
+                    source.size as i64,
+                    now,
+                    probe.container,
+                    probe.duration,
+                    serde_json::to_string(&probe.streams)?,
+                    download_id
+                ],
+            )?;
+            let id = s.conn().last_insert_rowid();
+            s.assign_file(id, title_id, None, "stream")?;
+            s.conn().execute(
+                "INSERT INTO seek_index (file_id, size, mtime, points, created_at) VALUES (?1, ?2, ?3, ?4, ?3)
+                 ON CONFLICT (file_id) DO UPDATE SET size = excluded.size, mtime = excluded.mtime,
+                    points = excluded.points, created_at = excluded.created_at",
+                params![id, source.size as i64, now, serde_json::to_string(&points)?],
+            )?;
+            tx.commit()?;
+            Ok(Some(id))
+        })
+        .map_err(|e| e.message().to_owned())?
+        .map_err(|e| e.to_string())?;
+    let Some(file) = file else {
+        return Ok(None);
+    };
+    crate::status::emit(
+        state,
+        "import",
+        json!({ "download_id": download_id, "state": "streaming", "title_id": title_id, "file_id": file }),
+    );
+    Ok(Some(file))
+}
+
+/// Cue points of a download's film, read through the cursor.
+pub fn seek_points(state: &AppState, source: &Arc<Source>) -> io::Result<Vec<SeekPoint>> {
+    let points = crate::keyframes::matroska_cues_in(Cursor::new(state, source.clone()))?;
+    if points.is_empty() {
+        return Err(io::Error::other("the file has no cues"));
+    }
+    Ok(points)
+}
+
+/// After each download poll: provisional rows of downloads that ended without taking them over
+/// go (the import moved the film elsewhere, or the download failed or was cancelled), and
+/// sources of downloads that no longer stream close their volumes.
+pub fn sweep(state: &AppState) {
+    let streaming = state.with_store(|s| -> Result<HashSet<i64>, StoreError> {
+        s.conn().execute(
+            "DELETE FROM media_file WHERE stream_download_id IN (
+                 SELECT id FROM download WHERE state NOT IN ('queued', 'downloading', 'completed'))",
+            [],
+        )?;
+        let mut st = s
+            .conn()
+            .prepare("SELECT stream_download_id FROM media_file WHERE stream_download_id IS NOT NULL")?;
+        let ids = st
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<HashSet<i64>, _>>()?;
+        Ok(ids)
+    });
+    if let Ok(Ok(streaming)) = streaming {
+        state.streams().retain(&streaming);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use axum::http::StatusCode;
+    use serde_json::json;
+
+    use super::*;
+    use crate::server::router;
+    use crate::server::testing::*;
+    use crate::usenet::ServerInput;
+    use crate::usenet_engine::testing::post_files;
+
+    const SAMPLE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/keyframes_2s.mkv"
+    );
+
+    fn tools_present() -> bool {
+        ["ffmpeg", "ffprobe"].iter().all(|t| {
+            std::process::Command::new(t)
+                .arg("-version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+        })
+    }
+
+    struct Env {
+        _dirs: Vec<tempfile::TempDir>,
+        state: AppState,
+        app: axum::Router,
+        owner: String,
+        media: PathBuf,
+        download: i64,
+    }
+
+    /// A film library, a film wish with its title, a news server holding `files` and the
+    /// built-in engine downloading them for the wish.
+    async fn env(files: &[(String, Vec<u8>)], delay: Duration) -> Env {
+        let (dir, state) = state();
+        let state = state
+            .with_ffprobe("ffprobe".into())
+            .with_metadata(Arc::new(crate::metadata::Offline));
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let media = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let (status, _) = send(
+            &app,
+            request(
+                "POST",
+                "/api/v1/libraries",
+                Some(&owner),
+                json!({"name": "Filme", "kind": "movie", "path": media.path(), "preferred_languages": ["ger"]}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (articles, nzb) = post_files("s", files, 20_000);
+        let port = crate::nntp::testing::serve_with("u", "p", articles, delay).0;
+        let options = json!({"download_dir": downloads.path()}).to_string();
+        state
+            .with_store(|s| {
+                s.save_usenet_server(
+                    None,
+                    &ServerInput {
+                        name: "Haupt".into(),
+                        host: "127.0.0.1".into(),
+                        port: Some(port),
+                        tls: false,
+                        username: Some("u".into()),
+                        password: Some("p".into()),
+                        connections: 2,
+                        priority: 0,
+                        enabled: true,
+                    },
+                )
+                .unwrap()
+                .unwrap();
+                s.conn()
+                    .execute_batch(&format!(
+                        "UPDATE quality_profile SET min_height = 0;
+                         INSERT INTO title (id, kind, name, year, wikidata_id, created_at, updated_at)
+                             VALUES (1, 'movie', 'Film', 2020, 'Q1', 0, 0);
+                         INSERT INTO wanted (id, kind, name, year, wikidata_id, state, title_id, created_at, updated_at)
+                             VALUES (1, 'movie', 'Film', 2020, 'Q1', 'downloading', 1, 0, 0);
+                         INSERT INTO download_client (id, name, kind, url, created_at, options)
+                             VALUES (1, 'Eingebaut', 'usenet', '', 0, '{options}');"
+                    ))
+                    .unwrap();
+            })
+            .unwrap();
+        let client = state
+            .with_store(|s| s.download_clients())
+            .unwrap()
+            .unwrap()
+            .remove(0);
+        let job =
+            crate::usenet_engine::add(&state, &client, "Film.2020.German.1080p", &nzb).unwrap();
+        let download = state
+            .with_store(|s| {
+                s.conn()
+                    .execute(
+                        "INSERT INTO download (wanted_id, client_id, client_ref, name, protocol, state, created_at, updated_at)
+                         VALUES (1, 1, ?1, 'Film.2020.German.1080p', 'usenet', 'downloading', 0, 0)",
+                        [&job],
+                    )
+                    .unwrap();
+                s.conn().last_insert_rowid()
+            })
+            .unwrap();
+        Env {
+            media: media.path().to_owned(),
+            _dirs: vec![dir, media, downloads],
+            state,
+            app,
+            owner,
+            download,
+        }
+    }
+
+    /// Hands the download to `consider` and waits for its provisional row: id, path, size and
+    /// the stream mark.
+    async fn streamed(state: &AppState, download: i64) -> (i64, String, i64, Option<i64>) {
+        let state = state.clone();
+        tokio::task::spawn_blocking(move || {
+            let d = state.with_store(|s| s.download(download)).unwrap().unwrap().unwrap();
+            consider(&state, &d, ClientKind::Usenet);
+            let start = Instant::now();
+            loop {
+                let row = state
+                    .with_store(|s| {
+                        s.conn()
+                            .query_row(
+                                "SELECT id, rel_path, size, stream_download_id FROM media_file WHERE title_id = 1",
+                                [],
+                                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                            )
+                            .optional()
+                    })
+                    .unwrap()
+                    .unwrap();
+                if let Some(row) = row {
+                    return row;
+                }
+                assert!(start.elapsed() < Duration::from_secs(60), "no provisional row");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn get(app: &axum::Router, uri: &str) -> (StatusCode, Vec<u8>) {
+        use http_body_util::BodyExt;
+        let response = send_raw(app, get_req(uri)).await;
+        let status = response.status();
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec();
+        (status, body)
+    }
+
+    /// D99 end to end: a RAR4 set of a real Matroska film on a slow news server becomes a
+    /// provisional library row before the download ends; the loopback service yields the film
+    /// bit for bit and HLS segments come out of ffmpeg reading it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rar_set_plays_while_it_downloads() {
+        if !tools_present() {
+            eprintln!("SKIPPED: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        let film = std::fs::read(SAMPLE).unwrap();
+        let volumes =
+            crate::rar_layout::testing::rar4_set("Film.2020.German.1080p.mkv", &film, 100_000);
+        let mut files: Vec<(String, Vec<u8>)> = volumes
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| (format!("film.part{:02}.rar", i + 1), v))
+            .collect();
+        files.push(("film.nfo".into(), b"info".to_vec()));
+        let env = env(&files, Duration::from_millis(30)).await;
+        let (file, rel, size, stream) = streamed(&env.state, env.download).await;
+        assert_eq!(rel, "Film (2020)/Film (2020).mkv");
+        assert_eq!(size, film.len() as i64);
+        assert_eq!(stream, Some(env.download));
+        assert!(!env.media.join(&rel).exists(), "nothing in the library yet");
+
+        let url = env.state.streams().url(&env.state, env.download).unwrap();
+        let bytes = tokio::task::spawn_blocking(move || {
+            let mut out = Vec::new();
+            ureq::get(&url)
+                .call()
+                .unwrap()
+                .into_body()
+                .into_reader()
+                .read_to_end(&mut out)
+                .unwrap();
+            out
+        })
+        .await
+        .unwrap();
+        assert!(
+            bytes == film,
+            "the member read through the volumes is the film"
+        );
+
+        let (status, play) = send(
+            &env.app,
+            request(
+                "POST",
+                "/api/v1/playback",
+                Some(&env.owner),
+                json!({"file_id": file, "capabilities": {"video": ["h264"], "audio": ["aac"]}}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{play}");
+        let base = play["url"]
+            .as_str()
+            .unwrap()
+            .trim_end_matches("master.m3u8")
+            .to_owned();
+        let (status, media) = get(&env.app, &format!("{base}media.m3u8")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(String::from_utf8(media).unwrap().contains("1.m4s"));
+        let (status, init) = get(&env.app, &format!("{base}init.mp4")).await;
+        assert_eq!((status, &init[4..8]), (StatusCode::OK, &b"ftyp"[..]));
+        for n in 0..2 {
+            let (status, seg) = get(&env.app, &format!("{base}{n}.m4s")).await;
+            assert_eq!(
+                (status, &seg[4..8]),
+                (StatusCode::OK, &b"moof"[..]),
+                "segment {n}"
+            );
+        }
+    }
+
+    /// The import takes the provisional row over (same id, mark cleared); a failed download
+    /// loses its row.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_import_takes_the_row_over_and_a_failure_removes_it() {
+        if !tools_present() {
+            eprintln!("SKIPPED: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        let film = std::fs::read(SAMPLE).unwrap();
+        let files = vec![("Film.2020.German.1080p.mkv".to_owned(), film.clone())];
+        let env = env(&files, Duration::ZERO).await;
+        let (state, download) = (env.state.clone(), env.download);
+        let (file, rel, _, stream) = streamed(&state, download).await;
+        assert_eq!(stream, Some(download));
+        let st = state.clone();
+        let imported = tokio::task::spawn_blocking(move || {
+            let job = st
+                .with_store(|s| s.download(download))
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .client_ref;
+            let path = loop {
+                let item = crate::usenet_engine::status(&st, std::slice::from_ref(&job))
+                    .unwrap()
+                    .remove(&job)
+                    .unwrap();
+                if item.state == crate::downloads::ItemState::Completed {
+                    break item.path;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            st.with_store(|s| {
+                s.conn().execute(
+                    "UPDATE download SET state = 'completed', local_path = ?2 WHERE id = ?1",
+                    params![download, path],
+                )
+            })
+            .unwrap()
+            .unwrap();
+            crate::import::run(&st, download)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(imported["title_id"], json!(1), "{imported}");
+        let row: (i64, String, Option<i64>) = state
+            .with_store(|s| {
+                s.conn().query_row(
+                    "SELECT id, rel_path, stream_download_id FROM media_file WHERE title_id = 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(row, (file, rel.clone(), None));
+        assert!(std::fs::read(env.media.join(&rel)).unwrap() == film);
+
+        // The provisional row of a download that failed goes with the next sweep.
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO download (id, wanted_id, client_id, client_ref, name, protocol, state, created_at, updated_at)
+                         VALUES (99, 1, 1, '999', 'Other', 'usenet', 'failed', 0, 0);
+                     INSERT INTO media_file (library_id, rel_path, size, mtime, scanned_at, title_id, stream_download_id)
+                         VALUES (1, 'Other/Other.mkv', 1, 0, 0, 1, 99);",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        sweep(&state);
+        let left: i64 = state
+            .with_store(|s| {
+                s.conn()
+                    .query_row("SELECT COUNT(*) FROM media_file", [], |r| r.get(0))
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(left, 1);
+    }
+}

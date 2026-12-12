@@ -253,7 +253,8 @@ impl Store {
     pub fn count_missing_files(&self) -> Result<(usize, usize), StoreError> {
         let mut stmt = self.conn().prepare(
             "SELECT library.path, media_file.rel_path FROM media_file
-             JOIN library ON library.id = media_file.library_id",
+             JOIN library ON library.id = media_file.library_id
+             WHERE media_file.stream_download_id IS NULL",
         )?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         let mut checked = 0;

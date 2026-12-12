@@ -1585,6 +1585,11 @@ pub fn poll(state: &AppState) -> Result<Value, String> {
                     error.as_deref().unwrap_or("failed"),
                 );
             }
+            if matches!(new_state, "queued" | "downloading") && !d.paused {
+                let mut now_state = (*d).clone();
+                now_state.state = new_state.to_owned();
+                crate::usenet_stream::consider(state, &now_state, client.kind);
+            }
             if new_state == "completed" {
                 let _ = symaira_core_log::default_logger().info(format!(
                     "download {} finished: {}",
@@ -1596,6 +1601,7 @@ pub fn poll(state: &AppState) -> Result<Value, String> {
             summary.push(json!({"download": d.id, "state": new_state, "progress": st.progress}));
         }
     }
+    crate::usenet_stream::sweep(state);
     let still_active = state
         .with_store(|s| s.downloads(&["queued", "downloading"]))
         .ok()
@@ -1973,6 +1979,7 @@ pub(crate) async fn cancel(
                 Ok(())
             })?
             .map_err(ApiError::internal)?;
+        crate::usenet_stream::sweep(&state);
         Ok(StatusCode::NO_CONTENT)
     })
     .await

@@ -107,7 +107,8 @@ fn files_in_scope(
     let sql = format!(
         "SELECT m.id, m.library_id, l.path, m.rel_path, m.size
          FROM media_file m JOIN library l ON l.id = m.library_id
-         WHERE m.title_id = ?1 AND (?2 IS NULL OR m.episode_id = ?2){}
+         WHERE m.title_id = ?1 AND (?2 IS NULL OR m.episode_id = ?2)
+           AND m.stream_download_id IS NULL{}
          ORDER BY m.id",
         library_scope(libraries, "m.library_id")
     );

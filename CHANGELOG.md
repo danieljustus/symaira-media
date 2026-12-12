@@ -9,6 +9,15 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Features
 
+- Watch while it downloads (D99, D100): a film the built-in Usenet engine downloads plays
+  within seconds. The engine fetches the first article of every file first, then the articles
+  at the position being watched; the server finds the film in a plain Matroska file or reads the
+  single stored member of a RAR set in place (own header-only RAR4/RAR5 parser, no extraction in
+  the server), checks it against the import rules and adds it to the library at the path the
+  import will use, so the import takes the row over with progress intact. ffmpeg reads it
+  through a loopback-only service; an article no news server has reads as a short gap that
+  PAR2 repairs in the finished file.
+
 - Skip Intro and Next Episode (D96): the server finds the opening and the credits of every
   video file, from named chapters and, for series, by comparing the sound of the episodes of a
   season (an own audio fingerprint, ffmpeg as a separate process, one background sweep at a
