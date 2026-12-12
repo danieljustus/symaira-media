@@ -1159,8 +1159,8 @@ fn audio_args(a: &mut Vec<String>, seg: &Segment, first: bool, next: Option<f64>
     }
 }
 
-/// Second input for transcoded audio: from a second before the segment to two AAC frames past
-/// the next segment's grid start (see [`audio_args`]).
+/// Second input for the audio: from a second before the segment to two AAC frames past the next
+/// segment's grid start (see [`audio_args`]); copied audio uses it after the first segment.
 fn audio_input(a: &mut Vec<String>, file: &Path, seg: &Segment, first: bool, next: Option<f64>) {
     if !first {
         a.extend(["-ss".into(), format!("{:.3}", (seg.start - 1.0).max(0.0))]);
@@ -1220,7 +1220,12 @@ pub fn segment_args(
         file.to_string_lossy().into_owned(),
     ]);
     let copy_audio = mode == Mode::Remux;
-    if audio.is_some() && !copy_audio {
+    // Copied audio needs the second input too after the first segment: the seek above lands on
+    // the video's cue, and files that store a cue's audio in the cluster before it lost those
+    // packets, 32 to 224 ms at most boundaries (an AC-3 film, H.264 in Matroska). AVPlayer plays
+    // the audio back to back, so the sound ran ahead of the picture within a minute.
+    let audio_input_used = audio.is_some() && (!copy_audio || !first);
+    if audio_input_used {
         audio_input(&mut a, file, seg, first, next);
     }
     a.extend([
@@ -1230,7 +1235,7 @@ pub fn segment_args(
     ]);
     a.extend(["-map".into(), format!("0:{}", video.index)]);
     if let Some(audio) = audio {
-        let input = if copy_audio { 0 } else { 1 };
+        let input = if audio_input_used { 1 } else { 0 };
         a.extend(["-map".into(), format!("{input}:{audio}")]);
     }
     // Matroska chapters would become a text track in the fMP4, AVPlayer then refuses the
@@ -2300,7 +2305,9 @@ mod tests {
             &Transcoding::default(),
         );
         let joined = args.join(" ");
-        assert!(joined.contains("-ss 12.200 -to 18.000 -i /m/a.mkv -copyts -output_ts_offset 10 -map 0:0 -map 0:1 -map_chapters -1 -c:v copy -tag:v hvc1 -c:a copy"), "{joined}");
+        // The copied audio comes from a second input a second early: a cue's audio may sit in
+        // the cluster before it, and the video seek would skip those packets.
+        assert!(joined.contains("-ss 12.200 -to 18.000 -i /m/a.mkv -ss 11.000 -to 18.148 -i /m/a.mkv -copyts -output_ts_offset 10 -map 0:0 -map 1:1 -map_chapters -1 -c:v copy -tag:v hvc1 -c:a copy"), "{joined}");
         // A level above what HLS allows is rewritten in the copied stream.
         let high = Stream {
             level: Some(186),
