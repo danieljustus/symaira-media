@@ -7,6 +7,10 @@
 //! the damage needs, RAR volumes found by name or signature and extracted with unrar-rs (D73),
 //! encrypted archives refused, archives and PAR2 files removed.
 //!
+//! Watching while downloading (D99): the first article of every file comes first (names, sizes,
+//! archive headers), a reader asks for a byte range with [`wait_span`] and the workers take the
+//! articles from there on before anything else.
+//!
 //! Plain threads, not tokio: NNTP is blocking and the engine also runs in contract tests
 //! without a runtime.
 
@@ -54,6 +58,11 @@ struct Seg {
     /// Servers that do not have it.
     tried: Vec<i64>,
     attempts: u8,
+    /// First article of its file (D99).
+    head: bool,
+    /// Where the decoded article lies in its file, once fetched (0-based).
+    begin: Option<u64>,
+    len: u64,
 }
 
 struct JobFile {
@@ -62,6 +71,10 @@ struct JobFile {
     /// Name as the NZB gives it, for recognising PAR2 repair volumes.
     nzb_name: String,
     handle: Option<Arc<File>>,
+    /// Its articles in `Job::segs`.
+    segs: std::ops::Range<usize>,
+    /// Decoded size, from the first fetched article (yEnc `size=`) or the file on disk.
+    size: Option<u64>,
 }
 
 struct Job {
@@ -76,6 +89,8 @@ struct Job {
     encrypted: bool,
     /// Post-processing runs (or is about to); no second one.
     post: bool,
+    /// Article a reader waits for; the workers take this job first, from here on (D99).
+    focus: Option<usize>,
 }
 
 impl Job {
@@ -125,15 +140,34 @@ impl Inner {
             .filter(|o| o.priority < server.priority && !self.resting(o.id))
             .map(|o| o.id)
             .collect();
-        for (&job_id, job) in &mut self.jobs {
+        let eligible = |s: &Seg| {
+            s.state == SegState::Pending
+                && !s.tried.contains(&server.id)
+                && ahead.iter().all(|a| s.tried.contains(a))
+        };
+        // Watched jobs first, then the oldest; within a job: from where a reader waits, then
+        // the first article of each file, then the rest in order.
+        let mut order: Vec<i64> = self.jobs.keys().copied().collect();
+        order.sort_by_key(|id| self.jobs[id].focus.is_none());
+        for job_id in order {
+            let Some(job) = self.jobs.get_mut(&job_id) else {
+                continue;
+            };
             if job.paused {
                 continue;
             }
-            if let Some(i) = job.segs.iter().position(|s| {
-                s.state == SegState::Pending
-                    && !s.tried.contains(&server.id)
-                    && ahead.iter().all(|a| s.tried.contains(a))
-            }) {
+            let pick = job
+                .focus
+                .and_then(|f| {
+                    job.segs
+                        .get(f..)?
+                        .iter()
+                        .position(|s| eligible(s))
+                        .map(|i| i + f)
+                })
+                .or_else(|| job.segs.iter().position(|s| s.head && eligible(s)))
+                .or_else(|| job.segs.iter().position(|s| eligible(s)));
+            if let Some(i) = pick {
                 job.segs[i].state = SegState::InFlight;
                 job.started = true;
                 return Some((job_id, i));
@@ -146,6 +180,8 @@ impl Inner {
 pub struct Engine {
     inner: Mutex<Inner>,
     work: Condvar,
+    /// Signalled after every article, for readers waiting in [`wait_span`].
+    progress: Condvar,
     stop: AtomicBool,
 }
 
@@ -165,6 +201,7 @@ pub fn engine(state: &AppState) -> Arc<Engine> {
             let engine = Arc::new(Engine {
                 inner: Mutex::new(Inner::default()),
                 work: Condvar::new(),
+                progress: Condvar::new(),
                 stop: AtomicBool::new(false),
             });
             let jobs = state
@@ -248,7 +285,10 @@ fn safe_name(name: &str, index: usize) -> String {
     }
 }
 
-fn load_job(dir: &str, xml: &[u8], done: &[i64]) -> Result<Job, String> {
+/// A finished article: index, decoded begin and length when recorded.
+type DonePart = (i64, Option<i64>, Option<i64>);
+
+fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
     let parsed = nzb::parse(xml)?;
     let mut files = Vec::new();
     let mut segs = Vec::new();
@@ -262,12 +302,8 @@ fn load_job(dir: &str, xml: &[u8], done: &[i64]) -> Result<Job, String> {
             n
         });
         let held = f.is_repair_volume();
-        files.push(JobFile {
-            name,
-            nzb_name: f.name(),
-            handle: None,
-        });
-        for s in &f.segments {
+        let start = segs.len();
+        for (n, s) in f.segments.iter().enumerate() {
             segs.push(Seg {
                 file: i,
                 bytes: s.bytes,
@@ -279,8 +315,23 @@ fn load_job(dir: &str, xml: &[u8], done: &[i64]) -> Result<Job, String> {
                 },
                 tried: Vec::new(),
                 attempts: 0,
+                head: n == 0,
+                begin: None,
+                len: 0,
             });
         }
+        // After a restart the file on disk has its full size (set with the first article).
+        let size = name
+            .as_ref()
+            .and_then(|n| std::fs::metadata(Path::new(dir).join(n)).ok())
+            .map(|m| m.len());
+        files.push(JobFile {
+            name,
+            nzb_name: f.name(),
+            handle: None,
+            segs: start..segs.len(),
+            size,
+        });
     }
     let mut job = Job {
         dir: PathBuf::from(dir),
@@ -292,10 +343,13 @@ fn load_job(dir: &str, xml: &[u8], done: &[i64]) -> Result<Job, String> {
         paused: false,
         encrypted: parsed.password.is_some(),
         post: false,
+        focus: None,
     };
-    for &i in done {
+    for &(i, begin, len) in done {
         if let Some(s) = usize::try_from(i).ok().and_then(|i| job.segs.get_mut(i)) {
             s.state = SegState::Done;
+            s.begin = begin.and_then(|b| u64::try_from(b).ok());
+            s.len = len.and_then(|l| u64::try_from(l).ok()).unwrap_or(0);
         }
     }
     // A repair volume fetched before a restart counts as released.
@@ -351,7 +405,8 @@ fn spawn_workers(state: &AppState, engine: &Arc<Engine>) {
 
 /// What happened to one article on one server.
 enum Fetched {
-    Written,
+    /// Decoded begin (0-based), length and the file size the article declares.
+    Written(u64, u64, u64),
     NotHere,
     /// The connection broke; try again (counts towards MAX_ATTEMPTS).
     Again,
@@ -449,7 +504,11 @@ fn fetch(
         return Fetched::NotHere;
     };
     match write_part(engine, job_id, file, dir, &part) {
-        Ok(()) => Fetched::Written,
+        Ok(()) => Fetched::Written(
+            part.begin.saturating_sub(1),
+            part.data.len() as u64,
+            part.file_size,
+        ),
         Err(e) => Fetched::Refused(format!("writing {}: {e}", dir.display())),
     }
 }
@@ -517,7 +576,7 @@ fn record(
     index: usize,
     outcome: Fetched,
 ) {
-    let mut persist_done = false;
+    let mut persist_done = None;
     let mut downloaded = false;
     if let Fetched::Refused(e) = &outcome {
         let _ = state.with_store(|s| s.usenet_server_error(server.id, e));
@@ -533,10 +592,14 @@ fn record(
         };
         let seg = &mut job.segs[index];
         match outcome {
-            Fetched::Written => {
+            Fetched::Written(begin, len, size) => {
                 seg.state = SegState::Done;
+                seg.begin = Some(begin);
+                seg.len = len;
                 job.done += seg.bytes;
-                persist_done = true;
+                let file = &mut job.files[seg.file];
+                file.size = Some(file.size.unwrap_or(0).max(size).max(begin + len));
+                persist_done = Some((begin, len));
             }
             Fetched::NotHere => {
                 seg.tried.push(server.id);
@@ -569,8 +632,9 @@ fn record(
         }
     }
     engine.work.notify_all();
-    if persist_done {
-        let _ = state.with_store(|s| s.usenet_part_done(job_id, index));
+    engine.progress.notify_all();
+    if let Some((begin, len)) = persist_done {
+        let _ = state.with_store(|s| s.usenet_part_done(job_id, index, begin, len));
     }
     if downloaded {
         spawn_post(state, engine, job_id);
@@ -580,6 +644,7 @@ fn record(
 fn finish(state: &AppState, engine: &Engine, job_id: i64, error: Option<&str>) {
     let _ = state.with_store(|s| s.finish_usenet_job(job_id, error));
     engine.lock().jobs.remove(&job_id);
+    engine.progress.notify_all();
     // The download poll picks the result up; wake it now instead of in 15 s.
     crate::downloads::enqueue_poll(state, 0);
 }
@@ -756,26 +821,29 @@ fn rar_volumes(dir: &Path) -> Vec<PathBuf> {
         })
         .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .collect();
-    let key = |n: &String| -> (u8, u32) {
-        let l = n.to_ascii_lowercase();
-        if let Some(p) = l.rfind(".part")
-            && let Some(num) = l[p + 5..].strip_suffix(".rar").and_then(|x| x.parse().ok())
-        {
-            return (0, num);
-        }
-        if l.ends_with(".rar") {
-            (0, 0)
-        } else if rar_name(n) {
-            (1, l[l.len() - 2..].parse().unwrap_or(0))
-        } else {
-            // Signature only: no part number in the name.
-            (2, 0)
-        }
-    };
     // The name breaks ties: read_dir order differs per file system (sorted on APFS, hashed on
     // ext4), and signature-only volumes all share one key.
-    names.sort_by(|a, b| key(a).cmp(&key(b)).then_with(|| a.cmp(b)));
+    names.sort_by(|a, b| volume_key(a).cmp(&volume_key(b)).then_with(|| a.cmp(b)));
     names.into_iter().map(|n| dir.join(n)).collect()
+}
+
+/// Position of a RAR volume by its name: `x.part01.rar` ..., or `x.rar`, `x.r00` ...; names
+/// without a number sort last.
+pub(crate) fn volume_key(n: &str) -> (u8, u32) {
+    let l = n.to_ascii_lowercase();
+    if let Some(p) = l.rfind(".part")
+        && let Some(num) = l[p + 5..].strip_suffix(".rar").and_then(|x| x.parse().ok())
+    {
+        return (0, num);
+    }
+    if l.ends_with(".rar") {
+        (0, 0)
+    } else if rar_name(n) {
+        (1, l[l.len() - 2..].parse().unwrap_or(0))
+    } else {
+        // Signature only: no part number in the name.
+        (2, 0)
+    }
 }
 
 /// Restores the real names a PAR2 set recorded for obfuscated files (#92): posts name their
@@ -883,6 +951,230 @@ fn post(state: &AppState, engine: &Arc<Engine>, job_id: i64) {
         let _ = std::fs::remove_file(p);
     }
     finish(state, engine, job_id, None);
+}
+
+// Reading while downloading (D99) -----------------------------------------------------------
+
+/// One file of a running job, as a reader sees it.
+#[derive(Clone, Debug)]
+pub struct FileView {
+    /// Name on disk, once known.
+    pub name: Option<String>,
+    pub nzb_name: String,
+    pub size: Option<u64>,
+    /// PAR2 index or repair volume.
+    pub par2: bool,
+    /// The first article is on disk.
+    pub head_done: bool,
+    /// No server has the first article.
+    pub head_failed: bool,
+}
+
+/// The folder and files of a running job; `None` when the engine no longer holds it.
+pub fn files(state: &AppState, job_id: i64) -> Option<(PathBuf, Vec<FileView>)> {
+    let engine = engine(state);
+    let inner = engine.lock();
+    let job = inner.jobs.get(&job_id)?;
+    let files = job
+        .files
+        .iter()
+        .map(|f| {
+            let head = f.segs.clone().next().map(|i| job.segs[i].state);
+            FileView {
+                name: f.name.clone(),
+                nzb_name: f.nzb_name.clone(),
+                size: f.size,
+                par2: f.nzb_name.to_ascii_lowercase().ends_with(".par2"),
+                head_done: head == Some(SegState::Done),
+                head_failed: head == Some(SegState::Failed),
+            }
+        })
+        .collect();
+    Some((job.dir.clone(), files))
+}
+
+/// Waits until the first article of every file but PAR2 is on disk or missing everywhere.
+pub fn wait_heads(state: &AppState, job_id: i64, timeout: Duration) -> std::io::Result<()> {
+    let engine = engine(state);
+    let deadline = Instant::now() + timeout;
+    let mut inner = engine.lock();
+    loop {
+        let Some(job) = inner.jobs.get(&job_id) else {
+            return Err(gone());
+        };
+        let open = job.files.iter().any(|f| {
+            !f.nzb_name.to_ascii_lowercase().ends_with(".par2")
+                && f.segs.clone().next().is_some_and(|i| {
+                    matches!(job.segs[i].state, SegState::Pending | SegState::InFlight)
+                })
+        });
+        if !open {
+            return Ok(());
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        inner = engine
+            .progress
+            .wait_timeout(inner, deadline - now)
+            .unwrap_or_else(|p| p.into_inner())
+            .0;
+    }
+}
+
+/// What a reader finds at a byte of a job's file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Span {
+    /// This many bytes from the offset are on disk.
+    Data(u64),
+    /// No server has these bytes; this many read as zeros.
+    Gap(u64),
+    /// At or past the end of the file.
+    End,
+}
+
+fn gone() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::NotFound, "download no longer running")
+}
+
+enum Located {
+    Ready(Span),
+    Wait(usize),
+}
+
+/// Bytes `[begin, end)` of article `k` of `file`: recorded, or estimated from the first one.
+fn span_of(job: &Job, file: &JobFile, k: usize, part: u64, size: u64) -> (u64, u64) {
+    let s = &job.segs[k];
+    match s.begin {
+        Some(b) => (b, b + s.len),
+        None => {
+            let b = (k - file.segs.start) as u64 * part;
+            (b.min(size), (b + part).min(size))
+        }
+    }
+}
+
+fn locate(job: &Job, file: usize, offset: u64) -> std::io::Result<Located> {
+    let f = job
+        .files
+        .get(file)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no such file"))?;
+    let range = f.segs.clone();
+    if range.is_empty() {
+        return Ok(Located::Ready(Span::End));
+    }
+    let first = &job.segs[range.start];
+    // Size and article length come with the first article.
+    let Some(size) = f.size.filter(|_| first.state == SegState::Done) else {
+        return match first.state {
+            SegState::Failed | SegState::Held => Err(std::io::Error::other(
+                "the first article of the file is missing",
+            )),
+            _ => Ok(Located::Wait(range.start)),
+        };
+    };
+    if offset >= size {
+        return Ok(Located::Ready(Span::End));
+    }
+    let part = match first.begin {
+        Some(_) if first.len > 0 => first.len,
+        _ => size.div_ceil(range.len() as u64),
+    }
+    .max(1);
+    let mut k = (range.start + (offset / part) as usize).min(range.end - 1);
+    // Articles of unequal length: walk to the one that holds the offset; a hole between two
+    // (an article the NZB lacks) reads as zeros.
+    for _ in 0..=range.len() {
+        let (b, e) = span_of(job, f, k, part, size);
+        if offset < b {
+            if k == range.start {
+                return Ok(Located::Ready(Span::Gap(b - offset)));
+            }
+            let (_, prev_end) = span_of(job, f, k - 1, part, size);
+            if offset >= prev_end {
+                return Ok(Located::Ready(Span::Gap(b - offset)));
+            }
+            k -= 1;
+            continue;
+        }
+        if offset >= e {
+            if k + 1 == range.end {
+                return Ok(Located::Ready(Span::Gap(size - offset)));
+            }
+            let (next_begin, _) = span_of(job, f, k + 1, part, size);
+            if offset < next_begin {
+                return Ok(Located::Ready(Span::Gap(next_begin - offset)));
+            }
+            k += 1;
+            continue;
+        }
+        return Ok(match job.segs[k].state {
+            SegState::Done => Located::Ready(Span::Data(e - offset)),
+            SegState::Failed | SegState::Held => Located::Ready(Span::Gap(e - offset)),
+            SegState::Pending | SegState::InFlight => Located::Wait(k),
+        });
+    }
+    Err(std::io::Error::other("article layout does not add up"))
+}
+
+/// Waits until the byte at `offset` of `file` is on disk (or known to be missing) and pulls the
+/// articles from there on to the front of the queue meanwhile. `NotFound` once the engine no
+/// longer holds the job: then everything is on disk, read the files directly.
+pub fn wait_span(
+    state: &AppState,
+    job_id: i64,
+    file: usize,
+    offset: u64,
+    timeout: Duration,
+) -> std::io::Result<Span> {
+    let engine = engine(state);
+    let deadline = Instant::now() + timeout;
+    let mut inner = engine.lock();
+    // Set the focus once per article: a reader the player left behind (it seeked away) must
+    // not pull the queue back while it still waits.
+    let mut asked = None;
+    loop {
+        let Some(job) = inner.jobs.get_mut(&job_id) else {
+            return Err(gone());
+        };
+        match locate(job, file, offset)? {
+            Located::Ready(span) => return Ok(span),
+            Located::Wait(k) => {
+                if asked != Some(k) {
+                    asked = Some(k);
+                    job.focus = Some(k);
+                    engine.work.notify_all();
+                }
+            }
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        inner = engine
+            .progress
+            .wait_timeout(inner, deadline - now)
+            .unwrap_or_else(|p| p.into_inner())
+            .0;
+    }
+}
+
+/// A running job's file, read-only. The handle keeps working after post-processing renames or
+/// removes the file.
+pub fn open_file(state: &AppState, job_id: i64, file: usize) -> std::io::Result<File> {
+    let path = {
+        let engine = engine(state);
+        let inner = engine.lock();
+        let job = inner.jobs.get(&job_id).ok_or_else(gone)?;
+        let name = job
+            .files
+            .get(file)
+            .and_then(|f| f.name.clone())
+            .ok_or_else(|| std::io::Error::other("file name not known yet"))?;
+        job.dir.join(name)
+    };
+    File::open(path)
 }
 
 // The interface of ADR 0010 -----------------------------------------------------------------
@@ -1017,7 +1309,7 @@ pub fn remove(
 
 // Store -------------------------------------------------------------------------------------
 
-type JobRow = (i64, String, Vec<u8>, Vec<i64>, bool);
+type JobRow = (i64, String, Vec<u8>, Vec<DonePart>, bool);
 /// State, folder, error and size of a finished or unknown job.
 type FinishedRow = (String, String, Option<String>, u64);
 
@@ -1044,21 +1336,27 @@ impl Store {
             .collect::<Result<_, _>>()?;
         let mut parts = self
             .conn()
-            .prepare("SELECT seg FROM usenet_part WHERE job_id = ?1")?;
+            .prepare("SELECT seg, begin, len FROM usenet_part WHERE job_id = ?1")?;
         jobs.into_iter()
             .map(|(id, dir, nzb, paused)| {
                 let done = parts
-                    .query_map([id], |r| r.get(0))?
+                    .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                     .collect::<Result<_, _>>()?;
                 Ok((id, dir, nzb, done, paused))
             })
             .collect()
     }
 
-    fn usenet_part_done(&self, job: i64, seg: usize) -> Result<(), StoreError> {
+    fn usenet_part_done(
+        &self,
+        job: i64,
+        seg: usize,
+        begin: u64,
+        len: u64,
+    ) -> Result<(), StoreError> {
         self.conn().execute(
-            "INSERT OR IGNORE INTO usenet_part (job_id, seg) VALUES (?1, ?2)",
-            params![job, seg as i64],
+            "INSERT OR IGNORE INTO usenet_part (job_id, seg, begin, len) VALUES (?1, ?2, ?3, ?4)",
+            params![job, seg as i64, begin as i64, len as i64],
         )?;
         Ok(())
     }
@@ -1273,6 +1571,64 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(60), "stuck: {st:?}");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// D99: a reader asking for the middle of the film gets it before the articles in between,
+    /// the bytes match, an article no server has reads as a gap, and the first article of
+    /// every file came first.
+    #[test]
+    fn reader_pulls_its_range_forward_and_sees_gaps() {
+        use std::os::unix::fs::FileExt;
+        let original = data(210_000);
+        let posted = [
+            ("Film.mkv".to_owned(), original.clone()),
+            ("Film.nfo".to_owned(), data(9_000)),
+        ];
+        let (articles, nzb) = post_files("r", &posted, 7_000);
+        let missing = "r-0-3@test".to_owned();
+        let served: Vec<_> = articles
+            .iter()
+            .filter(|(id, _)| *id != missing)
+            .cloned()
+            .collect();
+        let (port, log) =
+            crate::nntp::testing::serve_with("u", "p", served, Duration::from_millis(20));
+        let (_dir, state) = state();
+        add_server(&state, "Haupt", port, 0, 1);
+        let downloads = tempfile::tempdir().unwrap();
+        let id = add(&state, &client(downloads.path()), "Film.2026", &nzb).unwrap();
+        let job: i64 = id.parse().unwrap();
+
+        wait_heads(&state, job, Duration::from_secs(30)).unwrap();
+        let heads: Vec<String> = log.lock().unwrap().iter().take(2).cloned().collect();
+        assert_eq!(heads, ["r-0-0@test", "r-1-0@test"], "first articles first");
+        let (_, views) = files(&state, job).unwrap();
+        assert_eq!(views[0].size, Some(210_000));
+        assert_eq!(views[0].name.as_deref(), Some("Film.mkv"));
+
+        let at = 21 * 7_000 + 100;
+        let span = wait_span(&state, job, 0, at, Duration::from_secs(30)).unwrap();
+        assert_eq!(span, Span::Data(6_900));
+        let order = log.lock().unwrap().clone();
+        let pos = |id: &str| order.iter().position(|x| x == id);
+        assert!(pos("r-0-21@test").is_some());
+        assert!(
+            pos("r-0-10@test").is_none(),
+            "the middle came first: {order:?}"
+        );
+        let mut buf = vec![0u8; 6_900];
+        open_file(&state, job, 0)
+            .unwrap()
+            .read_exact_at(&mut buf, at)
+            .unwrap();
+        assert!(buf == original[at as usize..at as usize + 6_900]);
+
+        let span = wait_span(&state, job, 0, 3 * 7_000 + 5, Duration::from_secs(30)).unwrap();
+        assert_eq!(span, Span::Gap(6_995));
+        assert_eq!(
+            wait_span(&state, job, 0, 210_000, Duration::from_secs(1)).unwrap(),
+            Span::End
+        );
     }
 
     #[test]

@@ -50,6 +50,7 @@ pub mod probe;
 pub mod profiles;
 pub mod provider_history;
 pub mod qr;
+pub mod rar_layout;
 pub mod ratings;
 pub mod reading;
 pub mod remove;

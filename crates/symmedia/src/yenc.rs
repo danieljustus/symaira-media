@@ -140,7 +140,7 @@ pub fn decode(body: &[u8]) -> Result<Part, YencError> {
 
 // ponytail: table CRC32 (IEEE) keeps the dependency list short; par2-rs brings crc-turbo in
 // phase 4, switch to it if decoding ever shows up in a profile.
-fn crc32(data: &[u8]) -> u32 {
+pub(crate) fn crc32(data: &[u8]) -> u32 {
     static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
     let table = TABLE.get_or_init(|| {
         let mut t = [0u32; 256];
