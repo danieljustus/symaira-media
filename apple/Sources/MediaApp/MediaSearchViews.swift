@@ -42,8 +42,7 @@ struct MediaSearchPage: View {
                     booksOnly ? L("Title or author, for example Kafka") : L("Title, for example Arrival"),
                     text: $query
                 )
-                .mediaTextField()
-                .focused($focused)
+                .mediaTextField(focus: $focused)
                 .frame(maxWidth: 420 * SymairaMetrics.platformScale)
                 .accessibilityLabel(L("Search"))
 

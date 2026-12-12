@@ -38,11 +38,13 @@ enum PageWidth {
 
 extension View {
     /// The Symaira text field; the TV keeps its native field, which the remote focuses and opens.
-    @ViewBuilder func mediaTextField() -> some View {
+    /// The style owns `focus` itself: a second `.focused()` next to it makes two focus bindings
+    /// compete (CoreKit FORM-2, #9).
+    @ViewBuilder func mediaTextField(focus: FocusState<Bool>.Binding) -> some View {
         #if os(tvOS)
-        self
+        focused(focus)
         #else
-        textFieldStyle(.symaira)
+        textFieldStyle(.symaira(focus: focus))
         #endif
     }
 
