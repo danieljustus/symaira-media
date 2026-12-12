@@ -840,6 +840,48 @@ pub(crate) fn volume_key(n: &str) -> (u8, u32) {
     }
 }
 
+/// What the first bytes of a file say it is: PAR2 (`PAR2\0PKT`), Matroska (EBML), MP4 (`ftyp`)
+/// or AVI (`RIFF…AVI `).
+fn sniff(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(b"PAR2\0PKT") {
+        Some("par2")
+    } else if head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        Some("mkv")
+    } else if head.get(4..8) == Some(b"ftyp") {
+        Some("mp4")
+    } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"AVI ") {
+        Some("avi")
+    } else {
+        None
+    }
+}
+
+/// Doubly obfuscated posts name the PAR2 set and even the video `a1b2c3` without an extension
+/// (#12), so neither the PAR2 step nor the import finds them. A file without an extension whose
+/// first bytes say one of `kinds` gets that extension; an existing name is never overwritten.
+fn name_by_content(dir: &Path, kinds: &[&str]) {
+    use std::io::Read;
+    for path in std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_none())
+    {
+        let mut head = [0u8; 12];
+        let Ok(n) = File::open(&path).and_then(|mut f| f.read(&mut head)) else {
+            continue;
+        };
+        let Some(kind) = sniff(&head[..n]).filter(|k| kinds.contains(k)) else {
+            continue;
+        };
+        let target = path.with_extension(kind);
+        if !target.exists() {
+            let _ = std::fs::rename(&path, &target);
+        }
+    }
+}
+
 /// Restores the real names a PAR2 set recorded for obfuscated files (#92): posts name their
 /// volumes `a1b2c3` and the video `d4e5f6.mkv`, while the set's file descriptions keep the
 /// original `x.part01.rar` and `Name.S02E06.mkv`. Runs before the repair, which removes the
@@ -902,6 +944,7 @@ fn post(state: &AppState, engine: &Arc<Engine>, job_id: i64) {
         );
     }
     // Before the repair: its purge step removes the PAR2 files the names come from.
+    name_by_content(&dir, &["par2"]);
     restore_names(&dir);
     match repair(&dir, missing, articles) {
         Repair::Whole => {}
@@ -944,6 +987,8 @@ fn post(state: &AppState, engine: &Arc<Engine>, job_id: i64) {
     for p in par2_files(&dir) {
         let _ = std::fs::remove_file(p);
     }
+    // A video no PAR2 set named still reaches the import.
+    name_by_content(&dir, &["mkv", "mp4", "avi"]);
     finish(state, engine, job_id, None);
 }
 
@@ -2032,6 +2077,68 @@ mod tests {
             .collect();
         assert_eq!(left, ["d4e5f6.mkv"], "volume and PAR2 files removed");
         shutdown(&state);
+    }
+
+    /// #12: the whole post is obfuscated, the PAR2 set too: the set is still found by its
+    /// signature, restores the video's name and is removed.
+    #[test]
+    fn doubly_obfuscated_post_gets_its_names_back() {
+        let original = data(150_000);
+        let files = with_par2("Film.mkv", &original);
+        let posted: Vec<(String, Vec<u8>)> = files
+            .into_iter()
+            .enumerate()
+            .map(|(i, (_, bytes))| (format!("{i:02}c0ffee{i:02}"), bytes))
+            .collect();
+        let (st, path, _, _keep) = run(&posted, &[]);
+        assert_eq!(st.state, ItemState::Completed, "{st:?}");
+        assert!(std::fs::read(path.join("Film.mkv")).unwrap() == original);
+        let left: Vec<_> = std::fs::read_dir(&path)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left, ["Film.mkv"], "PAR2 files found and removed");
+    }
+
+    /// #12 without a PAR2 set: a video without an extension gets the one its bytes say; other
+    /// files and taken names stay as they are.
+    #[test]
+    fn unnamed_files_are_named_by_their_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut mkv = vec![0x1a, 0x45, 0xdf, 0xa3];
+        mkv.extend_from_slice(b"matroska");
+        let mut mp4 = b"\0\0\0\x18ftypisom".to_vec();
+        mp4.extend_from_slice(&[0; 8]);
+        for (name, bytes) in [
+            ("a1b2c3", mkv.as_slice()),
+            ("d4e5f6", mp4.as_slice()),
+            ("g7h8i9", b"PAR2\0PKT and more".as_slice()),
+            ("j0k1l2", b"something else".as_slice()),
+            ("m3n4o5", mkv.as_slice()),
+            ("m3n4o5.mkv", b"taken".as_slice()),
+        ] {
+            std::fs::write(dir.path().join(name), bytes).unwrap();
+        }
+        name_by_content(dir.path(), &["mkv", "mp4", "avi"]);
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "a1b2c3.mkv",
+                "d4e5f6.mp4",
+                "g7h8i9",
+                "j0k1l2",
+                "m3n4o5",
+                "m3n4o5.mkv"
+            ]
+        );
+        assert_eq!(sniff(b"RIFF\0\0\0\0AVI LIST"), Some("avi"));
     }
 
     /// Signature and ordering of volumes whose names say nothing (#92).
