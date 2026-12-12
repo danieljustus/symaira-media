@@ -350,6 +350,75 @@ struct TitleFactsSections: View {
     }
 }
 
+/// What the other profiles of this server saw and rated (#1, D101), below the own stars and the
+/// watchlist. The server sends it only where somebody shares views; guests get none, and a title
+/// nobody else touched keeps the section away.
+struct HouseholdSection: View {
+    let views: [HouseholdView]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: SymairaSpacing.small) {
+            Text(L("Watched on This Server"))
+                .symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: SymairaSpacing.small) {
+                ForEach(views, id: \.self) { view in row(view) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .tvFactsCard()
+        }
+    }
+
+    private func row(_ view: HouseholdView) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: SymairaSpacing.small) {
+                Text(view.profile).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink)
+                Spacer(minLength: 0)
+                if let rating = view.rating { RatingStars(value: rating) }
+            }
+            if let at = view.watchedAt {
+                Text(seenLine(at)).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label(view))
+    }
+
+    /// The same wording the page uses for the own last view (R16).
+    private func seenLine(_ at: Int) -> String {
+        String(format: L("Seen on %@"), Format.dateTime(at))
+    }
+
+    /// One label for the whole row: who, when and how many stars (A11Y-4).
+    private func label(_ view: HouseholdView) -> String {
+        var parts = [view.profile]
+        if let at = view.watchedAt { parts.append(seenLine(at)) }
+        parts.append(view.rating.map(Format.stars) ?? L("Not rated"))
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// A rating as stars only, without the tap targets: what another profile gave (#1, D101). The
+/// geometry and the fill maths are `StarRating`'s, so halves look like the own rating's.
+struct RatingStars: View {
+    let value: Double
+    @ScaledMetric(relativeTo: .body) private var scaledSize: CGFloat = 13 * SymairaMetrics.platformScale
+
+    /// At most twice its size, like the own rating's row.
+    private var size: CGFloat { min(scaledSize, 26 * SymairaMetrics.platformScale) }
+
+    var body: some View {
+        HStack(spacing: 1.5 * SymairaMetrics.platformScale) {
+            ForEach(1...5, id: \.self) { n in
+                RatingStarView(fill: StarRating.fill(n, value: value))
+                    .frame(width: size, height: size)
+                    .foregroundStyle(SymairaTokens.selected)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// The scores in the bottom corner of a cover in search results and title grids (TestFlight
 /// feedback APJBQ8xoiUg4pinZ3N1G4-s), on a dark plate so they read on any poster.
 struct CoverScores: View {

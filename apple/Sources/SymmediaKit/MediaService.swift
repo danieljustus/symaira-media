@@ -5,6 +5,9 @@ import Foundation
 public protocol MediaService: Sendable {
     func me() async throws -> Me
     func profiles() async throws -> ProfileList
+    /// Whether the other profiles of this server see what the active profile watched and rated
+    /// (#1, D101). Older servers have no such setting and reject it.
+    func setShareViews(_ share: Bool) async throws
     func switchProfile(id: Int, pin: String?, password: String?) async throws
     func titles(query: String?, kind: TitleKind?) async throws -> [TitleSummary]
     func title(id: Int) async throws -> TitleDetail
@@ -127,6 +130,10 @@ public extension MediaService {
     func removeTitle(id: Int, scope: RemoveScope, episodeId: Int?) async throws {
         throw APIError.server(status: 403, code: "forbidden", message: "not available here")
     }
+    /// Nothing to share on a server that has no profiles to share with.
+    func setShareViews(_ share: Bool) async throws {
+        throw APIError.server(status: 403, code: "forbidden", message: "not available here")
+    }
     func seriesEpisodes(tvmazeId: Int) async throws -> [SeriesEpisodeChoice] { [] }
     func requestEpisode(tvmazeId: Int, season: Int, episode: Int?) async throws -> WishRequest {
         throw APIError.server(status: 403, code: "forbidden", message: "not available here")
@@ -210,6 +217,11 @@ public struct LiveMediaService: MediaService {
 
     public func profiles() async throws -> ProfileList {
         try await client.get("/api/v1/profiles")
+    }
+
+    public func setShareViews(_ share: Bool) async throws {
+        struct Body: Encodable, Sendable { var shareViews: Bool }
+        try await client.send("PATCH", "/api/v1/me", body: Body(shareViews: share))
     }
 
     public func switchProfile(id: Int, pin: String?, password: String?) async throws {

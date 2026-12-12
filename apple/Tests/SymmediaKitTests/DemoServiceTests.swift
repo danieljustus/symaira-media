@@ -124,6 +124,30 @@ struct DemoServiceTests {
         await #expect(throws: APIError.self) { try await demo.title(id: book.id) }
     }
 
+    /// What the other profile of the demo saw and rated (#1, D101): the title page shows it, the
+    /// sharing switch sets it per profile, and a title nobody else touched keeps the row away.
+    @Test func householdRowAndSharingFollowTheServerRules() async throws {
+        let demo = DemoService()
+        // The child profile saw and rated the one film it may see.
+        let detail = try await demo.title(id: 1)
+        let views = try #require(detail.household)
+        #expect(views.map(\.profile) == [DemoService.child.name])
+        #expect(views[0].rating == 4)
+        #expect(views[0].watchedAt != nil)
+        #expect(try await demo.title(id: 4).household == nil, "nobody else touched it")
+
+        // Sharing is per profile: Alex shows nothing to the child once the switch is off.
+        #expect(try await demo.profiles().active?.shareViews == true)
+        try await demo.setShareViews(false)
+        #expect(try await demo.profiles().active?.shareViews == false)
+        try await demo.switchProfile(id: DemoService.child.id, pin: nil, password: nil)
+        #expect(try await demo.title(id: 1).household == nil)
+        #expect(try await demo.profiles().active?.shareViews == true, "the child keeps its own setting")
+        try await demo.switchProfile(id: DemoService.adult.id, pin: nil, password: nil)
+        try await demo.setShareViews(true)
+        #expect(try await demo.title(id: 1).household?.map(\.profile) == [DemoService.child.name])
+    }
+
     /// Unrated titles stay hidden for the child profile unless allowed (R14); no wishes there.
     @Test func childProfileSeesOnlyTheAllowListAndCannotRequest() async throws {
         let demo = DemoService()

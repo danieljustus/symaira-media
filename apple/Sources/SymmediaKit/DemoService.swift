@@ -138,6 +138,8 @@ public final class DemoService: MediaService, @unchecked Sendable {
     private var manual: [Int: Set<Int>] = [:]
     private var stars: [Int: [Int: Double]]
     private var listed: [Int: [Int: Int]]
+    /// Per profile id: whether the other profile sees what it watched and rated (#1, D101).
+    private var shareViews: [Int: Bool]
     /// Reading and listening of the adult profile, per format; the book is not for the child.
     private var books: [BookFormat: BookProgress]
 
@@ -152,11 +154,14 @@ public final class DemoService: MediaService, @unchecked Sendable {
         // Something to continue on Home from the first moment.
         let started = Int(now.timeIntervalSince1970) - 3600
         progress = [3: WatchProgress(fileId: 3, position: 7, duration: DemoCatalog.clipLength, watched: false, updatedAt: started)]
-        // Alex has seen two films and wants to see a third; the child profile starts empty.
+        // Alex has seen two films and wants to see a third; the child profile saw the one film it
+        // may see, so the title page shows a household row (#1, D101).
         let day = 86_400
-        seen = [Self.adult.id: [2: (started - day, 1), 1: (started - 3 * day, 2)]]
-        stars = [Self.adult.id: [1: 5, 2: 3]]
+        seen = [Self.adult.id: [2: (started - day, 1), 1: (started - 3 * day, 2)],
+                Self.child.id: [1: (started - 2 * day, 3)]]
+        stars = [Self.adult.id: [1: 5, 2: 3], Self.child.id: [1: 4]]
         listed = [Self.adult.id: [4: started - 2 * day]]
+        shareViews = [Self.adult.id: true, Self.child.id: true]
         // Something to continue reading too.
         books = [.ebook: BookProgress(format: .ebook, fileId: DemoCatalog.Book.ebookFile, locator: ReadingLocator(spine: 0, fraction: 0.4),
                                       chapter: 0, fraction: 0.13, finished: false, updatedAt: started - 600)]
@@ -198,7 +203,20 @@ public final class DemoService: MediaService, @unchecked Sendable {
     }
 
     public func profiles() async throws -> ProfileList {
-        locked { ProfileList(activeProfileId: activeProfileId, profiles: [Self.adult, Self.child]) }
+        locked {
+            ProfileList(activeProfileId: activeProfileId, profiles: [profile(Self.adult), profile(Self.child)])
+        }
+    }
+
+    /// A demo profile with the sharing it has right now.
+    private func profile(_ base: Profile) -> Profile {
+        var copy = base
+        copy.shareViews = shareViews[base.id] ?? false
+        return copy
+    }
+
+    public func setShareViews(_ share: Bool) async throws {
+        locked { shareViews[activeProfileId] = share }
     }
 
     public func switchProfile(id: Int, pin: String?, password: String?) async throws {
@@ -239,8 +257,23 @@ public final class DemoService: MediaService, @unchecked Sendable {
                                onWatchlist: listed[activeProfileId]?[film.id] != nil,
                                seenElsewhere: manual[activeProfileId]?.contains(film.id) == true,
                                lastWatchedAt: lastSeen(film.id)?.at, watchedSources: lastSeen(film.id)?.sources,
-                               facts: DemoCatalog.facts(for: film.id))
+                               facts: DemoCatalog.facts(for: film.id), household: householdViews(film.id))
         }
+    }
+
+    /// What the other demo profile saw and rated, as the server sends it (#1, D101): only profiles
+    /// that share views, the latest first.
+    private func householdViews(_ id: Int) -> [HouseholdView]? {
+        let views = [Self.adult, Self.child]
+            .filter { $0.id != activeProfileId && (shareViews[$0.id] ?? false) }
+            .compactMap { other -> HouseholdView? in
+                let at = seen[other.id]?[id]?.at
+                let rating = stars[other.id]?[id]
+                guard at != nil || rating != nil else { return nil }
+                return HouseholdView(profile: other.name, watchedAt: at, rating: rating)
+            }
+            .sorted { ($0.watchedAt ?? 0, $0.profile) > ($1.watchedAt ?? 0, $1.profile) }
+        return views.isEmpty ? nil : views
     }
 
     private func bookDetail() throws -> TitleDetail {

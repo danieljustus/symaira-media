@@ -850,6 +850,11 @@ struct TitlePage: View {
             if detail.onWatchlist != nil {
                 MarksRow(detail: detail).id(detail.title.id)
             }
+            // What the other profiles of this server saw and rated (#1, D101); absent for guests,
+            // from older servers and where nobody shares.
+            if let household = detail.household, !household.isEmpty {
+                HouseholdSection(views: household)
+            }
             if detail.files.isEmpty {
                 SymairaPageEmpty(icon: .video, title: L("No File to Play"), message: L("This title has no playable file on the server right now."))
             } else if detail.title.kind == .book {

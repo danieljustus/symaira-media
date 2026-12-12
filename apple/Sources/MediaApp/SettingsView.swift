@@ -11,6 +11,8 @@ struct SettingsView: View {
     @State private var confirmSignOut = false
     @State private var confirmDelete = false
     @State private var failure: String?
+    /// The sharing the user just chose; nil means the server's answer decides the switch (#1, D101).
+    @State private var shareViewsChoice: Bool?
 
     var body: some View {
         #if os(tvOS)
@@ -167,12 +169,25 @@ struct SettingsView: View {
                         }
                     }
                 }
+                if shareViewsProfile != nil { shareViewsToggle }
             } header: {
                 Text(L("Profile"))
             } footer: {
                 Text(L("The profile decides the audio language, the age limit and what continues on Home."))
             }
         }
+    }
+
+    /// Whether the other profiles of this server see what this one watched and rated (#1, D101).
+    private var shareViewsToggle: some View {
+        Toggle(isOn: shareViewsBinding) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L("Share What I Watch"))
+                Text(L("Others on this server see what this profile watched and rated on the title page. Guests see none of it."))
+                    .symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+            }
+        }
+        .tint(SymairaTokens.selected)
     }
 
     @ViewBuilder private var accountFormSection: some View {
@@ -295,6 +310,13 @@ struct SettingsView: View {
                         }
                     }
                 }
+                if shareViewsProfile != nil {
+                    SymairaFormRow(L("Share What I Watch"), description: L("Others on this server see what this profile watched and rated on the title page. Guests see none of it.")) {
+                        Toggle(L("Share What I Watch"), isOn: shareViewsBinding)
+                            .labelsHidden()
+                            .tint(SymairaTokens.selected)
+                    }
+                }
             }
         }
     }
@@ -315,6 +337,32 @@ struct SettingsView: View {
         }
     }
     #endif
+
+    /// The profile whose sharing the switch sets: the active one, unless this is a server that
+    /// does not know the setting (older than #1, D101) or a child profile, which has none.
+    private var shareViewsProfile: Profile? {
+        guard let profile = model.profiles?.active, profile.shareViews != nil, !profile.isChild else { return nil }
+        return profile
+    }
+
+    private var shareViewsBinding: Binding<Bool> {
+        Binding(get: { shareViewsChoice ?? shareViewsProfile?.shareViews ?? false },
+                set: { next in
+                    shareViewsChoice = next
+                    Task { await setShareViews(next) }
+                })
+    }
+
+    /// The server's answer sets the switch; a failed call leaves it as it was (revert).
+    private func setShareViews(_ share: Bool) async {
+        do {
+            try await model.call { try await $0.setShareViews(share) }
+        } catch {
+            failure = model.message(for: error)
+        }
+        await model.refreshAccount()
+        shareViewsChoice = nil
+    }
 
     private func profileDescription(_ profile: Profile) -> String {
         var parts: [String] = []

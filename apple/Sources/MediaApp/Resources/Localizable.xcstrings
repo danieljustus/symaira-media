@@ -3451,6 +3451,16 @@
         }
       }
     },
+    "Others on this server see what this profile watched and rated on the title page. Guests see none of it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Andere auf diesem Server sehen auf der Titelseite, was dieses Profil gesehen und bewertet hat. Gäste sehen nichts davon."
+          }
+        }
+      }
+    },
     "Owner": {
       "localizations": {
         "de": {
@@ -4557,6 +4567,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Notizen teilen"
+          }
+        }
+      }
+    },
+    "Share What I Watch": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gesehenes teilen"
           }
         }
       }
@@ -6217,6 +6237,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bei %@ bis %@ gesehen, hier fortsetzen?"
+          }
+        }
+      }
+    },
+    "Watched on This Server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf diesem Server gesehen"
           }
         }
       }

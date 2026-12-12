@@ -96,6 +96,9 @@ public struct Profile: Codable, Sendable, Hashable, Identifiable {
     public var hasPin: Bool
     /// Preferred audio languages, ISO 639-2 (`ger`, `eng`), first wins (R12).
     public var languages: [String]
+    /// Whether the other profiles of this server see what this one watched and rated (#1, D101).
+    /// Older servers send none; then the app shows no such setting.
+    public var shareViews: Bool? = nil
 }
 
 public struct ProfileList: Codable, Sendable, Hashable {
@@ -287,6 +290,9 @@ public struct TitleDetail: Codable, Sendable, Hashable {
     /// Genres, scores, cast, crew and trailer for the title page (open data from Wikidata);
     /// older servers and titles Wikidata knows nothing about send none.
     public var facts: TitleFacts? = nil
+    /// What the other profiles of this server saw and rated, latest first (#1, D101). Absent
+    /// when nobody shares, for guests and from older servers.
+    public var household: [HouseholdView]? = nil
 
     public func progress(for file: MediaFile) -> WatchProgress? {
         progress.first { $0.fileId == file.id }
@@ -302,6 +308,16 @@ public struct TitleDetail: Codable, Sendable, Hashable {
                           imdbId: nil, tvmazeId: hit.tvmazeId, fileCount: 0, authors: hit.authors, poster: hit.poster)
         return TitleDetail(title: title, episodes: [], files: [], progress: [], age: hit.age, facts: facts)
     }
+}
+
+/// Another profile of this server that saw or rated a title (#1, D101). The server sends only
+/// profiles that share views, and guests see none of it at all.
+public struct HouseholdView: Codable, Sendable, Hashable {
+    public var profile: String
+    /// The latest view, Unix seconds; none for a title that was only rated.
+    public var watchedAt: Int?
+    /// Stars from 0.5 to 5 in halves; none for a title that was only seen.
+    public var rating: Double?
 }
 
 public struct ContinueItem: Codable, Sendable, Hashable, Identifiable {

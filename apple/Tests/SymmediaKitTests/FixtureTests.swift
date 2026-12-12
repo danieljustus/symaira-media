@@ -75,6 +75,35 @@ struct FixtureTests {
         #expect(file.audioLanguages == ["ger", "eng"])
         #expect(file.streams.first?.kind == "video")
         #expect(detail.progress(for: file) == nil)
+        // Nobody shared a view of it here yet, so the page has no household row (#1, D101).
+        #expect(detail.household == nil)
+    }
+
+    /// What the other profiles of this server saw and rated (#1, D101) and the per-profile sharing
+    /// flag of `GET /api/v1/profiles`. Both are absent from older servers, which must not break.
+    @Test func householdViewsAndTheSharingFlag() throws {
+        struct Answer: Decodable { var household: [HouseholdView]? }
+        let json = Data(#"""
+        {"household": [{"profile": "Sam", "watched_at": 1765000000, "rating": 4.5},
+                       {"profile": "Robin", "watched_at": null, "rating": 3},
+                       {"profile": "Kim", "watched_at": null, "rating": null}]}
+        """#.utf8)
+        let views = try #require(try APIClient.decoder.decode(Answer.self, from: json).household)
+        #expect(views.map(\.profile) == ["Sam", "Robin", "Kim"])
+        #expect(views[0].watchedAt == 1_765_000_000 && views[0].rating == 4.5)
+        #expect(views[1].watchedAt == nil && views[1].rating == 3)
+        #expect(views[2].watchedAt == nil && views[2].rating == nil)
+        // Guests, a server where nobody shares, and older servers send no key at all.
+        #expect(try APIClient.decoder.decode(Answer.self, from: Data("{}".utf8)).household == nil)
+        #expect(try APIClient.decoder.decode(Answer.self, from: Data(#"{"household": []}"#.utf8)).household == [])
+
+        // Older servers send no `share_views`; the setting then stays away in Settings.
+        #expect(try Fixture("profiles").decode(ProfileList.self).active?.shareViews == nil)
+        let shared = Data(#"""
+        {"active_profile_id": 1, "profiles": [{"id": 1, "name": "Sam", "is_child": false, "max_age": null,
+                                               "has_pin": false, "languages": [], "share_views": true}]}
+        """#.utf8)
+        #expect(try APIClient.decoder.decode(ProfileList.self, from: shared).active?.shareViews == true)
     }
 
     @Test func playbackDecisions() throws {
