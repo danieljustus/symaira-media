@@ -285,7 +285,7 @@ impl Store {
         session_id: i64,
     ) -> Result<Vec<crate::profiles::Profile>, StoreError> {
         let mut stmt = self.conn().prepare(
-            "SELECT DISTINCT p.id, p.name, p.is_child, p.max_age, p.pin_hash, p.languages
+            "SELECT DISTINCT p.id, p.name, p.is_child, p.max_age, p.pin_hash, p.languages, p.share_views
              FROM watch_member m JOIN profile p ON p.id = m.profile_id
              WHERE m.session_id = ?1",
         )?;
@@ -298,6 +298,7 @@ impl Store {
                 max_age: r.get(3)?,
                 has_pin: pin.is_some(),
                 languages: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
+                share_views: r.get::<_, i64>(6)? != 0,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)

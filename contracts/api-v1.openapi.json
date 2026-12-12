@@ -654,6 +654,9 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "share_views": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -662,7 +665,8 @@
                 "is_child",
                 "languages",
                 "max_age",
-                "name"
+                "name",
+                "share_views"
               ],
               "type": "object"
             },

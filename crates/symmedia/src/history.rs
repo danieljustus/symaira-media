@@ -28,6 +28,16 @@ pub const SOURCE_MANUAL: &str = "manual";
 const EARLIEST: i64 = 946_684_800;
 const HISTORY_LIMIT_MAX: i64 = 500;
 
+/// Another profile of this server that saw or rated a title (#1, D101).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct HouseholdView {
+    pub profile: String,
+    /// Latest view, here or watched together on another server.
+    pub watched_at: Option<i64>,
+    /// Stars from 0.5 to 5.
+    pub rating: Option<f64>,
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct HistoryItem {
     pub title_id: i64,
@@ -360,6 +370,42 @@ impl Store {
         Ok(())
     }
 
+    /// What the other profiles of this server that share their views saw of a title and how
+    /// they rated it, latest first (#1, D101). Only profiles of active owner and household
+    /// accounts; the viewer's own profile is left out.
+    pub fn household_views(
+        &self,
+        viewer_profile: i64,
+        title_id: i64,
+    ) -> Result<Vec<HouseholdView>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT p.name,
+                    (SELECT MAX(watched_at) FROM view_event v WHERE v.profile_id = p.id AND v.title_id = ?2),
+                    (SELECT MAX(watched_at) FROM foreign_view f WHERE f.profile_id = p.id AND f.title_id = ?2),
+                    (SELECT stars FROM title_stars s WHERE s.profile_id = p.id AND s.title_id = ?2)
+             FROM profile p JOIN account a ON a.id = p.account_id
+             WHERE p.share_views = 1 AND p.id != ?1
+               AND a.kind IN ('owner', 'household') AND a.status = 'active'",
+        )?;
+        let rows = stmt.query_map(params![viewer_profile, title_id], |r| {
+            let local: Option<i64> = r.get(1)?;
+            let foreign: Option<i64> = r.get(2)?;
+            Ok(HouseholdView {
+                profile: r.get(0)?,
+                watched_at: local.max(foreign),
+                rating: r.get(3)?,
+            })
+        })?;
+        let mut views: Vec<HouseholdView> = rows.collect::<Result<_, _>>()?;
+        views.retain(|v| v.watched_at.is_some() || v.rating.is_some());
+        views.sort_by(|a, b| {
+            b.watched_at
+                .cmp(&a.watched_at)
+                .then_with(|| a.profile.cmp(&b.profile))
+        });
+        Ok(views)
+    }
+
     /// Stars and watchlist mark of one title for the title page.
     pub fn title_marks(
         &self,
@@ -675,6 +721,76 @@ mod tests {
             })
             .unwrap()
             .unwrap()
+    }
+
+    /// #1, D101: the title page lists what other accounts of the server saw and rated, only for
+    /// profiles that share it, never guests; the own profile turns its sharing on itself.
+    #[tokio::test]
+    async fn household_views_on_the_title_page() {
+        let (_d, _m, state, app, owner, profile) = fixture().await;
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO account (id, name, kind, password_hash, permissions, created_at)
+                       SELECT 50, 'Alex', 'household', 'x', permissions, 0 FROM account WHERE kind = 'owner';
+                     INSERT INTO account (id, name, kind, password_hash, permissions, created_at)
+                       SELECT 51, 'Gast', 'guest', 'x', permissions, 0 FROM account WHERE kind = 'owner';
+                     INSERT INTO profile (id, account_id, name) VALUES (60, 50, 'Alex'), (61, 51, 'Gast');
+                     INSERT INTO view_event (profile_id, title_id, source, item_key, watched_at) VALUES
+                       (60, 1, 'local', 'file:1', 1750000000), (61, 1, 'local', 'file:1', 1750000100);
+                     INSERT INTO title_stars (profile_id, title_id, stars, updated_at) VALUES
+                       (60, 1, 4.5, 0), (61, 1, 1.0, 0);",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let (_, body) = call(&app, "GET", "/api/v1/titles/1", &owner, json!(null)).await;
+        assert!(body.get("household").is_none(), "nobody shares yet");
+
+        state
+            .with_store(|s| {
+                s.conn().execute(
+                    "UPDATE profile SET share_views = 1 WHERE id IN (60, 61)",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let (_, body) = call(&app, "GET", "/api/v1/titles/1", &owner, json!(null)).await;
+        assert_eq!(
+            body["household"],
+            json!([{"profile": "Alex", "watched_at": 1_750_000_000, "rating": 4.5}]),
+            "the guest's profile stays out"
+        );
+
+        let (status, _) = call(
+            &app,
+            "PATCH",
+            "/api/v1/me",
+            &owner,
+            json!({"share_views": true}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, list) = call(&app, "GET", "/api/v1/profiles", &owner, json!(null)).await;
+        let own = list["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == profile)
+            .unwrap()
+            .clone();
+        assert_eq!(own["share_views"], true);
+        let (_, body) = call(&app, "GET", "/api/v1/titles/1", &owner, json!(null)).await;
+        assert_eq!(
+            body["household"].as_array().unwrap().len(),
+            1,
+            "the own profile is never listed"
+        );
+        let (_, html) = page(&app, "/titles/1", Some(&owner)).await;
+        assert!(html.contains(r#"id="household""#) && html.contains("Alex"));
+        let (_, html) = page(&app, "/account", Some(&owner)).await;
+        assert!(html.contains(r#"name="share_views""#));
     }
 
     #[tokio::test]

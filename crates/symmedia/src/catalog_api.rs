@@ -64,8 +64,8 @@ pub(crate) async fn get_title(
     let id = api::parse_id(&key)?;
     let scope = &caller.effective.libraries;
     let with_paths = caller.effective.has(Permission::LibraryEdit);
-    let (title, episodes, files, progress, ratings, country, marks, wish_formats) = state
-        .with_store(|s| -> Result<_, ApiError> {
+    let (title, episodes, files, progress, ratings, country, marks, wish_formats, household) =
+        state.with_store(|s| -> Result<_, ApiError> {
             let title = s
                 .title(id, &caller.effective)
                 .map_err(ApiError::internal)?
@@ -90,6 +90,16 @@ pub(crate) async fn get_title(
                 }
                 None => (None, false, false, None),
             };
+            // What the household saw and how it rated (#1, D101): not for guests or agents.
+            let household = match caller.profile {
+                Some(p)
+                    if caller.agent_key.is_none()
+                        && caller.account.kind != crate::accounts::AccountKind::Guest =>
+                {
+                    s.household_views(p, id).map_err(ApiError::internal)?
+                }
+                _ => Vec::new(),
+            };
             // Books: formats still missing that this account may wish (D64).
             let wish_formats = match title.wikidata_id.as_deref() {
                 Some(qid)
@@ -113,6 +123,7 @@ pub(crate) async fn get_title(
                 country,
                 marks,
                 wish_formats,
+                household,
             ))
         })??;
     let mut title = title;
@@ -143,6 +154,9 @@ pub(crate) async fn get_title(
     }
     if !wish_formats.is_empty() {
         body["wish_formats"] = json!(wish_formats);
+    }
+    if !household.is_empty() {
+        body["household"] = json!(household);
     }
     if let Some(mut facts) = facts {
         // Open data only, and no portraits for agents (ADR 0006).

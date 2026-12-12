@@ -220,6 +220,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0054_streaming.sql",
         include_str!("../migrations/0054_streaming.sql"),
     ),
+    (
+        "0055_shared_views.sql",
+        include_str!("../migrations/0055_shared_views.sql"),
+    ),
 ];
 
 pub const DATABASE_FILE: &str = "symmedia.db";

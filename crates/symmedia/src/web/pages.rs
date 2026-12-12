@@ -409,6 +409,13 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
         }
         _ => None,
     };
+    // What the household saw and how it rated (#1, D101): not for guests.
+    let household = match (profile, title.is_some(), ctx.caller.as_ref()) {
+        (Some(p), true, Some(c)) if c.account.kind != AccountKind::Guest => {
+            ctx.store(|s| s.household_views(p, id))?
+        }
+        _ => Vec::new(),
+    };
     let age = crate::ratings::title_age(&ratings, &country);
     let manual = ratings
         .iter()
@@ -565,6 +572,22 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
                 @for file in &loose {
                     (file_row(&ctx, file, progress.get(&file.id), Some(file.id) == next,
                         (may_replace && title.summary.kind == "movie").then_some(id)))
+                }
+            }
+        }
+        @if !household.is_empty() {
+            section.card #household {
+                h2.card-heading { (t.household_heading) }
+                ul.plain {
+                    @for view in &household {
+                        li {
+                            strong { (view.profile) }
+                            @if let Some(at) = view.watched_at { " · " (t.household_seen) " " (time(at)) }
+                            @if let Some(r) = view.rating {
+                                " · " span aria-label=(format!("{r} {}", t.stars_of_five)) { (if ctx.lang == Lang::De { format!("{r}").replace('.', ",") } else { format!("{r}") }) " ★" }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1024,6 +1047,12 @@ pub(crate) async fn account(ctx: Ctx) -> Result<Response, PageError> {
         .iter()
         .any(|p| Some(p.id) == caller.profile && p.is_child);
     let history = summary.is_some_and(|s| s.history_visible_to_admin);
+    // Sharing belongs to the active profile (#1, D101).
+    let share = profiles
+        .iter()
+        .find(|p| Some(p.id) == caller.profile)
+        .map(|p| p.share_views);
+    let guest = caller.account.kind == AccountKind::Guest;
     let owner = caller.account.kind == AccountKind::Owner;
     let advanced = caller.account.advanced_ui;
     let content = html! {
@@ -1213,6 +1242,10 @@ pub(crate) async fn account(ctx: Ctx) -> Result<Response, PageError> {
                 (api_form("/api/v1/me", "PATCH", "saved", html! {
                     label.check { input type="checkbox" name="history_visible_to_admin" checked[history]; span { (t.history_toggle) } }
                     p.caption { (t.history_footer) }
+                    @if share.is_some() && !guest {
+                        label.check { input type="checkbox" name="share_views" checked[share == Some(true)]; span { (t.share_views_toggle) } }
+                        p.caption { (t.share_views_footer) }
+                    }
                     button.btn.secondary type="submit" { (t.save_settings) }
                 }))
             }

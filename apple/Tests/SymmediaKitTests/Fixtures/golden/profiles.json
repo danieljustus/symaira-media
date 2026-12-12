@@ -8,7 +8,8 @@
         "is_child": false,
         "languages": [],
         "max_age": null,
-        "name": "Daniel"
+        "name": "Daniel",
+        "share_views": false
       }
     ],
     "schema_version": 1

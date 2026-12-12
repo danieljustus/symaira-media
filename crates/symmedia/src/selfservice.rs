@@ -206,19 +206,28 @@ pub(crate) async fn switch_profile(
 pub(crate) struct UpdateMe {
     history_visible_to_admin: Option<bool>,
     advanced_ui: Option<bool>,
+    /// For the active profile: the other accounts see its views and ratings (#1, D101).
+    share_views: Option<bool>,
 }
 
 /// The account decides whether administrators may see its viewing history (D48, R55) and
-/// whether its web interface shows the advanced view (D76).
+/// whether its web interface shows the advanced view (D76); the active profile whether the
+/// other accounts see what it saw and rated (#1, D101).
 pub(crate) async fn update_me(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     JsonBody(body): JsonBody<UpdateMe>,
 ) -> Result<StatusCode, ApiError> {
-    if body.history_visible_to_admin.is_none() && body.advanced_ui.is_none() {
+    if body.history_visible_to_admin.is_none()
+        && body.advanced_ui.is_none()
+        && body.share_views.is_none()
+    {
         return Err(ApiError::invalid(
-            "send history_visible_to_admin or advanced_ui",
+            "send history_visible_to_admin, advanced_ui or share_views",
         ));
+    }
+    if body.share_views.is_some() && (caller.profile.is_none() || caller.agent_key.is_some()) {
+        return Err(ApiError::conflict("no_profile", "select a profile first"));
     }
     let id = caller.account.id;
     state
@@ -228,6 +237,9 @@ pub(crate) async fn update_me(
             }
             if let Some(advanced) = body.advanced_ui {
                 s.set_advanced_ui(id, advanced)?;
+            }
+            if let (Some(share), Some(profile)) = (body.share_views, caller.profile) {
+                s.set_share_views(id, profile, share)?;
             }
             Ok(())
         })?

@@ -15,6 +15,8 @@ pub struct Profile {
     pub has_pin: bool,
     /// Preferred audio languages, ISO 639-2 (R12).
     pub languages: Vec<String>,
+    /// The other accounts of this server see what this profile saw and rated (#1, D101).
+    pub share_views: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -34,6 +36,7 @@ fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Profile, Option<String
             max_age: row.get(3)?,
             has_pin: pin.is_some(),
             languages: serde_json::from_str(&row.get::<_, String>(5)?).unwrap_or_default(),
+            share_views: row.get::<_, i64>(6)? != 0,
         },
         pin,
     ))
@@ -42,7 +45,7 @@ fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Profile, Option<String
 impl Store {
     pub fn list_profiles(&self, account_id: i64) -> Result<Vec<Profile>, StoreError> {
         let mut stmt = self.conn().prepare(
-            "SELECT id, name, is_child, max_age, pin_hash, languages FROM profile WHERE account_id = ?1 ORDER BY id",
+            "SELECT id, name, is_child, max_age, pin_hash, languages, share_views FROM profile WHERE account_id = ?1 ORDER BY id",
         )?;
         let rows = stmt.query_map([account_id], from_row)?;
         Ok(rows.map(|r| r.map(|(p, _)| p)).collect::<Result<_, _>>()?)
@@ -57,7 +60,7 @@ impl Store {
         Ok(self
             .conn()
             .query_row(
-                "SELECT id, name, is_child, max_age, pin_hash, languages FROM profile WHERE account_id = ?1 AND id = ?2",
+                "SELECT id, name, is_child, max_age, pin_hash, languages, share_views FROM profile WHERE account_id = ?1 AND id = ?2",
                 params![account_id, profile_id],
                 from_row,
             )
@@ -91,6 +94,19 @@ impl Store {
         Ok(self.conn().execute(
             "UPDATE profile SET languages = ?3 WHERE account_id = ?1 AND id = ?2",
             params![account_id, profile_id, serde_json::to_string(languages)?],
+        )? == 1)
+    }
+
+    /// Whether the profile shows its views and ratings to the other accounts (#1, D101).
+    pub fn set_share_views(
+        &self,
+        account_id: i64,
+        profile_id: i64,
+        share: bool,
+    ) -> Result<bool, StoreError> {
+        Ok(self.conn().execute(
+            "UPDATE profile SET share_views = ?3 WHERE account_id = ?1 AND id = ?2",
+            params![account_id, profile_id, share],
         )? == 1)
     }
 
