@@ -497,6 +497,43 @@ mod tests {
         assert!(!texts_json(Lang::De).contains('<'));
     }
 
+    /// #8: without a TMDB key a movie without a poster leads the owner to the key, in the simple
+    /// view too; with a key or with every poster in place nothing is said.
+    #[tokio::test]
+    async fn missing_posters_point_to_the_tmdb_key() {
+        use crate::server::router;
+        use crate::server::testing::*;
+
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let setup = json!({"name": "Daniel", "password": "geheim123", "language": "en"});
+        let response = send_raw(&app, request("POST", "/api/v1/setup/owner", None, setup)).await;
+        let owner = cookie_token(&response);
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO library (id, name, kind, path, created_at) VALUES (1, 'L', 'movie', '/x', 0);
+                     INSERT INTO title (id, kind, name, year, created_at, updated_at) VALUES (1, 'movie', 'Alpha', 2026, 0, 0);
+                     INSERT INTO media_file (library_id, rel_path, size, mtime, scanned_at, title_id) VALUES (1, 'a.mkv', 1, 0, 0, 1);",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let (_, html) = page(&app, "/", Some(&owner)).await;
+        assert!(html.contains("/manage/server#artwork"), "{html}");
+        let (_, html) = page(&app, "/manage/server", Some(&owner)).await;
+        assert!(html.contains(r#"name="tmdb_api_key""#));
+
+        state
+            .with_store(|s| s.set_tmdb_key(Some("key")))
+            .unwrap()
+            .unwrap();
+        let (_, html) = page(&app, "/", Some(&owner)).await;
+        assert!(!html.contains("/manage/server#artwork"));
+        let (_, html) = page(&app, "/manage/server", Some(&owner)).await;
+        assert!(!html.contains(r#"name="tmdb_api_key""#));
+    }
+
     /// D76: the simple view shows five entries, the advanced view adds the management pages;
     /// a management page opened by its address still works and marks its own entry.
     #[tokio::test]

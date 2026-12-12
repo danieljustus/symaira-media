@@ -288,6 +288,20 @@ impl Store {
         Ok(self.secret_names()?.iter().any(|n| n == TMDB_SECRET))
     }
 
+    /// Whether a movie lacks a poster while no TMDB key is stored: movies have no other source
+    /// than an image next to the file, so the owner should learn why covers are missing (#8).
+    pub fn posters_need_tmdb_key(&self) -> Result<bool, StoreError> {
+        if self.tmdb_key_set()? {
+            return Ok(false);
+        }
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM title t WHERE t.kind = 'movie' AND NOT EXISTS
+                 (SELECT 1 FROM artwork a WHERE a.title_id = t.id AND a.kind = 'poster'))",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Stores or clears the TMDB key; the titles are looked at again either way something
     /// new can be found (a cleared key keeps what TMDB already gave).
     pub fn set_tmdb_key(&self, key: Option<&str>) -> Result<(), StoreError> {

@@ -391,13 +391,14 @@ pub(crate) async fn accounts(ctx: Ctx) -> Result<Response, PageError> {
 
 pub(crate) async fn server(ctx: Ctx) -> Result<Response, PageError> {
     let t = ctx.t;
-    let (remote, language, country, server_name, tmdb_set) = ctx.store(|s| {
+    let (remote, language, country, server_name, tmdb_set, posters_missing) = ctx.store(|s| {
         Ok((
             s.server_policy()?.remote_access_enabled,
             s.language()?,
             s.country()?,
             s.server_name()?,
             s.tmdb_key_set()?,
+            s.posters_need_tmdb_key()?,
         ))
     })?;
     let transcoding = ctx.state.transcoding().clone();
@@ -432,9 +433,11 @@ pub(crate) async fn server(ctx: Ctx) -> Result<Response, PageError> {
             }
             p.caption { (t.transcoding_footer) }
         }
-        @if ctx.advanced() {
+        // The simple view shows the key too while movies lack covers for want of it (#8).
+        @if ctx.advanced() || posters_missing {
             section.card #artwork {
                 h2.card-heading { (t.artwork_heading) }
+                @if posters_missing { p.notice { (icon("warning")) (t.posters_missing_notice) } }
                 p { (t.artwork_text) }
                 p.caption { (if tmdb_set { t.artwork_key_set } else { t.artwork_key_unset }) }
                 (api_form("/api/v1/settings", "PATCH", "reload", html! {

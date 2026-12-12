@@ -96,7 +96,8 @@ pub(crate) async fn library(
     };
     let q = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
     let profile = caller.profile;
-    let (libraries, mut titles, items, books, unmatched) = ctx.store(|s| {
+    let manage = ctx.has(Permission::ServerManage);
+    let (libraries, mut titles, items, books, unmatched, posters_missing) = ctx.store(|s| {
         let (items, books) = match profile {
             Some(p) if kind.is_none() && q.is_none() => (
                 s.continue_watching(p, &caller.effective)?,
@@ -115,6 +116,7 @@ pub(crate) async fn library(
             items,
             books,
             s.unmatched_file_count(scope)?,
+            manage && s.posters_need_tmdb_key()?,
         ))
     })?;
     match kind {
@@ -213,6 +215,9 @@ pub(crate) async fn library(
         } @else {
             @if ctx.has(Permission::LibraryEdit) && unmatched > 0 && q.is_none() && kind.is_none() {
                 p.notice { (icon("warning")) (t.unmatched_notice) " " a href="/manage/libraries#unmatched" { (t.open_unmatched) } }
+            }
+            @if posters_missing && q.is_none() && kind.is_none() {
+                p.notice { (icon("warning")) (t.posters_missing_notice) " " a href="/manage/server#artwork" { (t.open_artwork_key) } }
             }
             h2.section-label { (t.titles) " · " (titles.len()) }
             div.grid {
