@@ -21,6 +21,87 @@ fn broken_archive_fails_in_the_helper() {
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
 }
 
+/// RAR5 variable length integer.
+fn vint(mut n: u64, out: &mut Vec<u8>) {
+    loop {
+        let byte = (n & 0x7f) as u8;
+        n >>= 7;
+        if n == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+/// One RAR5 block: CRC32, size, then `body` (type, flags and the rest).
+fn block(body: &[u8], out: &mut Vec<u8>) {
+    let mut sized = Vec::new();
+    vint(body.len() as u64, &mut sized);
+    sized.extend_from_slice(body);
+    out.extend_from_slice(&crc32(&sized).to_le_bytes());
+    out.extend_from_slice(&sized);
+}
+
+/// A RAR5 archive whose members are stored uncompressed, built here so the test needs no
+/// archiver and no foreign file.
+fn stored_rar5(members: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = b"Rar!\x1a\x07\x01\x00".to_vec();
+    block(&[1, 0, 0], &mut out); // main header: type 1, no flags, no archive flags
+    for (name, data) in members {
+        let mut body = Vec::new();
+        vint(2, &mut body); // file header
+        vint(0x02, &mut body); // a data area follows
+        vint(data.len() as u64, &mut body); // packed size
+        vint(0x04, &mut body); // file flags: CRC32 present
+        vint(data.len() as u64, &mut body); // unpacked size
+        vint(0x20, &mut body); // attributes
+        body.extend_from_slice(&crc32(data).to_le_bytes());
+        vint(0, &mut body); // compression: version 0, store
+        vint(1, &mut body); // host OS: Unix
+        vint(name.len() as u64, &mut body);
+        body.extend_from_slice(name.as_bytes());
+        block(&body, &mut out);
+        out.extend_from_slice(data);
+    }
+    block(&[5, 0, 0], &mut out); // end of archive
+    out
+}
+
+/// A real archive comes out byte for byte, without spike data (#14: the read path is checked on
+/// every `make check`, including when the archive lies on an external volume on macOS).
+#[test]
+fn a_stored_archive_comes_out_byte_for_byte() {
+    let dir = tempfile::tempdir().unwrap();
+    let film: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let volume = dir.path().join("release.rar");
+    std::fs::write(
+        &volume,
+        stored_rar5(&[("Film/film.mkv", &film), ("film.nfo", b"nfo")]),
+    )
+    .unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    unrar::extract(helper(), &out, &[volume]).unwrap();
+    assert_eq!(std::fs::read(out.join("Film/film.mkv")).unwrap(), film);
+    assert_eq!(std::fs::read(out.join("film.nfo")).unwrap(), b"nfo");
+}
+
 /// Without the helper nothing is extracted in the server process instead.
 #[test]
 fn a_missing_helper_is_an_error() {

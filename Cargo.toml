@@ -43,7 +43,6 @@ webpki-roots = "=1.0.12"
 par2-rs = { version = "=0.15.1", default-features = false, features = ["crypto-rust"] }
 unrar-rs = { version = "=0.16.11", default-features = false, features = ["crypto-rust"] }
 # Volumes as file descriptors for the extraction helper (#51, D94) without unsafe code. Apache-2.0.
-command-fds = { version = "=0.3.4", default-features = false }
 # Built-in torrent engine (M2b phase 5, spike S9): no default features, rustls only.
 librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }
 rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", "ring"] }
@@ -52,7 +51,7 @@ mdns-sd = { version = "=0.22.1", default-features = false }
 # Folder watch (D76): FSEvents on macOS, inotify on Linux. CC0-1.0.
 notify = { version = "=9.0.0" }
 # Free space of library folders (statvfs) without unsafe code; already in the tree via cap-std.
-rustix = { version = "=1.1.6", features = ["fs"] }
+rustix = { version = "=1.1.6", features = ["fs", "net"] }
 # QR codes as SVG for pairing, invitations and the second factor (M3 phase 2).
 qrcode = { version = "=0.15.0", default-features = false, features = ["svg"] }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }

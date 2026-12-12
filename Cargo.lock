@@ -693,16 +693,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "command-fds"
-version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f7cac61f94c3dde1a995a8819fa609572d309118648f02d166c21ed1bdfd977"
-dependencies = [
- "nix 0.32.0",
- "thiserror 2.0.20",
-]
-
-[[package]]
 name = "compression-codecs"
 version = "0.4.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3768,7 +3758,6 @@ dependencies = [
  "axum",
  "chacha20poly1305",
  "clap",
- "command-fds",
  "futures-core",
  "getrandom 0.4.4",
  "hex",

@@ -34,7 +34,6 @@ rustls.workspace = true
 webpki-roots.workspace = true
 par2-rs.workspace = true
 unrar-rs.workspace = true
-command-fds.workspace = true
 librqbit.workspace = true
 mdns-sd.workspace = true
 notify.workspace = true
