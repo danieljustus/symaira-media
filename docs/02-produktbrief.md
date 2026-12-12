@@ -141,7 +141,7 @@ Symaira Media ist eine selbst gehostete Medienplattform, die **jeder Haushalt** 
 | R30 | Untertitel-Suche und Zeitkorrektur | Später | |
 | R31 | Offline-Downloads auf Geräte | vorgezogen, gebaut auf iPhone, iPad und Mac | D87 |
 | R33 | Öffentliche Version | aufgegangen in D33 (R39, R43 bis R46) | v0.2 |
-| R36 | Freundesgruppen über CloudKit | Später | D25 |
+| R36 | Freundesgruppen über CloudKit | Später; Vorstufe mit den Konten desselben Servers umgesetzt (D101) | D25, D101 |
 | R48 | Gehostetes Relay für Fernzugriff ohne eigene Domain | Später, kostenpflichtig | Nicht-Ziele |
 | R35 | Inhalte hosten oder verlinken, Indexer-Listen mitliefern, DRM- oder Captcha-Umgehung, IPTV; offene Selbstregistrierung, öffentliche Freigabelinks, Bezahlfunktionen zwischen Betreiber und Gästen | Nie | Nicht-Ziele; § 15 Abs. 3 UrhG [43] |
 
