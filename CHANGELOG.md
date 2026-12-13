@@ -9,6 +9,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Features
 
+- Apple TV Top Shelf with suggestions: above the app on the Home Screen the Apple TV now shows
+  rows like Netflix and Prime Video, continue watching first, then the watchlist and newly added
+  films and series as posters. Before, it showed titles only while something was started and
+  otherwise just the large app image.
 - Trailer next to Play (D105): films and series show a Trailer button right beside Play or
   Resume (and beside Request in previews) on iPhone, iPad, Mac and Apple TV. It opens a
   concrete video: Wikidata's, else the one the server finds at TMDB (new route

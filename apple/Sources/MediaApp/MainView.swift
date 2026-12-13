@@ -486,6 +486,14 @@ struct HomePage: View {
             titles = all
             titlesLoaded = true
         }
+        publishTopShelf()
+    }
+
+    /// The rows above the app on the Home Screen; their images download in the background, the
+    /// shelves here never wait for them.
+    private func publishTopShelf() {
+        guard case let .loaded(watching) = state else { return }
+        TopShelfPublisher.schedule(watching: showsVideo ? watching : [], watchlist: onWatchlist, recent: recent, model: model)
     }
 
     private func loadContinue() async {
@@ -494,9 +502,8 @@ struct HomePage: View {
             let found = try await model.call { try await $0.continuing() }
             books = found.books
             state = .loaded(found.watching)
-            // The stills for the Top Shelf download in the background; the shelves below used
-            // to wait for them.
-            TopShelfPublisher.schedule(found.watching, model: model)
+            // On a later change (audiobook progress); the first load publishes once all rows are in.
+            if titlesLoaded { publishTopShelf() }
         } catch {
             state = .failed(model.message(for: error))
         }
