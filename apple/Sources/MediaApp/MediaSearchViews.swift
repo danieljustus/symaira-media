@@ -368,9 +368,6 @@ struct DiscoverPreview: View {
                     if let facts {
                         TitleFactsSections(detail: .preview(hit, facts: facts), mainFile: nil)
                     } else if loaded {
-                        // Without facts the trailer search still helps (D102); it needs nothing
-                        // but the name and the year.
-                        TitleFactsSections(detail: .preview(hit, facts: TitleFacts()), mainFile: nil)
                         Text(L("Wikidata names nothing more about this title.")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
                     } else {
                         ProgressView(L("Loading the title…")).symairaText(.secondary)
@@ -474,12 +471,20 @@ struct DiscoverPreview: View {
             }
         } else if hit.kind != .book {
             VStack(alignment: .leading, spacing: SymairaSpacing.small) {
-                if hit.status == "requested" || hit.status == "wanted" {
-                    SymairaBadge(L("Requested"), tone: .informative)
-                } else if (hit.kind == .movie && model.canRequest) || (hit.kind == .series && model.me?.permissions.has(.requestSeries) == true) {
-                    Button(working ? L("Requesting…") : L("Request")) { Task { await requestTitle() } }
-                        .symairaButtonStyle(.primary)
-                        .disabled(working)
+                HStack(spacing: SymairaSpacing.medium) {
+                    if hit.status == "requested" || hit.status == "wanted" {
+                        SymairaBadge(L("Requested"), tone: .informative)
+                    } else if (hit.kind == .movie && model.canRequest) || (hit.kind == .series && model.me?.permissions.has(.requestSeries) == true) {
+                        Button(working ? L("Requesting…") : L("Request")) { Task { await requestTitle() } }
+                            .symairaButtonStyle(.primary)
+                            .disabled(working)
+                    }
+                    // Next to Request, as next to Play on a title page (D105); waits for the
+                    // facts so a trailer Wikidata names is not looked up twice.
+                    if loaded {
+                        TrailerButton(kind: hit.kind, name: hit.name, year: hit.year,
+                                      wikidataId: hit.wikidataId, known: facts?.trailer)
+                    }
                 }
                 if hit.kind == .series, let id = hit.tvmazeId, model.me?.permissions.has(.requestSeries) == true {
                     SeriesWishOptions(tvmazeId: id)

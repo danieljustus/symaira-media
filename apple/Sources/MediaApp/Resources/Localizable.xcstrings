@@ -3361,16 +3361,6 @@
         }
       }
     },
-    "Opens the YouTube search": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Öffnet die YouTube-Suche"
-          }
-        }
-      }
-    },
     "Opens the player": {
       "localizations": {
         "de": {
@@ -4301,16 +4291,6 @@
         }
       }
     },
-    "Search for the Trailer": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trailer suchen"
-          }
-        }
-      }
-    },
     "Search only": {
       "localizations": {
         "de": {
@@ -5027,16 +5007,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "HEUTE"
-          }
-        }
-      }
-    },
-    "TRAILER": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "TRAILER"
           }
         }
       }
@@ -5941,6 +5911,16 @@
         }
       }
     },
+    "Trailer": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trailer"
+          }
+        }
+      }
+    },
     "Try Again": {
       "localizations": {
         "de": {
@@ -6237,16 +6217,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Filme und Serien schauen"
-          }
-        }
-      }
-    },
-    "Watch the Trailer": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trailer ansehen"
           }
         }
       }

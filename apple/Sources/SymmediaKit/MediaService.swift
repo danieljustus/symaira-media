@@ -86,6 +86,9 @@ public protocol MediaService: Sendable {
     /// Facts of a title not in the library, for its preview (TestFlight feedback
     /// AFu-K1WS6sPFXbid5jze3LI); nil when Wikidata knows nothing or the server is older.
     func discoverFacts(kind: TitleKind, wikidataId: String) async throws -> TitleFacts?
+    /// The YouTube trailer the server found for a film or series without one in Wikidata
+    /// (D105, via TMDB); nil when none is known or the server is older.
+    func trailer(kind: TitleKind, wikidataId: String) async throws -> Trailer?
     /// One media area page (`movies`, `series`, `books`, `audiobooks`) with genres, titles,
     /// "For You" and "Popular" (D95, issue #76).
     func area(_ area: String, genre: String?, audience: AudienceFilter?) async throws -> AreaPage
@@ -166,6 +169,7 @@ public extension MediaService {
     }
     /// The demo shows nothing it cannot back.
     func discoverFacts(kind: TitleKind, wikidataId: String) async throws -> TitleFacts? { nil }
+    func trailer(kind: TitleKind, wikidataId: String) async throws -> Trailer? { nil }
     func area(_ area: String, genre: String?, audience: AudienceFilter?) async throws -> AreaPage { .empty(area) }
     func startPlayback(fileId: Int, capabilities: DeviceCapabilities, audioLanguage: String?, profileIds: [Int]?, watchSessionId: Int?) async throws -> PlaybackDecision {
         try await startPlayback(fileId: fileId, capabilities: capabilities, audioLanguage: audioLanguage)
@@ -426,6 +430,17 @@ public struct LiveMediaService: MediaService {
             return try await client.get("/api/v1/discover/facts", query: items, as: Answer.self).facts
         } catch APIError.server(status: 404, _, _) {
             // Servers before the preview know no such route.
+            return nil
+        }
+    }
+
+    public func trailer(kind: TitleKind, wikidataId: String) async throws -> Trailer? {
+        struct Answer: Decodable { var trailer: Trailer? }
+        let items = [URLQueryItem(name: "kind", value: kind.rawValue), URLQueryItem(name: "wikidata_id", value: wikidataId)]
+        do {
+            return try await client.get("/api/v1/trailer", query: items, as: Answer.self).trailer
+        } catch APIError.server(status: 404, _, _) {
+            // Servers before D105 know no such route.
             return nil
         }
     }

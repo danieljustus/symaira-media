@@ -9,6 +9,11 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Features
 
+- Trailer next to Play (D105): films and series show a Trailer button right beside Play or
+  Resume (and beside Request in previews) on iPhone, iPad, Mac and Apple TV. It opens a
+  concrete video: Wikidata's, else the one the server finds at TMDB (new route
+  `GET /api/v1/trailer`, migration 0057). On Apple TV the YouTube app now plays the trailer
+  instead of opening its home screen.
 - Disk reserve (D104): the built-in downloads leave 50 GB free (adjustable on the services
   page). A new download starts only when it and its unpacking fit above the reserve, a running
   one waits at the reserve and goes on by itself once there is space. The services page lists

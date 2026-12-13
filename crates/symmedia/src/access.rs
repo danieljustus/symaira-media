@@ -215,6 +215,12 @@ pub const ROUTES: &[(&str, &str, Access)] = &[
         "/api/v1/discover/facts",
         Access::Requires(Permission::Discover),
     ),
+    // The trailer button next to Play, on title pages and Discover previews (D105).
+    (
+        "GET",
+        "/api/v1/trailer",
+        Access::AnyOf(&[Permission::Play, Permission::Discover]),
+    ),
     (
         "GET",
         "/api/v1/series/{key}/episodes",

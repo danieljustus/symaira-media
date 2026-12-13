@@ -69,6 +69,7 @@ pub mod together;
 pub mod tonight;
 pub mod tools;
 pub mod torrent_engine;
+pub mod trailer;
 pub mod unrar;
 pub mod usenet;
 pub mod usenet_engine;

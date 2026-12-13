@@ -464,6 +464,7 @@ fn api_routes() -> Router<AppState> {
             axum::routing::delete(agents::delete),
         )
         .route("/api/v1/discover", get(crate::wanted::discover))
+        .route("/api/v1/trailer", get(crate::trailer::get_trailer))
         .route(
             "/api/v1/discover/facts",
             get(crate::title_facts::get_discover_facts),

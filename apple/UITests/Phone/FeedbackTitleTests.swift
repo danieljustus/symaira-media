@@ -10,13 +10,14 @@ final class FeedbackTitleTests: FeedbackTestCase {
         XCTAssertTrue(film.waitForExistence(timeout: 10))
         film.tap()
         XCTAssertTrue(app.buttons["Abspielen"].firstMatch.waitForExistence(timeout: 10))
+        // The trailer sits next to Play (D105); the demo names none, so it searches YouTube.
+        let trailer = app.buttons["Trailer"].firstMatch
+        XCTAssertTrue(trailer.waitForExistence(timeout: 5) && trailer.isHittable, "trailer next to Play")
         attach("feedback-title-top")
         let information = app.staticTexts["INFORMATIONEN"]
         for _ in 0..<6 where !information.isHittable { app.swipeUp() }
         XCTAssertTrue(information.exists, "information section")
         XCTAssertTrue(app.staticTexts["Colin Levy"].exists, "director from the facts")
-        // The demo names no trailer, so the page searches YouTube for it (D102).
-        XCTAssertTrue(app.buttons["Trailer suchen"].exists, "trailer search without a trailer")
         attach("feedback-title-facts")
     }
 

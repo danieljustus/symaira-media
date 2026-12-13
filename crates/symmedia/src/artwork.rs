@@ -309,13 +309,16 @@ impl Store {
         match key {
             Some(key) => {
                 self.put_secret(TMDB_SECRET, key.as_bytes())?;
+                // Trailers not found with the old key (or none) are looked up again (D105).
+                self.conn()
+                    .execute("DELETE FROM tmdb_trailer WHERE youtube_id IS NULL", [])?;
                 self.reset_artwork_lookups()
             }
             None => self.delete_secret(TMDB_SECRET),
         }
     }
 
-    fn tmdb_key(&self) -> Option<String> {
+    pub(crate) fn tmdb_key(&self) -> Option<String> {
         self.get_secret(TMDB_SECRET)
             .ok()
             .flatten()
@@ -1058,7 +1061,7 @@ fn pace(host: Host) {
 
 /// Why a source gave nothing.
 #[derive(Debug)]
-enum Failure {
+pub(crate) enum Failure {
     /// Unreachable or an error status: look again soon.
     Transient(String),
     /// The source refuses us (bad key): looking again soon would not help.
@@ -1146,7 +1149,7 @@ struct Tmdb {
     overview: Option<String>,
 }
 
-fn tmdb_request(path: &str, key: &str) -> Request {
+pub(crate) fn tmdb_request(path: &str, key: &str) -> Request {
     let request = Request::get(format!("{TMDB_API}{path}")).header("Accept", "application/json");
     // A v4 read access token is a JWT; a v3 key is 32 hex characters.
     if key.starts_with("eyJ") {
@@ -1157,7 +1160,7 @@ fn tmdb_request(path: &str, key: &str) -> Request {
 }
 
 /// `de` gives `de-DE`; a full tag stays.
-fn tmdb_language(language: &str) -> String {
+pub(crate) fn tmdb_language(language: &str) -> String {
     if language.contains('-') {
         return language.to_owned();
     }
@@ -1180,7 +1183,11 @@ pub(crate) fn path_safe(id: &str) -> bool {
     !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-fn tmdb_get(net: &dyn Net, request: &Request, key: &str) -> Result<Option<Value>, Failure> {
+pub(crate) fn tmdb_get(
+    net: &dyn Net,
+    request: &Request,
+    key: &str,
+) -> Result<Option<Value>, Failure> {
     let reply = call(net, Host::Tmdb, request, Some(key))?;
     match reply.status {
         200..=299 => json_body(&reply).map(Some),
@@ -2578,6 +2585,39 @@ mod tests {
             assert_eq!(env.next_check(1), None);
             assert!(env.due(auth::now() + 365 * 24 * 3600).is_empty());
         }
+    }
+
+    /// D105: the trailer button gets a concrete video from TMDB: a German trailer before an
+    /// English one, a trailer before a teaser, non-YouTube and broken ids never; cached.
+    #[test]
+    fn the_trailer_comes_from_tmdb_videos_and_is_cached() {
+        let videos = json!({"results": [
+            {"site": "YouTube", "type": "Teaser", "iso_639_1": "de", "official": true, "key": "teaserDE001"},
+            {"site": "Vimeo", "type": "Trailer", "iso_639_1": "de", "official": true, "key": "vimeo000001"},
+            {"site": "YouTube", "type": "Trailer", "iso_639_1": "en", "official": true, "key": "trailerEN01"},
+            {"site": "YouTube", "type": "Trailer", "iso_639_1": "de", "official": false, "key": "bad id"},
+            {"site": "YouTube", "type": "Trailer", "iso_639_1": "de", "official": true, "key": "trailerDE01"},
+            {"site": "YouTube", "type": "Clip", "iso_639_1": "de", "official": true, "key": "clipDE00001"}
+        ]});
+        let env = env(Fake::default()
+            .json(
+                "/find/Q83495?external_source=wikidata_id",
+                &json!({"movie_results": [{"id": 603}], "tv_results": []}),
+            )
+            .json("/movie/603/videos", &videos));
+        env.sql("INSERT INTO server_setting (key, value) VALUES ('language', 'de')");
+        // Without a key nothing is asked.
+        assert_eq!(crate::trailer::find(&env.state, false, "Q83495"), None);
+        assert!(env.net.requests("api.themoviedb.org").is_empty());
+        env.key("eyJhbG...c2ln");
+        let found = crate::trailer::find(&env.state, false, "Q83495");
+        assert_eq!(found.as_deref(), Some("trailerDE01"));
+        let asked = env.net.requests("/movie/603/videos");
+        assert_eq!(asked[0].param("language"), Some("de-DE"));
+        assert_eq!(asked[0].param("include_video_language"), Some("de,en,null"));
+        // The second view comes from the cache.
+        assert_eq!(crate::trailer::find(&env.state, false, "Q83495"), found);
+        assert_eq!(env.net.requests("/movie/603/videos").len(), 1);
     }
 
     #[test]

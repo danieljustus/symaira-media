@@ -835,6 +835,12 @@ struct TitlePage: View {
             }
             #endif
         }
+        // Right next to Play, so it shows when the page opens (D105).
+        if let detail {
+            TrailerButton(kind: detail.title.kind, name: detail.title.name, year: detail.title.year,
+                          wikidataId: detail.title.wikidataId, known: detail.facts?.trailer)
+                .id(detail.title.id)
+        }
     }
 
     @ViewBuilder private func overview(_ detail: TitleDetail) -> some View {

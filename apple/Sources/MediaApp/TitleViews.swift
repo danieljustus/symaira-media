@@ -78,15 +78,12 @@ enum TitleFormat {
     }
 }
 
-/// The facts below the content: trailer, ratings, cast and crew, information, languages. The
-/// Apple TV shows them too (D88); its trailer opens in the YouTube app (TestFlight feedback
-/// AD-C-QHLDo2LM8NoC3AX5Vo), since tvOS has no browser.
+/// The facts below the content: what critics say, cast and crew, information, languages. The
+/// Apple TV shows them too (D88). The trailer sits next to Play ([`TrailerButton`], D105).
 struct TitleFactsSections: View {
     let detail: TitleDetail
     let mainFile: MediaFile?
     @Environment(\.openURL) private var openURL
-    /// The Apple TV has no YouTube app to open the trailer in.
-    @State private var trailerUnavailable = false
     /// The person whose titles are open in a sheet (TestFlight feedback ABcddT7BFrSbirVp6eVVtIs,
     /// AB0bhOufZl8bwn8K6Jm2bYo).
     @State private var person: PersonRef?
@@ -96,14 +93,6 @@ struct TitleFactsSections: View {
     var body: some View {
         VStack(alignment: .leading, spacing: SymairaSpacing.xLarge) {
             if let reception = facts.reception { receptionSection(reception) }
-            if let trailer = facts.trailer {
-                trailerSection(url: trailer.url, icon: .play, label: L("Watch the Trailer"), hint: L("Opens YouTube"))
-            } else if detail.title.kind != .book {
-                // Wikidata names a trailer for few titles; a search finds it for the rest (D102).
-                trailerSection(
-                    url: Trailer.searchURL(name: detail.title.name, year: detail.title.year),
-                    icon: .search, label: L("Search for the Trailer"), hint: L("Opens the YouTube search"))
-            }
             if !facts.writtenBy.isEmpty { authorsSection }
             if !facts.cast.isEmpty || !facts.directors.isEmpty { castSection }
             informationSection
@@ -140,76 +129,6 @@ struct TitleFactsSections: View {
             }
             .tvFactsCard()
         }
-    }
-
-    // MARK: Trailer
-
-    private func trailerSection(url: URL, icon: SymairaIcon, label: String, hint: String) -> some View {
-        VStack(alignment: .leading, spacing: SymairaSpacing.small) {
-            heading(L("TRAILER"))
-            Button { open(url) } label: {
-                VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
-                    let artwork = detail.title.backdrop ?? detail.title.poster
-                    // Without artwork the placeholder itself is the play affordance; the round
-                    // button would cover its icon and the name (#99).
-                    ArtworkView(path: artwork, kind: .backdrop) {
-                        ArtworkPlaceholder(icon: icon, name: detail.title.name)
-                    }
-                    .frame(width: Self.trailerWidth, height: Self.trailerWidth * 9 / 16)
-                    .overlay {
-                        if artwork != nil {
-                            Image(symairaIcon: icon)
-                                .font(SymairaTypography.title)
-                                .foregroundStyle(SymairaTokens.ink)
-                                .padding(SymairaSpacing.medium)
-                                .background(Circle().fill(SymairaTokens.surface.opacity(0.85)))
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: SymairaRadius.control, style: .continuous))
-                    #if os(tvOS)
-                    // The still takes the system focus like the TV's poster lockups.
-                    .hoverEffect(.highlight)
-                    #endif
-                    Text(label).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink)
-                    Text(hint).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
-                }
-            }
-            #if os(tvOS)
-            .buttonStyle(.borderless)
-            #else
-            .buttonStyle(TileButtonStyle())
-            #endif
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(label)
-            .accessibilityHint(hint)
-            .accessibilityAddTraits(.isButton)
-            if trailerUnavailable {
-                Text(L("The trailer needs the YouTube app on this Apple TV."))
-                    .symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
-                    .tvFocusStop()
-            }
-        }
-    }
-
-    private static var trailerWidth: CGFloat {
-        #if os(tvOS)
-        TVTile.shelfWidth
-        #else
-        ShelfTile.wide
-        #endif
-    }
-
-    private func open(_ url: URL) {
-        #if os(tvOS)
-        // The YouTube app takes the full watch URL with its own scheme; the short form
-        // youtube://watch?v= only opens its home screen. The search goes the same way.
-        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        components?.scheme = "youtube"
-        guard let url = components?.url else { return }
-        openURL(url) { accepted in trailerUnavailable = !accepted }
-        #else
-        openURL(url)
-        #endif
     }
 
     // MARK: Cast and crew
@@ -699,3 +618,64 @@ private struct TVFocusStop: ViewModifier {
     }
 }
 #endif
+
+/// The trailer next to Play (D105): the video Wikidata names, else the one the server found at
+/// TMDB. Without a video iPhone, iPad and Mac search YouTube (D102); the Apple TV's YouTube app
+/// opens only a concrete video, never a search, so there the button stays away.
+struct TrailerButton: View {
+    let kind: TitleKind
+    let name: String
+    let year: Int?
+    let wikidataId: String?
+    /// From the facts the page already has.
+    let known: Trailer?
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    @State private var found: Trailer?
+    @State private var asked = false
+
+    var body: some View {
+        if kind != .book, let url {
+            Button { open(url) } label: {
+                Label { Text(L("Trailer")) } icon: { Image(symairaIcon: .play) }
+            }
+            .symairaButtonStyle(.secondary)
+            .fixedSize()
+            .accessibilityHint(L("Opens YouTube"))
+        } else if kind != .book, known == nil, !asked {
+            // Asks the server once; the button appears when the answer is there.
+            Color.clear.frame(width: 0, height: 0)
+                .task(id: wikidataId) { await ask() }
+        }
+    }
+
+    private var url: URL? {
+        if let trailer = known ?? found { return trailer.url }
+        #if os(tvOS)
+        return nil
+        #else
+        return asked ? Trailer.searchURL(name: name, year: year) : nil
+        #endif
+    }
+
+    private func ask() async {
+        defer { asked = true }
+        guard let wikidataId, !model.isDemo else { return }
+        found = try? await model.call { [kind] in try await $0.trailer(kind: kind, wikidataId: wikidataId) }
+    }
+
+    private func open(_ url: URL) {
+        #if os(tvOS)
+        // The YouTube app takes the full watch URL with its own scheme; the short form
+        // youtube://watch?v= only opens its home screen (TestFlight feedback AD-C-QHLDo2LM8NoC3AX5Vo).
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.scheme = "youtube"
+        guard let url = components?.url else { return }
+        openURL(url) { accepted in
+            if !accepted { model.notice = L("The trailer needs the YouTube app on this Apple TV.") }
+        }
+        #else
+        openURL(url)
+        #endif
+    }
+}

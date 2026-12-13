@@ -7146,6 +7146,34 @@
         "x-symmedia-access": "play"
       }
     },
+    "/api/v1/trailer": {
+      "get": {
+        "operationId": "getTrailer",
+        "responses": {
+          "2XX": {
+            "description": "Success. No sample answer is recorded yet: add a golden case in `crates/symmedia/src/api_contract.rs`."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "trailer"
+        ],
+        "x-symmedia-access": [
+          "play",
+          "discover"
+        ]
+      }
+    },
     "/api/v1/trash": {
       "get": {
         "operationId": "getTrash",
