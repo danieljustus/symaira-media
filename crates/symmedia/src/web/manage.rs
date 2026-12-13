@@ -433,24 +433,12 @@ pub(crate) async fn server(ctx: Ctx) -> Result<Response, PageError> {
             }
             p.caption { (t.transcoding_footer) }
         }
-        // The simple view shows the key too while movies lack covers for want of it (#8).
-        @if ctx.advanced() || posters_missing {
-            section.card #artwork {
-                h2.card-heading { (t.artwork_heading) }
-                @if posters_missing { p.notice { (icon("warning")) (t.posters_missing_notice) } }
-                p { (t.artwork_text) }
-                p.caption { (if tmdb_set { t.artwork_key_set } else { t.artwork_key_unset }) }
-                (api_form("/api/v1/settings", "PATCH", "reload", html! {
-                    (field(t.artwork_key, Some(t.artwork_key_hint), html! {
-                        input type="password" name="tmdb_api_key" maxlength="2048" autocomplete="off" spellcheck="false";
-                    }))
-                    @if tmdb_set {
-                        label.check { input type="checkbox" name="clear_tmdb_api_key"; span { (t.artwork_key_clear) } }
-                    }
-                    div.actions { button.btn.primary type="submit" { (t.save_settings) } }
-                }))
-                p.caption { (t.artwork_footer) }
-            }
+        // The key lives on the services page with the other outside services (D103).
+        section.card #artwork {
+            h2.card-heading { (t.artwork_heading) }
+            @if posters_missing { p.notice { (icon("warning")) (t.posters_missing_notice) } }
+            p.caption { (if tmdb_set { t.artwork_key_set } else { t.artwork_key_unset }) }
+            p { a href="/manage/services#tmdb" { (t.open_artwork_key) } }
         }
     };
     Ok(shell(

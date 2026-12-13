@@ -12,6 +12,7 @@ pub mod i18n;
 mod link;
 mod manage;
 mod pages;
+mod services;
 pub mod takeover;
 mod tonight;
 mod wishes;
@@ -60,6 +61,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/manage/libraries", get(manage::libraries))
         .route("/manage/accounts", get(manage::accounts))
         .route("/manage/server", get(manage::server))
+        .route("/manage/services", get(services::page))
         .route("/discover", get(wishes::discover))
         .route("/manage/acquisition", get(acquisition::page))
         .route("/manage/cleanup", get(cleanup::page))
@@ -186,6 +188,7 @@ pub(crate) enum Nav {
     Acquisition,
     Cleanup,
     Takeover,
+    Services,
 }
 
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
@@ -324,6 +327,11 @@ pub(crate) fn shell(ctx: &Ctx, head: Head<'_>, content: Markup) -> Response {
     };
     let advanced = ctx.advanced();
     let active = head.nav;
+    let services_attention = ctx.has(Permission::ServerManage)
+        && ctx
+            .state
+            .with_store(|s| crate::services::needs_attention(&ctx.state, s))
+            .unwrap_or(false);
     let body = html! {
         div.shell {
             a.skip-link href="#main" { (t.skip_to_content) }
@@ -341,6 +349,15 @@ pub(crate) fn shell(ctx: &Ctx, head: Head<'_>, content: Markup) -> Response {
                         (link(Nav::Accounts, "/manage/accounts", "team", t.nav_accounts))
                     }
                     (link(Nav::Account, "/account", "settings", t.nav_account))
+                    // Shown in the simple view too: a missing or refused key costs covers (D103).
+                    @if ctx.has(Permission::ServerManage) {
+                        a.nav-link href="/manage/services" aria-current=[(head.nav == Nav::Services).then_some("page")] {
+                            (icon("key")) span { (t.svc.nav) }
+                            @if services_attention {
+                                span.nav-dot role="img" aria-label=(t.svc.attention_label) {}
+                            }
+                        }
+                    }
                     // Advanced view (D76); the pages stay reachable by address either way, and a
                     // page opened from a link keeps its own entry so the sidebar shows where it is.
                     @if ctx.has(Permission::LibraryEdit) && (advanced || active == Nav::Libraries) {
@@ -520,18 +537,23 @@ mod tests {
             .unwrap()
             .unwrap();
         let (_, html) = page(&app, "/", Some(&owner)).await;
-        assert!(html.contains("/manage/server#artwork"), "{html}");
-        let (_, html) = page(&app, "/manage/server", Some(&owner)).await;
+        assert!(html.contains("/manage/services#tmdb"), "{html}");
+        // D103: the sidebar marks "Services", which says what is missing and takes the key.
+        assert!(html.contains("nav-dot"));
+        let (_, html) = page(&app, "/manage/services", Some(&owner)).await;
         assert!(html.contains(r#"name="tmdb_api_key""#));
+        assert!(html.contains("Movies without a picture file next to them have no cover"));
+        let (_, html) = page(&app, "/manage/server", Some(&owner)).await;
+        assert!(html.contains("/manage/services#tmdb"));
 
         state
             .with_store(|s| s.set_tmdb_key(Some("key")))
             .unwrap()
             .unwrap();
         let (_, html) = page(&app, "/", Some(&owner)).await;
-        assert!(!html.contains("/manage/server#artwork"));
-        let (_, html) = page(&app, "/manage/server", Some(&owner)).await;
-        assert!(!html.contains(r#"name="tmdb_api_key""#));
+        assert!(!html.contains("/manage/services#tmdb") && !html.contains("nav-dot"));
+        let (_, html) = page(&app, "/manage/services", Some(&owner)).await;
+        assert!(html.contains(r#"name="clear_tmdb_api_key""#));
     }
 
     /// D76: the simple view shows five entries, the advanced view adds the management pages;
@@ -563,7 +585,8 @@ mod tests {
                 "/discover",
                 "/requests",
                 "/manage/accounts",
-                "/account"
+                "/account",
+                "/manage/services"
             ]
         );
         let (status, html) = page(&app, "/manage/server", Some(&owner)).await;
@@ -598,6 +621,7 @@ mod tests {
                 "/requests",
                 "/manage/accounts",
                 "/account",
+                "/manage/services",
                 "/manage/libraries",
                 "/manage/acquisition",
                 "/manage/import",

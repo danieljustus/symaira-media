@@ -305,6 +305,7 @@ impl Store {
     /// Stores or clears the TMDB key; the titles are looked at again either way something
     /// new can be found (a cleared key keeps what TMDB already gave).
     pub fn set_tmdb_key(&self, key: Option<&str>) -> Result<(), StoreError> {
+        self.forget_service_status(crate::services::Source::Tmdb)?;
         match key {
             Some(key) => {
                 self.put_secret(TMDB_SECRET, key.as_bytes())?;
@@ -3761,25 +3762,15 @@ mod tests {
             .unwrap();
         assert!(!raw.windows(key.len()).any(|w| w == key.as_bytes()));
 
-        // The advanced settings page says "set" and mentions the display-only rule, not the key.
-        env.state
-            .with_store(|s| s.conn().execute("UPDATE account SET advanced_ui = 1", []))
-            .unwrap()
-            .unwrap();
-        let (status, html) = page(&app, "/manage/server", Some(&owner)).await;
+        // The services page (D103, simple view too) says "set" and mentions the display-only
+        // rule, never the key; the server page only points there.
+        let (status, html) = page(&app, "/manage/services", Some(&owner)).await;
         assert_eq!(status, StatusCode::OK);
         assert!(html.contains("Key stored") && html.contains("ADR 0006"));
+        assert!(html.contains(r#"name="tmdb_api_key""#));
         assert!(!html.contains(key));
-        env.state
-            .with_store(|s| s.conn().execute("UPDATE account SET advanced_ui = 0", []))
-            .unwrap()
-            .unwrap();
-        assert!(
-            !page(&app, "/manage/server", Some(&owner))
-                .await
-                .1
-                .contains("TMDB key")
-        );
+        let (_, html) = page(&app, "/manage/server", Some(&owner)).await;
+        assert!(html.contains("/manage/services#tmdb") && !html.contains(key));
 
         let (status, _) = send(&app, patch(json!({"clear_tmdb_api_key": true}))).await;
         assert_eq!(status, StatusCode::NO_CONTENT);

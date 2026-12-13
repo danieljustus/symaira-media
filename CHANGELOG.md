@@ -9,6 +9,13 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Features
 
+- Services page (D103): the web lists every outside service with what it is for, what is
+  missing without it and its last real answer (no key, key refused, unreachable since …), and
+  takes the TMDB key. Indexers, download ways, news servers and outside servers show whether
+  their last call worked. When something needs a look, "Services" carries a dot in the sidebar
+  and the owner's apps show a notice on Home, on Apple TV too. New route `GET /api/v1/services`,
+  migration 0056.
+
 - Search for the Trailer (D102): a film or series whose open data names no trailer shows
   "Search for the Trailer" on the title page of iPhone, iPad, Mac and Apple TV; it opens the
   YouTube search for its name, year and "Trailer" (on Apple TV in the YouTube app).

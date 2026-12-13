@@ -60,6 +60,7 @@ pub mod rules;
 pub mod secrets;
 pub mod selfservice;
 pub mod server;
+pub mod services;
 pub mod status;
 pub mod store;
 pub mod title_facts;

@@ -1,0 +1,77 @@
+{
+  "body": {
+    "schema_version": 1,
+    "services": [
+      {
+        "attention": true,
+        "checked_at": null,
+        "detail": null,
+        "group": "metadata",
+        "id": "tmdb",
+        "key": false,
+        "name": "TMDB",
+        "since": null,
+        "state": "missing_key"
+      },
+      {
+        "attention": false,
+        "checked_at": null,
+        "detail": null,
+        "group": "metadata",
+        "id": "wikidata",
+        "key": null,
+        "name": "Wikidata",
+        "since": null,
+        "state": "unknown"
+      },
+      {
+        "attention": false,
+        "checked_at": null,
+        "detail": null,
+        "group": "metadata",
+        "id": "tvmaze",
+        "key": null,
+        "name": "TVmaze",
+        "since": null,
+        "state": "unknown"
+      },
+      {
+        "attention": false,
+        "checked_at": null,
+        "detail": null,
+        "group": "metadata",
+        "id": "openlibrary",
+        "key": null,
+        "name": "Open Library",
+        "since": null,
+        "state": "unknown"
+      },
+      {
+        "attention": false,
+        "checked_at": null,
+        "detail": null,
+        "group": "metadata",
+        "id": "wikipedia",
+        "key": null,
+        "name": "Wikipedia",
+        "since": null,
+        "state": "unknown"
+      },
+      {
+        "attention": false,
+        "checked_at": null,
+        "detail": null,
+        "group": "metadata",
+        "id": "commons",
+        "key": null,
+        "name": "Wikimedia Commons",
+        "since": null,
+        "state": "unknown"
+      }
+    ]
+  },
+  "method": "GET",
+  "path": "/api/v1/services",
+  "route": "/api/v1/services",
+  "status": 200
+}

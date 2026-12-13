@@ -217,7 +217,7 @@ pub(crate) async fn library(
                 p.notice { (icon("warning")) (t.unmatched_notice) " " a href="/manage/libraries#unmatched" { (t.open_unmatched) } }
             }
             @if posters_missing && q.is_none() && kind.is_none() {
-                p.notice { (icon("warning")) (t.posters_missing_notice) " " a href="/manage/server#artwork" { (t.open_artwork_key) } }
+                p.notice { (icon("warning")) (t.posters_missing_notice) " " a href="/manage/services#tmdb" { (t.open_artwork_key) } }
             }
             h2.section-label { (t.titles) " · " (titles.len()) }
             div.grid {

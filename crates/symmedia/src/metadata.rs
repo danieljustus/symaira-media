@@ -78,6 +78,8 @@ pub trait Http: Send + Sync {
 pub struct UreqHttp {
     agent: ureq::Agent,
     last_call: Mutex<HashMap<&'static str, Instant>>,
+    /// Notes the last answer of every source (D103).
+    recorder: Option<std::sync::Arc<crate::services::Recorder>>,
 }
 
 impl Default for UreqHttp {
@@ -91,11 +93,23 @@ impl Default for UreqHttp {
         Self {
             agent,
             last_call: Mutex::new(HashMap::new()),
+            recorder: None,
         }
     }
 }
 
 impl UreqHttp {
+    pub fn recording(mut self, recorder: std::sync::Arc<crate::services::Recorder>) -> Self {
+        self.recorder = Some(recorder);
+        self
+    }
+
+    fn note(&self, url: &str, status: Option<u16>) {
+        if let Some(recorder) = &self.recorder {
+            recorder.record(url, status);
+        }
+    }
+
     fn pace(&self, url: &str) {
         let (host, gap) = if url.starts_with(TVMAZE_API) {
             ("tvmaze", Duration::from_millis(550))
@@ -135,9 +149,15 @@ impl Http for UreqHttp {
                     std::thread::sleep(backoff(attempt, None));
                     continue;
                 }
-                Err(e) => return Err(MetaError::Unavailable(e.to_string())),
+                Err(e) => {
+                    self.note(url, None);
+                    return Err(MetaError::Unavailable(e.to_string()));
+                }
             };
             let status = response.status().as_u16();
+            if !matches!(status, 429 | 500..=504) || attempt == last {
+                self.note(url, Some(status));
+            }
             match status {
                 200..=299 => {
                     let body = response.body_mut().read_to_string().map_err(|e| match e {

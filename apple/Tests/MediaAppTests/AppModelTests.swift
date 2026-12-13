@@ -57,6 +57,8 @@ final class FakeService: MediaService, @unchecked Sendable {
     func resolveHistory(key: String, titleId: Int?) async throws { try record("resolve") }
     func deleteAccount() async throws { try record("delete") }
     func signOut() async throws { try record("signout") }
+    var serviceStates: [ServiceStatus] = []
+    func services() async throws -> [ServiceStatus] { try record("services"); return serviceStates }
     /// A server from before D91: no upload route.
     func uploadBook(file: URL, name: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedBook {
         try record("upload"); throw APIError.server(status: 404, code: "unknown_route", message: "no such API route")
@@ -170,6 +172,25 @@ struct AppModelTests {
         await demo.start()
         await demo.startDemo()
         #expect(demo.isDemo && demo.webURL(.manage) == nil && demo.webURL(.libraries) == nil)
+    }
+
+    /// D103: the owner learns with the account which outside service needs a look; nobody else
+    /// asks the server for it. Home showed nothing before the model read it (empty view's task).
+    @Test func theOwnerGetsTheServicesThatNeedALook() async {
+        let ownerService = FakeService(rights: ["play", "server.manage"])
+        ownerService.serviceStates = [
+            ServiceStatus(id: "tmdb", name: "TMDB", state: "rejected", attention: true),
+            ServiceStatus(id: "wikidata", name: "Wikidata", state: "ok", attention: false),
+        ]
+        let (owner, _) = model(ownerService)
+        await owner.start()
+        #expect(owner.serviceProblems.map(\.id) == ["tmdb"])
+        #expect(owner.webURL(.services)?.absoluteString == "http://192.168.1.20:8484/manage/services")
+        let guestService = FakeService(rights: ["play"])
+        let (guest, _) = model(guestService)
+        await guest.start()
+        #expect(guest.serviceProblems.isEmpty && !guestService.calls.contains("services"))
+        #expect(guest.webURL(.services) == nil)
     }
 
     /// TestFlight feedback ABuvXg2LO2gxm1MbIdKkQBM: a film watched to the end asks for stars, only

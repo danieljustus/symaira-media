@@ -88,6 +88,8 @@ public final class AppModel {
     public private(set) var phase: Phase = .starting
     public private(set) var server: StoredServer?
     public private(set) var me: Me?
+    /// Outside services of the server that need the owner's look (D103), read with the account.
+    public private(set) var serviceProblems: [ServiceStatus] = []
     public private(set) var profiles: ProfileList?
     /// False after a call failed to reach the server; the sidebar says so (STATE-4).
     public private(set) var reachable = true
@@ -358,6 +360,8 @@ public final class AppModel {
         /// Accounts with the right to manage them, else the server settings.
         case manage
         case libraries
+        /// Outside services and the TMDB key (D103).
+        case services
         /// Download ways and shadow mode (TestFlight feedback AOkjUBttLV6l1Jr8KGlAmLI).
         case acquisition
     }
@@ -371,6 +375,8 @@ public final class AppModel {
             permissions.has(.usersManage) ? "manage/accounts" : permissions.has(.serverManage) ? "manage/server" : nil
         case .libraries:
             permissions.has(.libraryEdit) ? "manage/libraries" : nil
+        case .services:
+            permissions.has(.serverManage) ? "manage/services" : nil
         case .acquisition:
             permissions.has(.acquisitionManage) ? "manage/acquisition" : nil
         }
@@ -482,6 +488,10 @@ public final class AppModel {
         let firstLoad = self.me == nil
         self.me = me
         profiles = try? await call { try await $0.profiles() }
+        // Only the owner can fix a key, and only in the web; older servers answer 404.
+        serviceProblems = !isDemo && me.permissions.has(.serverManage)
+            ? ((try? await call { try await $0.services() }) ?? []).filter(\.attention)
+            : []
         if firstLoad {
             areaPrefs = areaPreferences(profile: profiles?.activeProfileId)
             #if os(tvOS)

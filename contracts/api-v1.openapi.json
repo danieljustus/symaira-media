@@ -699,6 +699,62 @@
         ],
         "type": "object"
       },
+      "GetServicesAnswer": {
+        "properties": {
+          "schema_version": {
+            "type": "integer"
+          },
+          "services": {
+            "items": {
+              "properties": {
+                "attention": {
+                  "type": "boolean"
+                },
+                "checked_at": {
+                  "type": "null"
+                },
+                "detail": {
+                  "type": "null"
+                },
+                "group": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "key": {},
+                "name": {
+                  "type": "string"
+                },
+                "since": {
+                  "type": "null"
+                },
+                "state": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "attention",
+                "checked_at",
+                "detail",
+                "group",
+                "id",
+                "key",
+                "name",
+                "since",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema_version",
+          "services"
+        ],
+        "type": "object"
+      },
       "GetTitlesAnswer": {
         "properties": {
           "schema_version": {
@@ -6168,6 +6224,38 @@
           "series"
         ],
         "x-symmedia-access": "request.series"
+      }
+    },
+    "/api/v1/services": {
+      "get": {
+        "operationId": "getServices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetServicesAnswer"
+                }
+              }
+            },
+            "description": "Recorded answer; see `apple/Tests/SymmediaKitTests/Fixtures/golden/services.json`."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "services"
+        ],
+        "x-symmedia-access": "server.manage"
       }
     },
     "/api/v1/settings": {

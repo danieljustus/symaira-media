@@ -48,6 +48,7 @@ struct ContractTests {
             case "history_unmatched": "OpenHistoryAnswer"
             case "areas": "AreaPage"
             case "activity": "Activity"
+            case "services": "ServicesAnswer"
             case "foreign_views": "ForeignViewsAnswer"
             case "requests": "RequestsAnswer"
             case "annotations": "AnnotationsAnswer"
@@ -76,6 +77,7 @@ struct ContractTests {
             case "history_unmatched": _ = try decode(OpenHistoryAnswer.self)
             case "areas": _ = try decode(AreaPage.self)
             case "activity": _ = try decode(Activity.self)
+            case "services": _ = try decode(ServicesAnswer.self)
             case "foreign_views": _ = try decode(ForeignViewsAnswer.self)
             case "requests": _ = try decode(RequestsAnswer.self)
             case "annotations": _ = try decode(AnnotationsAnswer.self)
@@ -104,6 +106,7 @@ struct ContractTests {
     struct RequestsAnswer: Decodable { var requests: [WishRequest] }
     struct AnnotationsAnswer: Decodable { var annotations: [BookAnnotation] }
     struct ManualViewAnswer: Decodable { var titleId: Int }
+    struct ServicesAnswer: Decodable { var services: [ServiceStatus] }
     struct Empty: Decodable {}
 
     static func goldens() throws -> [Golden] {

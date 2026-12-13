@@ -491,6 +491,10 @@ pub(crate) async fn update_settings(
             s.set_setting("server_name", name)
                 .map_err(ApiError::internal)?;
         }
+        if tmdb_key.is_some() || body.clear_tmdb_api_key {
+            // A refusal noted for the old key says nothing about the new one (D103).
+            state.services().forget(crate::services::Source::Tmdb);
+        }
         if let Some(key) = tmdb_key {
             s.set_tmdb_key(Some(key)).map_err(ApiError::internal)?;
         } else if body.clear_tmdb_api_key {

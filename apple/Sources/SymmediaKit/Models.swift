@@ -550,6 +550,23 @@ public struct Score: Codable, Sendable, Hashable {
     }
 }
 
+/// One outside service of the server with its last state (`GET /api/v1/services`, D103). The
+/// app only shows the owner which ones need a look; keys are entered in the web.
+public struct ServiceStatus: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var name: String
+    /// `ok`, `unknown`, `missing_key`, `rejected`, `unreachable`, `error` or `disabled`.
+    public var state: String
+    public var attention: Bool
+
+    public init(id: String, name: String, state: String, attention: Bool) {
+        self.id = id
+        self.name = name
+        self.state = state
+        self.attention = attention
+    }
+}
+
 /// The activity page: wish quotas with what is left, free space of the libraries.
 public struct Activity: Codable, Sendable, Hashable {
     public var quotas: [QuotaLeft]

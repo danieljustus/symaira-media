@@ -61,16 +61,19 @@ pub struct AppState {
     data_dir: Option<Arc<PathBuf>>,
     /// Titles whose facts are being fetched right now (`title_facts`).
     facts_flight: Arc<Mutex<std::collections::HashSet<i64>>>,
+    /// Last answers of the outside sources, for the services page (D103).
+    services: Arc<crate::services::Recorder>,
 }
 
 impl AppState {
     pub fn new(store: Store) -> Self {
+        let services = Arc::new(crate::services::Recorder::default());
         Self {
             store: Arc::new(Mutex::new(store)),
             ffprobe: Arc::new(PathBuf::from("ffprobe")),
             unrar: Arc::new(crate::unrar::default_helper()),
-            metadata: Arc::new(UreqHttp::default()),
-            net: Arc::new(crate::net::UreqNet::default()),
+            metadata: Arc::new(UreqHttp::default().recording(services.clone())),
+            net: Arc::new(crate::net::UreqNet::default().recording(services.clone())),
             jobs: Arc::new(crate::jobs::Jobs::default()),
             handover: Arc::default(),
             transcoding: Arc::new(Transcoding::default()),
@@ -86,7 +89,12 @@ impl AppState {
             media_root: None,
             data_dir: None,
             facts_flight: Arc::default(),
+            services,
         }
+    }
+
+    pub(crate) fn services(&self) -> &crate::services::Recorder {
+        &self.services
     }
 
     pub(crate) fn facts_flight(&self) -> &Mutex<std::collections::HashSet<i64>> {
@@ -594,6 +602,7 @@ fn api_routes() -> Router<AppState> {
         )
         .route("/api/v1/journal", get(crate::retention::list_journal))
         .route("/api/v1/status", get(crate::status::status))
+        .route("/api/v1/services", get(crate::services::list))
         .route("/api/v1/errors", get(crate::status::errors))
         .route("/api/v1/rules", get(crate::status::rules))
         .route("/api/v1/events", get(crate::status::events))

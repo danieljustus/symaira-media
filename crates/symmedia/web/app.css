@@ -51,6 +51,7 @@ h3 { font-weight: 650; font-size: 14px; line-height: 1.35; }
 }
 .nav-link:hover { background: var(--sym-raised); }
 .nav-link[aria-current="page"] { background: var(--sym-selection); color: var(--sym-ink); font-weight: 700; }
+.nav-dot { width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--sym-critical); flex: none; }
 .sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: var(--sym-space-sm); }
 .content { position: relative; padding: var(--sym-space-xl) var(--sym-space-xxl); width: 100%; max-width: 1240px; }
 

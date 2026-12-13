@@ -177,6 +177,7 @@ struct HomeFeed: View {
                     .keyboardShortcut("f")
                     #endif
                 }
+                ServerAttentionNotice()
                 continueRow
                 if showsVideo { TonightSection() }
                 watchlistShelf
@@ -444,5 +445,44 @@ struct RemovalConfirmation: ViewModifier {
         return removal.scope == .forget
             ? String(format: L("Remove “%@” completely?"), name)
             : String(format: L("Delete “%@” from the disk?"), name)
+    }
+}
+
+/// Tells the owner on Home when an outside service of the server needs a look (D103): a missing
+/// or refused key costs covers. Keys are entered in the web (Services), never in the app; the
+/// Apple TV has no browser, so it only names the page.
+struct ServerAttentionNotice: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        // The model reads the problems with the account (start, profile switch, reload).
+        let problems = model.serviceProblems
+        if !problems.isEmpty {
+            VStack(alignment: .leading, spacing: SymairaSpacing.small) {
+                SymairaNotice(message: Self.message(problems), tone: .warning)
+                #if !os(tvOS)
+                if let url = model.webURL(.services) {
+                    Button(L("Open Services in the Browser")) { openURL(url) }
+                        .symairaButtonStyle(.secondary)
+                }
+                #endif
+            }
+        }
+    }
+
+    /// One sentence naming each service and what is wrong with it.
+    static func message(_ problems: [ServiceStatus]) -> String {
+        let named = problems.map { "\($0.name): \(state($0.state))" }.joined(separator: "; ")
+        return String(format: L("The server needs a look (%@). Details and keys are in the web under Services."), named)
+    }
+
+    static func state(_ state: String) -> String {
+        switch state {
+        case "missing_key": L("no key, some movies have no cover")
+        case "rejected": L("key refused")
+        case "unreachable": L("unreachable")
+        default: L("last call failed")
+        }
     }
 }

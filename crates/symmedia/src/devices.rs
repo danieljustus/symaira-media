@@ -99,6 +99,8 @@ pub const DEVICE_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/wanted"),
     ("GET", "/api/v1/requests"),
     ("GET", "/api/v1/activity"),
+    // The owner's apps name a service that needs a look; keys stay in the web (D103, D34).
+    ("GET", "/api/v1/services"),
 ];
 
 pub fn device_may_use(method: &str, route: &str) -> bool {
@@ -573,6 +575,14 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
+        // The owner's device reads which service needs a look, but never the settings (D103).
+        let (status, body) = send(
+            &app,
+            request("GET", "/api/v1/services", Some(&token), json!(null)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["services"][0]["id"], "tmdb");
         // The owner may manage, the owner's device may not (D34).
         for (method, uri) in [
             ("GET", "/api/v1/settings"),

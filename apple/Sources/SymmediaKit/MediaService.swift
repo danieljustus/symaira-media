@@ -78,6 +78,9 @@ public protocol MediaService: Sendable {
 
     /// Wish quotas with what is left, free space of the libraries (activity page).
     func activity() async throws -> Activity
+    /// The server's outside services with their state, for the owner (D103); older servers and
+    /// other accounts get none.
+    func services() async throws -> [ServiceStatus]
     /// A person's films and series, in the library or not (TestFlight feedback ABcddT7B).
     func personTitles(qid: String) async throws -> PersonTitles
     /// Facts of a title not in the library, for its preview (TestFlight feedback
@@ -155,6 +158,7 @@ public extension MediaService {
         throw APIError.server(status: 403, code: "forbidden", message: "not available here")
     }
     func activity() async throws -> Activity { Activity(quotas: [], storage: []) }
+    func services() async throws -> [ServiceStatus] { [] }
     func uploadCover(fileId: Int, jpeg: Data) async throws {}
     /// The demo knows no people.
     func personTitles(qid: String) async throws -> PersonTitles {
@@ -452,6 +456,11 @@ public struct LiveMediaService: MediaService {
 
     public func activity() async throws -> Activity {
         try await client.get("/api/v1/activity", as: Activity.self)
+    }
+
+    public func services() async throws -> [ServiceStatus] {
+        struct Answer: Decodable { var services: [ServiceStatus] }
+        return try await client.get("/api/v1/services", as: Answer.self).services
     }
 
     public func history() async throws -> [HistoryItem] {

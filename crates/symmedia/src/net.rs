@@ -94,6 +94,15 @@ pub trait Net: Send + Sync {
 
 pub struct UreqNet {
     agent: ureq::Agent,
+    /// Notes the answers of metadata and picture sources (D103).
+    recorder: Option<std::sync::Arc<crate::services::Recorder>>,
+}
+
+impl UreqNet {
+    pub fn recording(mut self, recorder: std::sync::Arc<crate::services::Recorder>) -> Self {
+        self.recorder = Some(recorder);
+        self
+    }
 }
 
 impl Default for UreqNet {
@@ -105,12 +114,26 @@ impl Default for UreqNet {
             .user_agent(crate::metadata::USER_AGENT)
             .build()
             .new_agent();
-        Self { agent }
+        Self {
+            agent,
+            recorder: None,
+        }
     }
 }
 
 impl Net for UreqNet {
     fn send(&self, r: Request) -> Result<Reply, NetError> {
+        let url = self.recorder.as_ref().map(|_| r.url.clone());
+        let reply = self.exchange(r);
+        if let (Some(recorder), Some(url)) = (&self.recorder, url) {
+            recorder.record(&url, reply.as_ref().ok().map(|r| r.status));
+        }
+        reply
+    }
+}
+
+impl UreqNet {
+    fn exchange(&self, r: Request) -> Result<Reply, NetError> {
         let err = |e: ureq::Error| NetError::Connect(e.to_string());
         let mut response = match (r.method, r.body) {
             ("GET", _) => {

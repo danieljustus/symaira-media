@@ -3281,6 +3281,16 @@
         }
       }
     },
+    "Open Services in the Browser": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dienste im Browser öffnen"
+          }
+        }
+      }
+    },
     "Open Title": {
       "localizations": {
         "de": {
@@ -5361,6 +5371,16 @@
         }
       }
     },
+    "The server needs a look (%@). Details and keys are in the web under Services.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server braucht einen Blick (%@). Details und Schlüssel stehen im Web unter „Dienste“."
+          }
+        }
+      }
+    },
     "The server refused this. Try again later.": {
       "localizations": {
         "de": {
@@ -6631,12 +6651,52 @@
         }
       }
     },
+    "key refused": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schlüssel abgelehnt"
+          }
+        }
+      }
+    },
+    "last call failed": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "letzter Aufruf fehlgeschlagen"
+          }
+        }
+      }
+    },
+    "no key, some movies have no cover": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "kein Schlüssel, manche Filme haben kein Cover"
+          }
+        }
+      }
+    },
     "this title": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "diesen Titel"
+          }
+        }
+      }
+    },
+    "unreachable": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nicht erreichbar"
           }
         }
       }

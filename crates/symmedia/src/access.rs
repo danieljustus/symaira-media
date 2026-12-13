@@ -329,6 +329,7 @@ pub const ROUTES: &[(&str, &str, Access)] = &[
     ("POST", "/api/v1/foreign-servers/{key}/sync", LIBRARY_DELETE),
     // Operation status for people and agents (phase 9): adapters, errors, rules, events.
     ("GET", "/api/v1/status", ACQUISITION),
+    ("GET", "/api/v1/services", SERVER_MANAGE),
     ("GET", "/api/v1/errors", ACQUISITION),
     ("GET", "/api/v1/rules", ACQUISITION),
     ("GET", "/api/v1/events", ACQUISITION),
@@ -351,6 +352,7 @@ pub const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/manage/libraries", LIBRARY_EDIT),
     ("GET", "/manage/accounts", USERS_MANAGE),
     ("GET", "/manage/server", SERVER_MANAGE),
+    ("GET", "/manage/services", SERVER_MANAGE),
     ("GET", "/discover", Access::Requires(Permission::Discover)),
     ("GET", "/requests", Access::Authenticated),
     ("GET", "/manage/acquisition", ACQUISITION),

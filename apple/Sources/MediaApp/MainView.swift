@@ -411,6 +411,8 @@ struct HomePage: View {
                 .topoProtected()
             }
             .focusSection()
+            ServerAttentionNotice()
+                .topoProtected()
             SymairaPageState(state: state, loading: L("Loading what you watched…"), retry: { Task { await load() } }) { watching in
                 let entries = ContinueEntry.merged(watching: watching, books: books, video: showsVideo) { format in
                     model.mediaShelves.contains(format == .ebook ? .books : .audiobooks)

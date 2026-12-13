@@ -668,6 +668,9 @@ mod tests {
             .get("activity", "/api/v1/activity", "/api/v1/activity")
             .await;
         recorder
+            .get("services", "/api/v1/services", "/api/v1/services")
+            .await;
+        recorder
             .get(
                 "foreign_views",
                 "/api/v1/foreign-views",
