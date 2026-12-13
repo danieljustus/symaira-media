@@ -6,6 +6,33 @@ export const i18n = JSON.parse(document.getElementById("sym-i18n")?.textContent 
 const lang = document.documentElement.lang || "en";
 let topo = null;
 
+const navigation = document.querySelector("details.navigation");
+if (navigation) {
+  const narrow = matchMedia("(max-width: 820px)");
+  const adapt = () => { navigation.open = !narrow.matches || navigation.contains(document.activeElement); };
+  adapt();
+  narrow.addEventListener("change", adapt);
+}
+
+function expand(target) {
+  for (let section = target?.closest("details"); section; section = section.parentElement?.closest("details")) {
+    section.open = true;
+  }
+}
+
+function revealFragment() {
+  const target = document.getElementById(location.hash.slice(1));
+  if (!target?.closest("details")) return;
+  expand(target);
+  const focus = target.matches("details") ? target.querySelector("summary") : target;
+  if (focus.tabIndex < 0) focus.tabIndex = -1;
+  focus.focus();
+  target.scrollIntoView();
+}
+revealFragment();
+window.addEventListener("hashchange", revealFragment);
+document.addEventListener("invalid", event => expand(event.target), true);
+
 export function message(error) {
   const reason = error?.details?.reason;
   const text = (reason && i18n.errors?.[reason]) || i18n.errors?.[error?.code] || i18n.generic;
@@ -184,10 +211,16 @@ document.addEventListener("submit", async (event) => {
     const code = error?.details?.reason || error?.code;
     const reveal = code && form.querySelector(`[data-reveal-on~="${code}"]`);
     if (reveal) {
+      expand(reveal);
       reveal.hidden = false;
       reveal.querySelector("input")?.focus();
     }
+    expand(form);
     show(status, error?.code === "offline" ? i18n.offline : message(error), "critical");
+    if (!reveal && status) {
+      status.tabIndex = -1;
+      status.focus();
+    }
   } finally {
     setBusy(button, false);
   }

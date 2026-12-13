@@ -69,23 +69,28 @@ pub(crate) async fn libraries(ctx: Ctx) -> Result<Response, PageError> {
                     (api_form(&format!("/api/v1/libraries/{}/scan", library.id), "POST", "reload", html! {
                         button.btn.secondary type="submit" { (icon("scan")) (t.scan_now) }
                     }))
-                    (api_form(&format!("/api/v1/libraries/{}/match", library.id), "POST", "reload", html! {
-                        input type="hidden" name="again" value="true" data-type="json";
-                        button.btn.secondary type="submit" { (icon("refresh")) (t.match_again) }
-                    }))
-                    form data-api=(format!("/api/v1/libraries/{}", library.id)) data-method="DELETE" data-next="reload" data-confirm=(t.remove_library_confirm) {
-                        button.btn.secondary type="submit" { (icon("delete")) (t.remove_library) }
-                        p.form-status role="status" aria-live="polite" {}
+                }
+                details {
+                    summary { (if ctx.lang == super::Lang::De { "Weitere Aktionen" } else { "More actions" }) }
+                    div.actions {
+                        (api_form(&format!("/api/v1/libraries/{}/match", library.id), "POST", "reload", html! {
+                            input type="hidden" name="again" value="true" data-type="json";
+                            button.btn.secondary type="submit" { (icon("refresh")) (t.match_again) }
+                        }))
+                        form data-api=(format!("/api/v1/libraries/{}", library.id)) data-method="DELETE" data-next="reload" data-confirm=(t.remove_library_confirm) {
+                            button.btn.secondary type="submit" { (icon("delete")) (t.remove_library) }
+                            p.form-status role="status" aria-live="polite" {}
+                        }
                     }
                 }
             }))
         }
-        section.card {
-            h2.card-heading { (t.library_add_section) }
+        details.card {
+            summary { h2.card-heading { (t.library_add_section) } }
             (library_form(&ctx, true))
         }
-        section.card #proposals {
-            h2.card-heading { (t.proposals_title) " · " (proposals.len()) }
+        details.card #proposals {
+            summary { h2.card-heading { (t.proposals_title) " · " (proposals.len()) } }
             p.caption { (t.proposals_footer) }
             @if proposals.is_empty() {
                 p.caption { (t.proposals_empty) }
@@ -125,8 +130,8 @@ pub(crate) async fn libraries(ctx: Ctx) -> Result<Response, PageError> {
                 }
             }
         }
-        section.card #unmatched {
-            h2.card-heading { (t.unmatched_title) " · " (unmatched.len()) }
+        details.card #unmatched {
+            summary { h2.card-heading { (t.unmatched_title) " · " (unmatched.len()) } }
             p.caption { (t.unmatched_footer) }
             @if unmatched.is_empty() {
                 p { (icon("success")) (t.unmatched_empty) }

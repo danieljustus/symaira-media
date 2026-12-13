@@ -414,8 +414,8 @@ pub(crate) fn section(
     let usenet = clients.iter().find(|c| c.kind == ClientKind::Usenet);
     let torrent = clients.iter().find(|c| c.kind == ClientKind::Torrent);
     html! {
-        section.card aria-labelledby="engines-heading" #engines {
-            h2.card-heading #engines-heading { (e.heading) }
+        details.card #engines {
+            summary { h2.card-heading #engines-heading { (e.heading) } }
             p.caption { (e.hint) }
             (usenet_part(ctx, usenet, servers))
             (torrent_part(ctx, torrent, torrent_on))

@@ -424,6 +424,9 @@ struct HomePage: View {
                         Text(L("CONTINUE")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3).topoProtected()
                         TVContinueShelf(entries: entries)
                     }
+                    // Down from Search must reach even a single left-aligned Continue tile.
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .focusSection()
                 } else if titlesLoaded && recent.isEmpty {
                     NoTitlesYet()
                         .topoProtected()

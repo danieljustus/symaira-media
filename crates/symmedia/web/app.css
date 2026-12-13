@@ -102,14 +102,14 @@ h3 { font-weight: 650; font-size: 14px; line-height: 1.35; }
 .empty .si svg { width: 28px; height: 28px; }
 ul.plain { list-style: none; padding: 0; margin: 0 0 var(--sym-space-md); display: grid; gap: var(--sym-space-xs); }
 ul.plain li { display: flex; gap: var(--sym-space-sm); align-items: center; }
-dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--sym-space-xs) var(--sym-space-lg); margin: 0 0 var(--sym-space-md); }
+dl.facts { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); overflow-wrap: anywhere; gap: var(--sym-space-xs) var(--sym-space-lg); margin: 0 0 var(--sym-space-md); }
 dl.facts dt { color: var(--sym-ink-3); }
 dl.facts dd { margin: 0; font-variant-numeric: tabular-nums; }
 
 /* Library */
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sym-space-md); min-height: 48px; margin-bottom: var(--sym-space-lg); }
 .toolbar:last-child { margin-bottom: 0; }
-.search { display: flex; gap: var(--sym-space-sm); }
+.search { display: flex; min-width: 0; max-width: 100%; gap: var(--sym-space-sm); }
 /* Cards keep their own height: a posterless card is not stretched to a cover's row. */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); align-items: start; gap: var(--sym-space-md); }
 .grid .card { margin: 0; }
@@ -181,7 +181,8 @@ input[type="text"], input[type="password"], input[type="search"], input[type="nu
   border: 1px solid var(--sym-line); border-radius: var(--sym-radius-md);
   background: var(--sym-raised); color: var(--sym-ink); font: inherit;
 }
-input[type="search"] { min-width: 220px; }
+input[type="search"] { width: 220px; min-width: 0; }
+.search .btn { flex: none; }
 .check { display: flex; align-items: center; gap: var(--sym-space-sm); margin-bottom: var(--sym-space-sm); }
 .check input { width: 18px; height: 18px; accent-color: var(--sym-selected); }
 .form-status { min-height: 1.4em; margin: var(--sym-space-xs) 0 0; font-weight: 550; }
@@ -263,11 +264,17 @@ dialog {
 dialog::backdrop { background: color-mix(in srgb, var(--sym-ink) 35%, transparent); }
 dialog p { margin: 0 0 var(--sym-space-lg); }
 
+@media (min-width: 821px) {
+  .navigation > summary { display: none; }
+  .sidebar { overflow-y: auto; }
+}
 @media (max-width: 820px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
   .sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; }
   .sidebar nav { display: flex; flex-wrap: wrap; gap: var(--sym-space-xs); }
-  .sidebar-foot { margin: 0 0 0 auto; flex-direction: row; align-items: center; }
+  .navigation[open] { flex-basis: 100%; }
+  .navigation > summary { padding: var(--sym-space-sm); }
+  .sidebar-foot { width: 100%; margin: 0; flex-direction: row; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
   .brand { padding: var(--sym-space-sm); }
   .content { padding: var(--sym-space-lg); }
   .nav-link { min-height: 44px; }
@@ -278,5 +285,20 @@ dialog p { margin: 0 0 var(--sym-space-lg); }
   .candidate a { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 2px; }
 }
 .folder-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--sym-space-xs); text-align: left; }
+@media (max-width: 540px) {
+  dl.facts { grid-template-columns: minmax(0, 1fr); }
+  dl.facts dd { margin-bottom: var(--sym-space-sm); }
+  .sidebar, .content { padding: var(--sym-space-sm) var(--sym-space-md); }
+  .sidebar-foot p, .page-head p, .toolbar, .artwork-hint, .section-label { margin-block: var(--sym-space-xs); }
+  .toolbar { gap: var(--sym-space-sm); }
+  .toolbar .btn, .toolbar .segmented a { padding-inline: var(--sym-space-sm); }
+  .artwork-hint { padding: var(--sym-space-sm); }
+  .artwork-hint > span { display: none; }
+  .library-grid { grid-template-columns: minmax(0, 1fr); }
+  .library-grid a.title-card { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; padding: var(--sym-space-sm); overflow-wrap: anywhere; }
+  .library-grid a:has(.card-poster) { grid-template-columns: 52px minmax(0, 1fr); column-gap: var(--sym-space-md); }
+  .library-grid .card-poster { grid-row: 1 / 4; height: 78px; object-fit: contain; margin: 0; }
+}
 details.card > summary { margin: 0; }
+details.card > summary > h2 { display: inline; }
 details.card[open] > summary { margin-bottom: var(--sym-space-md); }

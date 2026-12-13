@@ -67,7 +67,7 @@ struct MarksRow: View {
         Button { Task { await toggleList() } } label: {
             Label { Text(listed ? L("On the Watchlist") : L("Add to Watchlist")) } icon: { Image(symairaIcon: .bookmark) }
         }
-        .symairaButtonStyle(listed ? .primary : .secondary)
+        .symairaButtonStyle(.secondary)
         .accessibilityAddTraits(listed ? .isSelected : [])
     }
 
@@ -84,7 +84,7 @@ struct MarksRow: View {
                                    : L("Mark as Seen Elsewhere"))
                 } icon: { Image(symairaIcon: .confirm) }
             }
-            .symairaButtonStyle(elsewhere ? .primary : .secondary)
+            .symairaButtonStyle(.secondary)
             .accessibilityAddTraits(elsewhere ? .isSelected : [])
             .accessibilityHint(L("For services without a fetchable history, such as Disney+ or the cinema."))
             .help(L("For services without a fetchable history, such as Disney+ or the cinema."))

@@ -773,8 +773,8 @@ fn check_section(ctx: &Ctx, q: &CheckQuery) -> Result<Markup, PageError> {
         }
     };
     Ok(html! {
-        section.card aria-labelledby="check-heading" {
-            h2.card-heading #check-heading { (a.check_heading) }
+        details.card open[q.title.is_some()] {
+            summary { h2.card-heading #check-heading { (a.check_heading) } }
             p.caption { (a.check_hint) }
             form.stack method="get" action="/manage/acquisition#check-heading" {
                 div.segmented role="radiogroup" aria-label=(ctx.t.kind) {
@@ -859,8 +859,8 @@ pub(crate) fn device_section(ctx: &Ctx, devices: &[DeviceProfile]) -> Markup {
             .join(", ")
     };
     html! {
-        section.card aria-labelledby="device-heading" {
-            h2.card-heading #device-heading { (a.device_heading) }
+        details.card {
+            summary { h2.card-heading #device-heading { (a.device_heading) } }
             p.caption { (a.device_hint) }
             p #allowed-codecs {
                 strong { (a.allowed) ": " }
@@ -990,8 +990,8 @@ fn blocklist_section(ctx: &Ctx, entries: &[BlockEntry]) -> Markup {
     // The newest entries matter; hundreds of old ones would make the page endless.
     const SHOWN: usize = 15;
     html! {
-        section.card aria-labelledby="blocklist-heading" {
-            h2.card-heading #blocklist-heading { (a.blocklist_heading) " · " (entries.len()) }
+        details.card {
+            summary { h2.card-heading #blocklist-heading { (a.blocklist_heading) " · " (entries.len()) } }
             p.caption { (a.blocklist_hint) }
             @if entries.is_empty() {
                 p.caption #blocklist-empty { (a.blocklist_none) }
@@ -1095,8 +1095,8 @@ fn indexers_section(ctx: &Ctx, indexers: &[Indexer]) -> Markup {
         None => used.to_string(),
     };
     html! {
-        section.card aria-labelledby="indexers-heading" {
-            h2.card-heading #indexers-heading { (a.indexers_heading) " · " (indexers.len()) }
+        details.card {
+            summary { h2.card-heading #indexers-heading { (a.indexers_heading) " · " (indexers.len()) } }
             p.caption { (a.indexers_hint) }
             @if indexers.is_empty() {
                 p.caption { (a.indexers_none) }
@@ -1162,8 +1162,8 @@ fn sources_section(ctx: &Ctx, sources: &[crate::eapi::Source]) -> Markup {
     let a = ctx.t.acq;
     let now = crate::auth::now();
     html! {
-        section.card aria-labelledby="sources-heading" {
-            h2.card-heading #sources-heading { (a.sources_heading) " · " (sources.len()) }
+        details.card {
+            summary { h2.card-heading #sources-heading { (a.sources_heading) " · " (sources.len()) } }
             p.caption { (a.sources_hint) }
             @if sources.is_empty() {
                 p.caption { (a.sources_none) }
@@ -1471,8 +1471,8 @@ fn client_fields(ctx: &Ctx, c: Option<&Client>) -> Markup {
 fn clients_section(ctx: &Ctx, clients: &[Client], torrent_on: bool, shadow: bool) -> Markup {
     let a = ctx.t.acq;
     html! {
-        section.card aria-labelledby="clients-heading" {
-            h2.card-heading #clients-heading { (a.clients_heading) " · " (clients.len()) }
+        details.card {
+            summary { h2.card-heading #clients-heading { (a.clients_heading) " · " (clients.len()) } }
             p.caption { (a.clients_hint) }
             (api_form("/api/v1/acquisition/settings", "PUT", "reload", html! {
                 label.check {
@@ -1613,8 +1613,8 @@ pub(crate) async fn page(ctx: Ctx, Query(q): Query<CheckQuery>) -> Result<Respon
         (clients_section(&ctx, &clients, torrent_on, shadow))
         (super::engines::section(&ctx, &clients, &servers, torrent_on))
         (check)
-        section.card aria-labelledby="quality-heading" {
-            h2.card-heading #quality-heading { (a.quality_heading) }
+        details.card {
+            summary { h2.card-heading #quality-heading { (a.quality_heading) } }
             (api_form("/api/v1/acquisition/settings", "PUT", "reload", html! {
                 (field(if de { "Standard-Downloadqualität" } else { "Default download quality" }, None, html! {
                     select name="default_quality_height" data-type="int" {

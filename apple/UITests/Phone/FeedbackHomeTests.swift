@@ -1,6 +1,21 @@
 import XCTest
 
 final class FeedbackHomeTests: FeedbackTestCase {
+    func testContinueAtLargestTextSize() {
+        app.terminate()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        let demo = app.buttons["Demo starten"]
+        if demo.waitForExistence(timeout: 3) { demo.tap() }
+        let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sintel,' AND label CONTAINS '0:07'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        XCTAssertTrue(tile.isHittable)
+        XCTAssertEqual(tile.label.components(separatedBy: "Fortsetzen").count, 2)
+        attach("continue-largest-verify-full-timestamp")
+        tile.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Fortsetzen"].waitForExistence(timeout: 5))
+    }
+
     func testCompactHomeAndContinueListening() throws {
         let title = app.staticTexts["Start"].firstMatch
         let heading = app.staticTexts["WEITER"]

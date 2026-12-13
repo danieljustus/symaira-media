@@ -14,6 +14,16 @@ final class FeedbackTitleTests: FeedbackTestCase {
         let trailer = app.buttons["Trailer"].firstMatch
         XCTAssertTrue(trailer.waitForExistence(timeout: 5) && trailer.isHittable, "trailer next to Play")
         attach("feedback-title-top")
+        let add = app.buttons["Auf die Merkliste"].firstMatch
+        for _ in 0..<4 where !add.isHittable { app.swipeUp() }
+        add.tap()
+        let listed = app.buttons["Auf der Merkliste"].firstMatch
+        XCTAssertTrue(listed.waitForExistence(timeout: 5))
+        XCTAssertTrue(listed.isSelected)
+        XCTAssertTrue(app.buttons["Abspielen"].firstMatch.exists && trailer.exists)
+        attach("feedback-title-listed")
+        listed.tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
         let information = app.staticTexts["INFORMATIONEN"]
         for _ in 0..<6 where !information.isHittable { app.swipeUp() }
         XCTAssertTrue(information.exists, "information section")

@@ -217,10 +217,10 @@ pub(crate) async fn library(
                 p.notice { (icon("warning")) (t.unmatched_notice) " " a href="/manage/libraries#unmatched" { (t.open_unmatched) } }
             }
             @if posters_missing && q.is_none() && kind.is_none() {
-                p.notice { (icon("warning")) (t.posters_missing_notice) " " a href="/manage/services#tmdb" { (t.open_artwork_key) } }
+                p.notice.artwork-hint { span { (icon("warning")) (t.posters_missing_notice) } " " a href="/manage/services#tmdb" { (t.open_artwork_key) } }
             }
             h2.section-label { (t.titles) " · " (titles.len()) }
-            div.grid {
+            div.grid.library-grid {
                 @for title in &titles {
                     a.card.title-card href=(format!("/titles/{}", title.id)) {
                         @if let Some(poster) = &title.poster {

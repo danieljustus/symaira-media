@@ -305,14 +305,16 @@ struct ContinueTile: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: SymairaRadius.control, style: .continuous))
-                Text(name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink).lineLimit(1)
-                Text(caption).symairaText(.caption).foregroundStyle(SymairaTokens.ink3).lineLimit(1)
+                Text(name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink).lineLimit(2)
+                Text(caption).symairaText(.caption).foregroundStyle(SymairaTokens.ink3).lineLimit(nil)
             }
+            .multilineTextAlignment(.leading)
             .frame(width: max(width, ShelfTile.cover), alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .buttonStyle(TileButtonStyle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(name), \(caption), \(actionLabel)")
+        .accessibilityLabel(accessibleName)
         .accessibilityAddTraits(.isButton)
         .contextMenu { menu }
     }
@@ -321,11 +323,11 @@ struct ContinueTile: View {
         switch entry {
         case let .video(item):
             ArtworkView(path: item.backdrop ?? item.poster, kind: .still) {
-                ArtworkPlaceholder(icon: item.kind == .series ? .stack : .video, name: item.title)
+                ArtworkPlaceholder(icon: item.kind == .series ? .stack : .video)
             }
         case let .book(book):
             CoverArt(path: book.poster, aspect: book.format == .audiobook ? 1 : 2 / 3,
-                     icon: book.format == .audiobook ? .audio : .bookmark, name: book.title, radius: 0, slot: nil)
+                     icon: book.format == .audiobook ? .audio : .bookmark, radius: 0, slot: nil)
         }
     }
 
@@ -339,7 +341,11 @@ struct ContinueTile: View {
     private var name: String { entry.name }
     private var fraction: Double? { entry.fraction }
     private var caption: String { entry.caption }
-    private var actionLabel: String { entry.actionLabel }
+    private var accessibleName: String {
+        // Video captions already say “Resume at …”.
+        if case .video = entry { return "\(name), \(caption)" }
+        return "\(name), \(caption), \(entry.actionLabel)"
+    }
 
     @ViewBuilder private var menu: some View { ContinueMenuItems(entry: entry) }
 
@@ -361,7 +367,7 @@ struct PosterTile: View {
         Button { model.open(titleId: titleId) } label: {
             VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
                 // Square audiobook covers stand on the bottom of the 2:3 slot, so names line up.
-                CoverArt(path: poster, aspect: aspect, icon: icon, name: name, slot: 2 / 3)
+                CoverArt(path: poster, aspect: aspect, icon: icon, slot: 2 / 3)
                     .padding(.bottom, SymairaSpacing.xSmall)
                 Text(name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink).lineLimit(1)
                 Text(caption).symairaText(.caption).foregroundStyle(SymairaTokens.ink3).lineLimit(1)

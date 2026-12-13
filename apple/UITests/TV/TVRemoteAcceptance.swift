@@ -10,8 +10,32 @@ final class TVRemoteAcceptance: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = false
-        app.launch()
-        chooseProfile("Daniel")
+        if name.contains("testDemoHomeFocus") {
+            app.launchArguments = ["--ui-test-demo", "-AppleLanguages", "(de)", "-AppleLocale", "de_DE", "-NoServerBrowse", "YES"]
+            app.launch()
+            let demo = app.buttons["Demo starten"]
+            XCTAssertTrue(demo.waitForExistence(timeout: 10))
+            moveFocus(to: demo)
+            remote.press(.select)
+            chooseProfile("Alex")
+        } else {
+            app.launch()
+            chooseProfile("Daniel")
+        }
+    }
+
+    /// Check both directions without selecting a movie or changing real playback progress.
+    func testDemoHomeFocus() {
+        let home = app.tabBars.buttons["Start"]
+        let search = app.buttons["Suche"].firstMatch
+        let resume = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Fortsetzen bei'")).firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 10))
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        moveFocus(to: home)
+        for (key, target) in [(XCUIRemote.Button.down, search), (.down, resume), (.up, search), (.up, home)] {
+            remote.press(key)
+            XCTAssertTrue(target.wait(for: \.hasFocus, toEqual: true, timeout: 4), "Expected focus on \(target.label)")
+        }
     }
 
     /// Search with the remote from the Movies area: the field opens the system keyboard, the hit

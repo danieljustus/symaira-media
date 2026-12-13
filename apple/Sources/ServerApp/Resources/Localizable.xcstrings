@@ -151,6 +151,16 @@
         }
       }
     },
+    "Show Server Downloads…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server-Downloads anzeigen…"
+          }
+        }
+      }
+    },
     "Show Log in Finder": {
       "localizations": {
         "de": {

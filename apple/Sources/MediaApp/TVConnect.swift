@@ -57,7 +57,7 @@ struct TVConnectView: View {
             if browser.servers.isEmpty {
                 HStack(spacing: SymairaSpacing.small) {
                     if browser.failure == nil { ProgressView() }
-                    Text(browser.failure == nil ? L("Searching…") : L("Local network access is off.")).foregroundStyle(SymairaTokens.ink2)
+                    Text(browser.failure == nil ? L("Searching…") : L("Local network access is off. Allow it in System Settings, Privacy & Security, Local Network.")).foregroundStyle(SymairaTokens.ink2)
                 }
             }
             ForEach(browser.servers) { server in
@@ -68,7 +68,7 @@ struct TVConnectView: View {
                 }
                 .disabled(working)
             }
-            Text(L("Or type the address, for example 192.168.1.20:8484.")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+            Text(L("Server address")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
             HStack(spacing: SymairaSpacing.medium) {
                 TextField(L("192.168.1.20:8484"), text: $address)
                     .frame(maxWidth: 520)

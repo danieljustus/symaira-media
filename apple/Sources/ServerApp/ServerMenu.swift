@@ -56,6 +56,20 @@ struct ServerMenu: View {
 
     var body: some View {
         Text(statusText)
+        if case let .failed(_, recovery) = server.status {
+            switch recovery {
+            case .reinstall:
+                Button(L("Show Server Downloads…")) {
+                    if let url = URL(string: "https://github.com/danieljustus/symaira-media/releases") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            case .retry:
+                Button(L("Restart Server")) { server.restart() }
+            case .inspect:
+                showLog
+            }
+        }
         Divider()
         // Simple by default (D76): open the app, open the folder for movies and series.
         Button(server.needsSetup ? L("Finish Setup in the Browser…") : L("Open Symaira Media…")) {
@@ -89,12 +103,12 @@ struct ServerMenu: View {
                     }
                 }
             }
-            Button(server.status == .stopped ? L("Start Server") : L("Restart Server")) {
-                server.status == .stopped ? server.start() : server.restart()
+            if server.status == .stopped || server.isRunning {
+                Button(server.status == .stopped ? L("Start Server") : L("Restart Server")) {
+                    server.status == .stopped ? server.start() : server.restart()
+                }
             }
-            Button(L("Show Log in Finder")) {
-                NSWorkspace.shared.activateFileViewerSelecting([server.layout.logFile])
-            }
+            showLog
             Divider()
             Toggle(L("Check for Updates Automatically"), isOn: $autoUpdateCheck)
             Button(updateText) { openUpdate() }
@@ -105,6 +119,13 @@ struct ServerMenu: View {
             NSApplication.shared.terminate(nil)
         }
         .keyboardShortcut("q")
+    }
+
+    private var showLog: some View {
+        Button(L("Show Log in Finder")) {
+            NSWorkspace.shared.activateFileViewerSelecting([server.layout.logFile])
+        }
+        .disabled(!FileManager.default.fileExists(atPath: server.layout.logFile.path))
     }
 
     private func openUpdate() {
@@ -120,7 +141,7 @@ struct ServerMenu: View {
         case .stopped: L("Server stopped")
         case .starting: L("Server starting…")
         case let .running(info): String(format: L("%@ is running · version %@"), info.name, info.version)
-        case let .failed(message): String(format: L("Server stopped: %@"), message)
+        case let .failed(message, _): String(format: L("Server stopped: %@"), message)
         }
     }
 

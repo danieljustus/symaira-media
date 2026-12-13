@@ -337,43 +337,46 @@ pub(crate) fn shell(ctx: &Ctx, head: Head<'_>, content: Markup) -> Response {
             a.skip-link href="#main" { (t.skip_to_content) }
             aside.sidebar {
                 a.brand href="/" { (icon("video")) span { (t.app) } }
-                nav aria-label=(t.nav_main) {
-                    (link(Nav::Library, "/", "library", t.nav_library))
-                    @if ctx.has(Permission::Discover) {
-                        (link(Nav::Discover, "/discover", "search", t.nav_discover))
-                    }
-                    @if [Permission::RequestMovie, Permission::RequestSeries, Permission::RequestBook, Permission::Approve].iter().any(|p| ctx.has(*p)) {
-                        (link(Nav::Requests, "/requests", "history", t.nav_requests))
-                    }
-                    @if ctx.has(Permission::UsersManage) {
-                        (link(Nav::Accounts, "/manage/accounts", "team", t.nav_accounts))
-                    }
-                    (link(Nav::Account, "/account", "settings", t.nav_account))
-                    // Shown in the simple view too: a missing or refused key costs covers (D103).
-                    @if ctx.has(Permission::ServerManage) {
-                        a.nav-link href="/manage/services" aria-current=[(head.nav == Nav::Services).then_some("page")] {
-                            (icon("key")) span { (t.svc.nav) }
-                            @if services_attention {
-                                span.nav-dot role="img" aria-label=(t.svc.attention_label) {}
+                details.navigation open {
+                    summary { (t.nav_main) }
+                    nav aria-label=(t.nav_main) {
+                        (link(Nav::Library, "/", "library", t.nav_library))
+                        @if ctx.has(Permission::Discover) {
+                            (link(Nav::Discover, "/discover", "search", t.nav_discover))
+                        }
+                        @if [Permission::RequestMovie, Permission::RequestSeries, Permission::RequestBook, Permission::Approve].iter().any(|p| ctx.has(*p)) {
+                            (link(Nav::Requests, "/requests", "history", t.nav_requests))
+                        }
+                        @if ctx.has(Permission::UsersManage) {
+                            (link(Nav::Accounts, "/manage/accounts", "team", t.nav_accounts))
+                        }
+                        (link(Nav::Account, "/account", "settings", t.nav_account))
+                        // Shown in the simple view too: a missing or refused key costs covers (D103).
+                        @if ctx.has(Permission::ServerManage) {
+                            a.nav-link href="/manage/services" aria-current=[(head.nav == Nav::Services).then_some("page")] {
+                                (icon("key")) span { (t.svc.nav) }
+                                @if services_attention {
+                                    span.nav-dot role="img" aria-label=(t.svc.attention_label) {}
+                                }
                             }
                         }
-                    }
-                    // Advanced view (D76); the pages stay reachable by address either way, and a
-                    // page opened from a link keeps its own entry so the sidebar shows where it is.
-                    @if ctx.has(Permission::LibraryEdit) && (advanced || active == Nav::Libraries) {
-                        (link(Nav::Libraries, "/manage/libraries", "folder", t.nav_libraries))
-                    }
-                    @if ctx.has(Permission::AcquisitionManage) && (advanced || active == Nav::Acquisition) {
-                        (link(Nav::Acquisition, "/manage/acquisition", "shield-check", t.acq.nav))
-                    }
-                    @if ctx.has(Permission::AcquisitionManage) && (advanced || active == Nav::Takeover) {
-                        (link(Nav::Takeover, "/manage/import", "link", t.imp.nav))
-                    }
-                    @if ctx.has(Permission::LibraryDelete) && (advanced || active == Nav::Cleanup) {
-                        (link(Nav::Cleanup, "/manage/cleanup", "delete", t.clean.nav))
-                    }
-                    @if ctx.has(Permission::ServerManage) && (advanced || active == Nav::Server) {
-                        (link(Nav::Server, "/manage/server", "server", t.nav_server))
+                        // Advanced view (D76); the pages stay reachable by address either way, and a
+                        // page opened from a link keeps its own entry so the sidebar shows where it is.
+                        @if ctx.has(Permission::LibraryEdit) && (advanced || active == Nav::Libraries) {
+                            (link(Nav::Libraries, "/manage/libraries", "folder", t.nav_libraries))
+                        }
+                        @if ctx.has(Permission::AcquisitionManage) && (advanced || active == Nav::Acquisition) {
+                            (link(Nav::Acquisition, "/manage/acquisition", "shield-check", t.acq.nav))
+                        }
+                        @if ctx.has(Permission::AcquisitionManage) && (advanced || active == Nav::Takeover) {
+                            (link(Nav::Takeover, "/manage/import", "link", t.imp.nav))
+                        }
+                        @if ctx.has(Permission::LibraryDelete) && (advanced || active == Nav::Cleanup) {
+                            (link(Nav::Cleanup, "/manage/cleanup", "delete", t.clean.nav))
+                        }
+                        @if ctx.has(Permission::ServerManage) && (advanced || active == Nav::Server) {
+                            (link(Nav::Server, "/manage/server", "server", t.nav_server))
+                        }
                     }
                 }
                 div.sidebar-foot {

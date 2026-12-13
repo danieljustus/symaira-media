@@ -30,6 +30,13 @@ struct ConnectView: View {
                     SymairaNotice(message: notice, tone: .warning, onDismiss: { model.notice = nil })
                 }
                 serverCard
+                SymairaCardSection(L("No Server Yet?"), footer: L("The demo plays short clips of open Blender films. It needs no server and sends nothing.")) {
+                    SymairaFormRow(L("Try Without a Server"), description: L("Library, playback, profiles and requests with demo content.")) {
+                        Button(L("Start Demo")) { Task { await model.startDemo() } }
+                            .symairaButtonStyle(.secondary)
+                            .disabled(working)
+                    }
+                }
                 pairingCard
                 if let failure {
                     SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil })
@@ -46,13 +53,6 @@ struct ConnectView: View {
                         .symairaText(.caption)
                         .foregroundStyle(SymairaTokens.ink3)
                         .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-                SymairaCardSection(L("No Server Yet?"), footer: L("The demo plays short clips of open Blender films. It needs no server and sends nothing.")) {
-                    SymairaFormRow(L("Try Without a Server"), description: L("Library, playback, profiles and requests with demo content.")) {
-                        Button(L("Start Demo")) { Task { await model.startDemo() } }
-                            .symairaButtonStyle(.secondary)
-                            .disabled(working)
-                    }
                 }
             }
         }
@@ -77,7 +77,7 @@ struct ConnectView: View {
     }
 
     private var serverCard: some View {
-        SymairaCardSection(L("Server"), footer: L("Servers in this network appear on their own. Otherwise type the address, for example 192.168.1.20:8484.")) {
+        SymairaCardSection(L("Server")) {
             if browser.servers.isEmpty {
                 SymairaFormRow(L("In this network"), description: browser.failure.map { _ in L("Local network access is off. Allow it in System Settings, Privacy & Security, Local Network.") } ?? L("Searching…")) {
                     if browser.failure == nil {

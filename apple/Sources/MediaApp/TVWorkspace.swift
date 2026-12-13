@@ -150,7 +150,7 @@ struct TVPosterLockup: View {
                 .aspectRatio(2 / 3, contentMode: .fit)
                 .overlay(alignment: .bottom) {
                     ArtworkView(path: poster, kind: .poster) {
-                        ArtworkPlaceholder(icon: icon, name: name)
+                        ArtworkPlaceholder(icon: icon)
                     }
                     .aspectRatio(aspect, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: TVTile.radius, style: .continuous))
@@ -290,11 +290,11 @@ struct TVContinueShelf: View {
         switch entry {
         case let .video(item):
             ArtworkView(path: item.backdrop ?? item.poster, kind: .still) {
-                ArtworkPlaceholder(icon: item.kind == .series ? .stack : .video, name: item.title)
+                ArtworkPlaceholder(icon: item.kind == .series ? .stack : .video)
             }
         case let .book(book):
             CoverArt(path: book.poster, aspect: book.format == .audiobook ? 1 : 2 / 3,
-                     icon: book.format == .audiobook ? .audio : .bookmark, name: book.title, radius: 0, slot: nil)
+                     icon: book.format == .audiobook ? .audio : .bookmark, radius: 0, slot: nil)
         }
     }
 

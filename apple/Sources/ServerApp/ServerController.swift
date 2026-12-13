@@ -118,11 +118,13 @@ public struct ServerInfo: Decodable, Sendable, Equatable {
 @MainActor
 @Observable
 public final class ServerController {
+    public enum Recovery: Equatable, Sendable { case reinstall, retry, inspect }
+
     public enum Status: Equatable, Sendable {
         case stopped
         case starting
         case running(ServerInfo)
-        case failed(String)
+        case failed(String, Recovery)
     }
 
     public private(set) var status: Status = .stopped
@@ -176,21 +178,21 @@ public final class ServerController {
     public func start() {
         stopping = false
         guard FileManager.default.isExecutableFile(atPath: layout.binary.path) else {
-            status = .failed(L("The server program is missing from the app. Download the app again."))
+            status = .failed(L("The server program is missing from the app. Download the app again."), .reinstall)
             return
         }
         let key: String
         do {
             key = try keys.key()
         } catch {
-            status = .failed(L("The key of the secret store could not be read from the keychain."))
+            status = .failed(L("The key of the secret store could not be read from the keychain."), .inspect)
             return
         }
         do {
             try FileManager.default.createDirectory(at: layout.dataDir, withIntermediateDirectories: true)
             try openLog()
         } catch {
-            status = .failed(String(format: L("The data folder cannot be created: %@"), layout.dataDir.path))
+            status = .failed(String(format: L("The data folder cannot be created: %@"), layout.dataDir.path), .inspect)
             return
         }
         status = .starting
@@ -207,12 +209,14 @@ public final class ServerController {
     }
 
     public func restart() {
+        guard status != .starting else { return }
         restarts = 0
         stop()
+        status = .starting
         // The supervisor escalates after 2 s; give the port that long to free up.
         Task {
             try? await Task.sleep(for: .seconds(2.5))
-            start()
+            if status == .starting { start() }
         }
     }
 
@@ -237,7 +241,7 @@ public final class ServerController {
             }
             await MainActor.run {
                 guard let self, case .starting = self.status else { return }
-                self.status = .failed(self.lastError ?? L("The server did not answer within 30 seconds."))
+                self.status = .failed(self.lastError ?? L("The server did not answer within 30 seconds."), .retry)
             }
         }
     }
@@ -280,12 +284,12 @@ public final class ServerController {
                     if !self.stopping { self.start() }
                 }
             } else if lastError?.contains("Address already in use") == true {
-                status = .failed(String(format: L("Ports %d to %d are used by other programs."), firstPort, layout.port))
+                status = .failed(String(format: L("Ports %d to %d are used by other programs."), firstPort, layout.port), .inspect)
             } else {
-                status = .failed(lastError ?? message)
+                status = .failed(lastError ?? message, .retry)
             }
         case .stopped:
-            if isRunning { status = .failed(lastError ?? L("The server stopped.")) }
+            if isRunning { status = .failed(lastError ?? L("The server stopped."), .retry) }
         default:
             break
         }

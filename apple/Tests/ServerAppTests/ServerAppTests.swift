@@ -82,7 +82,11 @@ struct ServerAppTests {
         let server = ServerController(layout: layout(dir), keys: FixedKey()) { _ in throw URLError(.cannotConnectToHost) }
         server.start()
         try await waitFor(seconds: 15) { if case .failed = server.status { true } else { false } }
-        #expect(server.status == .failed("bind 0.0.0.0:18999: address in use"))
+        #expect(server.status == .failed("bind 0.0.0.0:18999: address in use", .retry))
+        server.restart()
+        server.restart()
+        #expect(server.status == .starting)
+        server.stop()
     }
 
     /// Another program on the port: the next one is taken and kept (devices find it via Bonjour).
@@ -108,7 +112,7 @@ struct ServerAppTests {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("empty-\(UUID().uuidString)")
         let server = ServerController(layout: layout(dir), keys: FixedKey()) { _ in discovery }
         server.start()
-        guard case let .failed(message) = server.status else { Issue.record("expected failure"); return }
+        guard case let .failed(message, .reinstall) = server.status else { Issue.record("expected failure"); return }
         #expect(message.contains("missing"))
     }
 
