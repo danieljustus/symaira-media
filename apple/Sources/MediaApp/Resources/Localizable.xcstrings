@@ -3351,6 +3351,16 @@
         }
       }
     },
+    "Opens the YouTube search": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffnet die YouTube-Suche"
+          }
+        }
+      }
+    },
     "Opens the player": {
       "localizations": {
         "de": {
@@ -4277,6 +4287,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Suchen und anfragen"
+          }
+        }
+      }
+    },
+    "Search for the Trailer": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trailer suchen"
           }
         }
       }

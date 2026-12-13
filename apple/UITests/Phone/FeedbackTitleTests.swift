@@ -5,7 +5,8 @@ import XCTest
 final class FeedbackTitleTests: FeedbackTestCase {
     func testTitlePageShowsFactsLikeTheTVApp() {
         shelf("Filme")
-        let film = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sintel,'")).firstMatch
+        // The library tile, not the Continue tile above it: that one plays.
+        let film = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sintel,' AND NOT (label CONTAINS 'Fortsetzen')")).firstMatch
         XCTAssertTrue(film.waitForExistence(timeout: 10))
         film.tap()
         XCTAssertTrue(app.buttons["Abspielen"].firstMatch.waitForExistence(timeout: 10))
@@ -14,6 +15,8 @@ final class FeedbackTitleTests: FeedbackTestCase {
         for _ in 0..<6 where !information.isHittable { app.swipeUp() }
         XCTAssertTrue(information.exists, "information section")
         XCTAssertTrue(app.staticTexts["Colin Levy"].exists, "director from the facts")
+        // The demo names no trailer, so the page searches YouTube for it (D102).
+        XCTAssertTrue(app.buttons["Trailer suchen"].exists, "trailer search without a trailer")
         attach("feedback-title-facts")
     }
 

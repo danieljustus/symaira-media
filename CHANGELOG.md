@@ -9,6 +9,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Features
 
+- Search for the Trailer (D102): a film or series whose open data names no trailer shows
+  "Search for the Trailer" on the title page of iPhone, iPad, Mac and Apple TV; it opens the
+  YouTube search for its name, year and "Trailer" (on Apple TV in the YouTube app).
+
 - Watch while it downloads (D99, D100): a film the built-in Usenet engine downloads plays
   within seconds. The engine fetches the first article of every file first, then the articles
   at the position being watched; the server finds the film in a plain Matroska file or reads the

@@ -77,6 +77,15 @@ struct TitleFactsTests {
         #expect(try detail(facts: nil).facts == nil)
     }
 
+    /// Without a trailer in the open data the title page searches YouTube for one (D102).
+    @Test func theTrailerSearchKeepsNamesWithSymbolsInOneQuery() throws {
+        let url = Trailer.searchURL(name: "Fast & Furious + 7", year: 2015)
+        #expect(url.absoluteString == "https://www.youtube.com/results?search_query=Fast%20%26%20Furious%20%2B%207%202015%20Trailer")
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        #expect(query == [URLQueryItem(name: "search_query", value: "Fast & Furious + 7 2015 Trailer")])
+        #expect(Trailer.searchURL(name: "Ö", year: nil).absoluteString.hasSuffix("=%C3%96%20Trailer"))
+    }
+
     @Test func demoFilmsCarryOnlyVerifiableFacts() async throws {
         let demo = DemoService()
         let sintel = try await demo.title(id: 3)

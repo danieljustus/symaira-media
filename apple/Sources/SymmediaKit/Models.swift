@@ -526,6 +526,16 @@ public struct Trailer: Codable, Sendable, Hashable {
         self.youtubeId = youtubeId
         self.url = url
     }
+
+    /// A YouTube search for the trailer of a title whose open data names none (D102): name,
+    /// year and "Trailer". `&`, `+`, `=` and `#` in a name are escaped, or the query would break.
+    public static func searchURL(name: String, year: Int?) -> URL {
+        let query = [name, year.map(String.init), "Trailer"].compactMap { $0 }.joined(separator: " ")
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=#?")
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        return URL(string: "https://www.youtube.com/results?search_query=\(encoded)")!
+    }
 }
 
 /// A review score as the source writes it (`80%`, `73/100`, `8.7/10`).
