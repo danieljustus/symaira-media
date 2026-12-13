@@ -7,6 +7,10 @@ struct FixedKey: SecretKeySource {
     func key() throws -> String { String(repeating: "ab", count: 32) }
 }
 
+struct FailingKey: SecretKeySource {
+    func key() throws -> String { throw URLError(.userAuthenticationRequired) }
+}
+
 /// A stand-in `symmedia`: a shell script in a temporary helpers folder.
 func helpers(script: String) throws -> URL {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("serverapp-\(UUID().uuidString)", isDirectory: true)
@@ -114,6 +118,16 @@ struct ServerAppTests {
         server.start()
         guard case let .failed(message, .reinstall) = server.status else { Issue.record("expected failure"); return }
         #expect(message.contains("missing"))
+    }
+
+    /// "Show Log" is the only top-level action for this failure, so the log must exist and say why.
+    @Test func anUnreadableKeyIsLoggedForInspection() throws {
+        let dir = try helpers(script: "exec sleep 30")
+        let server = ServerController(layout: layout(dir), keys: FailingKey()) { _ in discovery }
+        server.start()
+        guard case let .failed(message, .inspect) = server.status else { Issue.record("expected inspect"); return }
+        let log = try String(contentsOf: layout(dir).logFile, encoding: .utf8)
+        #expect(log.contains(message))
     }
 
     @Test func onlyPrivateAddressesAreOffered() {

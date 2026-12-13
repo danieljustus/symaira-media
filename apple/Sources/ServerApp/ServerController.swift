@@ -185,14 +185,14 @@ public final class ServerController {
         do {
             key = try keys.key()
         } catch {
-            status = .failed(L("The key of the secret store could not be read from the keychain."), .inspect)
+            fail(L("The key of the secret store could not be read from the keychain."), .inspect)
             return
         }
         do {
             try FileManager.default.createDirectory(at: layout.dataDir, withIntermediateDirectories: true)
             try openLog()
         } catch {
-            status = .failed(String(format: L("The data folder cannot be created: %@"), layout.dataDir.path), .inspect)
+            fail(String(format: L("The data folder cannot be created: %@"), layout.dataDir.path), .inspect)
             return
         }
         status = .starting
@@ -284,7 +284,7 @@ public final class ServerController {
                     if !self.stopping { self.start() }
                 }
             } else if lastError?.contains("Address already in use") == true {
-                status = .failed(String(format: L("Ports %d to %d are used by other programs."), firstPort, layout.port), .inspect)
+                fail(String(format: L("Ports %d to %d are used by other programs."), firstPort, layout.port), .inspect)
             } else {
                 status = .failed(lastError ?? message, .retry)
             }
@@ -304,6 +304,15 @@ public final class ServerController {
         }
         log = try FileHandle(forWritingTo: layout.logFile)
         log?.seekToEndOfFile()
+    }
+
+    /// A failure the user has to look into: the menu offers "Show Log", so the log must exist
+    /// and name the reason (the keychain fails before the server ever wrote a line).
+    private func fail(_ message: String, _ recovery: Recovery) {
+        status = .failed(message, recovery)
+        guard recovery == .inspect else { return }
+        try? openLog()
+        write(DaemonLogLine(text: message, isError: true))
     }
 
     private func write(_ line: DaemonLogLine) {

@@ -3421,16 +3421,6 @@
         }
       }
     },
-    "Or type the address, for example 192.168.1.20:8484.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oder gib die Adresse ein, zum Beispiel 192.168.1.20:8484."
-          }
-        }
-      }
-    },
     "Order and visibility apply to the chosen profile on this Mac.": {
       "localizations": {
         "de": {
@@ -4537,16 +4527,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Server nicht erreichbar"
-          }
-        }
-      }
-    },
-    "Servers in this network appear on their own. Otherwise type the address, for example 192.168.1.20:8484.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Server in diesem Netzwerk erscheinen von selbst. Sonst gib die Adresse ein, zum Beispiel 192.168.1.20:8484."
           }
         }
       }

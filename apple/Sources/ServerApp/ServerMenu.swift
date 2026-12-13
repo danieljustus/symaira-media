@@ -103,8 +103,10 @@ struct ServerMenu: View {
                     }
                 }
             }
-            if server.status == .stopped || server.isRunning {
-                Button(server.status == .stopped ? L("Start Server") : L("Restart Server")) {
+            // After a failure the user fixed (port freed, keychain access allowed) this is the
+            // way back without quitting the app.
+            if server.status != .starting {
+                Button(server.isRunning ? L("Restart Server") : L("Start Server")) {
                     server.status == .stopped ? server.start() : server.restart()
                 }
             }
