@@ -2,8 +2,8 @@ import Foundation
 import Testing
 import TopShelfKit
 
-/// Top Shelf of the Apple TV app: links round-trip, links from elsewhere are refused, and the
-/// store keeps only the images its snapshot names.
+/// Top Shelf of the Apple TV app: links round-trip, links from elsewhere are refused, the store
+/// keeps only the images its rows name, and empty rows never reach the Home Screen.
 @MainActor @Suite struct TopShelfTests {
     @Test func linksRoundTripAndRefuseOthers() {
         for link in [TopShelfLink.play(titleId: 7, fileId: 42), .title(7)] {
@@ -22,12 +22,21 @@ import TopShelfKit
         let item = { (image: String?) in
             TopShelfSnapshot.Item(titleId: 1, fileId: 2, title: "Iron Man", subtitle: nil, progress: 0.4, image: image)
         }
-        try store.write(TopShelfSnapshot(sectionTitle: "Weiterschauen", items: [item("a.jpg")]), images: ["a.jpg": Data([1])])
-        let next = TopShelfSnapshot(sectionTitle: "Weiterschauen", items: [item("b.jpg")])
-        try store.write(next, images: ["b.jpg": Data([2])])
+        let suggestion = TopShelfSnapshot.Item(titleId: 3, fileId: nil, title: "Aviator", subtitle: nil, progress: nil, image: "c.jpg", poster: true)
+        let first = TopShelfSnapshot(sections: [.init(title: "Weiterschauen", items: [item("a.jpg")])])
+        try store.write(first, images: ["a.jpg": Data([1])])
+        let next = TopShelfSnapshot(sections: [
+            .init(title: "Weiterschauen", items: [item("b.jpg")]),
+            .init(title: "Merkliste", items: []),
+            .init(title: "Neu hinzugefügt", items: [suggestion]),
+        ])
+        #expect(next.sections.map(\.title) == ["Weiterschauen", "Neu hinzugefügt"], "an empty row is left out")
+        try store.write(next, images: ["b.jpg": Data([2]), "c.jpg": Data([3])])
         #expect(store.read() == next)
         #expect(!FileManager.default.fileExists(atPath: store.imageURL("a.jpg").path))
         #expect(FileManager.default.fileExists(atPath: store.imageURL("b.jpg").path))
+        #expect(FileManager.default.fileExists(atPath: store.imageURL("c.jpg").path))
+        #expect(TopShelfSnapshot(sections: [.init(title: "Merkliste", items: [])]).isEmpty)
         store.clear()
         #expect(store.read() == nil)
     }
