@@ -39,6 +39,16 @@ pub struct SvcTexts {
     pub group_downloads: &'static str,
     pub group_foreign: &'static str,
     pub edit: &'static str,
+    pub storage_heading: &'static str,
+    pub storage_hint: &'static str,
+    pub storage_free: &'static str,
+    pub storage_of: &'static str,
+    pub storage_reserve: &'static str,
+    pub state_low_space: &'static str,
+    pub low_space_hint: &'static str,
+    pub reserve_label: &'static str,
+    pub reserve_hint: &'static str,
+    pub save: &'static str,
     /// Per source: what for, what is missing without it.
     pub tmdb: (&'static str, &'static str),
     pub wikidata: (&'static str, &'static str),
@@ -78,6 +88,16 @@ pub const DE: SvcTexts = SvcTexts {
     group_downloads: "Download",
     group_foreign: "Fremder Server",
     edit: "Öffnen",
+    storage_heading: "Speicher",
+    storage_hint: "Laufwerke, auf die der Server schreibt. Die eingebauten Downloads lassen die Reserve frei: Ein neuer Download beginnt erst, wenn er samt Entpacken darüber Platz hat, ein laufender wartet an der Reserve, bis wieder Platz ist.",
+    storage_free: "frei",
+    storage_of: "von",
+    storage_reserve: "Reserve",
+    state_low_space: "Speicher knapp",
+    low_space_hint: "Weniger frei als die Reserve: Die eingebauten Downloads warten. Platz schaffen (Papierkorb leeren, Downloads entfernen) oder die Reserve senken.",
+    reserve_label: "Reserve in GB",
+    reserve_hint: "Platz, den die eingebauten Downloads nie belegen. Für Entpacken, Importe und Cover. 0 schaltet die Reserve aus.",
+    save: "Reserve speichern",
     tmdb: (
         "Cover, Hintergrundbilder und Beschreibungen für Filme und Serien (nur Anzeige, nie an Agenten)",
         "Filme ohne Bilddatei neben dem Film bleiben ohne Cover, Beschreibungen fehlen öfter",
@@ -131,6 +151,16 @@ pub const EN: SvcTexts = SvcTexts {
     group_downloads: "Download",
     group_foreign: "Outside server",
     edit: "Open",
+    storage_heading: "Storage",
+    storage_hint: "Drives the server writes to. The built-in downloads leave the reserve free: a new download starts only when it and its unpacking fit above it, a running one waits at the reserve until there is space again.",
+    storage_free: "free",
+    storage_of: "of",
+    storage_reserve: "reserve",
+    state_low_space: "Storage low",
+    low_space_hint: "Less free than the reserve: the built-in downloads wait. Make room (empty the trash, remove downloads) or lower the reserve.",
+    reserve_label: "Reserve in GB",
+    reserve_hint: "Space the built-in downloads never take. For unpacking, imports and covers. 0 turns the reserve off.",
+    save: "Save reserve",
     tmdb: (
         "Covers, backdrops and descriptions of movies and series (display only, never to agents)",
         "Movies without a picture file next to them have no cover, descriptions are missing more often",
@@ -174,6 +204,7 @@ fn badge(s: &SvcTexts, e: &Entry) -> Markup {
         Condition::Unreachable if e.attention => (s.state_unreachable, "critical"),
         Condition::Unreachable => (s.state_unreachable, "warning"),
         Condition::Disabled => (s.state_disabled, "neutral"),
+        Condition::LowSpace => (s.state_low_space, "critical"),
         Condition::Error => ("", "critical"),
     };
     html! {
@@ -198,8 +229,12 @@ pub(crate) async fn page(ctx: Ctx) -> Result<Response, PageError> {
     let s = t.svc;
     let state = ctx.state.clone();
     let entries = ctx.store(|store| crate::services::current(&state, store))?;
-    let (sources, adapters): (Vec<&Entry>, Vec<&Entry>) =
+    let (sources, rest): (Vec<&Entry>, Vec<&Entry>) =
         entries.iter().partition(|e| e.group == Group::Metadata);
+    let (drives, adapters): (Vec<&Entry>, Vec<&Entry>) =
+        rest.into_iter().partition(|e| e.group == Group::Storage);
+    let reserve_gb = ctx.store(|st| st.disk_reserve_gb())?;
+    let may_set_reserve = ctx.has(symmedia_domain::permissions::Permission::AcquisitionManage);
     let tmdb = sources.iter().find(|e| e.id == "tmdb");
     let key_set = tmdb.and_then(|e| e.key).unwrap_or(false);
     let content = html! {
@@ -248,6 +283,37 @@ pub(crate) async fn page(ctx: Ctx) -> Result<Response, PageError> {
             }))
             p.caption { (t.artwork_footer) }
         }
+        section.card #storage {
+            h2.card-heading { (s.storage_heading) }
+            p.caption { (s.storage_hint) }
+            @if drives.iter().any(|e| e.attention) {
+                p.notice { (icon("warning")) (s.low_space_hint) }
+            }
+            table.list {
+                tbody {
+                    @for e in &drives {
+                        tr data-service=(e.id) {
+                            td { span.code { (e.name) } }
+                            td {
+                                @if let Some(v) = &e.storage {
+                                    (bytes(v.free_bytes)) " " (s.storage_free) " " (s.storage_of) " " (bytes(v.total_bytes))
+                                    p.caption { (s.storage_reserve) " " (bytes(v.reserve_bytes)) }
+                                }
+                            }
+                            td { (badge(s, e)) }
+                        }
+                    }
+                }
+            }
+            @if may_set_reserve {
+                (api_form("/api/v1/acquisition/settings", "PUT", "reload", html! {
+                    (field(s.reserve_label, Some(s.reserve_hint), html! {
+                        input type="number" name="disk_reserve_gb" min="0" max="100000" step="1" value=(reserve_gb) data-type="int";
+                    }))
+                    div.actions { button.btn.primary type="submit" { (s.save) } }
+                }))
+            }
+        }
         section.card {
             h2.card-heading { (s.adapters_heading) }
             p.caption { (s.adapters_hint) }
@@ -284,4 +350,25 @@ pub(crate) async fn page(ctx: Ctx) -> Result<Response, PageError> {
         },
         content,
     ))
+}
+
+/// Decimal units as drives are sold: "33 MB", "4.6 TB".
+fn bytes(b: u64) -> String {
+    const UNITS: [(&str, u64); 4] = [
+        ("TB", 1_000_000_000_000),
+        ("GB", 1_000_000_000),
+        ("MB", 1_000_000),
+        ("kB", 1_000),
+    ];
+    for (unit, size) in UNITS {
+        if b >= size {
+            let v = b as f64 / size as f64;
+            return if v < 10.0 {
+                format!("{v:.1} {unit}")
+            } else {
+                format!("{v:.0} {unit}")
+            };
+        }
+    }
+    format!("{b} B")
 }

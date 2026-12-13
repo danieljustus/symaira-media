@@ -710,9 +710,7 @@
                 "attention": {
                   "type": "boolean"
                 },
-                "checked_at": {
-                  "type": "null"
-                },
+                "checked_at": {},
                 "detail": {
                   "type": "null"
                 },
@@ -731,6 +729,32 @@
                 },
                 "state": {
                   "type": "string"
+                },
+                "storage": {
+                  "properties": {
+                    "folders": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "free_bytes": {
+                      "type": "integer"
+                    },
+                    "reserve_bytes": {
+                      "type": "integer"
+                    },
+                    "total_bytes": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "folders",
+                    "free_bytes",
+                    "reserve_bytes",
+                    "total_bytes"
+                  ],
+                  "type": "object"
                 }
               },
               "required": [

@@ -234,6 +234,8 @@ struct Workspace: View {
                                 page(destination)
                             }
                         }
+                        // Pull down to sync with the server; reaches every scroll view of the tab.
+                        .refreshable { await model.refresh() }
                         .background(SymairaTokens.canvas)
                         .toolbar {
                             if model.destination == destination,

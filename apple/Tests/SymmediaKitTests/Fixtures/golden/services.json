@@ -67,6 +67,27 @@
         "name": "Wikimedia Commons",
         "since": null,
         "state": "unknown"
+      },
+      {
+        "attention": false,
+        "checked_at": 1767225600,
+        "detail": null,
+        "group": "storage",
+        "id": "storage:0",
+        "key": null,
+        "name": "<media-dir>/books, <media-dir>/movies, <media-dir>/series",
+        "since": null,
+        "state": "ok",
+        "storage": {
+          "folders": [
+            "<media-dir>/books",
+            "<media-dir>/movies",
+            "<media-dir>/series"
+          ],
+          "free_bytes": 1099511627776,
+          "reserve_bytes": 1099511627776,
+          "total_bytes": 1099511627776
+        }
       }
     ]
   },

@@ -1805,6 +1805,8 @@ pub(crate) struct AcquisitionSettings {
     default_quality_height: Option<u32>,
     /// Shadow mode (D23): searches and decisions without handover.
     shadow_mode: Option<bool>,
+    /// Free space the built-in engines leave on the drive, in GB (D104).
+    disk_reserve_gb: Option<u64>,
 }
 
 pub(crate) async fn update_settings(
@@ -1820,9 +1822,15 @@ pub(crate) async fn update_settings(
             "default_quality_height must be 0, 720, 1080 or 2160",
         ));
     }
+    if body.disk_reserve_gb.is_some_and(|g| g > 100_000) {
+        return Err(ApiError::invalid("disk_reserve_gb must be 0 to 100000"));
+    }
     let flag = |b: bool| if b { "1" } else { "0" };
-    let (torrent, shadow, quality) = state
+    let (torrent, shadow, quality, reserve) = state
         .with_store(|s| -> Result<_, StoreError> {
+            if let Some(g) = body.disk_reserve_gb {
+                s.set_setting(crate::storage::RESERVE_SETTING, &g.to_string())?;
+            }
             if let Some(t) = body.torrent_enabled {
                 s.set_setting(TORRENT_SETTING, flag(t))?;
             }
@@ -1836,12 +1844,14 @@ pub(crate) async fn update_settings(
                 s.torrent_enabled()?,
                 s.shadow_mode()?,
                 s.default_download_height()?,
+                s.disk_reserve_gb()?,
             ))
         })?
         .map_err(ApiError::internal)?;
-    Ok(api::ok(
-        json!({ "torrent_enabled": torrent, "shadow_mode": shadow, "default_quality_height": quality }),
-    ))
+    Ok(api::ok(json!({
+        "torrent_enabled": torrent, "shadow_mode": shadow, "default_quality_height": quality,
+        "disk_reserve_gb": reserve,
+    })))
 }
 
 pub(crate) async fn queue(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
@@ -1931,12 +1941,23 @@ pub(crate) async fn set_paused(
     .map_err(ApiError::internal)?
 }
 
-/// `DELETE /api/v1/queue/{id}`: stops a download and disables automatic reacquisition.
+#[derive(Deserialize, Default)]
+pub(crate) struct CancelQuery {
+    /// Delete what was fetched and keep the wish: it is searched and downloaded again later
+    /// (D104), e.g. to free space now.
+    #[serde(default)]
+    requeue: bool,
+}
+
+/// `DELETE /api/v1/queue/{id}`: stops a download and disables automatic reacquisition;
+/// with `?requeue=true` its files go and the wish waits for the next search instead.
 pub(crate) async fn cancel(
     State(state): State<AppState>,
     Path(key): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<CancelQuery>,
 ) -> Result<StatusCode, ApiError> {
     let id = api::parse_id(&key)?;
+    let requeue = query.requeue;
     tokio::task::spawn_blocking(move || -> Result<StatusCode, ApiError> {
         let _guard = state.handover.lock().map_err(ApiError::internal)?;
         let d = state
@@ -1957,7 +1978,7 @@ pub(crate) async fn cancel(
                 .with_store(|s| s.transfer_in_use(client.id, &d.client_ref, Some(d.id)))?
                 .map_err(ApiError::internal)?
         {
-            client_remove(&state, &client, &secret, &d.client_ref, false)
+            client_remove(&state, &client, &secret, &d.client_ref, requeue)
                 .map_err(|e| ApiError::conflict("client_failed", e))?;
         }
         state
@@ -1969,10 +1990,11 @@ pub(crate) async fn cancel(
                     params![d.id, auth::now()],
                 )?;
                 if let Some(w) = d.wanted_id {
+                    let wish = if requeue { "monitored" } else { "cancelled" };
                     tx.execute(
-                        "UPDATE wanted SET state = 'cancelled', updated_at = ?2 WHERE id = ?1
+                        "UPDATE wanted SET state = ?3, updated_at = ?2 WHERE id = ?1
                        AND state IN ('monitored', 'downloading')",
-                        params![w, auth::now()],
+                        params![w, auth::now(), wish],
                     )?;
                 }
                 tx.commit()?;
@@ -2209,9 +2231,11 @@ mod tests {
             "INSERT INTO download_client (id, name, kind, url, created_at)
                VALUES (1, 'External client', 'qbittorrent', 'http://qbit.invalid/media', 0),
                       (2, 'Second record', 'qbittorrent', 'http://QBIT.invalid:80/media/', 0);
-             INSERT INTO download (id, client_id, client_ref, name, protocol, state, created_at, updated_at)
-               VALUES (1, 1, 'shared', 'first', 'torrent', 'downloading', 0, 0),
-                      (2, 2, 'SHARED', 'second', 'torrent', 'queued', 0, 0);"
+             INSERT INTO wanted (id, kind, wikidata_id, name, state, created_at, updated_at)
+               VALUES (1, 'movie', 'Q1', 'Wish', 'downloading', 0, 0);
+             INSERT INTO download (id, client_id, client_ref, name, protocol, state, created_at, updated_at, wanted_id)
+               VALUES (1, 1, 'shared', 'first', 'torrent', 'downloading', 0, 0, NULL),
+                      (2, 2, 'SHARED', 'second', 'torrent', 'queued', 0, 0, 1);"
         ).unwrap()).unwrap();
         assert_eq!(
             set_paused(
@@ -2225,7 +2249,7 @@ mod tests {
             "transfer_shared"
         );
         assert_eq!(
-            cancel(State(state.clone()), Path("1".into()))
+            cancel(State(state.clone()), Path("1".into()), Default::default())
                 .await
                 .unwrap(),
             StatusCode::NO_CONTENT
@@ -2237,8 +2261,10 @@ mod tests {
                 assert!(s.delete_download_client(2).unwrap());
             })
             .unwrap();
+        // D104: back on the list; the wish waits for the next search instead of ending.
+        let requeue = axum::extract::Query(CancelQuery { requeue: true });
         assert_eq!(
-            cancel(State(state.clone()), Path("2".into()))
+            cancel(State(state.clone()), Path("2".into()), requeue)
                 .await
                 .unwrap(),
             StatusCode::NO_CONTENT
@@ -2249,6 +2275,14 @@ mod tests {
                 .unwrap(),
             "cancelled"
         );
+        let wish: String = state
+            .with_store(|s| {
+                s.conn()
+                    .query_row("SELECT state FROM wanted WHERE id = 1", [], |r| r.get(0))
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(wish, "monitored");
     }
 
     #[test]

@@ -482,6 +482,7 @@ struct ServerAttentionNotice: View {
         case "missing_key": L("no key, some movies have no cover")
         case "rejected": L("key refused")
         case "unreachable": L("unreachable")
+        case "low_space": L("storage almost full, downloads wait")
         default: L("last call failed")
         }
     }

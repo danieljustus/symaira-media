@@ -231,6 +231,7 @@ impl Store {
                 checked_at,
                 detail: http_status.map(|s| format!("HTTP {s}")),
                 key: source.needs_key().then_some(key_set),
+                storage: None,
             });
         }
         let adapter = |id: String,
@@ -255,6 +256,7 @@ impl Store {
                 checked_at: ok_at,
                 detail: error.clone().filter(|_| enabled),
                 key: None,
+                storage: None,
             }
         };
         for ix in self.indexers()? {
@@ -287,6 +289,25 @@ impl Store {
                 s.last_ok_at,
             ));
         }
+        for (i, v) in self.volumes()?.into_iter().enumerate() {
+            let low = v.below_reserve();
+            out.push(Entry {
+                id: format!("storage:{i}"),
+                name: v.folders.join(", "),
+                group: Group::Storage,
+                state: if low {
+                    Condition::LowSpace
+                } else {
+                    Condition::Ok
+                },
+                attention: low,
+                since: None,
+                checked_at: Some(now),
+                detail: None,
+                key: None,
+                storage: Some(v),
+            });
+        }
         for f in self.foreign_servers()? {
             out.push(adapter(
                 format!("foreign:{}", f.id),
@@ -311,6 +332,8 @@ pub enum Group {
     Downloads,
     /// Outside media servers the history comes from.
     Foreign,
+    /// The drives the server writes to, with the disk reserve (D104).
+    Storage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -325,6 +348,8 @@ pub enum Condition {
     /// The adapter's last call failed.
     Error,
     Disabled,
+    /// Less free space than the disk reserve: the built-in downloads wait.
+    LowSpace,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -340,6 +365,9 @@ pub struct Entry {
     pub detail: Option<String>,
     /// For sources with a key: whether one is stored (never the key).
     pub key: Option<bool>,
+    /// For drives: free, total and reserve in bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storage: Option<crate::storage::Volume>,
 }
 
 /// Writes what the network clients noted, then reads every service.

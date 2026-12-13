@@ -368,6 +368,9 @@ struct DiscoverPreview: View {
                     if let facts {
                         TitleFactsSections(detail: .preview(hit, facts: facts), mainFile: nil)
                     } else if loaded {
+                        // Without facts the trailer search still helps (D102); it needs nothing
+                        // but the name and the year.
+                        TitleFactsSections(detail: .preview(hit, facts: TitleFacts()), mainFile: nil)
                         Text(L("Wikidata names nothing more about this title.")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
                     } else {
                         ProgressView(L("Loading the title…")).symairaText(.secondary)

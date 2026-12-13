@@ -62,6 +62,7 @@ pub mod selfservice;
 pub mod server;
 pub mod services;
 pub mod status;
+pub mod storage;
 pub mod store;
 pub mod title_facts;
 pub mod together;

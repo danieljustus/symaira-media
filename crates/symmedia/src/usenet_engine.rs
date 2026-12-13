@@ -124,6 +124,11 @@ struct Inner {
     servers: Vec<UsenetServer>,
     workers: HashMap<i64, usize>,
     resting: HashMap<i64, Instant>,
+    /// Bytes that may still be written above the disk reserve (D104) and when that was read;
+    /// `None` inside: unknown, no limit. New jobs take their share when they start.
+    room: Option<(Instant, Option<u64>)>,
+    /// The last claim left work undone for want of space: workers wait instead of ending.
+    held_for_space: bool,
 }
 
 impl Inner {
@@ -149,11 +154,27 @@ impl Inner {
         // the first article of each file, then the rest in order.
         let mut order: Vec<i64> = self.jobs.keys().copied().collect();
         order.sort_by_key(|id| self.jobs[id].focus.is_none());
+        let mut room = self.room.and_then(|(_, r)| r);
+        self.held_for_space = false;
         for job_id in order {
             let Some(job) = self.jobs.get_mut(&job_id) else {
                 continue;
             };
             if job.paused {
+                continue;
+            }
+            // The reserve (D104): nothing is written into it; a job that has not begun starts
+            // only when it and its unpacked copy fit above it.
+            let begun = job.started || job.done > 0;
+            // ponytail: twice the download size stands for the unpack; a release without
+            // archives needs less. Upgrade: read the NZB's file names.
+            let need = if begun {
+                1
+            } else {
+                job.total.saturating_mul(2).max(1)
+            };
+            if room.is_some_and(|r| r < need) {
+                self.held_for_space = true;
                 continue;
             }
             let pick = job
@@ -164,6 +185,12 @@ impl Inner {
             if let Some(i) = pick {
                 job.segs[i].state = SegState::InFlight;
                 job.started = true;
+                if !begun {
+                    room = room.map(|r| r.saturating_sub(need));
+                    if let Some((at, _)) = self.room {
+                        self.room = Some((at, room));
+                    }
+                }
                 return Some((job_id, i));
             }
         }
@@ -420,6 +447,7 @@ fn worker(state: &AppState, engine: &Arc<Engine>, server: &UsenetServer) {
         if engine.stop.load(Ordering::SeqCst) {
             break;
         }
+        refresh_room(state, engine);
         let claimed = {
             let mut inner = engine.lock();
             if inner.resting(server.id) {
@@ -433,6 +461,10 @@ fn worker(state: &AppState, engine: &Arc<Engine>, server: &UsenetServer) {
             }
         };
         let Some((job_id, index, message_id, file, dir)) = claimed else {
+            // Waiting for space is no idleness: the work comes back when space does.
+            if engine.lock().held_for_space {
+                idle_since = Instant::now();
+            }
             if idle_since.elapsed() > IDLE {
                 break;
             }
@@ -460,6 +492,30 @@ fn worker(state: &AppState, engine: &Arc<Engine>, server: &UsenetServer) {
     if let Some(n) = inner.workers.get_mut(&server.id) {
         *n = n.saturating_sub(1);
     }
+}
+
+/// How often the free space is read again; the reserve is large against what a few seconds of
+/// downloading write.
+const ROOM_TTL: Duration = Duration::from_secs(10);
+
+/// Reads the free space of the download folder once per [`ROOM_TTL`], outside the lock.
+fn refresh_room(state: &AppState, engine: &Engine) {
+    let dir = {
+        let inner = engine.lock();
+        if inner.room.is_some_and(|(at, _)| at.elapsed() < ROOM_TTL) {
+            return;
+        }
+        inner.jobs.values().next().map(|j| j.dir.clone())
+    };
+    let reserve = state
+        .with_store(|s| s.disk_reserve_bytes())
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(crate::storage::DEFAULT_RESERVE_GB * crate::storage::GB);
+    let room = dir
+        .and_then(|d| crate::storage::free_bytes(&d))
+        .map(|free| free.saturating_sub(reserve));
+    engine.lock().room = Some((Instant::now(), room));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1579,6 +1635,46 @@ mod tests {
                 ..ClientOptions::default()
             },
         }
+    }
+
+    /// D104: with too little room above the reserve a new job waits while a begun one goes
+    /// on; at the reserve nothing is claimed and the workers stay to wait for space.
+    #[test]
+    fn the_disk_reserve_holds_new_jobs_and_stops_at_its_edge() {
+        let (_, small) = post("s", "small.bin", &data(1000), 500);
+        let (_, big) = post("b", "big.bin", &data(4000), 500);
+        let mut inner = Inner::default();
+        let mut begun = load_job("/tmp/x", &small, &[]).unwrap();
+        begun.started = true;
+        inner.jobs.insert(1, load_job("/tmp/y", &big, &[]).unwrap());
+        inner.jobs.insert(2, begun);
+        let server = UsenetServer {
+            id: 9,
+            name: "n".into(),
+            host: "h".into(),
+            port: 119,
+            tls: false,
+            username: None,
+            connections: 1,
+            priority: 0,
+            enabled: true,
+            last_error: None,
+            last_ok_at: None,
+            has_password: false,
+        };
+        let big_total = inner.jobs[&1].total;
+        // Room for the begun job, not for the new one and its unpacked copy.
+        inner.room = Some((Instant::now(), Some(big_total)));
+        assert_eq!(inner.claim(&server).map(|(j, _)| j), Some(2));
+        assert!(inner.held_for_space);
+        // Enough room: the new job starts and takes its share.
+        inner.room = Some((Instant::now(), Some(big_total * 3)));
+        assert_eq!(inner.claim(&server).map(|(j, _)| j), Some(1));
+        assert_eq!(inner.room.and_then(|(_, r)| r), Some(big_total));
+        // At the reserve nothing goes on.
+        inner.room = Some((Instant::now(), Some(0)));
+        assert_eq!(inner.claim(&server), None);
+        assert!(inner.held_for_space);
     }
 
     fn add_server(state: &AppState, name: &str, port: u16, priority: u32, connections: u32) {

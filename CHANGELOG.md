@@ -9,6 +9,16 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Features
 
+- Disk reserve (D104): the built-in downloads leave 50 GB free (adjustable on the services
+  page). A new download starts only when it and its unpacking fit above the reserve, a running
+  one waits at the reserve and goes on by itself once there is space. The services page lists
+  every drive with free space and reserve and marks it when space runs low.
+- Cancelling a download can delete what was fetched and keep the wish on the list
+  (`DELETE /api/v1/queue/{id}?requeue=true`).
+- Pull to refresh on iPhone and iPad reloads the page and the account from the server.
+- The preview of a title outside the library offers the trailer search even when Wikidata
+  knows nothing more about it.
+
 - Services page (D103): the web lists every outside service with what it is for, what is
   missing without it and its last real answer (no key, key refused, unreachable since …), and
   takes the TMDB key. Indexers, download ways, news servers and outside servers show whether

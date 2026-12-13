@@ -557,6 +557,13 @@ public final class AppModel {
         Task { await refreshAccount() }
     }
 
+    /// Pull to refresh on iPhone and iPad: the pages load again (their tasks follow
+    /// `reloadToken`), the spinner stays until account, profiles and service notices are back.
+    public func refresh() async {
+        reloadToken += 1
+        await refreshAccount()
+    }
+
     /// Runs a server call. A revoked device ends the pairing; a transport error marks the server
     /// unreachable until the next call succeeds.
     public func call<T: Sendable>(_ operation: @Sendable (MediaService) async throws -> T) async throws -> T {
