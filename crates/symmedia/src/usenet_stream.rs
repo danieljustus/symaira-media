@@ -865,7 +865,9 @@ mod tests {
         }
         let film = std::fs::read(SAMPLE).unwrap();
         let files = vec![("Film.2020.German.1080p.mkv".to_owned(), film.clone())];
-        let env = env(&files, Duration::ZERO).await;
+        // As in the RAR case, keep articles in flight while the stream opens. A fast
+        // loopback download can finish and leave the engine before consider runs.
+        let env = env(&files, Duration::from_millis(30)).await;
         let (state, download) = (env.state.clone(), env.download);
         let (file, rel, _, stream) = streamed(&state, download).await;
         assert_eq!(stream, Some(download));
