@@ -278,11 +278,18 @@ public final class AppModel {
     private let store: CredentialStore
     private let makeService: @Sendable (StoredServer) -> MediaService
     private let makeDemo: @Sendable () -> MediaService
+    /// Whether the paired server answers at an address (a quick look, a few seconds).
+    private let answers: @Sendable (URL, String) async -> Bool
+    /// The service talks to the server's address from outside instead of the home address.
+    public private(set) var outside = false
+    /// Counts address switches, so calls that failed together switch only once.
+    private var addressRevision = 0
 
     public init(
         store: CredentialStore,
         makeService: @escaping @Sendable (StoredServer) -> MediaService = { LiveMediaService(server: $0) },
         makeDemo: @escaping @Sendable () -> MediaService = { DemoService() },
+        answers: @escaping @Sendable (URL, String) async -> Bool = { await Pairing.answers(at: $0, serverId: $1) },
         offlineFolder: URL? = nil
     ) {
         #if !os(tvOS)
@@ -294,6 +301,7 @@ public final class AppModel {
         self.store = store
         self.makeService = makeService
         self.makeDemo = makeDemo
+        self.answers = answers
         #if !os(tvOS)
         downloads.endPlaybackSlot = { [weak self] playback in
             _ = try? await self?.service?.stopPlayback(playback)
@@ -388,8 +396,50 @@ public final class AppModel {
 
     /// Scene became active or the app just connected: lets the self-build app fetch (M4 phase 6).
     public func becameActive() async {
-        guard phase == .connected, !isDemo, let onActive else { return }
+        guard phase == .connected, !isDemo else { return }
+        await checkAddress()
+        guard let onActive else { return }
         await onActive()
+    }
+
+    // MARK: Home and outside
+
+    /// The address in use does not answer (left home, or came back): the other one, if this
+    /// server answers there (TestFlight feedback ACbb8gJiwCMy25csOhk49QA).
+    private func checkAddress() async {
+        guard let server, server.remoteURL != nil else { return }
+        let revision = addressRevision
+        let current = outside ? server.remoteURL ?? server.url : server.url
+        if await answers(current, server.serverId) { return }
+        _ = await switchAddress(after: revision)
+    }
+
+    /// Moves the service to the other address when the server answers there. True when calls
+    /// should try again: switched now, or already switched by a call that failed alongside.
+    private func switchAddress(after revision: Int) async -> Bool {
+        if revision != addressRevision { return true }
+        guard !isDemo, let server, let remote = server.remoteURL else { return false }
+        let target = outside ? server.url : remote
+        guard await answers(target, server.serverId) else { return false }
+        if revision != addressRevision { return true }
+        outside.toggle()
+        addressRevision += 1
+        service = makeService(outside ? server.reached(at: remote) : server)
+        return true
+    }
+
+    /// Keeps the address from outside that the server names now (none while remote access is off).
+    private func learnAddress(from me: Me) {
+        guard !isDemo, var server, server.remoteURL != me.remoteUrl else { return }
+        server.remoteURL = me.remoteUrl
+        self.server = server
+        try? store.save(server)
+        // Learned from outside: follow a changed address, or go home when there is none now.
+        if outside {
+            outside = me.remoteUrl != nil
+            addressRevision += 1
+            service = makeService(me.remoteUrl.map(server.reached(at:)) ?? server)
+        }
     }
 
     public func start() async {
@@ -409,6 +459,8 @@ public final class AppModel {
             return
         }
         connect(stored)
+        // Away from home the first call would wait for the home address to time out.
+        await checkAddress()
         await refreshAccount()
         consumePendingWatchLink()
     }
@@ -444,6 +496,8 @@ public final class AppModel {
 
     private func connect(_ stored: StoredServer) {
         server = stored
+        outside = false
+        addressRevision += 1
         service = makeService(stored)
         destination = .home
         openTitle = nil
@@ -487,6 +541,7 @@ public final class AppModel {
         }
         let firstLoad = self.me == nil
         self.me = me
+        learnAddress(from: me)
         profiles = try? await call { try await $0.profiles() }
         // Only the owner can fix a key, and only in the web; older servers answer 404.
         serviceProblems = !isDemo && me.permissions.has(.serverManage)
@@ -568,6 +623,18 @@ public final class AppModel {
     /// unreachable until the next call succeeds.
     public func call<T: Sendable>(_ operation: @Sendable (MediaService) async throws -> T) async throws -> T {
         guard let service else { throw APIError.transport("not connected") }
+        let revision = addressRevision
+        do {
+            return try await attempt(operation, on: service)
+        } catch let error as APIError {
+            // Left home or came back: once more at the server's other address.
+            guard case .transport = error, await switchAddress(after: revision), let moved = self.service else { throw error }
+            return try await attempt(operation, on: moved)
+        }
+    }
+
+    private func attempt<T: Sendable>(_ operation: @Sendable (MediaService) async throws -> T,
+                                      on service: MediaService) async throws -> T {
         do {
             let value = try await operation(service)
             reachable = true

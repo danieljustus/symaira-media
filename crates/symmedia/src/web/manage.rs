@@ -396,16 +396,18 @@ pub(crate) async fn accounts(ctx: Ctx) -> Result<Response, PageError> {
 
 pub(crate) async fn server(ctx: Ctx) -> Result<Response, PageError> {
     let t = ctx.t;
-    let (remote, language, country, server_name, tmdb_set, posters_missing) = ctx.store(|s| {
-        Ok((
-            s.server_policy()?.remote_access_enabled,
-            s.language()?,
-            s.country()?,
-            s.server_name()?,
-            s.tmdb_key_set()?,
-            s.posters_need_tmdb_key()?,
-        ))
-    })?;
+    let (remote, remote_url, language, country, server_name, tmdb_set, posters_missing) = ctx
+        .store(|s| {
+            Ok((
+                s.server_policy()?.remote_access_enabled,
+                s.remote_url()?,
+                s.language()?,
+                s.country()?,
+                s.server_name()?,
+                s.tmdb_key_set()?,
+                s.posters_need_tmdb_key()?,
+            ))
+        })?;
     let transcoding = ctx.state.transcoding().clone();
     let content = html! {
         section.card {
@@ -425,6 +427,10 @@ pub(crate) async fn server(ctx: Ctx) -> Result<Response, PageError> {
                 }))
                 label.check { input type="checkbox" name="remote_access_enabled" checked[remote]; span { (t.remote_access) } }
                 p.caption { (t.remote_access_footer) }
+                (field(t.remote_url, Some(t.remote_url_hint), html! {
+                    input type="url" name="remote_url" value=(remote_url.unwrap_or_default())
+                        placeholder="https://media.example.org" data-type="clearable";
+                }))
                 div.actions { button.btn.primary type="submit" { (t.save_settings) } }
             }))
         }

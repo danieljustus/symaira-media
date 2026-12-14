@@ -83,6 +83,9 @@ public struct Me: Codable, Sendable, Hashable {
     /// Kinds of the libraries this account may see (`movie`, `series`, `book`, `audiobook`);
     /// only `GET /api/v1/me` sends them, older servers never (then: films and series, D61).
     public var mediaKinds: [String]? = nil
+    /// The server's address from outside the home network, while remote access is on; older
+    /// servers never send it.
+    public var remoteUrl: URL? = nil
 
     /// The owner cannot delete the own account (R54).
     public var canDeleteAccount: Bool { account.kind != "owner" }

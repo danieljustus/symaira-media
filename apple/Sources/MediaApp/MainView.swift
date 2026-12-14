@@ -433,7 +433,8 @@ struct HomePage: View {
                 }
             }
             .topoProtectedUnlessLoaded(state)
-            if showsVideo { TonightSection() }
+            // Without a server Tonight fails too; one notice is enough (as on iPhone, D88).
+            if case .failed = state {} else if showsVideo { TonightSection() }
             if !onWatchlist.isEmpty {
                 VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
                     Button { model.showingWatchlist = true } label: {

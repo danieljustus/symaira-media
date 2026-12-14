@@ -40,6 +40,7 @@
       "streams_max": null
     },
     "profile_id": 1,
+    "remote_url": null,
     "schema_version": 1
   },
   "method": "GET",

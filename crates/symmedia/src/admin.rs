@@ -389,18 +389,20 @@ pub(crate) async fn get_settings(State(state): State<AppState>) -> Result<Json<V
     let policy = state
         .with_store(|s| s.server_policy())?
         .map_err(ApiError::internal)?;
-    let (language, country, server_name, tmdb_set) = state
+    let (language, country, server_name, tmdb_set, remote_url) = state
         .with_store(|s| -> Result<_, crate::store::StoreError> {
             Ok((
                 s.language()?,
                 s.country()?,
                 s.server_name()?,
                 s.tmdb_key_set()?,
+                s.remote_url()?,
             ))
         })?
         .map_err(ApiError::internal)?;
     Ok(api::ok(json!({
         "remote_access_enabled": policy.remote_access_enabled,
+        "remote_url": remote_url,
         "language": language,
         "country": country,
         "server_name": server_name,
@@ -414,6 +416,8 @@ pub const LANGUAGES: &[&str] = &["de", "en"];
 #[derive(Deserialize)]
 pub struct UpdateSettings {
     remote_access_enabled: Option<bool>,
+    /// Address from outside; an empty string clears it.
+    remote_url: Option<String>,
     language: Option<String>,
     country: Option<String>,
     server_name: Option<String>,
@@ -430,6 +434,38 @@ pub fn valid_tmdb_key(key: &str) -> bool {
         && key
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
+
+/// The address from outside: HTTPS, or plain HTTP only inside a Tailscale tailnet (100.64.0.0/10
+/// or a `ts.net` name), whose WireGuard tunnel already encrypts. Without a path, query or user.
+pub fn valid_remote_url(url: &str) -> bool {
+    let (rest, tls) = if let Some(rest) = url.strip_prefix("https://") {
+        (rest, true)
+    } else if let Some(rest) = url.strip_prefix("http://") {
+        (rest, false)
+    } else {
+        return false;
+    };
+    let authority = rest.strip_suffix('/').unwrap_or(rest);
+    if url.len() > 255
+        || !authority
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b))
+    {
+        return false;
+    }
+    let host = match authority.split_once(':') {
+        Some((host, port)) if port.parse::<u16>().is_ok_and(|p| p > 0) => host,
+        Some(_) => return false,
+        None => authority,
+    };
+    if host.is_empty() || host.starts_with('.') || host.ends_with('.') {
+        return false;
+    }
+    tls || host.to_ascii_lowercase().ends_with(".ts.net")
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]))
 }
 
 pub fn valid_country(country: &str) -> bool {
@@ -460,6 +496,15 @@ pub(crate) async fn update_settings(
             "server_name must be 1 to 63 bytes without leading or trailing spaces",
         ));
     }
+    let remote_url = body
+        .remote_url
+        .as_deref()
+        .map(|u| u.trim().trim_end_matches('/'));
+    if remote_url.is_some_and(|u| !u.is_empty() && !valid_remote_url(u)) {
+        return Err(ApiError::invalid(
+            "remote_url must be an https:// address, or http:// inside a Tailscale network",
+        ));
+    }
     let tmdb_key = body.tmdb_api_key.as_deref().map(str::trim);
     if tmdb_key.is_some_and(|k| !valid_tmdb_key(k)) {
         // The answer never repeats the key.
@@ -478,6 +523,10 @@ pub(crate) async fn update_settings(
                 }
             }
             s.set_remote_access(enabled).map_err(ApiError::internal)?;
+        }
+        if let Some(url) = remote_url {
+            s.set_setting("remote_url", url)
+                .map_err(ApiError::internal)?;
         }
         if let Some(language) = &body.language {
             s.set_setting("language", language)

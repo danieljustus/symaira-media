@@ -1013,8 +1013,14 @@ async fn me(
     Extension(caller): Extension<Caller>,
 ) -> Result<Json<Value>, ApiError> {
     use crate::library::LibraryKind;
-    let libraries = state
-        .with_store(|s| s.list_libraries(&caller.effective.libraries))?
+    let (libraries, policy, remote_url) = state
+        .with_store(|s| -> Result<_, crate::store::StoreError> {
+            Ok((
+                s.list_libraries(&caller.effective.libraries)?,
+                s.server_policy()?,
+                s.remote_url()?,
+            ))
+        })?
         .map_err(ApiError::internal)?;
     let kinds: Vec<&str> = [
         LibraryKind::Movie,
@@ -1028,6 +1034,9 @@ async fn me(
     .collect();
     let mut payload = me_payload(&caller);
     payload["media_kinds"] = json!(kinds);
+    // Only to signed-in devices and only while the server answers from outside: the apps switch
+    // to it when the home address does not answer (TestFlight feedback ACbb8gJiwCMy25csOhk49QA).
+    payload["remote_url"] = json!(remote_url.filter(|_| policy.remote_access_enabled));
     Ok(api::ok(payload))
 }
 
@@ -2204,6 +2213,69 @@ mod tests {
             "{:06}",
             totp::code_at(&secret, totp::step_at(auth::now()), totp::DIGITS)
         )
+    }
+
+    /// The address from outside reaches signed-in apps only while remote access is on
+    /// (TestFlight feedback ACbb8gJiwCMy25csOhk49QA).
+    #[tokio::test]
+    async fn remote_url_for_signed_in_apps() {
+        use crate::admin::valid_remote_url;
+        for ok in [
+            "https://media.example.org",
+            "https://media.example.org:8443",
+            "http://100.101.102.103:8484",
+            "http://mini.tail1234.ts.net:8484",
+        ] {
+            assert!(valid_remote_url(ok), "{ok}");
+        }
+        for bad in [
+            "http://192.168.1.5:8484",
+            "http://media.example.org",
+            "https://media.example.org/path",
+            "https://user@media.example.org",
+            "https://media.example.org:0",
+            "https://",
+            "ftp://media.example.org",
+        ] {
+            assert!(!valid_remote_url(bad), "{bad}");
+        }
+
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let patch = |url: &str| {
+            request(
+                "PATCH",
+                "/api/v1/settings",
+                Some(&owner),
+                json!({"remote_url": url}),
+            )
+        };
+        let (status, _) = send(&app, patch("http://192.168.1.5:8484")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = send(&app, patch(" https://media.example.org/ ")).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, settings) = send(
+            &app,
+            request("GET", "/api/v1/settings", Some(&owner), json!(null)),
+        )
+        .await;
+        assert_eq!(settings["remote_url"], "https://media.example.org");
+
+        let me = || request("GET", "/api/v1/me", Some(&owner), json!(null));
+        let (_, body) = send(&app, me()).await;
+        assert_eq!(body["remote_url"], Value::Null);
+        state
+            .with_store(|s| s.set_remote_access(true))
+            .unwrap()
+            .unwrap();
+        let (_, body) = send(&app, me()).await;
+        assert_eq!(body["remote_url"], "https://media.example.org");
+
+        let (status, _) = send(&app, patch("")).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, body) = send(&app, me()).await;
+        assert_eq!(body["remote_url"], Value::Null);
     }
 
     /// D50: remote access only when every management account has a second factor.

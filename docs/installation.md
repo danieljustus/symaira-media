@@ -120,6 +120,8 @@ Fernzugriff schaltest du unter Server ein. Vorher brauchen alle Konten mit Verwa
 - **Reverse-Proxy** mit HTTPS vor Port 8484, zum Beispiel Caddy: `media.example.org { reverse_proxy 127.0.0.1:8484 }`. Der Proxy muss `X-Forwarded-For` setzen (Caddy macht das selbst), sonst hält der Server alle Zugriffe für lokal.
 - **Tailscale**: Zugriffe aus dem Tailnet (100.x) gelten als fern, Gäste brauchen also das Recht „Fernzugriff“.
 
+Trag die Adresse danach unter Server bei „Adresse von unterwegs“ ein: die HTTPS-Adresse des Proxys oder die Tailscale-Adresse des Servers (`http://100.x.y.z:8484` oder `http://<name>.<tailnet>.ts.net:8484`; einfaches HTTP nur im Tailnet, dessen Tunnel schon verschlüsselt). Angemeldete Apps lernen die Adresse beim nächsten Start im Heimnetz. Antwortet die Heimadresse nicht, etwa im Mobilfunk, wechseln sie von selbst dorthin und zurück, sobald sie wieder zu Hause sind. Neu koppeln musst du dafür nichts. Mit Tailscale braucht jedes Gerät die Tailscale-App und dasselbe Tailnet; das Apple TV kann Tailscale ebenfalls.
+
 ## Transcoding
 
 Der Server spielt Dateien wenn möglich direkt oder neu verpackt ab und wandelt nur um, wenn das Gerät das Format nicht kann. Unter Server siehst du den Encoder und wie viele Videoumwandlungen gleichzeitig laufen dürfen. Auf Linux ist die Voreinstellung 1; mit `SYMMEDIA_MAX_VIDEO_TRANSCODES` kannst du sie erhöhen, wenn dein Rechner mehr schafft (Messwerte in `research/spikes/s2/README.md`).

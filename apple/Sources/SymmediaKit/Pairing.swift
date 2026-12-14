@@ -9,14 +9,26 @@ public struct StoredServer: Codable, Sendable, Hashable {
     public var token: String
     public var deviceId: Int
     public var accountName: String
+    /// The address from outside the home network, learned from `GET /api/v1/me`; the app
+    /// switches to it when `url` does not answer (TestFlight feedback ACbb8gJiwCMy25csOhk49QA).
+    public var remoteURL: URL?
 
-    public init(url: URL, serverId: String, name: String, token: String, deviceId: Int, accountName: String) {
+    public init(url: URL, serverId: String, name: String, token: String, deviceId: Int, accountName: String,
+                remoteURL: URL? = nil) {
         self.url = url
         self.serverId = serverId
         self.name = name
         self.token = token
         self.deviceId = deviceId
         self.accountName = accountName
+        self.remoteURL = remoteURL
+    }
+
+    /// The same pairing reached at another address; the token stays.
+    public func reached(at address: URL) -> StoredServer {
+        var copy = self
+        copy.url = address
+        return copy
     }
 }
 
@@ -36,6 +48,20 @@ public enum PairingMethod: Sendable {
 public enum Pairing {
     public static func discovery(at server: URL, session: URLSession = .shared) async throws -> Discovery {
         try await APIClient(base: server, session: session).get("/api/v1/discovery")
+    }
+
+    /// Whether this very server answers at `address` within a few seconds: a quick look before
+    /// switching between the home address and the one from outside.
+    public static func answers(at address: URL, serverId: String, timeout: TimeInterval = 4,
+                               session: URLSession = .shared) async -> Bool {
+        guard let url = try? APIClient(base: address).url(path: "/api/v1/discovery") else { return false }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let info = try? APIClient.decoder.decode(Discovery.self, from: data) else { return false }
+        return info.serverId == serverId
     }
 
     /// Checks the server, pairs and returns what to store. `expectedServerId` comes from a link

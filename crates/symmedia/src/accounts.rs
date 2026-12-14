@@ -525,6 +525,12 @@ impl Store {
         Ok(self.setting("language")?.unwrap_or_else(|| "en".into()))
     }
 
+    /// Address of this server from outside the home network (a reverse proxy or Tailscale);
+    /// the apps switch to it when the home address does not answer.
+    pub fn remote_url(&self) -> Result<Option<String>, StoreError> {
+        Ok(self.setting("remote_url")?.filter(|u| !u.is_empty()))
+    }
+
     pub fn set_remote_access(&self, enabled: bool) -> Result<(), StoreError> {
         self.conn().execute(
             "INSERT INTO server_setting (key, value) VALUES ('remote_access_enabled', ?1)

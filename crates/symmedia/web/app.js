@@ -88,7 +88,8 @@ function state(name) {
 }
 
 // Collects named fields as JSON. data-type: int, float, list, set, upper, json, ref (Wikidata
-// Q-id or TVmaze number). data-option puts the field into the nested `options` object.
+// Q-id or TVmaze number), clearable (sent even when empty, so the server can clear it).
+// data-option puts the field into the nested `options` object.
 function payload(form) {
   // Path map: two visible fields become one JSON entry.
   const map = form.querySelector("[data-path-map]");
@@ -117,6 +118,10 @@ function payload(form) {
     const value = el.type === "password" || el.dataset.secret !== undefined ? el.value : el.value.trim();
     if (type === "list") {
       target[el.name] = value.split(/[\s,;]+/).filter(Boolean).map((v) => v.toLowerCase());
+      continue;
+    }
+    if (type === "clearable") {
+      target[el.name] = value;
       continue;
     }
     if (value === "") continue;

@@ -65,6 +65,17 @@ final class FakeService: MediaService, @unchecked Sendable {
     }
 }
 
+/// A flag a `@Sendable` closure reads while the test changes it.
+final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Bool
+    init(_ value: Bool) { stored = value }
+    var value: Bool {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}
+
 @MainActor
 @Suite("App model")
 struct AppModelTests {
@@ -91,6 +102,42 @@ struct AppModelTests {
         await model.start()
         #expect(model.phase == .connected)
         #expect(model.preferredLanguages == ["eng", "ger"])
+    }
+
+    /// Away from home the app reaches the same server at the address from outside that the
+    /// server named, and back home again (TestFlight feedback ACbb8gJiwCMy25csOhk49QA).
+    @Test func awayFromHomeTheAddressFromOutsideIsUsed() async throws {
+        let outsideURL = URL(string: "https://media.example.org")!
+        let home = FakeService(rights: ["play"])
+        let away = FakeService(rights: ["play"])
+        home.me.remoteUrl = outsideURL
+        away.me.remoteUrl = outsideURL
+        let store = MemoryCredentialStore(Self.server)
+        let homeAnswers = LockedFlag(true)
+        let model = AppModel(
+            store: store,
+            makeService: { $0.url == outsideURL ? away : home },
+            answers: { url, id in id == "abc" && (url == outsideURL || homeAnswers.value) },
+            offlineFolder: FileManager.default.temporaryDirectory.appending(path: "offline-\(UUID().uuidString)")
+        )
+        // At home the server names its address from outside; the app keeps it.
+        await model.start()
+        #expect(!model.outside)
+        #expect(try store.load()?.remoteURL == outsideURL)
+
+        // Left home: the failed call is answered from outside, the notice never shows.
+        home.failure = .transport("offline")
+        homeAnswers.value = false
+        let titles = try await model.call { try await $0.titles(query: nil, kind: nil) }
+        #expect(titles.isEmpty && model.outside && model.reachable)
+        #expect(away.calls.contains("titles"))
+
+        // Back home while the way from outside is down: the next call moves back home.
+        home.failure = nil
+        homeAnswers.value = true
+        away.failure = .transport("tunnel down")
+        _ = try await model.call { try await $0.titles(query: nil, kind: nil) }
+        #expect(!model.outside)
     }
 
     @Test func pairingFinishesItsFirstLoadWhenTheCallerGoesAway() async {

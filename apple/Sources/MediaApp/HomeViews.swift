@@ -179,7 +179,9 @@ struct HomeFeed: View {
                 }
                 ServerAttentionNotice()
                 continueRow
-                if showsVideo { TonightSection() }
+                // Without a server Tonight fails too; one notice with its retry is enough
+                // (TestFlight feedback ACbb8gJiwCMy25csOhk49QA).
+                if case .failed = state {} else if showsVideo { TonightSection() }
                 watchlistShelf
                 SymairaPageState(state: state, loading: L("Loading the library…"), retry: { Task { await load() } }) { titles in
                     let visible = titles.filter { title in model.mediaShelves.contains { $0.contains(title) } }

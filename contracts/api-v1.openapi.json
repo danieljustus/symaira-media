@@ -615,6 +615,9 @@
           "profile_id": {
             "type": "integer"
           },
+          "remote_url": {
+            "type": "null"
+          },
           "schema_version": {
             "type": "integer"
           }
@@ -624,6 +627,7 @@
           "media_kinds",
           "permissions",
           "profile_id",
+          "remote_url",
           "schema_version"
         ],
         "type": "object"
