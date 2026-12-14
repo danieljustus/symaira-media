@@ -33,6 +33,8 @@ const CLUSTER: u32 = 0x1F43_B675;
 
 /// Cues larger than this are not trusted (corrupt sizes); real ones are kilobytes to a few megabytes.
 const MAX_CUES: u64 = 64 << 20;
+/// Further seek heads followed from the first ones; real files link one, rarely two.
+const MAX_SEEK_HEADS: usize = 8;
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_owned())
@@ -239,8 +241,13 @@ fn seek_head<R: Read + Seek>(
             })?;
             match (sid, pos) {
                 (Some(sid), Some(p)) if sid == u64::from(CUES) => seeks.cues = Some(segment + p),
+                // Each place once and only a few: a crafted file listing one head thousands of
+                // times would otherwise be read again for every entry.
                 (Some(sid), Some(p)) if sid == u64::from(SEEK_HEAD) => {
-                    seeks.heads.push(segment + p);
+                    let at = segment + p;
+                    if seeks.heads.len() < MAX_SEEK_HEADS && !seeks.heads.contains(&at) {
+                        seeks.heads.push(at);
+                    }
                 }
                 _ => {}
             }
@@ -377,6 +384,82 @@ mod tests {
             .map(|p| (p.time * 1000.0).round() / 1000.0)
             .collect();
         assert_eq!(times, vec![0.0, 2.0, 4.0, 6.0, 8.0]);
+    }
+
+    /// An element with an 8-byte size, as a muxer may write it.
+    fn el(id: u32, payload: &[u8]) -> Vec<u8> {
+        let mut out: Vec<u8> = id
+            .to_be_bytes()
+            .into_iter()
+            .skip_while(|b| *b == 0)
+            .collect();
+        out.push(0x01);
+        out.extend_from_slice(&(payload.len() as u64).to_be_bytes()[1..]);
+        out.extend_from_slice(payload);
+        out
+    }
+
+    /// Counts the reads and seeks that reach the file.
+    struct Counting<R> {
+        inner: R,
+        ops: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl<R: Read> Read for Counting<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.ops.set(self.ops.get() + 1);
+            self.inner.read(buf)
+        }
+    }
+
+    impl<R: Seek> Seek for Counting<R> {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            self.ops.set(self.ops.get() + 1);
+            self.inner.seek(pos)
+        }
+    }
+
+    /// A file can list the same seek head many times, or itself: each is followed once, so the
+    /// work stays linear in the file size instead of growing with the square of the entries.
+    #[test]
+    fn repeated_seek_head_links_are_followed_once() {
+        const LINKS: usize = 200;
+        let link = el(
+            SEEK,
+            &[
+                el(SEEK_ID, &SEEK_HEAD.to_be_bytes()),
+                // Relative position 0: the seek head itself.
+                el(SEEK_POSITION, &[0]),
+            ]
+            .concat(),
+        );
+        let seek_head = el(SEEK_HEAD, &link.repeat(LINKS));
+        let tracks = el(
+            TRACKS,
+            &el(
+                TRACK_ENTRY,
+                &[el(TRACK_NUMBER, &[1]), el(TRACK_TYPE, &[1])].concat(),
+            ),
+        );
+        // A segment of unknown size: an EBML id, then the all-ones size.
+        let mut file = el(EBML, &el(0x4282, b"matroska"));
+        file.extend_from_slice(&SEGMENT.to_be_bytes());
+        file.extend_from_slice(&[0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+        file.extend_from_slice(&seek_head);
+        file.extend_from_slice(&tracks);
+        let ops = std::rc::Rc::new(std::cell::Cell::new(0));
+        let result = matroska_cues_in(Counting {
+            inner: io::Cursor::new(file),
+            ops: ops.clone(),
+        });
+        assert!(result.is_err(), "the file has no cues");
+        // One pass over the head plus one follow-up read it again: about 20 operations per link.
+        // Following every link re-reads the whole head per link (LINKS times as much).
+        assert!(
+            ops.get() < 50 * LINKS,
+            "{} file operations for {LINKS} links",
+            ops.get()
+        );
     }
 
     #[test]
