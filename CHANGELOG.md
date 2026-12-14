@@ -7,6 +7,16 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-14
+
+### Security
+
+- Playback ([GHSA-pjm4-pw42-phg2](https://github.com/danieljustus/symaira-media/security/advisories/GHSA-pjm4-pw42-phg2),
+  0.4.0 to 0.5.0): a Matroska file that lists the same seek head many times, or links one to
+  itself, kept the server busy for a long time when its playback started, because every link
+  was read again. Each linked position is now read once and at most eight are followed. Only
+  add media from trusted sources until the server runs 0.6.0.
+
 ### Features
 
 - Apple TV Top Shelf with suggestions: above the app on the Home Screen the Apple TV now shows
@@ -56,6 +66,13 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   seconds and then plays the next episode in the same player, "Watch Credits" hides it until
   the end. Downloads move on to the next downloaded episode. `GET /titles/{id}` carries
   `markers` per file, `POST /playback` also `markers` and `next`.
+
+- Household on the title page (D101, #1): a profile can share what it watched and rated with
+  the other accounts of the server ("Share What I Watch", off by default). Title pages on the
+  web, iPhone, iPad, Mac and Apple TV list the sharing profiles that saw or rated the title,
+  with the date and the stars; guests and agent keys see no such list. Migration 0055.
+- Web (#8): while films lack covers and no TMDB key is stored, the home page tells whoever
+  manages the server and links to the key field.
 
 ### Fixes
 
@@ -110,6 +127,39 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   the menu of the player's own controls, next to Picture in Picture.
 - iPhone and iPad player: "Watch Together" and "Watching with?" show and hide together with
   the player's controls (a tap on the picture) instead of only while it is paused.
+- Playback: copied audio no longer loses packets at segment boundaries. In films whose audio
+  for a cue sits in the cluster before it, iPhone, iPad and Apple TV ran the sound ahead of
+  the picture within a minute.
+- Skip Intro: an episode matched by hand gets its intro and credits, cover art and facts like
+  an automatic match; a file moved to another episode is analysed again; two versions of the
+  same episode are no longer compared with each other, which gave both an intro over the whole
+  search window (results of the old pairing are redone once).
+- Discover: "Also New" finds series by their German title through Wikidata when TVmaze only
+  knows the original title.
+- Acquisition: untagged releases of a dubbed series with German episode titles count as
+  German, as do their single-word siblings from the same indexer in the same search.
+- Built-in Usenet engine: PAR2 sets and videos posted without file extensions are recognised,
+  so names are restored and the set repairs as usual.
+- RAR extraction: volumes reach the helper over a socket instead of `/dev/fd`, which hung for
+  files on external drives; a helper that stays silent for 5 minutes fails its job.
+- Web player (#7): keyboard focus returns to the video when a prompt such as Skip Intro
+  disappears.
+- Web on phones (#17, #19, #21): no sideways scrolling in search and server details at 320
+  CSS px, the first library card shows without scrolling, and the sections of the
+  acquisition and folder pages fold so their tasks are easier to reach. Rights are unchanged.
+- iPhone and iPad (#18): the Continue time stays readable at the largest text sizes.
+- Apple title page (#22): Play stays the prominent button when the title is on the watchlist
+  or was seen elsewhere.
+- Apple shelves (#23): a tile without artwork no longer prints the title twice.
+- Apple setup (#26): the server address example shows once and the demo is offered before
+  pairing; Apple TV (#24) moves from Home down to Search and Continue as expected.
+- Mac server app (#25): a failed start names its reason with a fitting action in the first
+  menu (download again, restart, or the log); after fixing the cause, "Start Server" under
+  Advanced brings it back without quitting the app.
+- Dependencies: tokio 1.54.2, rustls 0.23.49, par2-rs 0.15.2, maud 0.28, CoreKit 0.31.3.
+
+**Upgrade:** migrations 0053 to 0057 (markers, streaming, shared views, service status, TMDB
+trailer); the server backs up its database before migrating.
 
 ## [0.5.0] - 2026-12-08
 
