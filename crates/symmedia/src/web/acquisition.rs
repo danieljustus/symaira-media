@@ -4,7 +4,7 @@
 
 use axum::extract::Query;
 use axum::response::Response;
-use maud::{Markup, html};
+use maud::{Html, html};
 use serde::Deserialize;
 use symmedia_domain::decision::{Candidate, Finding, Target, Verdict};
 use symmedia_domain::release::{Source, VideoCodec};
@@ -639,7 +639,7 @@ fn number<T: std::str::FromStr>(s: &Option<String>) -> Option<T> {
     s.as_deref().map(str::trim).and_then(|s| s.parse().ok())
 }
 
-fn height_select(name: &str, selected: u32) -> Markup {
+fn height_select(name: &str, selected: u32) -> Html {
     html! {
         select name=(name) data-type="int" {
             @for h in HEIGHTS {
@@ -686,7 +686,7 @@ fn finding_text(a: &AcqTexts, f: &Finding) -> String {
 }
 
 /// A release name that wraps only after its dots.
-fn release_name(name: &str) -> Markup {
+fn release_name(name: &str) -> Html {
     let parts: Vec<&str> = name.split('.').collect();
     html! {
         code.release-name {
@@ -697,7 +697,7 @@ fn release_name(name: &str) -> Markup {
     }
 }
 
-fn verdict_row(a: &AcqTexts, v: &Verdict, chosen: bool) -> Markup {
+fn verdict_row(a: &AcqTexts, v: &Verdict, chosen: bool) -> Html {
     let (label, tone) = match (chosen, v.accepted()) {
         (true, _) => (a.chosen, "positive"),
         (false, true) => (a.accepted, "neutral"),
@@ -724,7 +724,7 @@ fn verdict_row(a: &AcqTexts, v: &Verdict, chosen: bool) -> Markup {
     }
 }
 
-fn check_section(ctx: &Ctx, q: &CheckQuery) -> Result<Markup, PageError> {
+fn check_section(ctx: &Ctx, q: &CheckQuery) -> Result<Html, PageError> {
     let a = ctx.t.acq;
     let kind = match q.kind.as_deref() {
         Some("series") => "series",
@@ -809,7 +809,7 @@ fn check_section(ctx: &Ctx, q: &CheckQuery) -> Result<Markup, PageError> {
     })
 }
 
-fn quality_form(ctx: &Ctx, p: &NamedQualityProfile) -> Markup {
+fn quality_form(ctx: &Ctx, p: &NamedQualityProfile) -> Html {
     let a = ctx.t.acq;
     let q = &p.profile;
     api_form(
@@ -846,7 +846,7 @@ fn quality_form(ctx: &Ctx, p: &NamedQualityProfile) -> Markup {
     )
 }
 
-pub(crate) fn device_section(ctx: &Ctx, devices: &[DeviceProfile]) -> Markup {
+pub(crate) fn device_section(ctx: &Ctx, devices: &[DeviceProfile]) -> Html {
     let a = ctx.t.acq;
     let allowed = symmedia_domain::decision::allowed_codecs(
         devices.iter().map(|d| d.video_codecs.as_slice()),
@@ -956,7 +956,7 @@ fn block_reason(ctx: &Ctx, reason: &str) -> String {
     }
 }
 
-fn blocklist_row(ctx: &Ctx, e: &BlockEntry) -> Markup {
+fn blocklist_row(ctx: &Ctx, e: &BlockEntry) -> Html {
     let a = ctx.t.acq;
     let short = block_reason(ctx, &e.reason);
     html! {
@@ -984,7 +984,7 @@ fn blocklist_row(ctx: &Ctx, e: &BlockEntry) -> Markup {
     }
 }
 
-fn blocklist_section(ctx: &Ctx, entries: &[BlockEntry]) -> Markup {
+fn blocklist_section(ctx: &Ctx, entries: &[BlockEntry]) -> Html {
     let a = ctx.t.acq;
     let de = ctx.lang == super::Lang::De;
     // The newest entries matter; hundreds of old ones would make the page endless.
@@ -1027,7 +1027,7 @@ fn blocklist_section(ctx: &Ctx, entries: &[BlockEntry]) -> Markup {
     }
 }
 
-fn indexer_fields(ctx: &Ctx, ix: Option<&Indexer>) -> Markup {
+fn indexer_fields(ctx: &Ctx, ix: Option<&Indexer>) -> Html {
     let a = ctx.t.acq;
     let protocol = ix.map_or("newznab", |i| i.protocol.as_str());
     html! {
@@ -1071,7 +1071,7 @@ fn indexer_fields(ctx: &Ctx, ix: Option<&Indexer>) -> Markup {
     }
 }
 
-fn indexer_status(ctx: &Ctx, ix: &Indexer, now: i64) -> Markup {
+fn indexer_status(ctx: &Ctx, ix: &Indexer, now: i64) -> Html {
     let a = ctx.t.acq;
     html! {
         @if let Some(until) = ix.paused_until.filter(|&u| u > now) {
@@ -1087,7 +1087,7 @@ fn indexer_status(ctx: &Ctx, ix: &Indexer, now: i64) -> Markup {
     }
 }
 
-fn indexers_section(ctx: &Ctx, indexers: &[Indexer]) -> Markup {
+fn indexers_section(ctx: &Ctx, indexers: &[Indexer]) -> Html {
     let a = ctx.t.acq;
     let now = crate::auth::now();
     let usage = |used: u32, limit: Option<u32>| match limit {
@@ -1158,7 +1158,7 @@ fn indexers_section(ctx: &Ctx, indexers: &[Indexer]) -> Markup {
 
 /// Direct book sources (D93): only in the advanced view, never on by itself. The password field
 /// is write-only; the list names no service.
-fn sources_section(ctx: &Ctx, sources: &[crate::eapi::Source]) -> Markup {
+fn sources_section(ctx: &Ctx, sources: &[crate::eapi::Source]) -> Html {
     let a = ctx.t.acq;
     let now = crate::auth::now();
     html! {
@@ -1235,7 +1235,7 @@ fn sources_section(ctx: &Ctx, sources: &[crate::eapi::Source]) -> Markup {
     }
 }
 
-fn source_fields(ctx: &Ctx, source: Option<&crate::eapi::Source>) -> Markup {
+fn source_fields(ctx: &Ctx, source: Option<&crate::eapi::Source>) -> Html {
     let a = ctx.t.acq;
     html! {
         div.row {
@@ -1264,7 +1264,7 @@ fn quota_text(source: &crate::eapi::Source) -> String {
     }
 }
 
-fn source_status(ctx: &Ctx, source: &crate::eapi::Source, now: i64) -> Markup {
+fn source_status(ctx: &Ctx, source: &crate::eapi::Source, now: i64) -> Html {
     let a = ctx.t.acq;
     html! {
         @if !source.enabled {
@@ -1282,7 +1282,7 @@ fn source_status(ctx: &Ctx, source: &crate::eapi::Source, now: i64) -> Markup {
     }
 }
 
-fn decisions_section(ctx: &Ctx, wanted: i64, decisions: &[StoredDecision]) -> Markup {
+fn decisions_section(ctx: &Ctx, wanted: i64, decisions: &[StoredDecision]) -> Html {
     let a = ctx.t.acq;
     let mut runs: Vec<(&str, i64, Vec<&StoredDecision>)> = Vec::new();
     for d in decisions {
@@ -1362,7 +1362,7 @@ fn state_label(a: &AcqTexts, state: &str) -> &'static str {
         .map_or("", |(_, l)| l)
 }
 
-pub(super) fn download_controls(ctx: &Ctx, id: i64, paused: bool) -> Markup {
+pub(super) fn download_controls(ctx: &Ctx, id: i64, paused: bool) -> Html {
     let a = ctx.t.acq;
     let endpoint = format!("/api/v1/queue/{id}");
     html! {
@@ -1377,7 +1377,7 @@ pub(super) fn download_controls(ctx: &Ctx, id: i64, paused: bool) -> Markup {
     }
 }
 
-fn queue_section(ctx: &Ctx, downloads: &[Download]) -> Markup {
+fn queue_section(ctx: &Ctx, downloads: &[Download]) -> Html {
     let a = ctx.t.acq;
     html! {
         section.card #download-queue data-live-section aria-labelledby="queue-heading" {
@@ -1433,7 +1433,7 @@ fn queue_section(ctx: &Ctx, downloads: &[Download]) -> Markup {
     }
 }
 
-fn client_fields(ctx: &Ctx, c: Option<&Client>) -> Markup {
+fn client_fields(ctx: &Ctx, c: Option<&Client>) -> Html {
     let a = ctx.t.acq;
     let kind = c.map_or("sabnzbd", |c| c.kind.as_str());
     let map = c.and_then(|c| c.path_map.first());
@@ -1468,7 +1468,7 @@ fn client_fields(ctx: &Ctx, c: Option<&Client>) -> Markup {
     }
 }
 
-fn clients_section(ctx: &Ctx, clients: &[Client], torrent_on: bool, shadow: bool) -> Markup {
+fn clients_section(ctx: &Ctx, clients: &[Client], torrent_on: bool, shadow: bool) -> Html {
     let a = ctx.t.acq;
     html! {
         details.card {

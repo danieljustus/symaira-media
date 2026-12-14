@@ -3,7 +3,7 @@
 
 use axum::extract::Path;
 use axum::response::Response;
-use maud::{Markup, html};
+use maud::{Html, html};
 
 use super::pages::empty;
 use super::{Ctx, Head, Nav, PageError, duration, icon, parse_id, shell};
@@ -44,7 +44,7 @@ pub(crate) fn formats(
     files: &[TitleFile],
     progress: &[BookProgress],
     offers: &[Offer],
-) -> Markup {
+) -> Html {
     let t = ctx.t;
     let list = book_works::formats(files);
     html! {
@@ -107,7 +107,7 @@ pub(crate) fn formats(
 }
 
 /// "Weiterlesen" and "Weiterhören" on the library page.
-pub(crate) fn continue_cards(ctx: &Ctx, books: &[ContinueBook]) -> Markup {
+pub(crate) fn continue_cards(ctx: &Ctx, books: &[ContinueBook]) -> Html {
     let t = ctx.t;
     let section = |format: Format, heading: &str| {
         let items: Vec<&ContinueBook> = books

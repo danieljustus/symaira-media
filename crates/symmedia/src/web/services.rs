@@ -3,7 +3,7 @@
 //! media servers show their state and lead to the page where they are set up.
 
 use axum::response::Response;
-use maud::{Markup, html};
+use maud::{Html, html};
 
 use super::pages::{api_form, field};
 use super::{Ctx, Head, Nav, PageError, icon, shell, time};
@@ -195,7 +195,7 @@ fn purpose(s: &SvcTexts, id: &str) -> (&'static str, &'static str) {
     }
 }
 
-fn badge(s: &SvcTexts, e: &Entry) -> Markup {
+fn badge(s: &SvcTexts, e: &Entry) -> Html {
     let (label, tone) = match e.state {
         Condition::Ok => (s.state_ok, "positive"),
         Condition::Unknown => (s.state_unknown, "neutral"),

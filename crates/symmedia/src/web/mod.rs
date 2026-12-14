@@ -25,7 +25,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
-use maud::{DOCTYPE, Markup, PreEscaped, html};
+use maud::{DOCTYPE, Html, html};
 use serde_json::{Map, Value, json};
 use symmedia_domain::permissions::Permission;
 
@@ -196,7 +196,7 @@ media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 
 base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 /// HTML response with the security headers every page carries.
-pub(crate) fn respond(status: StatusCode, markup: Markup) -> Response {
+pub(crate) fn respond(status: StatusCode, markup: Html) -> Response {
     let mut response = (status, markup.into_string()).into_response();
     let headers = response.headers_mut();
     let set = |headers: &mut HeaderMap, name: header::HeaderName, value: &'static str| {
@@ -256,7 +256,7 @@ fn texts_json(lang: Lang) -> String {
     .replace('<', "\\u003c")
 }
 
-fn document(lang: Lang, title: &str, scripts: &[&str], body: Markup) -> Markup {
+fn document(lang: Lang, title: &str, scripts: &[&str], body: Html) -> Html {
     let t = lang.t();
     html! {
         (DOCTYPE)
@@ -287,15 +287,15 @@ fn document(lang: Lang, title: &str, scripts: &[&str], body: Markup) -> Markup {
                         }
                     }
                 }
-                script type="application/json" #sym-i18n { (PreEscaped(texts_json(lang))) }
+                script type="application/json" #sym-i18n { (Html::from_already_escaped(texts_json(lang))) }
             }
         }
     }
 }
 
-pub(crate) fn icon(name: &str) -> Markup {
+pub(crate) fn icon(name: &str) -> Html {
     let svg = assets::icon_svg(name).unwrap_or("");
-    html! { span.si aria-hidden="true" { (PreEscaped(svg)) } }
+    html! { span.si aria-hidden="true" { (Html::from_already_escaped_const(svg)) } }
 }
 
 pub(crate) struct Head<'a> {
@@ -306,7 +306,7 @@ pub(crate) struct Head<'a> {
 }
 
 /// The signed-in shell: sidebar plus page content.
-pub(crate) fn shell(ctx: &Ctx, head: Head<'_>, content: Markup) -> Response {
+pub(crate) fn shell(ctx: &Ctx, head: Head<'_>, content: Html) -> Response {
     let t = ctx.t;
     let profile = ctx.caller.as_ref().and_then(|c| {
         let id = c.profile?;
@@ -410,7 +410,7 @@ pub(crate) fn bare(
     status: StatusCode,
     title: &str,
     subtitle: &str,
-    content: Markup,
+    content: Html,
 ) -> Response {
     let t = lang.t();
     let body = html! {
@@ -456,7 +456,7 @@ pub(crate) fn error_page(lang: Lang, status: StatusCode, code: &'static str) -> 
 }
 
 /// ISO date and time in UTC; app.js replaces it with the viewer's local format.
-pub(crate) fn time(ts: i64) -> Markup {
+pub(crate) fn time(ts: i64) -> Html {
     let days = ts.div_euclid(86_400);
     let secs = ts.rem_euclid(86_400);
     // Civil date from days since 1970-01-01 (H. Hinnant's algorithm).

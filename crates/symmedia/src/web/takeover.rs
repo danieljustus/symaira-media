@@ -3,7 +3,7 @@
 //! stays in the secret store until the takeover.
 
 use axum::response::Response;
-use maud::{Markup, html};
+use maud::{Html, html};
 use serde_json::Value;
 
 use super::pages::{api_form, field};
@@ -165,7 +165,7 @@ fn list(v: &Value) -> Vec<Value> {
     v.as_array().cloned().unwrap_or_default()
 }
 
-fn preview_card(ctx: &Ctx, p: &Preview) -> Markup {
+fn preview_card(ctx: &Ctx, p: &Preview) -> Html {
     let t = ctx.t.imp;
     let s = &p.snapshot;
     let wishes = list(&s["wishes"]);
@@ -227,7 +227,7 @@ fn preview_card(ctx: &Ctx, p: &Preview) -> Markup {
     }
 }
 
-fn abs_server_card(ctx: &Ctx, s: &Server, profiles: &[(i64, String)]) -> Markup {
+fn abs_server_card(ctx: &Ctx, s: &Server, profiles: &[(i64, String)]) -> Html {
     let t = ctx.t.imp;
     let libraries = list(&s.libraries);
     html! {
@@ -293,7 +293,7 @@ fn abs_server_card(ctx: &Ctx, s: &Server, profiles: &[(i64, String)]) -> Markup 
     }
 }
 
-fn abs_section(ctx: &Ctx, servers: &[Server], profiles: &[(i64, String)]) -> Markup {
+fn abs_section(ctx: &Ctx, servers: &[Server], profiles: &[(i64, String)]) -> Html {
     let t = ctx.t.imp;
     html! {
         section.card aria-labelledby="abs-heading" #audiobookshelf {
