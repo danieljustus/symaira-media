@@ -26,7 +26,7 @@ let package = Package(
         .executable(name: "s1b-probe", targets: ["S1BProbe"])
     ],
     dependencies: [
-        .package(url: "https://github.com/danieljustus/symaira-corekit.git", exact: "0.31.2")
+        .package(url: "https://github.com/danieljustus/symaira-corekit.git", exact: "0.31.3")
     ],
     targets: [
         .target(
