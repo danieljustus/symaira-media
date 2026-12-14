@@ -1,7 +1,7 @@
 //! Management pages: media folders and matching, accounts and invitations, server settings.
 
 use axum::response::Response;
-use maud::{Markup, html};
+use maud::{Html, html};
 use serde::Deserialize;
 use symmedia_domain::permissions::{PermissionSet, Template};
 
@@ -201,7 +201,7 @@ fn template_of(set: &PermissionSet) -> Option<Template> {
         .find(|t| t.permission_set().rights == set.rights)
 }
 
-fn template_select(ctx: &Ctx, selected: Option<Template>) -> Markup {
+fn template_select(ctx: &Ctx, selected: Option<Template>) -> Html {
     html! {
         select name="template" aria-label=(ctx.t.rights) {
             @if selected.is_none() { option value="" selected disabled { (ctx.t.custom_rights) } }
@@ -221,7 +221,7 @@ fn kind_name(ctx: &Ctx, kind: AccountKind) -> &'static str {
     }
 }
 
-fn account_row(ctx: &Ctx, account: &AccountSummary, own_id: i64) -> Markup {
+fn account_row(ctx: &Ctx, account: &AccountSummary, own_id: i64) -> Html {
     let advanced = ctx.advanced();
     let t = ctx.t;
     let template = template_of(&account.permissions);

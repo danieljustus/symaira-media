@@ -3,7 +3,7 @@
 //! journal entries. Every action is a form against the API (one authorization path).
 
 use axum::response::Response;
-use maud::{Markup, html};
+use maud::{Html, html};
 use serde_json::Value;
 
 use super::pages::{api_form, field};
@@ -174,7 +174,7 @@ fn size(bytes: i64) -> String {
     }
 }
 
-fn rule_fields(ctx: &Ctx, r: Option<&RuleRow>, libraries: &[(i64, String)]) -> Markup {
+fn rule_fields(ctx: &Ctx, r: Option<&RuleRow>, libraries: &[(i64, String)]) -> Html {
     let c = ctx.t.clean;
     let d = RuleRow {
         id: 0,
@@ -212,7 +212,7 @@ fn rule_fields(ctx: &Ctx, r: Option<&RuleRow>, libraries: &[(i64, String)]) -> M
     }
 }
 
-fn preview_block(ctx: &Ctx, rule: &RuleRow, preview: &Value) -> Markup {
+fn preview_block(ctx: &Ctx, rule: &RuleRow, preview: &Value) -> Html {
     let c = ctx.t.clean;
     let files = preview["files"].as_array().cloned().unwrap_or_default();
     let blocked: Vec<&str> = preview["blocked"]
@@ -263,7 +263,7 @@ fn preview_block(ctx: &Ctx, rule: &RuleRow, preview: &Value) -> Markup {
     }
 }
 
-fn rules_section(ctx: &Ctx, rules: &[(RuleRow, Value)], libraries: &[(i64, String)]) -> Markup {
+fn rules_section(ctx: &Ctx, rules: &[(RuleRow, Value)], libraries: &[(i64, String)]) -> Html {
     let c = ctx.t.clean;
     html! {
         section.card aria-labelledby="rules-heading" {
@@ -309,7 +309,7 @@ fn rules_section(ctx: &Ctx, rules: &[(RuleRow, Value)], libraries: &[(i64, Strin
     }
 }
 
-fn foreign_fields(ctx: &Ctx, f: Option<&Server>) -> Markup {
+fn foreign_fields(ctx: &Ctx, f: Option<&Server>) -> Html {
     let c = ctx.t.clean;
     let kind = f.map_or("jellyfin", |f| f.kind.as_str());
     html! {
@@ -331,7 +331,7 @@ fn foreign_fields(ctx: &Ctx, f: Option<&Server>) -> Markup {
     }
 }
 
-fn foreign_section(ctx: &Ctx, servers: &[Server]) -> Markup {
+fn foreign_section(ctx: &Ctx, servers: &[Server]) -> Html {
     let c = ctx.t.clean;
     html! {
         section.card aria-labelledby="foreign-heading" {
@@ -389,7 +389,7 @@ fn foreign_section(ctx: &Ctx, servers: &[Server]) -> Markup {
     }
 }
 
-fn trash_section(ctx: &Ctx, items: &[TrashEntry]) -> Markup {
+fn trash_section(ctx: &Ctx, items: &[TrashEntry]) -> Html {
     let c = ctx.t.clean;
     html! {
         section.card aria-labelledby="trash-heading" {
@@ -418,7 +418,7 @@ fn trash_section(ctx: &Ctx, items: &[TrashEntry]) -> Markup {
     }
 }
 
-fn journal_section(ctx: &Ctx, open: &[JournalEntry]) -> Markup {
+fn journal_section(ctx: &Ctx, open: &[JournalEntry]) -> Html {
     let c = ctx.t.clean;
     html! {
         @if !open.is_empty() {

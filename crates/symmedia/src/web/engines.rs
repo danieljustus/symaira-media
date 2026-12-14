@@ -3,7 +3,7 @@
 //! binding, rate limits, ratio and seed time. Password fields are write-only: pages only say
 //! whether one is stored (R22).
 
-use maud::{Markup, html};
+use maud::{Html, html};
 
 use super::i18n::Lang;
 use super::pages::{api_form, field};
@@ -152,7 +152,7 @@ fn texts(ctx: &Ctx) -> &'static EngineTexts {
 }
 
 /// Last check of a server or engine as a badge.
-fn status_badge(ctx: &Ctx, error: Option<&str>, ok: bool) -> Markup {
+fn status_badge(ctx: &Ctx, error: Option<&str>, ok: bool) -> Html {
     let a = ctx.t.acq;
     html! {
         @if let Some(e) = error {
@@ -165,7 +165,7 @@ fn status_badge(ctx: &Ctx, error: Option<&str>, ok: bool) -> Markup {
     }
 }
 
-fn dir_field(ctx: &Ctx, c: Option<&Client>, placeholder: &str) -> Markup {
+fn dir_field(ctx: &Ctx, c: Option<&Client>, placeholder: &str) -> Html {
     let e = texts(ctx);
     field(
         e.download_dir,
@@ -179,7 +179,7 @@ fn dir_field(ctx: &Ctx, c: Option<&Client>, placeholder: &str) -> Markup {
 }
 
 /// Name and kind travel with every save of a built-in way (the API takes the whole way).
-fn way_identity(ctx: &Ctx, c: Option<&Client>, kind: ClientKind, default_name: &str) -> Markup {
+fn way_identity(ctx: &Ctx, c: Option<&Client>, kind: ClientKind, default_name: &str) -> Html {
     html! {
         (field(ctx.t.name, None, html! {
             input type="text" name="name" maxlength="80" required
@@ -189,7 +189,7 @@ fn way_identity(ctx: &Ctx, c: Option<&Client>, kind: ClientKind, default_name: &
     }
 }
 
-fn engine_actions(ctx: &Ctx, c: &Client) -> Markup {
+fn engine_actions(ctx: &Ctx, c: &Client) -> Html {
     let a = ctx.t.acq;
     let e = texts(ctx);
     html! {
@@ -206,7 +206,7 @@ fn engine_actions(ctx: &Ctx, c: &Client) -> Markup {
     }
 }
 
-fn server_fields(ctx: &Ctx, s: Option<&UsenetServer>) -> Markup {
+fn server_fields(ctx: &Ctx, s: Option<&UsenetServer>) -> Html {
     let e = texts(ctx);
     html! {
         div.row {
@@ -227,7 +227,7 @@ fn server_fields(ctx: &Ctx, s: Option<&UsenetServer>) -> Markup {
     }
 }
 
-fn usenet_part(ctx: &Ctx, way: Option<&Client>, servers: &[UsenetServer]) -> Markup {
+fn usenet_part(ctx: &Ctx, way: Option<&Client>, servers: &[UsenetServer]) -> Html {
     let a = ctx.t.acq;
     let e = texts(ctx);
     html! {
@@ -315,7 +315,7 @@ fn usenet_part(ctx: &Ctx, way: Option<&Client>, servers: &[UsenetServer]) -> Mar
     }
 }
 
-fn torrent_fields(ctx: &Ctx, c: Option<&Client>) -> Markup {
+fn torrent_fields(ctx: &Ctx, c: Option<&Client>) -> Html {
     let e = texts(ctx);
     let o = c.map(|c| &c.options);
     html! {
@@ -358,7 +358,7 @@ fn torrent_fields(ctx: &Ctx, c: Option<&Client>) -> Markup {
     }
 }
 
-fn torrent_part(ctx: &Ctx, way: Option<&Client>, torrent_on: bool) -> Markup {
+fn torrent_part(ctx: &Ctx, way: Option<&Client>, torrent_on: bool) -> Html {
     let a = ctx.t.acq;
     let e = texts(ctx);
     let port = crate::torrent_engine::listen_port(&ctx.state);
@@ -409,7 +409,7 @@ pub(crate) fn section(
     clients: &[Client],
     servers: &[UsenetServer],
     torrent_on: bool,
-) -> Markup {
+) -> Html {
     let e = texts(ctx);
     let usenet = clients.iter().find(|c| c.kind == ClientKind::Usenet);
     let torrent = clients.iter().find(|c| c.kind == ClientKind::Torrent);

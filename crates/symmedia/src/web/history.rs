@@ -2,7 +2,7 @@
 //! the watchlist mark are set on the title page, provider entries are matched in the app.
 
 use axum::response::Response;
-use maud::{Markup, html};
+use maud::{Html, html};
 
 use super::pages::{api_form, empty};
 use super::{Ctx, Head, Nav, PageError, icon, shell, time};
@@ -20,7 +20,7 @@ pub(crate) fn source_name(ctx: &Ctx, source: &str) -> String {
     }
 }
 
-pub(crate) fn stars_badge(ctx: &Ctx, rating: Option<f64>) -> Markup {
+pub(crate) fn stars_badge(ctx: &Ctx, rating: Option<f64>) -> Html {
     html! {
         @if let Some(rating) = rating {
             @let n = stars_text(ctx, rating);
@@ -52,7 +52,7 @@ fn kind_label(ctx: &Ctx, kind: &str) -> &'static str {
 }
 
 /// Library, history and watchlist as one segmented navigation; the current page is marked.
-fn toolbar(ctx: &Ctx, current: &str) -> Markup {
+fn toolbar(ctx: &Ctx, current: &str) -> Html {
     let t = ctx.t;
     html! {
         div.toolbar {

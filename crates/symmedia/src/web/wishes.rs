@@ -4,7 +4,7 @@
 
 use axum::extract::Query;
 use axum::response::Response;
-use maud::{Markup, html};
+use maud::{Html, html};
 use serde::Deserialize;
 use symmedia_domain::permissions::{Permission, RequestKind};
 
@@ -46,7 +46,7 @@ fn kind_value(kind: RequestKind) -> &'static str {
     }
 }
 
-pub(super) fn quality_choices(selected: Option<u32>) -> Markup {
+pub(super) fn quality_choices(selected: Option<u32>) -> Html {
     html! {
         @for (height, label) in crate::wanted::DOWNLOAD_HEIGHTS.into_iter().zip(["HD (720p)", "Full HD (1080p)", "4K (2160p)"]) {
             option value=(height) selected[selected == Some(height)] { (label) }
@@ -54,7 +54,7 @@ pub(super) fn quality_choices(selected: Option<u32>) -> Markup {
     }
 }
 
-pub(super) fn quality_replacement(ctx: &Ctx, title: i64, file: i64) -> Markup {
+pub(super) fn quality_replacement(ctx: &Ctx, title: i64, file: i64) -> Html {
     let de = ctx.lang == super::Lang::De;
     html! {
         details {
@@ -77,7 +77,7 @@ pub(super) fn quality_replacement(ctx: &Ctx, title: i64, file: i64) -> Markup {
 }
 
 /// One request button per format a work can still be wished in (D64).
-pub(crate) fn format_requests(ctx: &Ctx, qid: &str, formats: &[FormatStatus]) -> Markup {
+pub(crate) fn format_requests(ctx: &Ctx, qid: &str, formats: &[FormatStatus]) -> Html {
     let t = ctx.t;
     html! {
         @for f in formats {
@@ -103,7 +103,7 @@ pub(super) fn series_options<'a>(
     ctx: &Ctx,
     tvmaze: i64,
     episodes: impl Iterator<Item = (u32, u32, Option<&'a str>)>,
-) -> Markup {
+) -> Html {
     let mut seasons = std::collections::BTreeMap::<_, Vec<_>>::new();
     for (season, number, name) in episodes {
         seasons.entry(season).or_default().push((number, name));
@@ -142,7 +142,7 @@ pub(super) fn series_options<'a>(
     }
 }
 
-fn hit_card(ctx: &Ctx, hit: &DiscoverHit, kind: RequestKind, may_request: bool) -> Markup {
+fn hit_card(ctx: &Ctx, hit: &DiscoverHit, kind: RequestKind, may_request: bool) -> Html {
     let t = ctx.t;
     let f = &hit.found;
     html! {
@@ -362,7 +362,7 @@ fn title_line(ctx: &Ctx, request: &WishRequest) -> (String, Option<i64>) {
 
 /// When the last search of a wish ran and what it found (#91), as a caption fragment. The plain
 /// view says whether anything fit; the raw counts stay in the advanced view (D76).
-fn last_search_line(ctx: &Ctx, w: &Wanted) -> Markup {
+fn last_search_line(ctx: &Ctx, w: &Wanted) -> Html {
     let de = ctx.lang == super::Lang::De;
     let advanced = ctx.advanced();
     html! {
@@ -409,7 +409,7 @@ fn active_download(downloads: &[Download], wanted: i64) -> Option<&Download> {
         .or_else(|| mine().next())
 }
 
-fn wish_row(ctx: &Ctx, w: &Wanted, download: Option<&Download>, by: bool) -> Markup {
+fn wish_row(ctx: &Ctx, w: &Wanted, download: Option<&Download>, by: bool) -> Html {
     let t = ctx.t;
     let de = ctx.lang == super::Lang::De;
     let manager = ctx.has(Permission::AcquisitionManage);

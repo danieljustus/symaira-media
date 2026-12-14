@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::response::Response;
-use maud::{Markup, html};
+use maud::{Html, html};
 use serde::Deserialize;
 use symmedia_domain::permissions::Permission;
 
@@ -21,7 +21,7 @@ use crate::playback::Progress;
 use crate::probe::StreamKind;
 
 /// Form with a status line; app.js sends it as JSON to `api` (D18).
-pub(crate) fn api_form(api: &str, method: &str, next: &str, body: Markup) -> Markup {
+pub(crate) fn api_form(api: &str, method: &str, next: &str, body: Html) -> Html {
     html! {
         form data-api=(api) data-method=(method) data-next=(next) novalidate {
             (body)
@@ -30,7 +30,7 @@ pub(crate) fn api_form(api: &str, method: &str, next: &str, body: Markup) -> Mar
     }
 }
 
-pub(crate) fn field(label: &str, hint: Option<&str>, input: Markup) -> Markup {
+pub(crate) fn field(label: &str, hint: Option<&str>, input: Html) -> Html {
     html! {
         label.field {
             span.field-label { (label) }
@@ -45,7 +45,7 @@ pub(crate) fn empty(
     title: &str,
     text: &str,
     action: Option<(&str, &str)>,
-) -> Markup {
+) -> Html {
     html! {
         div.card.empty {
             (icon(icon_name))
@@ -338,7 +338,7 @@ fn file_row(
     progress: Option<&Progress>,
     primary: bool,
     replace: Option<i64>,
-) -> Markup {
+) -> Html {
     let t = ctx.t;
     let resume = progress.filter(|p| !p.watched && p.position > 0.0);
     html! {
@@ -753,7 +753,7 @@ pub(crate) async fn watch(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
     ))
 }
 
-fn language_select(lang: Lang) -> Markup {
+fn language_select(lang: Lang) -> Html {
     html! {
         select name="language" {
             option value="de" selected[lang == Lang::De] { "Deutsch" }
@@ -769,7 +769,7 @@ fn default_audio(lang: Lang) -> &'static str {
     }
 }
 
-fn password_fields(ctx: &Ctx) -> Markup {
+fn password_fields(ctx: &Ctx) -> Html {
     let t = ctx.t;
     html! {
         (field(t.password, Some(t.password_hint), html! {
@@ -848,7 +848,7 @@ pub(crate) async fn setup(ctx: Ctx) -> Result<Response, PageError> {
 
 /// Form to add a media folder, with the server-side folder picker; shared with the admin page.
 /// `primary`: the add button is the page's main action (NN-4); false once a later step is.
-pub(crate) fn library_form(ctx: &Ctx, primary: bool) -> Markup {
+pub(crate) fn library_form(ctx: &Ctx, primary: bool) -> Html {
     let t = ctx.t;
     api_form(
         "/api/v1/libraries",
@@ -894,12 +894,7 @@ pub(crate) fn library_form(ctx: &Ctx, primary: bool) -> Markup {
     )
 }
 
-pub(crate) fn library_card(
-    ctx: &Ctx,
-    library: &Library,
-    matching: bool,
-    actions: Markup,
-) -> Markup {
+pub(crate) fn library_card(ctx: &Ctx, library: &Library, matching: bool, actions: Html) -> Html {
     let t = ctx.t;
     html! {
         div.card.library-card data-library-id=(library.id) {
