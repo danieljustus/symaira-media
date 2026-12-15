@@ -7,6 +7,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-15
+
 ### Changes
 
 - One Books area for e-books and audiobooks, as in Apple Books (D107): a work shows once with
@@ -17,6 +19,13 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   `GET /api/v1/areas/books` lists every book work and takes `format=ebook|audiobook`;
   `areas/audiobooks` stays for older apps. The web library shows Books with All, Read and
   Listen. Update the server with the apps: an older server lists only e-books under Books.
+
+### Fixes
+
+- Apps reach the server over Tailscale from outside (D106): iOS treats `100.x` addresses as
+  outside the local network and refused plain HTTP to them, so the switch to the address from
+  outside failed on cellular. The apps now allow plain HTTP exactly to `100.64.0.0/10` and
+  `*.ts.net`; everything else still needs HTTPS. Shipped in TestFlight build 44.
 
 ## [0.7.0] - 2026-12-15
 
