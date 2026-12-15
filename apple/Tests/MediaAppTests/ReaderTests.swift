@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Testing
+import UniformTypeIdentifiers
 @testable import MediaApp
 @testable import SymmediaKit
 
@@ -113,7 +114,17 @@ struct ReaderTests {
         #expect(phone.top == 103 && phone.bottom == 78 && phone.margin == 23)
     }
 
-    @MainActor @Test func bookTypesAreEpubAndPdf() {
-        #expect(AppModel.bookTypes.map(\.identifier) == ["org.idpf.epub-container", "com.adobe.pdf"])
+    /// EPUB and PDF to read, M4B, M4A and MP3 to listen to (plan buch-zu-hoerbuch, phase 7).
+    @MainActor @Test func bookTypesAreEbooksAndAudiobooks() {
+        #expect(AppModel.bookTypes.map(\.identifier) == [
+            "org.idpf.epub-container", "com.adobe.pdf", "com.apple.protected-mpeg-4-audio-b", "public.mpeg-4-audio", "public.mp3",
+        ])
+        // Every type the picker offers is an ending the import takes.
+        for ext in ["epub", "pdf", "m4b", "m4a", "mp3"] {
+            let type = UTType(filenameExtension: ext)
+            #expect(type.map { t in AppModel.bookTypes.contains { t.conforms(to: $0) } } == true, "\(ext)")
+            #expect(AppModel.bookExtensions.contains(ext))
+        }
+        #expect(AppModel.audiobookExtensions == ["m4b", "m4a", "mp3"])
     }
 }

@@ -63,8 +63,9 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.symaira.media.link
             CFBundleURLSchemes: [symmedia]
-        # EPUB and PDF open from Finder, Files and Mail into the server's book library (D91);
-        # Alternate, so the system's own book and PDF apps stay the default.
+        # EPUB and PDF open from Finder, Files and Mail into the server's book library (D91), M4B
+        # into its audiobook library (plan buch-zu-hoerbuch, phase 7); Alternate, so the system's
+        # own book, PDF and audio apps stay the default.
         CFBundleDocumentTypes:
           - CFBundleTypeName: EPUB Book
             CFBundleTypeRole: Viewer
@@ -74,6 +75,10 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [com.adobe.pdf]
+          - CFBundleTypeName: Audiobook
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.apple.protected-mpeg-4-audio-b]
         # Read in place (security-scoped), so no copy lands in the app; macOS requires YES.
         LSSupportsOpeningDocumentsInPlace: true
         # Handoff of the open book between Mac, iPhone and iPad (D91).
@@ -136,6 +141,10 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [com.adobe.pdf]
+          - CFBundleTypeName: Audiobook
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.apple.protected-mpeg-4-audio-b]
         LSSupportsOpeningDocumentsInPlace: true
         NSUserActivityTypes: [com.symaira.media.reading]
         UILaunchScreen: {}

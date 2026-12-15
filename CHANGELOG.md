@@ -7,6 +7,15 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+### Features
+
+- Audiobooks from the app: an M4B (or M4A, MP3) opened from Finder, Files or Mail, picked with
+  Add Book or dropped on the window goes to the server's audiobook library like an EPUB goes to
+  the book library, joins the work of the same book as its audiobook format and starts playing.
+  `POST /api/v1/books` takes audio files, files them as `Author/Title/` from their tags and
+  answers `409 no_audiobook_library` when the server has no audiobook library. Before, the app
+  refused anything but EPUB and PDF.
+
 ## [0.6.0] - 2026-12-14
 
 ### Security

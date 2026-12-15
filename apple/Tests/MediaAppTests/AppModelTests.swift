@@ -173,6 +173,28 @@ struct AppModelTests {
         #expect(model.notice == L("Your server cannot take books from the app yet. Update the server."))
     }
 
+    /// An M4B goes up like a book (plan buch-zu-hoerbuch, phase 7); other files never reach the
+    /// server, and a server from before says it cannot take audiobooks yet.
+    @Test func anAudiobookGoesUpLikeABook() async throws {
+        let service = FakeService(rights: ["play", "request.book"])
+        let (model, _) = model(service)
+        await model.start()
+        let notes = FileManager.default.temporaryDirectory.appending(path: "notes-\(UUID().uuidString).txt")
+        model.importBook(url: notes)
+        #expect(model.notice == L("Only EPUB and PDF books and M4B, M4A or MP3 audiobooks can be opened."))
+        #expect(!service.calls.contains("upload"))
+        model.notice = nil
+        let book = FileManager.default.temporaryDirectory.appending(path: "Hoerbuch-\(UUID().uuidString).m4b")
+        try Data("ftypM4B".utf8).write(to: book)
+        defer { try? FileManager.default.removeItem(at: book) }
+        model.importBook(url: book)
+        for _ in 0..<200 where model.notice == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(service.calls.contains("upload"))
+        let old = APIError.server(status: 422, code: "unsupported_type", message: "only EPUB and PDF can be added")
+        #expect(AppModel.importMessage(old, model: model, audio: true) == L("Your server cannot take audiobooks from the app yet. Update the server."))
+        #expect(AppModel.importMessage(old, model: model) == L("This file is not a readable EPUB or PDF."))
+    }
+
     /// Destinations follow visible library kinds (D61, D95); Discover is no longer a separate tab.
     @Test func destinationsFollowMediaKindsAndWishRights() async {
         let watcherService = FakeService(rights: ["play"])

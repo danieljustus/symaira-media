@@ -1,11 +1,12 @@
 //! Adding a book file from the app (Leser nativ, D91): `POST /api/v1/books`.
 //!
 //! The body is the file itself and is streamed into the library folder, never held in memory.
-//! Only EPUB (readable, without DRM) and PDF (`%PDF-`) are taken; everything else is a 422 with
-//! a reason. The file lands as `Author/Title/name` like an imported one (PDFs without metadata
-//! under `Importiert/`), a byte-identical file already there is reused instead of copied, and a
-//! different file with the same name gets a number. Then the library scans and groups it like the
-//! import does, and the answer names work and file.
+//! EPUB (readable, without DRM) and PDF (`%PDF-`) go to the book library, audio files (M4B, MP3,
+//! … with an audio stream ffprobe reads) to the audiobook library (plan buch-zu-hoerbuch, phase
+//! 7); everything else is a 422 with a reason. The file lands as `Author/Title/name` like an
+//! imported one (PDFs without metadata under `Importiert/`), a byte-identical file already there
+//! is reused instead of copied, and a different file with the same name gets a number. Then the
+//! library scans and groups it like the import does, and the answer names work and file.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -35,8 +36,19 @@ pub(crate) struct UploadQuery {
     name: Option<String>,
 }
 
+/// The library a file goes to by its extension: e-books to books, audio to audiobooks.
+fn upload_kind(ext: &str) -> Option<LibraryKind> {
+    if books::EBOOK_EXTENSIONS.contains(&ext) {
+        Some(LibraryKind::Book)
+    } else if books::AUDIO_EXTENSIONS.contains(&ext) {
+        Some(LibraryKind::Audiobook)
+    } else {
+        None
+    }
+}
+
 /// The file name as stored: no folders, no `..`, a plain stem and the original extension.
-fn upload_name(raw: &str) -> Result<(String, String), ApiError> {
+fn upload_name(raw: &str) -> Result<(String, String, LibraryKind), ApiError> {
     let name = raw.trim();
     if name.is_empty()
         || name.starts_with('.')
@@ -51,19 +63,19 @@ fn upload_name(raw: &str) -> Result<(String, String), ApiError> {
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    if !books::EBOOK_EXTENSIONS.contains(&ext.as_str()) {
+    let Some(kind) = upload_kind(&ext) else {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "unsupported_type",
-            "only EPUB and PDF can be added",
+            "only EPUB, PDF and audiobooks (M4B, MP3, …) can be added",
         ));
-    }
+    };
     let stem = Path::new(name)
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or_default();
     let stem = clean(stem);
-    Ok((format!("{stem}.{ext}"), ext))
+    Ok((format!("{stem}.{ext}"), ext, kind))
 }
 
 fn sha256(path: &Path) -> std::io::Result<Vec<u8>> {
@@ -86,14 +98,38 @@ struct Placement {
     existing: bool,
 }
 
+/// Reads an audio upload like the scan does; a file without an audio stream is no audiobook.
+fn read_audio(ffprobe: &Path, root: &Path, temp_rel: &str) -> Result<books::BookMeta, String> {
+    let probe = crate::probe::run(ffprobe, &root.join(temp_rel)).map_err(|e| e.to_string())?;
+    if !probe
+        .streams
+        .iter()
+        .any(|s| matches!(s.kind, crate::probe::StreamKind::Audio))
+    {
+        return Err("the file has no audio stream".into());
+    }
+    Ok(books::from_audio(&probe, root, temp_rel))
+}
+
 /// `Author/Title/name` like the import; PDFs without metadata go under `Importiert/`. A
 /// byte-identical file at the target is reused, a different one with the same name gets a number.
-fn place(root: &Path, temp: &Path, name: &str, ext: &str) -> Result<Placement, ApiError> {
+fn place(
+    root: &Path,
+    temp: &Path,
+    name: &str,
+    ext: &str,
+    ffprobe: &Path,
+) -> Result<Placement, ApiError> {
     let temp_rel = temp
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| ApiError::internal("temporary upload has no name"))?;
-    let (_, meta) = books::read_ebook(root, temp_rel).map_err(|e| {
+    let meta = if upload_kind(ext) == Some(LibraryKind::Audiobook) {
+        read_audio(ffprobe, root, temp_rel)
+    } else {
+        books::read_ebook(root, temp_rel).map(|(_, meta)| meta)
+    }
+    .map_err(|e| {
         let code = if ext == "pdf" {
             "not_a_pdf"
         } else {
@@ -196,7 +232,8 @@ async fn write_body(path: &Path, body: Body) -> Result<(), ApiError> {
         .map_err(|e| ApiError::internal(format!("writing the upload: {e}")))
 }
 
-/// `POST /api/v1/books?name=`: a book file from the app into the first visible book library.
+/// `POST /api/v1/books?name=`: a book file from the app into the first visible book library,
+/// an audiobook into the first visible audiobook library.
 pub(crate) async fn upload(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
@@ -210,15 +247,19 @@ pub(crate) async fn upload(
     let raw = query
         .name
         .ok_or_else(|| ApiError::invalid("name is required"))?;
-    let (name, ext) = upload_name(&raw)?;
+    let (name, ext, kind) = upload_name(&raw)?;
     let library = state
-        .with_store(|s| s.library_of_kind(LibraryKind::Book, &caller.effective.libraries))?
+        .with_store(|s| s.library_of_kind(kind, &caller.effective.libraries))?
         .map_err(ApiError::internal)?
-        .ok_or_else(|| {
-            ApiError::conflict(
+        .ok_or_else(|| match kind {
+            LibraryKind::Audiobook => ApiError::conflict(
+                "no_audiobook_library",
+                "no audiobook library is visible to this account",
+            ),
+            _ => ApiError::conflict(
                 "no_book_library",
                 "no book library is visible to this account",
-            )
+            ),
         })?;
     let root = PathBuf::from(&library.path);
     // Hidden and with the real extension: the scan of a concurrent run skips it, the reader of
@@ -229,10 +270,10 @@ pub(crate) async fn upload(
         let _ = std::fs::remove_file(&temp);
         return Err(e);
     }
-    // The same bytes anywhere in a visible book library: that work opens, nothing is copied.
+    // The same bytes anywhere in a visible library of the kind: that work opens, nothing is copied.
     let size = std::fs::metadata(&temp).map(|m| m.len()).unwrap_or(0);
     let candidates = state
-        .with_store(|s| s.book_files_of_size(size, &caller.effective.libraries))?
+        .with_store(|s| s.book_files_of_size(size, kind, &caller.effective.libraries))?
         .map_err(ApiError::internal)?;
     if !candidates.is_empty() {
         let probe = temp.clone();
@@ -254,16 +295,18 @@ pub(crate) async fn upload(
         }
     }
     let (place_root, place_temp) = (root.clone(), temp.clone());
-    let placed = tokio::task::spawn_blocking(move || place(&place_root, &place_temp, &name, &ext))
-        .await
-        .map_err(ApiError::internal)?;
+    let ffprobe = state.ffprobe().to_path_buf();
+    let placed =
+        tokio::task::spawn_blocking(move || place(&place_root, &place_temp, &name, &ext, &ffprobe))
+            .await
+            .map_err(ApiError::internal)?;
     // Renamed into place or still there on a rejection.
     let _ = std::fs::remove_file(&temp);
     let placed = placed?;
 
     // Same steps as the import: scan reads the file, grouping makes the work.
     library::scan(&state, &library, state.ffprobe().to_path_buf()).await?;
-    crate::catalog_api::run_match(&state, library.id, LibraryKind::Book, false);
+    crate::catalog_api::run_match(&state, library.id, kind, false);
     let row = state.with_store(|s| -> Result<Option<(i64, Option<i64>)>, StoreError> {
         Ok(s.conn()
             .query_row(
@@ -388,12 +431,25 @@ mod tests {
     fn names_are_plain_and_keep_their_extension() {
         assert_eq!(
             upload_name("Die Verwandlung.epub").unwrap(),
-            ("Die Verwandlung.epub".into(), "epub".into())
+            (
+                "Die Verwandlung.epub".into(),
+                "epub".into(),
+                LibraryKind::Book
+            )
         );
         assert_eq!(
             upload_name("  Kafka: Ein Bericht?.PDF ").unwrap(),
-            ("Kafka Ein Bericht.pdf".into(), "pdf".into())
+            (
+                "Kafka Ein Bericht.pdf".into(),
+                "pdf".into(),
+                LibraryKind::Book
+            )
         );
+        // Audiobooks go to the audiobook library.
+        for (raw, ext) in [("Die Verwandlung.M4B", "m4b"), ("Teil 01.mp3", "mp3")] {
+            let (_, got, kind) = upload_name(raw).unwrap();
+            assert_eq!((got.as_str(), kind), (ext, LibraryKind::Audiobook), "{raw}");
+        }
         for bad in ["../x.epub", "a/b.epub", "a\\b.epub", "", ".hidden.epub"] {
             assert!(upload_name(bad).is_err(), "{bad}");
         }
@@ -662,6 +718,7 @@ mod http_tests {
             .with_store(|s| {
                 s.book_files_of_size(
                     EPUB.len() as u64,
+                    crate::library::LibraryKind::Book,
                     &symmedia_domain::permissions::Libraries::All,
                 )
             })
@@ -676,6 +733,88 @@ mod http_tests {
         assert_eq!(body["file_id"], known[0].0);
         assert_eq!(body["title_id"], known[0].1);
         assert!(!books.join("Franz Kafka").exists(), "nothing was copied");
+    }
+
+    /// Plan buch-zu-hoerbuch, phase 7: an M4B from the app lands in the audiobook library and
+    /// becomes the audiobook format of the work the e-book already made.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_audiobook_becomes_a_format_of_the_work() {
+        const M4B: &[u8] = include_bytes!("../tests/fixtures/verwandlung.m4b");
+        let (_dir, media, state, _app, owner, _library, _books) = fixture().await;
+        // The scan reads audio with the real ffprobe, like `books::scan_reads_books_and_audiobooks`.
+        let app = router(state.with_ffprobe("ffprobe".into()));
+        let audio = media.path().join("Hörbücher");
+
+        // Without an audiobook library the M4B has nowhere to go.
+        let response = send_raw(&app, upload_req_as("verwandlung.m4b", M4B, Some(&owner))).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = crate::server::testing::json_body(response).await;
+        assert_eq!(body["error"]["code"], "no_audiobook_library", "{body}");
+
+        std::fs::create_dir_all(&audio).unwrap();
+        let (status, created) = send(
+            &app,
+            request(
+                "POST",
+                "/api/v1/libraries",
+                Some(&owner),
+                json!({"name": "Hörbücher", "kind": "audiobook", "path": audio}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+
+        let response = send_raw(&app, upload_req_as("verwandlung.epub", EPUB, Some(&owner))).await;
+        let book = crate::server::testing::json_body(response).await;
+        let response = send_raw(&app, upload_req_as("verwandlung.m4b", M4B, Some(&owner))).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let heard = crate::server::testing::json_body(response).await;
+        assert_eq!(heard["existing"], false, "{heard}");
+        // Author and title from the tags, like the import.
+        assert_eq!(
+            std::fs::read(audio.join("Franz Kafka/Die Verwandlung/verwandlung.m4b")).unwrap(),
+            M4B
+        );
+        assert_eq!(heard["title_id"], book["title_id"], "one work, two formats");
+        let (_, detail) = send(
+            &app,
+            request(
+                "GET",
+                &format!("/api/v1/titles/{}", heard["title_id"]),
+                Some(&owner),
+                Value::Null,
+            ),
+        )
+        .await;
+        let formats: Vec<&str> = detail["formats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["format"].as_str().unwrap())
+            .collect();
+        assert_eq!(formats, ["ebook", "audiobook"], "{detail}");
+        assert_eq!(detail["formats"][1]["files"][0], heard["file_id"]);
+
+        // The same file again opens the work, no copy.
+        let response = send_raw(&app, upload_req_as("verwandlung.m4b", M4B, Some(&owner))).await;
+        let again = crate::server::testing::json_body(response).await;
+        assert_eq!(again["existing"], true, "{again}");
+        assert_eq!(again["file_id"], heard["file_id"]);
+
+        // A file that only says it is audio is turned away and leaves nothing behind.
+        let response = send_raw(
+            &app,
+            upload_req_as("kaputt.m4b", b"kein Hoerbuch", Some(&owner)),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = crate::server::testing::json_body(response).await;
+        assert_eq!(body["error"]["code"], "unreadable", "{body}");
+        let left: Vec<_> = std::fs::read_dir(&audio)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["Franz Kafka"], "{left:?}");
     }
 
     #[tokio::test(flavor = "multi_thread")]

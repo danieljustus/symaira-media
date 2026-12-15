@@ -189,20 +189,21 @@ impl Store {
             .optional()?)
     }
 
-    /// E-book files of exactly `size` bytes in the book libraries the caller may see, with
-    /// their work and full path: the candidates an upload may already be (D91).
+    /// Files of exactly `size` bytes in the libraries of `kind` the caller may see, with their
+    /// work and full path: the candidates an upload may already be (D91).
     pub fn book_files_of_size(
         &self,
         size: u64,
+        kind: LibraryKind,
         scope: &Libraries,
     ) -> Result<Vec<(i64, i64, PathBuf)>, StoreError> {
         let sql = format!(
             "SELECT f.id, f.title_id, l.path, f.rel_path FROM media_file f JOIN library l ON l.id = f.library_id
-             WHERE l.kind = 'book' AND f.size = ?1 AND f.title_id IS NOT NULL{} ORDER BY f.id",
+             WHERE l.kind = ?2 AND f.size = ?1 AND f.title_id IS NOT NULL{} ORDER BY f.id",
             library_scope(scope, "l.id")
         );
         let mut stmt = self.conn().prepare(&sql)?;
-        let rows = stmt.query_map([size as i64], |r| {
+        let rows = stmt.query_map(params![size as i64, kind.as_str()], |r| {
             let (id, title, root, rel): (i64, i64, String, String) =
                 (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
             Ok((id, title, Path::new(&root).join(rel)))

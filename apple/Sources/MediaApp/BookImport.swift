@@ -16,25 +16,37 @@ public struct BookImport: Equatable, Sendable {
 extension UTType {
     /// EPUB as the system knows it (`org.idpf.epub-container`).
     static let epubBook = UTType("org.idpf.epub-container") ?? .data
+    /// M4B as the system knows it (`com.apple.protected-mpeg-4-audio-b`); not an MPEG-4 audio
+    /// subtype, so it needs its own entry.
+    static let m4bAudiobook = UTType("com.apple.protected-mpeg-4-audio-b") ?? .audio
 }
 
 extension AppModel {
-    /// Book files the app opens: EPUB and PDF.
-    static let bookTypes: [UTType] = [.epubBook, .pdf]
+    /// Book files the app opens: EPUB and PDF to read, M4B, M4A and MP3 to listen to.
+    static let bookTypes: [UTType] = [.epubBook, .pdf, .m4bAudiobook, .mpeg4Audio, .mp3]
+
+    /// Endings of the audiobook files among them: they go to the audiobook library and open in
+    /// the player (plan buch-zu-hoerbuch, phase 7).
+    static let audiobookExtensions: Set<String> = ["m4b", "m4a", "mp3"]
+
+    /// Every ending the app takes as a book.
+    static let bookExtensions: Set<String> = audiobookExtensions.union(["epub", "pdf"])
 
     /// Whether this account may add books (the right that brings books into the library from
     /// the app, D83, D91).
     var canAddBooks: Bool { !isDemo && phase == .connected && canRequestBooks }
 
-    /// A file picked, dropped or opened from Finder, Files or Mail: up to the server's book
-    /// library, then straight into the reader, so position and notes follow to every device.
+    /// A file picked, dropped or opened from Finder, Files or Mail: up to the server's book or
+    /// audiobook library, then straight into the reader or the player, so position and notes
+    /// follow to every device.
     func importBook(url: URL) {
         guard url.isFileURL else { return }
         let ext = url.pathExtension.lowercased()
-        guard ext == "epub" || ext == "pdf" else {
-            notice = L("Only EPUB and PDF books can be opened.")
+        guard Self.bookExtensions.contains(ext) else {
+            notice = L("Only EPUB and PDF books and M4B, M4A or MP3 audiobooks can be opened.")
             return
         }
+        let audio = Self.audiobookExtensions.contains(ext)
         guard phase == .connected, !isDemo else {
             notice = L("Connect to your server to add books. The demo cannot keep them.")
             return
@@ -84,11 +96,15 @@ extension AppModel {
                 }
                 importing = nil
                 reload()
-                reading = ReadRequest(titleId: added.titleId, fileId: added.fileId)
+                if audio {
+                    listen(titleId: added.titleId)
+                } else {
+                    reading = ReadRequest(titleId: added.titleId, fileId: added.fileId)
+                }
                 Self.removeInboxCopy(url)
             } catch {
                 importing = nil
-                notice = Self.importMessage(error, model: self)
+                notice = Self.importMessage(error, model: self, audio: audio)
             }
         }
     }
@@ -118,11 +134,15 @@ extension AppModel {
         #endif
     }
 
-    static func importMessage(_ error: Error, model: AppModel) -> String {
+    static func importMessage(_ error: Error, model: AppModel, audio: Bool = false) -> String {
         guard case let .server(_, code, _)? = error as? APIError else { return model.message(for: error) }
         switch code {
         case "no_book_library": return L("The server has no book library yet. Add one in the web interface.")
+        case "no_audiobook_library": return L("The server has no audiobook library yet. Add one in the web interface.")
         case "drm_protected": return L("This book is copy protected and cannot be opened here.")
+        // A server from before phase 7 takes only EPUB and PDF.
+        case "unsupported_type" where audio: return L("Your server cannot take audiobooks from the app yet. Update the server.")
+        case "unreadable" where audio: return L("This file is not a playable audiobook.")
         case "unreadable", "not_a_pdf", "unsupported_type": return L("This file is not a readable EPUB or PDF.")
         // A server from before D91 has no upload route.
         case "unknown_route": return L("Your server cannot take books from the app yet. Update the server.")
@@ -163,7 +183,7 @@ struct BookOpening: ViewModifier {
                 if case let .success(urls) = result, let url = urls.first { model.importBook(url: url) }
             }
             .dropDestination(for: URL.self) { urls, _ in
-                guard let url = urls.first(where: { ["epub", "pdf"].contains($0.pathExtension.lowercased()) }) else { return false }
+                guard let url = urls.first(where: { AppModel.bookExtensions.contains($0.pathExtension.lowercased()) }) else { return false }
                 model.importBook(url: url)
                 return true
             } isTargeted: { targeted = $0 }
@@ -192,7 +212,7 @@ struct AddBookButton: View {
             Label { Text(L("Add Book")) } icon: { Image(symairaIcon: .documentAdd) }
         }
         .accessibilityLabel(L("Add Book"))
-        .help(L("Add an EPUB or PDF to your library and read it on all your devices"))
+        .help(L("Add an EPUB, PDF or audiobook to your library and use it on all your devices"))
         .disabled(model.importing != nil)
     }
 }

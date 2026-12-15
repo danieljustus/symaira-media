@@ -431,12 +431,12 @@
         }
       }
     },
-    "Add an EPUB or PDF to your library and read it on all your devices": {
+    "Add an EPUB, PDF or audiobook to your library and use it on all your devices": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "EPUB oder PDF zur Bibliothek hinzufügen und auf allen Geräten lesen"
+            "value": "EPUB, PDF oder Hörbuch zur Bibliothek hinzufügen und auf allen Geräten nutzen"
           }
         }
       }
@@ -3231,12 +3231,12 @@
         }
       }
     },
-    "Only EPUB and PDF books can be opened.": {
+    "Only EPUB and PDF books and M4B, M4A or MP3 audiobooks can be opened.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nur Bücher als EPUB oder PDF lassen sich öffnen."
+            "value": "Nur Bücher als EPUB oder PDF und Hörbücher als M4B, M4A oder MP3 lassen sich öffnen."
           }
         }
       }
@@ -5301,6 +5301,16 @@
         }
       }
     },
+    "The server has no audiobook library yet. Add one in the web interface.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server hat noch keine Hörbuchbibliothek. Lege eine in der Weboberfläche an."
+          }
+        }
+      }
+    },
     "The server has no book library yet. Add one in the web interface.": {
       "localizations": {
         "de": {
@@ -5587,6 +5597,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Diese Datei ist kopiergeschützt und kann hier nicht geöffnet werden."
+          }
+        }
+      }
+    },
+    "This file is not a playable audiobook.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Datei ist kein abspielbares Hörbuch."
           }
         }
       }
@@ -6577,6 +6597,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Deine Anfragen und was du gesehen, gelesen und gehört hast."
+          }
+        }
+      }
+    },
+    "Your server cannot take audiobooks from the app yet. Update the server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Server kann noch keine Hörbücher aus der App annehmen. Aktualisiere den Server."
           }
         }
       }

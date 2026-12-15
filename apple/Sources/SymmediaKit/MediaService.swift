@@ -630,7 +630,12 @@ public struct LiveMediaService: MediaService {
     }
 
     public func uploadBook(file: URL, name: String, progress: @escaping @Sendable (Double) -> Void) async throws -> UploadedBook {
-        let type = file.pathExtension.lowercased() == "pdf" ? "application/pdf" : "application/epub+zip"
+        let type = switch file.pathExtension.lowercased() {
+        case "pdf": "application/pdf"
+        case "m4b", "m4a": "audio/mp4"
+        case "mp3": "audio/mpeg"
+        default: "application/epub+zip"
+        }
         return try await client.upload("/api/v1/books", query: [URLQueryItem(name: "name", value: name)], file: file, contentType: type, progress: progress)
     }
 
