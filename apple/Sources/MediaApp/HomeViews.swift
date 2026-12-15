@@ -4,16 +4,17 @@ import SymmediaKit
 
 // MARK: - Home on iPhone, iPad and Mac (TestFlight feedback build 17)
 
-/// One media kind: its own destination in sidebar/tabs and its shelf logic (D95).
+/// One media kind: its own destination in sidebar/tabs and its shelf logic (D95). Books hold
+/// e-books and audiobooks as formats of one work (D64, D107); the Apple TV has no reader, so
+/// there the area shows audiobooks only and says so.
 public enum HomeShelf: String, CaseIterable, Codable, Hashable, Sendable {
-    case movies, series, books, audiobooks
+    case movies, series, books
 
     var label: String {
         switch self {
         case .movies: L("Movies")
         case .series: L("Series")
-        case .books: L("Books")
-        case .audiobooks: L("Audiobooks")
+        case .books: Self.deviceReads ? L("Books") : L("Audiobooks")
         }
     }
 
@@ -21,8 +22,7 @@ public enum HomeShelf: String, CaseIterable, Codable, Hashable, Sendable {
         switch self {
         case .movies: .video
         case .series: .stack
-        case .books: .bookmark
-        case .audiobooks: .audio
+        case .books: Self.deviceReads ? .bookmark : .audio
         }
     }
 
@@ -30,8 +30,7 @@ public enum HomeShelf: String, CaseIterable, Codable, Hashable, Sendable {
         switch self {
         case .movies: title.kind == .movie
         case .series: title.kind == .series
-        case .books: title.kind == .book && (title.formats == nil || title.has(.ebook))
-        case .audiobooks: title.kind == .book && title.has(.audiobook)
+        case .books: title.kind == .book && (Self.deviceReads || title.has(.audiobook))
         }
     }
 
@@ -222,9 +221,7 @@ struct HomeFeed: View {
 
     /// Films, episodes, books and audiobooks started and not finished, the latest first.
     private var entries: [ContinueEntry] {
-        ContinueEntry.merged(watching: watching, books: books, video: showsVideo) { format in
-            model.mediaShelves.contains(format == .ebook ? .books : .audiobooks)
-        }
+        ContinueEntry.merged(watching: watching, books: books, video: showsVideo, shows: { model.shows($0) })
     }
 
     @ViewBuilder private var continueRow: some View {

@@ -98,7 +98,6 @@ struct TVTabContent: View {
         case .movies: MediaPage(shelf: .movies)
         case .series: MediaPage(shelf: .series)
         case .books: MediaPage(shelf: .books)
-        case .audiobooks: MediaPage(shelf: .audiobooks)
         case .activity: ActivityPage()
         case .downloads: EmptyView()
         }

@@ -652,7 +652,7 @@ public final class DemoService: MediaService, @unchecked Sendable {
         return try Data(contentsOf: url)
     }
 
-    public func area(_ area: String, genre: String?, audience: AudienceFilter?) async throws -> AreaPage {
+    public func area(_ area: String, genre: String?, audience: AudienceFilter?, format: BookFormat?) async throws -> AreaPage {
         locked {
             let kidsOnly = audience == .kids || audience == .family || profile.isChild
             let allTitles: [TitleSummary]
@@ -662,8 +662,7 @@ public final class DemoService: MediaService, @unchecked Sendable {
                     .filter { visible($0) && (!kidsOnly || DemoCatalog.allowedForChildren.contains($0.id)) }
                     .map { TitleSummary(id: $0.id, kind: .movie, name: $0.name, originalName: nil, year: $0.year, fileCount: 1) }
             case "books":
-                allTitles = (!profile.isChild && !kidsOnly) ? [bookSummary] : []
-            case "audiobooks":
+                // The demo work has both formats, so every format filter keeps it.
                 allTitles = (!profile.isChild && !kidsOnly) ? [bookSummary] : []
             default:
                 allTitles = []

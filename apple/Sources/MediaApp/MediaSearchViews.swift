@@ -26,7 +26,7 @@ struct MediaSearchPage: View {
 
     private var effectiveScope: Scope { canSearchNew ? scope : .library }
 
-    private var booksOnly: Bool { shelf == .books || shelf == .audiobooks }
+    private var booksOnly: Bool { shelf == .books }
 
     var body: some View {
         SymairaPage(

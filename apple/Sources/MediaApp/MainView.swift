@@ -147,7 +147,6 @@ struct Workspace: View {
         case .movies: MediaPage(shelf: .movies)
         case .series: MediaPage(shelf: .series)
         case .books: MediaPage(shelf: .books)
-        case .audiobooks: MediaPage(shelf: .audiobooks)
         case .activity: ActivityPage()
         case .downloads: DownloadsPage()
         }
@@ -332,7 +331,6 @@ struct Workspace: View {
         case .movies: MediaPage(shelf: .movies)
         case .series: MediaPage(shelf: .series)
         case .books: MediaPage(shelf: .books)
-        case .audiobooks: MediaPage(shelf: .audiobooks)
         case .activity: ActivityPage()
         case .downloads: DownloadsPage()
         }
@@ -368,8 +366,7 @@ extension AppModel.Destination {
         case .home: .home
         case .movies: .video
         case .series: .stack
-        case .books: .bookmark
-        case .audiobooks: .audio
+        case .books: HomeShelf.books.icon
         case .activity: .time
         case .downloads: .download
         }
@@ -416,9 +413,7 @@ struct HomePage: View {
             ServerAttentionNotice()
                 .topoProtected()
             SymairaPageState(state: state, loading: L("Loading what you watched…"), retry: { Task { await load() } }) { watching in
-                let entries = ContinueEntry.merged(watching: watching, books: books, video: showsVideo) { format in
-                    model.mediaShelves.contains(format == .ebook ? .books : .audiobooks)
-                }
+                let entries = ContinueEntry.merged(watching: watching, books: books, video: showsVideo, shows: { model.shows($0) })
                 if !entries.isEmpty {
                     VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
                         Text(L("CONTINUE")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3).topoProtected()
@@ -882,7 +877,7 @@ struct TitlePage: View {
                 BookFormatsSection(detail: detail)
                 if model.isDemo, let credit = DemoCatalog.credit(titleId: detail.title.id) { DemoCreditRow(credit: credit) }
                 if let qid = detail.title.wikidataId,
-                   let wish = detail.wishFormats?.filter({ model.mediaShelves.contains($0.format == .ebook ? .books : .audiobooks) }),
+                   let wish = detail.wishFormats?.filter({ model.shows($0.format) }),
                    !wish.isEmpty {
                     VStack(alignment: .leading, spacing: SymairaSpacing.small) {
                         Text(L("MORE FORMATS")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)

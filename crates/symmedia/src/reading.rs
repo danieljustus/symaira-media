@@ -1002,8 +1002,12 @@ mod tests {
         // and player pages. Video files never open in the reader.
         let (status, html) = page(&app, "/", Some(&owner)).await;
         assert_eq!(status, StatusCode::OK);
-        assert!(html.contains("/?kind=book") && html.contains("/?kind=audiobook"));
+        // One books area for both formats (D107); the format choice shows inside it.
+        assert!(html.contains("/?kind=book") && !html.contains("/?kind=audiobook"));
         assert!(html.contains("Weiterlesen") && html.contains(&format!("/read/{ebook}")));
+        let (_, html) = page(&app, "/?kind=book", Some(&owner)).await;
+        assert!(html.contains("/?kind=ebook") && html.contains("/?kind=audiobook"));
+        assert!(html.contains(&format!("/titles/{title}")));
         let (_, html) = page(&app, "/?kind=audiobook", Some(&owner)).await;
         assert!(html.contains(&format!("/titles/{title}")) && html.contains("Franz Kafka"));
         let (_, html) = page(&app, &format!("/titles/{title}"), Some(&owner)).await;

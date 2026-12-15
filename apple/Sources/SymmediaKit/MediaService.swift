@@ -89,9 +89,9 @@ public protocol MediaService: Sendable {
     /// The YouTube trailer the server found for a film or series without one in Wikidata
     /// (D105, via TMDB); nil when none is known or the server is older.
     func trailer(kind: TitleKind, wikidataId: String) async throws -> Trailer?
-    /// One media area page (`movies`, `series`, `books`, `audiobooks`) with genres, titles,
-    /// "For You" and "Popular" (D95, issue #76).
-    func area(_ area: String, genre: String?, audience: AudienceFilter?) async throws -> AreaPage
+    /// One media area page (`movies`, `series`, `books`) with genres, titles, "For You" and
+    /// "Popular" (D95, issue #76); `format` narrows the books area to e-books or audiobooks (D107).
+    func area(_ area: String, genre: String?, audience: AudienceFilter?, format: BookFormat?) async throws -> AreaPage
 
     // Watching together across profiles of one account on one device (issue #77).
     func startPlayback(fileId: Int, capabilities: DeviceCapabilities, audioLanguage: String?, profileIds: [Int]?, watchSessionId: Int?) async throws -> PlaybackDecision
@@ -170,7 +170,7 @@ public extension MediaService {
     /// The demo shows nothing it cannot back.
     func discoverFacts(kind: TitleKind, wikidataId: String) async throws -> TitleFacts? { nil }
     func trailer(kind: TitleKind, wikidataId: String) async throws -> Trailer? { nil }
-    func area(_ area: String, genre: String?, audience: AudienceFilter?) async throws -> AreaPage { .empty(area) }
+    func area(_ area: String, genre: String?, audience: AudienceFilter?, format: BookFormat?) async throws -> AreaPage { .empty(area) }
     func startPlayback(fileId: Int, capabilities: DeviceCapabilities, audioLanguage: String?, profileIds: [Int]?, watchSessionId: Int?) async throws -> PlaybackDecision {
         try await startPlayback(fileId: fileId, capabilities: capabilities, audioLanguage: audioLanguage)
     }
@@ -511,10 +511,11 @@ public struct LiveMediaService: MediaService {
         return try await client.get("/api/v1/tonight", query: items)
     }
 
-    public func area(_ area: String, genre: String?, audience: AudienceFilter?) async throws -> AreaPage {
+    public func area(_ area: String, genre: String?, audience: AudienceFilter?, format: BookFormat?) async throws -> AreaPage {
         var items: [URLQueryItem] = []
         if let genre, !genre.isEmpty { items.append(URLQueryItem(name: "genre", value: genre)) }
         if let audience { items.append(URLQueryItem(name: "audience", value: audience.rawValue)) }
+        if let format { items.append(URLQueryItem(name: "format", value: format.rawValue)) }
         do {
             return try await client.get("/api/v1/areas/\(area)", query: items)
         } catch APIError.server(status: 404, _, _) {
@@ -522,17 +523,11 @@ public struct LiveMediaService: MediaService {
             let kind: TitleKind? = switch area {
             case "movies": .movie
             case "series": .series
-            case "books", "audiobooks": .book
+            case "books": .book
             default: nil
             }
             let all = try await titles(query: nil, kind: kind)
-            let filtered = all.filter { title in
-                switch area {
-                case "books": title.formats == nil || title.has(.ebook)
-                case "audiobooks": title.has(.audiobook)
-                default: true
-                }
-            }
+            let filtered = all.filter { title in format.map { title.formats == nil || title.has($0) } ?? true }
             return AreaPage(area: area, titles: filtered)
         }
     }

@@ -12,7 +12,7 @@ struct BookFormatsSection: View {
 
     var body: some View {
         // A hidden area is gone on work pages too (D68).
-        let formats = (detail.formats ?? []).filter { model.mediaShelves.contains($0.format == .ebook ? .books : .audiobooks) }
+        let formats = (detail.formats ?? []).filter { model.shows($0.format) }
         VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
             ForEach(formats) { format in
                 BookFormatCard(detail: detail, format: format, reading: reading)

@@ -91,9 +91,13 @@ pub(crate) async fn library(
         Some("movie") => Some("movie"),
         Some("series") => Some("series"),
         Some("book") => Some("book"),
+        Some("ebook") => Some("ebook"),
         Some("audiobook") => Some("audiobook"),
         _ => None,
     };
+    // Books and audiobooks are formats of one work (D64): one books area lists every book work
+    // and narrows by format (D107).
+    let books_kind = matches!(kind, Some("book" | "ebook" | "audiobook"));
     let q = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
     let profile = caller.profile;
     let manage = ctx.has(Permission::ServerManage);
@@ -105,9 +109,8 @@ pub(crate) async fn library(
             ),
             _ => (Vec::new(), Vec::new()),
         };
-        // Books and audiobooks are formats of one work (D64): both filters list book titles.
         let title_kind = match kind {
-            Some("audiobook") => Some("book"),
+            Some("ebook" | "audiobook") => Some("book"),
             other => other,
         };
         Ok((
@@ -120,18 +123,18 @@ pub(crate) async fn library(
         ))
     })?;
     match kind {
-        Some("book") => titles.retain(|t| t.formats.iter().any(|f| f == "ebook")),
+        Some("ebook") => titles.retain(|t| t.formats.iter().any(|f| f == "ebook")),
         Some("audiobook") => titles.retain(|t| t.formats.iter().any(|f| f == "audiobook")),
         _ => {}
     }
     // Areas only for kinds the caller has a visible library of (D61).
     let has_kind = |k: crate::library::LibraryKind| libraries.iter().any(|l| l.kind == k);
-    let filter = |value: Option<&str>, label: &str| {
+    let filter = |value: Option<&str>, label: &str, current: bool| {
         let href = match value {
             Some(k) => format!("/?kind={k}"),
             None => "/".to_owned(),
         };
-        html! { a href=(href) aria-current=[(kind == value).then_some("page")] { (label) } }
+        html! { a href=(href) aria-current=[current.then_some("page")] { (label) } }
     };
     // Empty-state folders in the order of the filter above (D61).
     let mut folders: Vec<&Library> = libraries.iter().collect();
@@ -139,11 +142,19 @@ pub(crate) async fn library(
     let content = html! {
         div.toolbar {
             nav.segmented aria-label=(t.titles) {
-                (filter(None, t.filter_all))
-                (filter(Some("movie"), t.filter_movies))
-                (filter(Some("series"), t.filter_series))
-                @if has_kind(crate::library::LibraryKind::Book) { (filter(Some("book"), t.filter_books)) }
-                @if has_kind(crate::library::LibraryKind::Audiobook) { (filter(Some("audiobook"), t.filter_audiobooks)) }
+                (filter(None, t.filter_all, kind.is_none()))
+                (filter(Some("movie"), t.filter_movies, kind == Some("movie")))
+                (filter(Some("series"), t.filter_series, kind == Some("series")))
+                @if has_kind(crate::library::LibraryKind::Book) || has_kind(crate::library::LibraryKind::Audiobook) {
+                    (filter(Some("book"), t.filter_books, books_kind))
+                }
+            }
+            @if books_kind {
+                nav.segmented aria-label=(t.filter_format) {
+                    (filter(Some("book"), t.filter_all, kind == Some("book")))
+                    (filter(Some("ebook"), t.read, kind == Some("ebook")))
+                    (filter(Some("audiobook"), t.listen, kind == Some("audiobook")))
+                }
             }
             form.search role="search" method="get" action="/" {
                 @if let Some(k) = kind { input type="hidden" name="kind" value=(k); }

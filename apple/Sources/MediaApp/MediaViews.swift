@@ -4,7 +4,7 @@ import SymmediaKit
 
 // MARK: - Per-media area page (D95, issue #76)
 
-/// Dedicated page for one media kind (Movies, Series, Books, Audiobooks): filter bar (genres +
+/// Dedicated page for one media kind (Movies, Series, Books): filter bar (book format, genres,
 /// audience), Continue, owned titles grid, For You, Popular Now, and Requested at the bottom.
 struct MediaPage: View {
     let shelf: HomeShelf
@@ -20,7 +20,21 @@ struct MediaPage: View {
         var shelf: HomeShelf
         var genre: String?
         var audience: AudienceFilter?
+        var format: BookFormat?
         var token: Int
+    }
+
+    /// Book format the page asks for (D107): the profile's choice, on the Apple TV audiobooks.
+    private var format: BookFormat? { shelf == .books ? model.bookFormat : nil }
+
+    /// The format choice people can change: books on a device with a reader.
+    private var formatChoice: Binding<BookFormat?>? {
+        guard shelf == .books, HomeShelf.deviceReads else { return nil }
+        return Binding(get: { model.bookFormat }, set: { model.bookFormat = $0 })
+    }
+
+    private var loadKey: LoadKey {
+        LoadKey(shelf: shelf, genre: genre, audience: audience, format: format, token: model.reloadToken)
     }
 
     var body: some View {
@@ -30,7 +44,7 @@ struct MediaPage: View {
         }
         .padding(SymairaSpacing.xLarge)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: LoadKey(shelf: shelf, genre: genre, audience: audience, token: model.reloadToken)) {
+        .task(id: loadKey) {
             await load()
         }
         .onChange(of: model.audiobook.progressRevision) { _, _ in Task { await loadContinue() } }
@@ -44,7 +58,7 @@ struct MediaPage: View {
             .frame(maxWidth: 1200 * SymairaMetrics.platformScale, alignment: .topLeading)
             .frame(maxWidth: .infinity, alignment: .top)
         }
-        .task(id: LoadKey(shelf: shelf, genre: genre, audience: audience, token: model.reloadToken)) {
+        .task(id: loadKey) {
             await load()
         }
         .onChange(of: model.audiobook.progressRevision) { _, _ in Task { await loadContinue() } }
@@ -85,6 +99,7 @@ struct MediaPage: View {
                 audienceInfo: page.audience,
                 selectedGenre: $genre,
                 selectedAudience: $audience,
+                selectedFormat: formatChoice,
                 onSearch: { model.searching = true }
             )
         } else {
@@ -139,21 +154,23 @@ struct MediaPage: View {
         switch shelf {
         case .movies: L("Loading movies…")
         case .series: L("Loading series…")
-        case .books: L("Loading books…")
-        case .audiobooks: L("Loading audiobooks…")
+        case .books: HomeShelf.deviceReads ? L("Loading books…") : L("Loading audiobooks…")
         }
     }
 
     @ViewBuilder private var emptyTitles: some View {
-        if genre != nil || audience != nil {
+        if genre != nil || audience != nil || formatChoice?.wrappedValue != nil {
             SymairaPageEmpty(
                 icon: shelf.icon,
                 title: L("Nothing Matches"),
-                message: L("No title here matches the chosen genre and audience.")
+                message: formatChoice?.wrappedValue == nil
+                    ? L("No title here matches the chosen genre and audience.")
+                    : L("No title here matches the chosen filters.")
             ) {
                 Button(L("Show All")) {
                     genre = nil
                     audience = nil
+                    if let formatChoice { formatChoice.wrappedValue = nil }
                 }
                 .symairaButtonStyle(.secondary)
             }
@@ -177,13 +194,14 @@ struct MediaPage: View {
         let filteredWatching: [ContinueItem] = switch shelf {
         case .movies: watching.filter { $0.kind == .movie }
         case .series: watching.filter { $0.kind == .series }
-        case .books, .audiobooks: []
+        case .books: []
         }
+        let format = format
         return ContinueEntry.merged(
             watching: filteredWatching,
             books: books,
             video: shelf == .movies || shelf == .series,
-            shows: shelf.contains
+            shows: { shelf.contains($0) && (format == nil || $0 == format) }
         )
     }
 
@@ -206,7 +224,10 @@ struct MediaPage: View {
     }
 
     @ViewBuilder private var requestedSection: some View {
-        let open = requests.filter { shelf.contains($0) && $0.wantedState != "available" && $0.state != "rejected" }
+        let open = requests.filter {
+            shelf.contains($0) && (format == nil || $0.title.format == nil || $0.title.format == format)
+                && $0.wantedState != "available" && $0.state != "rejected"
+        }
         if !open.isEmpty {
             VStack(alignment: .leading, spacing: SymairaSpacing.small) {
                 Text(L("REQUESTED"))
@@ -229,9 +250,12 @@ struct MediaPage: View {
         }
         let chosenGenre = genre
         let chosenAudience = audience
+        let chosenFormat = format
         let key = shelf.areaKey
         do {
-            let page = try await model.call { try await $0.area(key, genre: chosenGenre, audience: chosenAudience) }
+            let page = try await model.call {
+                try await $0.area(key, genre: chosenGenre, audience: chosenAudience, format: chosenFormat)
+            }
             state = .loaded(page)
         } catch {
             guard !(error is CancellationError) else { return }
@@ -243,18 +267,21 @@ struct MediaPage: View {
         switch shelf {
         case .movies, .series:
             watching = (try? await model.call { try await $0.continueWatching() }) ?? []
-        case .books, .audiobooks:
+        case .books:
             books = (try? await model.call { try await $0.continueBooks() }) ?? []
         }
     }
 }
 
-/// Filter bar for one media page: genre chips with counts + audience filter (All, Kids, Family).
+/// Filter bar for one media page: book format (All Formats, Read, Listen; books only, D107),
+/// genre chips with counts and audience filter (Everyone, Kids, Family).
 struct MediaFilterBar: View {
     let genres: [GenreCount]
     let audienceInfo: AreaAudience
     @Binding var selectedGenre: String?
     @Binding var selectedAudience: AudienceFilter?
+    /// Nil hides the format chips: other areas, and the Apple TV without a reader.
+    var selectedFormat: Binding<BookFormat?>? = nil
     var onSearch: () -> Void
 
     var body: some View {
@@ -278,6 +305,10 @@ struct MediaFilterBar: View {
             #else
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: SymairaSpacing.small) {
+                    if let selectedFormat {
+                        formatChips(selectedFormat)
+                        Divider().frame(height: 20)
+                    }
                     if !genres.isEmpty {
                         genreRow
                         Divider().frame(height: 20)
@@ -305,6 +336,20 @@ struct MediaFilterBar: View {
                 ) {
                     selectedGenre = active ? nil : item.name
                 }
+            }
+        }
+    }
+
+    private func formatChips(_ format: Binding<BookFormat?>) -> some View {
+        HStack(spacing: SymairaSpacing.small) {
+            chip(L("All Formats"), selected: format.wrappedValue == nil, accessibility: L("Format: All")) {
+                format.wrappedValue = nil
+            }
+            chip(L("Read"), selected: format.wrappedValue == .ebook, accessibility: L("Format: Read")) {
+                format.wrappedValue = format.wrappedValue == .ebook ? nil : .ebook
+            }
+            chip(L("Listen"), selected: format.wrappedValue == .audiobook, accessibility: L("Format: Listen")) {
+                format.wrappedValue = format.wrappedValue == .audiobook ? nil : .audiobook
             }
         }
     }

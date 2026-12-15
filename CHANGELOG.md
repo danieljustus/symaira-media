@@ -7,6 +7,17 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+### Changes
+
+- One Books area for e-books and audiobooks, as in Apple Books (D107): a work shows once with
+  its formats instead of twice, and All Formats, Read and Listen narrow the area (also Continue
+  and Requested). The choice is kept per profile on the device; saved area settings move over,
+  so a profile that hid books and kept audiobooks now sees audiobooks only. The iPhone tab bar
+  fits again without a More tab. The Apple TV keeps its Audiobooks area, as it has no reader.
+  `GET /api/v1/areas/books` lists every book work and takes `format=ebook|audiobook`;
+  `areas/audiobooks` stays for older apps. The web library shows Books with All, Read and
+  Listen. Update the server with the apps: an older server lists only e-books under Books.
+
 ## [0.7.0] - 2026-12-15
 
 ### Features

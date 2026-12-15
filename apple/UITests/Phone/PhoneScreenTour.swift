@@ -34,7 +34,9 @@ final class PhoneScreenTour: XCTestCase {
             attach("05-title-scrolled")
         }
         restart()
-        shelf("Hörbücher")
+        shelf("Bücher")
+        let listenOnly = app.buttons["Format: Hören"]
+        if listenOnly.waitForExistence(timeout: 10) { listenOnly.tap() }
         sleep(3)
         attach("06-audiobooks")
         let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Die Hütte'")).firstMatch
@@ -51,6 +53,8 @@ final class PhoneScreenTour: XCTestCase {
         }
         restart()
         shelf("Bücher")
+        let allFormats = app.buttons["Format: alle"]
+        if allFormats.waitForExistence(timeout: 10) { allFormats.tap() }
         sleep(3)
         attach("09-books")
         open("Start")

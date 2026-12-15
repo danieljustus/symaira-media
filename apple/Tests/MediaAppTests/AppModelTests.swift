@@ -214,9 +214,8 @@ struct AppModelTests {
         booksService.me.mediaKinds = ["book", "audiobook"]
         let (books, _) = model(booksService)
         await books.start()
-        #expect(books.destinations == [.home, .books, .audiobooks, .activity, .downloads])
+        #expect(books.destinations == [.home, .books, .activity, .downloads], "e-books and audiobooks share one area (D107)")
         #expect(books.canRequest(shelf: .books))
-        #expect(books.canRequest(shelf: .audiobooks))
     }
 
     /// Management stays in the web (D34, D92): the app links there only for accounts with the
@@ -378,7 +377,7 @@ struct AppModelTests {
         await model.start()
         await model.startDemo()
         #expect(model.phase == .connected && model.isDemo && model.server == nil)
-        #expect(model.destinations == [.home, .movies, .books, .audiobooks, .activity], "the demo has movies, books and audiobooks, no series")
+        #expect(model.destinations == [.home, .movies, .books, .activity], "the demo has movies and books, no series")
         #expect(model.canRequest(shelf: .movies))
         #expect(model.profiles?.profiles.count == 2)
 
@@ -430,21 +429,46 @@ struct AppModelTests {
 
     @Test func mediaShelvesFollowVisibleLibraryKinds() {
         #expect(HomeShelf.available(mediaKinds: nil) == [.movies, .series], "older servers: films and series")
-        #expect(HomeShelf.available(mediaKinds: ["movie", "book", "audiobook"], reads: false) == [.movies, .audiobooks], "no reader on the TV: no e-book tab")
-        #expect(HomeShelf.shown(mediaKinds: ["book", "audiobook"], order: HomeShelf.allCases, hidden: [], reads: false) == [.audiobooks])
-        #expect(HomeShelf.shown(mediaKinds: ["movie", "book", "audiobook"], order: HomeShelf.allCases, hidden: []) == [.movies, .books, .audiobooks])
+        #expect(HomeShelf.available(mediaKinds: ["movie", "book", "audiobook"], reads: false) == [.movies, .books], "the TV's books area holds audiobooks")
+        #expect(HomeShelf.available(mediaKinds: ["movie", "book"], reads: false) == [.movies], "no reader on the TV: no e-book area")
+        #expect(HomeShelf.shown(mediaKinds: ["book", "audiobook"], order: HomeShelf.allCases, hidden: [], reads: false) == [.books])
+        #expect(HomeShelf.shown(mediaKinds: ["movie", "book", "audiobook"], order: HomeShelf.allCases, hidden: []) == [.movies, .books])
+        #expect(HomeShelf.shown(mediaKinds: ["audiobook"], order: HomeShelf.allCases, hidden: []) == [.books], "an audiobook library alone brings the books area")
     }
 
     @Test func mediaAreaOrderAndHidingPerDevice() {
         let kinds = ["movie", "series", "book", "audiobook"]
         // Saved order, new kinds at the end switched on (D68).
-        #expect(HomeShelf.shown(mediaKinds: kinds, order: [.books, .movies], hidden: []) == [.books, .movies, .series, .audiobooks])
-        #expect(HomeShelf.shown(mediaKinds: kinds, order: HomeShelf.allCases, hidden: [.movies, .series]) == [.books, .audiobooks])
+        #expect(HomeShelf.shown(mediaKinds: kinds, order: [.books, .movies], hidden: []) == [.books, .movies, .series])
+        #expect(HomeShelf.shown(mediaKinds: kinds, order: HomeShelf.allCases, hidden: [.movies, .series]) == [.books])
         // The last media area cannot be hidden.
         #expect(HomeShelf.shown(mediaKinds: kinds, order: HomeShelf.allCases, hidden: Set(HomeShelf.allCases)) == [.movies])
         var prefs = AreaPreferences()
-        prefs.move(.audiobooks, by: -3)
-        #expect(prefs.order == [.audiobooks, .movies, .series, .books])
+        prefs.move(.books, by: -3)
+        #expect(prefs.order == [.books, .movies, .series])
+    }
+
+    /// Preferences saved before D107 had a separate audiobooks area: it folds into books, and
+    /// hiding only one of the two keeps the other one's format as the books filter.
+    @Test func areaPreferencesFromBeforeOneBooksAreaKeepTheirMeaning() throws {
+        func decode(_ json: String) throws -> AreaPreferences {
+            try JSONDecoder().decode(AreaPreferences.self, from: Data(json.utf8))
+        }
+        let listener = try decode(#"{"order":["audiobooks","movies","series","books"],"hidden":["books"]}"#)
+        #expect(listener.order == [.books, .movies, .series])
+        #expect(listener.hidden.isEmpty && listener.bookFormat == .audiobook)
+        let reader = try decode(#"{"order":["movies","series","books","audiobooks"],"hidden":["audiobooks","series"]}"#)
+        #expect(reader.order == [.movies, .series, .books])
+        #expect(reader.hidden == [.series] && reader.bookFormat == .ebook)
+        let neither = try decode(#"{"order":["movies"],"hidden":["books","audiobooks"]}"#)
+        #expect(neither.order == [.movies, .series, .books] && neither.hidden == [.books] && neither.bookFormat == nil)
+        var saved = AreaPreferences()
+        saved.bookFormat = .audiobook
+        #expect(try decode(String(decoding: JSONEncoder().encode(saved), as: UTF8.self)) == saved)
+        // Saved after D107: a hidden books area stays hidden.
+        saved.hidden = [.books]
+        saved.bookFormat = nil
+        #expect(try decode(String(decoding: JSONEncoder().encode(saved), as: UTF8.self)) == saved)
     }
 
     @Test func shelvesFilterTitles() {
@@ -452,7 +476,8 @@ struct AppModelTests {
         var book = TitleSummary(id: 2, kind: .book, name: "Die Verwandlung", originalName: nil, year: 1915, fileCount: 2)
         book.formats = ["audiobook"]
         #expect(HomeShelf.movies.contains(film) && !HomeShelf.movies.contains(book))
-        #expect(HomeShelf.audiobooks.contains(book) && !HomeShelf.books.contains(book))
+        #expect(HomeShelf.books.contains(book) && !HomeShelf.series.contains(book))
+        #expect(HomeShelf.books.contains(.ebook) && HomeShelf.books.contains(.audiobook) && !HomeShelf.movies.contains(.audiobook))
     }
 
     @Test func destinationsOrderFollowsSavedPreferencesAndDiscoverOpensMediaSearch() async {
@@ -464,10 +489,16 @@ struct AppModelTests {
         #expect(model.mediaShelves == [.movies, .books])
         #expect(model.destinations == [.home, .movies, .books, .activity, .downloads])
         var prefs = AreaPreferences()
-        prefs.order = [.books, .movies, .series, .audiobooks]
+        prefs.order = [.books, .movies, .series]
         model.setAreaPreferences(prefs, profile: 3)
         #expect(model.mediaShelves == [.books, .movies])
         #expect(model.destinations == [.home, .books, .movies, .activity, .downloads])
+        // The books format filter is remembered for the profile on this device (D107).
+        #expect(model.bookFormat == nil && model.shows(.ebook) && model.shows(.audiobook))
+        model.bookFormat = .audiobook
+        #expect(model.bookFormat == .audiobook)
+        #expect(model.areaPreferences(profile: 3).bookFormat == .audiobook)
+        #expect(model.mediaShelves == [.books, .movies], "the filter keeps the areas")
 
         // Opening a requested film switches to Movies and opens MediaSearchPage with the seed.
         let wish = WishTitle(kind: .movie, name: "Cosmos Laundromat", year: 2015, wikidataId: "Q20968125", tvmazeId: nil, imdbId: nil)

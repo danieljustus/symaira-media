@@ -43,14 +43,13 @@ enum ThisDevice {
 @Observable
 public final class AppModel {
     public enum Destination: String, CaseIterable, Hashable, Sendable {
-        case home, movies, series, books, audiobooks, activity, downloads
+        case home, movies, series, books, activity, downloads
 
         public var shelf: HomeShelf? {
             switch self {
             case .movies: .movies
             case .series: .series
             case .books: .books
-            case .audiobooks: .audiobooks
             case .home, .activity, .downloads: nil
             }
         }
@@ -60,19 +59,15 @@ public final class AppModel {
             case .movies: .movies
             case .series: .series
             case .books: .books
-            case .audiobooks: .audiobooks
             }
         }
 
         var label: String {
             switch self {
             case .home: L("Home")
-            case .movies: L("Movies")
-            case .series: L("Series")
-            case .books: L("Books")
-            case .audiobooks: L("Audiobooks")
             case .activity: L("Activity")
             case .downloads: L("Downloads")
+            case .movies, .series, .books: shelf?.label ?? ""
             }
         }
     }
@@ -340,7 +335,24 @@ public final class AppModel {
         switch shelf {
         case .movies: return me?.permissions.has(.requestMovie) == true
         case .series: return me?.permissions.has(.requestSeries) == true
-        case .books, .audiobooks: return canRequestBooks
+        case .books: return canRequestBooks
+        }
+    }
+
+    /// Whether pages show this book format: the books area is visible and this device can open
+    /// it (no e-books on the Apple TV, D107).
+    func shows(_ format: BookFormat) -> Bool {
+        mediaShelves.contains(.books) && HomeShelf.books.contains(format)
+    }
+
+    /// Format filter of the books area, remembered per profile on this device (D107). The Apple
+    /// TV has no reader and always asks for audiobooks.
+    var bookFormat: BookFormat? {
+        get { HomeShelf.deviceReads ? areaPrefs.bookFormat : .audiobook }
+        set {
+            var prefs = areaPrefs
+            prefs.bookFormat = newValue
+            setAreaPreferences(prefs, profile: profiles?.activeProfileId)
         }
     }
 

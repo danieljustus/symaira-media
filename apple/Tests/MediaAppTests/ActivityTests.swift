@@ -66,7 +66,7 @@ import Testing
         var book = film
         book.title = WishTitle(kind: .book, name: "B", year: nil, wikidataId: "Q2", tvmazeId: nil, imdbId: nil, format: .audiobook)
         #expect(HomeShelf.movies.contains(film) && !HomeShelf.movies.contains(book))
-        #expect(HomeShelf.audiobooks.contains(book) && !HomeShelf.books.contains(book))
+        #expect(HomeShelf.books.contains(book) && !HomeShelf.series.contains(book), "one books area for both formats (D107)")
     }
 
     /// Covers in lists carry the title's scores; VoiceOver reads them with the source's name
@@ -94,8 +94,9 @@ import Testing
         var work = DiscoverHit(kind: .book, name: "B", year: nil, wikidataId: "Q2", tvmazeId: nil, status: nil, titleId: 5)
         work.formats = [FormatStatus(format: .ebook, status: "present"), FormatStatus(format: .audiobook, status: nil)]
         #expect(DiscoverRow.hasAction(work, shelf: nil, visibleShelves: allShelves), "the audiobook can still be requested")
-        #expect(!DiscoverRow.hasAction(work, shelf: .books, visibleShelves: allShelves), "the e-book is here")
-        #expect(DiscoverRow.hasAction(work, shelf: .audiobooks, visibleShelves: allShelves), "the audiobook is missing")
+        #expect(DiscoverRow.hasAction(work, shelf: .books, visibleShelves: allShelves), "the e-book is here, the audiobook is missing")
+        work.formats = [FormatStatus(format: .ebook, status: "present"), FormatStatus(format: .audiobook, status: "present")]
+        #expect(!DiscoverRow.hasAction(work, shelf: .books, visibleShelves: allShelves), "both formats are here")
     }
 
     /// "Also New" from Home asks for every requestable kind, not only films, the server's default
@@ -105,7 +106,7 @@ import Testing
         #expect(MediaSearchPage.discoverKinds(shelf: nil, visible: all) { _ in true } == [.movie, .series, .book])
         #expect(MediaSearchPage.discoverKinds(shelf: nil, visible: [.series, .movies]) { $0 != .movies } == [.series])
         #expect(MediaSearchPage.discoverKinds(shelf: .series, visible: all) { _ in true } == [.series])
-        #expect(MediaSearchPage.discoverKinds(shelf: .audiobooks, visible: all) { _ in true } == [.book])
+        #expect(MediaSearchPage.discoverKinds(shelf: .books, visible: all) { _ in true } == [.book])
     }
 
     /// The history as a timeline: one group per day, the verb follows the kind and the format

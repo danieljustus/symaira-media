@@ -541,6 +541,16 @@
         }
       }
     },
+    "All Formats": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Formate"
+          }
+        }
+      }
+    },
     "All Titles": {
       "localizations": {
         "de": {
@@ -1851,6 +1861,36 @@
         }
       }
     },
+    "Format: All": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Format: alle"
+          }
+        }
+      }
+    },
+    "Format: Listen": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Format: Hören"
+          }
+        }
+      }
+    },
+    "Format: Read": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Format: Lesen"
+          }
+        }
+      }
+    },
     "Forward 30 Seconds": {
       "localizations": {
         "de": {
@@ -2937,6 +2977,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Noch keine Titel"
+          }
+        }
+      }
+    },
+    "No title here matches the chosen filters.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein Titel passt zu den gewählten Filtern."
           }
         }
       }

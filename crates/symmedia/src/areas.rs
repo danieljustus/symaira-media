@@ -1,7 +1,9 @@
 //! Per-media area page (D95, issue #76): one response per media kind (`movies`, `series`,
-//! `books`, `audiobooks`) with genre counts, filtered titles, deterministic "for you" picks from
-//! the active profile's history/watchlist and "popular" picks from the server's own signals.
-//! No outbound calls (Wikidata, TVmaze, TMDB) ever run here.
+//! `books`) with genre counts, filtered titles, deterministic "for you" picks from the active
+//! profile's history/watchlist and "popular" picks from the server's own signals. `books` holds
+//! e-books and audiobooks as formats of one work (D64, D107) and narrows with `format`;
+//! `audiobooks` stays for apps before D107. No outbound calls (Wikidata, TVmaze, TMDB) ever run
+//! here.
 
 use std::collections::{HashMap, HashSet};
 
@@ -39,7 +41,12 @@ const MAX_GENRE_LEN: usize = 40;
 pub enum Area {
     Movies,
     Series,
+    /// Every book work, whatever formats it has (D107).
     Books,
+    /// Book works with an e-book file (`books?format=ebook`).
+    Ebooks,
+    /// Book works with an audiobook file (`books?format=audiobook`, or the path key of apps
+    /// before D107).
     Audiobooks,
 }
 
@@ -54,11 +61,21 @@ impl Area {
         }
     }
 
+    /// Narrows the books area to one format; other areas take no format.
+    pub fn with_format(self, format: Option<&str>) -> Option<Self> {
+        match (self, format) {
+            (area, None) => Some(area),
+            (Self::Books, Some("ebook")) => Some(Self::Ebooks),
+            (Self::Books | Self::Audiobooks, Some("audiobook")) => Some(Self::Audiobooks),
+            _ => None,
+        }
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Movies => "movies",
             Self::Series => "series",
-            Self::Books => "books",
+            Self::Books | Self::Ebooks => "books",
             Self::Audiobooks => "audiobooks",
         }
     }
@@ -67,24 +84,15 @@ impl Area {
         match self {
             Self::Movies => "movie",
             Self::Series => "series",
-            Self::Books | Self::Audiobooks => "book",
+            Self::Books | Self::Ebooks | Self::Audiobooks => "book",
         }
     }
 
     pub const fn format(self) -> Option<&'static str> {
         match self {
-            Self::Movies | Self::Series => None,
-            Self::Books => Some("ebook"),
+            Self::Movies | Self::Series | Self::Books => None,
+            Self::Ebooks => Some("ebook"),
             Self::Audiobooks => Some("audiobook"),
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Movies => "movies",
-            Self::Series => "series",
-            Self::Books => "books",
-            Self::Audiobooks => "audiobooks",
         }
     }
 }
@@ -651,6 +659,7 @@ impl Store {
 pub(crate) struct AreaQuery {
     genre: Option<String>,
     audience: Option<String>,
+    format: Option<String>,
 }
 
 pub(crate) async fn get_area(
@@ -661,6 +670,14 @@ pub(crate) async fn get_area(
 ) -> Result<Json<Value>, ApiError> {
     let area = Area::parse(&key)
         .ok_or_else(|| ApiError::invalid("area must be movies, series, books or audiobooks"))?;
+    let format = query
+        .format
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty());
+    let scope = area.with_format(format).ok_or_else(|| {
+        ApiError::invalid("format must be ebook or audiobook and only applies to books")
+    })?;
     let genre = validate_genre(query.genre.as_deref())?;
     let audience = validate_audience(query.audience.as_deref())?;
 
@@ -676,20 +693,20 @@ pub(crate) async fn get_area(
                 Some(Audience::Family) => family_max_age,
             };
             let genres = s
-                .area_genres(&caller.effective, area, audience_age)
+                .area_genres(&caller.effective, scope, audience_age)
                 .map_err(ApiError::internal)?;
             let genre_sql = s
                 .genre_clause(genre.as_deref())
                 .map_err(ApiError::internal)?;
             let (titles, truncated) = s
-                .area_titles_with_clause(&caller.effective, area, &genre_sql, audience_age)
+                .area_titles_with_clause(&caller.effective, scope, &genre_sql, audience_age)
                 .map_err(ApiError::internal)?;
             let (for_you, popular) = s
                 .area_suggestions_with_clause(
                     &caller.effective,
                     caller.profile,
                     &profiles,
-                    area,
+                    scope,
                     &genre_sql,
                     audience_age,
                 )
@@ -730,17 +747,26 @@ mod tests {
     use crate::server::{AppState, router};
 
     #[test]
-    fn parse_recognizes_the_four_areas_only() {
+    fn parse_recognizes_the_areas_and_book_formats_only() {
         assert_eq!(Area::parse("movies"), Some(Area::Movies));
         assert_eq!(Area::parse("series"), Some(Area::Series));
         assert_eq!(Area::parse("books"), Some(Area::Books));
         assert_eq!(Area::parse("audiobooks"), Some(Area::Audiobooks));
+        assert_eq!(Area::parse("ebooks"), None);
         assert_eq!(Area::parse("filme"), None);
         assert_eq!(Area::parse("all"), None);
-        assert_eq!(Area::Books.format(), Some("ebook"));
+        assert_eq!(Area::Books.format(), None);
+        assert_eq!(Area::Books.with_format(Some("ebook")), Some(Area::Ebooks));
+        assert_eq!(Area::Ebooks.format(), Some("ebook"));
+        assert_eq!(
+            Area::Books.with_format(Some("audiobook")),
+            Some(Area::Audiobooks)
+        );
         assert_eq!(Area::Audiobooks.format(), Some("audiobook"));
+        assert_eq!(Area::Audiobooks.with_format(Some("ebook")), None);
+        assert_eq!(Area::Movies.with_format(Some("ebook")), None);
+        assert_eq!(Area::Movies.with_format(None), Some(Area::Movies));
         assert_eq!(Area::Movies.format(), None);
-        assert_eq!(Area::Series.label(), "series");
     }
 
     async fn call(app: &Router, uri: &str, token: &str) -> (StatusCode, Value) {
@@ -748,7 +774,7 @@ mod tests {
     }
 
     /// Two films (Drama FSK 0, Drama FSK 16, Comedy FSK 6), one series (FSK 12), one book with
-    /// both e-book and audiobook files (FSK 0).
+    /// both e-book and audiobook files (FSK 0) and one with an audiobook only.
     async fn fixture() -> (
         tempfile::TempDir,
         tempfile::TempDir,
@@ -774,14 +800,16 @@ mod tests {
                        (2, 'movie', 'Drama Erwachsen', 2021, {old}, 0),
                        (3, 'movie', 'Komödie Jung', 2022, {now}, 0),
                        (4, 'series', 'Serie Mittel', 2023, {old}, 0),
-                       (5, 'book', 'Buch Werk', 1915, {old}, 0);
+                       (5, 'book', 'Buch Werk', 1915, {old}, 0),
+                       (6, 'book', 'Hörbuch Werk', 2001, {old}, 0);
                      INSERT INTO media_file (id, library_id, rel_path, size, mtime, scanned_at, title_id, match_state, book) VALUES
                        (1, 1, 'd1.mkv', 1, 0, 0, 1, 'matched', NULL),
                        (2, 1, 'd2.mkv', 1, 0, 0, 2, 'matched', NULL),
                        (3, 1, 'k.mkv', 1, 0, 0, 3, 'matched', NULL),
                        (4, 2, 's.mkv', 1, 0, 0, 4, 'matched', NULL),
                        (5, 3, 'b.epub', 1, 0, 0, 5, 'matched', '{{\"format\":\"ebook\"}}'),
-                       (6, 3, 'b.m4b', 1, 0, 0, 5, 'matched', '{{\"format\":\"audiobook\"}}');
+                       (6, 3, 'b.m4b', 1, 0, 0, 5, 'matched', '{{\"format\":\"audiobook\"}}'),
+                       (7, 3, 'h.m4b', 1, 0, 0, 6, 'matched', '{{\"format\":\"audiobook\"}}');
                      INSERT INTO title_facts (title_id, facts, fetched_at, refresh_at) VALUES
                        (1, '{{\"genres\":[\"drama\"]}}', {now}, {now}),
                        (2, '{{\"genres\":[\"Drama\"]}}', {now}, {now}),
@@ -861,17 +889,30 @@ mod tests {
         assert_eq!(title_names(&series), vec!["Serie Mittel"]);
         assert!(series["genres"].as_array().unwrap().is_empty());
 
+        // One books area for every format of a work (D107), each work once.
         let (_, books) = call(&app, "/api/v1/areas/books", &owner).await;
-        assert_eq!(title_names(&books), vec!["Buch Werk"]);
+        assert_eq!(books["area"], "books");
+        assert_eq!(title_names(&books), vec!["Buch Werk", "Hörbuch Werk"]);
 
+        let (_, read) = call(&app, "/api/v1/areas/books?format=ebook", &owner).await;
+        assert_eq!(title_names(&read), vec!["Buch Werk"]);
+
+        let (_, listen) = call(&app, "/api/v1/areas/books?format=audiobook", &owner).await;
+        assert_eq!(title_names(&listen), vec!["Buch Werk", "Hörbuch Werk"]);
+
+        // The audiobooks key of apps before D107 keeps its answer.
         let (_, audio) = call(&app, "/api/v1/areas/audiobooks", &owner).await;
-        assert_eq!(title_names(&audio), vec!["Buch Werk"]);
+        assert_eq!(audio["area"], "audiobooks");
+        assert_eq!(title_names(&audio), title_names(&listen));
 
         // Invalid parameters return 400.
         for uri in [
             "/api/v1/areas/filme",
             "/api/v1/areas/movies?audience=adults",
             &format!("/api/v1/areas/movies?genre={}", "a".repeat(41)),
+            "/api/v1/areas/movies?format=ebook",
+            "/api/v1/areas/books?format=pdf",
+            "/api/v1/areas/audiobooks?format=ebook",
         ] {
             assert_eq!(
                 call(&app, uri, &owner).await.0,

@@ -24,7 +24,8 @@ final class FeedbackHomeTests: FeedbackTestCase {
         let gap = heading.frame.minY - title.frame.maxY
         print("Home title-to-shelf gap: \(gap) pt")
         XCTAssertLessThan(gap, 60)
-        shelf("Hörbücher")
+        // E-books and audiobooks share the books area (D107).
+        shelf("Bücher")
         let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Die Verwandlung,'")).firstMatch
         XCTAssertTrue(book.waitForExistence(timeout: 10))
         book.tap()
