@@ -2441,6 +2441,16 @@
         }
       }
     },
+    "Load onto the Server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf den Server laden"
+          }
+        }
+      }
+    },
     "Loading audiobooks…": {
       "localizations": {
         "de": {
@@ -3057,6 +3067,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nicht in der Bibliothek"
+          }
+        }
+      }
+    },
+    "Not on the Server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht auf dem Server"
           }
         }
       }
@@ -4147,6 +4167,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Wird angefragt …"
+          }
+        }
+      }
+    },
+    "Requests the episode so the server fetches it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fragt die Folge an, damit der Server sie lädt."
           }
         }
       }

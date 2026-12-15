@@ -889,8 +889,7 @@ struct TitlePage: View {
             } else if detail.title.kind == .series {
                 EpisodeList(detail: detail, play: play)
                 if let id = detail.title.tvmazeId, model.me?.permissions.has(.requestSeries) == true {
-                    let present = Set(detail.files.compactMap(\.episodeId))
-                    let missing = detail.episodes.filter { !present.contains($0.id) }
+                    let missing = EpisodeList.missing(detail)
                     if !missing.isEmpty {
                         SeriesWishOptions(tvmazeId: id, known: missing.map {
                             SeriesEpisodeChoice(season: $0.season, number: $0.number, name: $0.name)
@@ -1000,9 +999,50 @@ struct EpisodeList: View {
             .sorted { ($0.episode?.season ?? .max, $0.episode?.number ?? .max) < ($1.episode?.season ?? .max, $1.episode?.number ?? .max) }
     }
 
+    /// Episodes the server knows but has no file for.
+    static func missing(_ detail: TitleDetail) -> [Episode] {
+        let present = Set(detail.files.compactMap(\.episodeId))
+        return detail.episodes.filter { !present.contains($0.id) }
+    }
+
+    /// A season's rows in episode order: files to play and episodes still missing on the server
+    /// (TestFlight feedback AGRPDvk3fHUQNeyPoMpAPR8).
+    enum Row: Identifiable {
+        case file(Entry)
+        case missing(Episode)
+
+        var id: String {
+            switch self {
+            case let .file(entry): "file-\(entry.file.id)"
+            case let .missing(episode): "episode-\(episode.id)"
+            }
+        }
+
+        var number: Int {
+            switch self {
+            case let .file(entry): entry.episode?.number ?? .max
+            case let .missing(episode): episode.number
+            }
+        }
+    }
+
+    /// Seasons with a file or a missing episode.
+    static func seasons(_ detail: TitleDetail) -> [Int] {
+        Array(Set(ordered(detail).compactMap { $0.episode?.season } + missing(detail).map(\.season))).sorted()
+    }
+
+    static func rows(_ detail: TitleDetail, season: Int) -> [Row] {
+        let rows = ordered(detail).filter { $0.episode?.season == season }.map(Row.file)
+            + missing(detail).filter { $0.season == season }.map(Row.missing)
+        // Stable: versions of one episode keep their order.
+        return rows.enumerated().sorted { ($0.element.number, $0.offset) < ($1.element.number, $1.offset) }.map(\.element)
+    }
+
     var body: some View {
         let entries = Self.ordered(detail)
-        let seasons = Array(Set(entries.compactMap { $0.episode?.season })).sorted()
+        let seasons = Self.seasons(detail)
+        // Only accounts that may request series get the button; the mark shows for everyone.
+        let requestId = model.me?.permissions.has(.requestSeries) == true ? detail.title.tvmazeId : nil
         VStack(alignment: .leading, spacing: SymairaSpacing.large) {
             ForEach(seasons, id: \.self) { season in
                 VStack(alignment: .leading, spacing: SymairaSpacing.small) {
@@ -1013,12 +1053,18 @@ struct EpisodeList: View {
                         SeasonDownloadButton(detail: detail, files: entries.filter { $0.episode?.season == season }.map(\.file))
                         #endif
                     }
-                    ForEach(entries.filter { $0.episode?.season == season }) { entry in
-                        FileRow(label: Format.episode(season: entry.episode?.season, number: entry.episode?.number, name: entry.episode?.name) ?? Format.fileLabel(entry.file),
-                                progress: detail.progress(for: entry.file), play: { play(entry.file) },
-                                highlighted: entry.episode != nil && entry.episode?.id == model.openEpisode, download: (detail, entry.file),
-                                score: entry.episode?.score)
-                            .id(Self.rowId(entry.episode?.id ?? -entry.file.id))
+                    ForEach(Self.rows(detail, season: season)) { row in
+                        switch row {
+                        case let .file(entry):
+                            FileRow(label: Format.episode(season: entry.episode?.season, number: entry.episode?.number, name: entry.episode?.name) ?? Format.fileLabel(entry.file),
+                                    progress: detail.progress(for: entry.file), play: { play(entry.file) },
+                                    highlighted: entry.episode != nil && entry.episode?.id == model.openEpisode, download: (detail, entry.file),
+                                    score: entry.episode?.score)
+                                .id(Self.rowId(entry.episode?.id ?? -entry.file.id))
+                        case let .missing(episode):
+                            MissingEpisodeRow(episode: episode, tvmazeId: requestId, highlighted: episode.id == model.openEpisode)
+                                .id(Self.rowId(episode.id))
+                        }
                     }
                 }
             }
@@ -1064,10 +1110,18 @@ struct FileRow: View {
                 }
             }
             Spacer()
+            // Symbols instead of words that the iPhone cut to "Abspi…" (TestFlight feedback
+            // AGRPDvk3fHUQNeyPoMpAPR8); the words stay as accessibility labels.
             #if !os(tvOS)
-            if let download { VideoDownloadButton(detail: download.detail, file: download.file) }
+            // gui-review: allow ICON-2 the Label's title is the accessibility label
+            if let download { VideoDownloadButton(detail: download.detail, file: download.file).labelStyle(.iconOnly) }
             #endif
-            Button(L("Play"), action: play).symairaButtonStyle(.secondary)
+            Button(action: play) {
+                Label { Text(L("Play")) } icon: { Image(symairaIcon: .play) }
+            }
+            // gui-review: allow ICON-2 the Label's title is the accessibility label
+            .labelStyle(.iconOnly)
+            .symairaButtonStyle(.secondary)
         }
         .padding(SymairaSpacing.medium)
         .symairaCard()
@@ -1076,6 +1130,77 @@ struct FileRow: View {
                 .stroke(SymairaTokens.selected, lineWidth: highlighted ? 2 : 0)
         }
         .contextMenu { Button(L("Play"), action: play) }
+    }
+}
+
+/// An episode the server has no file for: marked as such and, for accounts that may request
+/// series, requested onto the server with one press (TestFlight feedback AGRPDvk3fHUQNeyPoMpAPR8).
+struct MissingEpisodeRow: View {
+    let episode: Episode
+    /// The series' TVmaze id when the account may request it; `nil` hides the button.
+    let tvmazeId: Int?
+    var highlighted = false
+    @Environment(AppModel.self) private var model
+    @State private var working = false
+    @State private var requested = false
+    @State private var failure: String?
+
+    var body: some View {
+        // Without a button the remote still has to reach the row (D88).
+        if tvmazeId == nil { row.tvFocusStop() } else { row }
+    }
+
+    private var row: some View {
+        HStack(spacing: SymairaSpacing.medium) {
+            VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
+                Text(Format.episode(season: episode.season, number: episode.number, name: episode.name) ?? String(episode.number))
+                    .symairaText(.body)
+                    .foregroundStyle(SymairaTokens.ink2)
+                SymairaStatusLabel(requested ? L("Requested") : L("Not on the Server"), tone: requested ? .informative : .neutral)
+                if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
+            }
+            Spacer()
+            if let tvmazeId {
+                // Stays after the request: a button that vanished or turned disabled would throw
+                // the remote's focus back to the top of the page (D88).
+                Button {
+                    guard !working, !requested else { return }
+                    Task { await request(tvmazeId) }
+                } label: {
+                    Label { Text(requested ? L("Requested") : L("Load onto the Server")) }
+                        icon: { Image(symairaIcon: requested ? .confirm : .server) }
+                }
+                // gui-review: allow ICON-2 the Label's title is the accessibility label
+                .labelStyle(.iconOnly)
+                .symairaButtonStyle(.secondary)
+                #if !os(tvOS)
+                .disabled(working || requested)
+                #endif
+                .accessibilityHint(requested ? "" : L("Requests the episode so the server fetches it."))
+            }
+        }
+        .padding(SymairaSpacing.medium)
+        .symairaCard()
+        .overlay {
+            RoundedRectangle(cornerRadius: SymairaRadius.card, style: .continuous)
+                .stroke(SymairaTokens.selected, lineWidth: highlighted ? 2 : 0)
+        }
+    }
+
+    private func request(_ tvmazeId: Int) async {
+        working = true
+        defer { working = false }
+        failure = nil
+        do {
+            _ = try await model.call { [episode] in
+                try await $0.requestEpisode(tvmazeId: tvmazeId, season: episode.season, episode: episode.number)
+            }
+            requested = true
+        } catch let APIError.server(_, code, _) where code == "already_wanted" || code == "already_requested" {
+            requested = true
+        } catch {
+            failure = model.message(for: error)
+        }
     }
 }
 

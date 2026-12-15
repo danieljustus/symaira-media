@@ -7,6 +7,14 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+### Changes
+
+- Series pages in the apps list every episode the server knows: those it lacks show "Not on the
+  Server" and, for accounts that may request series, a server button that requests the episode.
+  The play and download buttons of episode and version rows show symbols, so the iPhone no
+  longer cuts them to "Abspi…". The Apple TV keeps its focus on the row after the request.
+  Shipped in TestFlight build 46.
+
 ## [0.8.0] - 2026-12-15
 
 ### Changes
