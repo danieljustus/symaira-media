@@ -923,6 +923,10 @@ const DE: Texts = Texts {
             "Die Ersteinrichtung geht nur aus dem lokalen Netz.",
         ),
         (
+            "remote_not_allowed",
+            "Dein Konto darf diesen Server nur im Heimnetz nutzen. Frag den Eigentümer.",
+        ),
+        (
             "agent_not_allowed",
             "Agentenschlüssel dürfen nur lesen und vorschlagen.",
         ),
@@ -1462,6 +1466,10 @@ const EN: Texts = Texts {
         (
             "setup_local_only",
             "The first setup only works from the local network.",
+        ),
+        (
+            "remote_not_allowed",
+            "Your account may only use this server at home. Ask the owner.",
         ),
         ("agent_not_allowed", "Agent keys may only read and propose."),
         (

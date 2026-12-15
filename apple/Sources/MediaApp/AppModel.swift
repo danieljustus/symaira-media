@@ -791,6 +791,7 @@ public final class AppModel {
         switch code {
         case "unauthenticated": L("This device is no longer signed in.")
         case "forbidden", "device_not_allowed": L("Your account is not allowed to do this. Ask the server owner.")
+        case "remote_not_allowed": L("Your account may only use this server at home. Ask the server owner.")
         case "not_found": L("This title is no longer on the server.")
         case "stream_limit_reached": L("Your account is already playing as many streams as it may. Stop one first.")
         case "transcode_capacity": L("The server is converting as many streams as it can. Try again in a moment.")

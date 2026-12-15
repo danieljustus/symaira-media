@@ -519,9 +519,16 @@ fn progress_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Progress> {
     })
 }
 
+/// Headers in which a proxy names the client when it sends no `X-Forwarded-For`.
+const CLIENT_ADDRESS_HEADERS: [&str; 3] = ["x-real-ip", "cf-connecting-ip", "true-client-ip"];
+/// Headers that show a proxy in front without naming the client.
+const PROXY_MARKERS: [&str; 3] = ["forwarded", "x-forwarded-proto", "x-forwarded-host"];
+
 /// Requests count as remote unless they come from a private or loopback address. Behind a local
 /// reverse proxy the rightmost non-private `X-Forwarded-For` address decides (R26); an
-/// unparseable or empty forwarded header fails closed as remote.
+/// unparseable or empty forwarded header fails closed as remote. A proxy that names the client
+/// only in another header, or announces itself without naming the client, fails closed as well,
+/// so an outside client never looks local just because the proxy left out `X-Forwarded-For`.
 pub fn is_remote(peer: Option<IpAddr>, headers: &HeaderMap) -> bool {
     let Some(peer) = peer else { return false };
     if !is_private(peer) {
@@ -535,7 +542,21 @@ pub fn is_remote(peer: Option<IpAddr>, headers: &HeaderMap) -> bool {
         forwarded.push(text);
     }
     if forwarded.is_empty() {
-        return false;
+        let mut named = false;
+        for name in CLIENT_ADDRESS_HEADERS {
+            for raw in headers.get_all(name) {
+                named = true;
+                match raw
+                    .to_str()
+                    .ok()
+                    .and_then(|t| t.trim().parse::<IpAddr>().ok())
+                {
+                    Some(ip) if is_private(ip) => {}
+                    _ => return true,
+                }
+            }
+        }
+        return !named && PROXY_MARKERS.iter().any(|h| headers.contains_key(*h));
     }
     let mut saw_ip = false;
     for value in forwarded.into_iter().rev() {
@@ -2259,6 +2280,30 @@ mod tests {
             HeaderValue::from_static("192.168.178.20, 127.0.0.1"),
         );
         assert!(!is_remote(local, &lan_via_proxy));
+    }
+
+    #[test]
+    fn a_proxy_without_forwarded_for_fails_closed() {
+        let local = Some("172.18.0.1".parse().unwrap());
+        let only = |name: &'static str, value: &'static str| {
+            let mut h = HeaderMap::new();
+            h.insert(name, HeaderValue::from_static(value));
+            h
+        };
+        // The proxy names the client elsewhere: that address decides.
+        assert!(is_remote(local, &only("x-real-ip", "198.51.100.7")));
+        assert!(is_remote(local, &only("cf-connecting-ip", "2001:db8::7")));
+        assert!(!is_remote(local, &only("x-real-ip", "192.168.178.20")));
+        assert!(is_remote(local, &only("true-client-ip", "not-an-ip")));
+        // The proxy announces itself without naming the client: remote.
+        assert!(is_remote(local, &only("x-forwarded-proto", "https")));
+        assert!(is_remote(local, &only("forwarded", "proto=https")));
+        assert!(is_remote(
+            local,
+            &only("x-forwarded-host", "media.example.org")
+        ));
+        // Without any proxy header a private peer stays local.
+        assert!(!is_remote(local, &HeaderMap::new()));
     }
 
     #[test]

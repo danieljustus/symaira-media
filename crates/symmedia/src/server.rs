@@ -2278,6 +2278,53 @@ mod tests {
         assert_eq!(body["remote_url"], Value::Null);
     }
 
+    /// R26: from outside the home network only accounts with the right to watch away from home
+    /// get through, and only while the server allows remote access.
+    #[tokio::test]
+    async fn outside_requests_need_the_remote_right() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let from = |ip: [u8; 4], headers: &[(&'static str, &'static str)]| {
+            let mut r = request("GET", "/api/v1/me", Some(&owner), json!(null));
+            r.extensions_mut()
+                .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                    ip, 5000,
+                ))));
+            for (name, value) in headers {
+                r.headers_mut()
+                    .insert(*name, HeaderValue::from_static(value));
+            }
+            r
+        };
+        // Remote access off: nobody from outside, the home network still works.
+        let (status, body) = send(&app, from([203, 0, 113, 9], &[])).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"]["code"], "remote_not_allowed");
+        let (status, _) = send(&app, from([100, 101, 1, 2], &[])).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "a tailnet address is outside"
+        );
+        let via_proxy = [("x-forwarded-proto", "https")];
+        let (status, _) = send(&app, from([172, 18, 0, 1], &via_proxy)).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "a proxy without client address"
+        );
+        let (status, _) = send(&app, from([192, 168, 178, 20], &[])).await;
+        assert_eq!(status, StatusCode::OK);
+        // Remote access on: the owner's right applies again.
+        state
+            .with_store(|s| s.set_remote_access(true))
+            .unwrap()
+            .unwrap();
+        let (status, _) = send(&app, from([203, 0, 113, 9], &[])).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
     /// D50: remote access only when every management account has a second factor.
     #[tokio::test]
     async fn second_factor_and_remote_access() {

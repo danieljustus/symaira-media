@@ -117,8 +117,10 @@ Ohne Server zeigt „Demo starten“ auf dem Verbinden-Bildschirm Bibliothek, Wi
 
 Fernzugriff schaltest du unter Server ein. Vorher brauchen alle Konten mit Verwaltungsrechten einen zweiten Faktor (Einstellungen, Erweiterte Ansicht, Sicherheit). Zwei Wege:
 
-- **Reverse-Proxy** mit HTTPS vor Port 8484, zum Beispiel Caddy: `media.example.org { reverse_proxy 127.0.0.1:8484 }`. Der Proxy muss `X-Forwarded-For` setzen (Caddy macht das selbst), sonst hält der Server alle Zugriffe für lokal.
-- **Tailscale**: Zugriffe aus dem Tailnet (100.x) gelten als fern, Gäste brauchen also das Recht „Fernzugriff“.
+- **Reverse-Proxy** mit HTTPS vor Port 8484, zum Beispiel Caddy: `media.example.org { reverse_proxy 127.0.0.1:8484 }`. Der Proxy muss `X-Forwarded-For` mit der echten Adresse setzen (Caddy macht das selbst). Kommt ein Proxy-Header ohne verwertbare Adresse an, zählt der Zugriff als fern. Der Proxy muss die echte Adresse auch selbst sehen: Docker Desktop, OrbStack und ähnliche Engines auf dem Mac ersetzen sie bei Portweiterleitungen durch eine interne Adresse. Dort den Proxy direkt auf dem Mac starten, nicht im Container, und Port 8484 nie direkt ins Internet weiterleiten.
+- **Tailscale**: Zugriffe aus dem Tailnet (100.x) gelten als fern.
+
+Von außen kommen nur Konten mit dem Recht „von unterwegs schauen“ herein, und nur solange Fernzugriff an ist; alle anderen bekommen `remote_not_allowed`. Alle Vorlagen bringen das Recht mit; wer nur zu Hause schauen soll, dem nimmst du es unter Personen ab.
 
 Trag die Adresse danach unter Server bei „Adresse von unterwegs“ ein: die HTTPS-Adresse des Proxys oder die Tailscale-Adresse des Servers (`http://100.x.y.z:8484` oder `http://<name>.<tailnet>.ts.net:8484`; einfaches HTTP nur im Tailnet, dessen Tunnel schon verschlüsselt). Angemeldete Apps lernen die Adresse beim nächsten Start im Heimnetz. Antwortet die Heimadresse nicht, etwa im Mobilfunk, wechseln sie von selbst dorthin und zurück, sobald sie wieder zu Hause sind. Neu koppeln musst du dafür nichts. Mit Tailscale braucht jedes Gerät die Tailscale-App und dasselbe Tailnet; das Apple TV kann Tailscale ebenfalls.
 

@@ -6621,6 +6621,16 @@
         }
       }
     },
+    "Your account may only use this server at home. Ask the server owner.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Konto darf diesen Server nur im Heimnetz nutzen. Frag den Eigentümer des Servers."
+          }
+        }
+      }
+    },
     "Your copy has a different length (%@ instead of %@), so the timestamp from %@ was not applied.": {
       "localizations": {
         "de": {

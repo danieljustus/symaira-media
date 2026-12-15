@@ -532,6 +532,24 @@ fn check(
     {
         return Err(ApiError::forbidden());
     }
+    // Away from home only with the right to watch from outside (R26, ADR 0011); turning remote
+    // access off on the server removes that right from every account (`effective`).
+    if let Some(caller) = &caller
+        && access != Access::Public
+        && !caller.effective.has(Permission::Remote)
+    {
+        let peer = request
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|info| info.0.ip());
+        if crate::playback::is_remote(peer, request.headers()) {
+            return Err(ApiError::new(
+                axum::http::StatusCode::FORBIDDEN,
+                "remote_not_allowed",
+                "this account may only use the server at home",
+            ));
+        }
+    }
     match (access, &caller) {
         (Access::Public, _) => {}
         (_, None) => return Err(ApiError::unauthenticated()),
