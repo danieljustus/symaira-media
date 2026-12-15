@@ -7,8 +7,15 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-15
+
 ### Features
 
+- Away from home without pairing again (D106): with remote access on, the server keeps an
+  address from outside (HTTPS, or plain HTTP inside a Tailscale tailnet, set under Server in
+  the web) and hands it to signed-in apps. When the home address does not answer, the apps
+  check the other address for the same server and switch there and back on their own. Home
+  shows one notice instead of one per section when no way to the server works.
 - Audiobooks from the app: an M4B (or M4A, MP3) opened from Finder, Files or Mail, picked with
   Add Book or dropped on the window goes to the server's audiobook library like an EPUB goes to
   the book library, joins the work of the same book as its audiobook format and starts playing.
