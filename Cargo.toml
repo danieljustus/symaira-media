@@ -47,7 +47,7 @@ unrar-rs = { version = "=0.16.11", default-features = false, features = ["crypto
 librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }
 rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", "ring"] }
 # Bonjour announcement for the apps (M3 phase 1, R44): own responder thread, no async runtime.
-mdns-sd = { version = "=0.22.1", default-features = false }
+mdns-sd = { version = "=0.23.0", default-features = false }
 # Folder watch (D76): FSEvents on macOS, inotify on Linux. CC0-1.0.
 notify = { version = "=9.0.0" }
 # Free space of library folders (statvfs) without unsafe code; already in the tree via cap-std.
