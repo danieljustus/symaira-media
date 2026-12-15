@@ -60,6 +60,14 @@ targets:
         # access always goes through TLS (R26), so no general exception.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          # Plain HTTP only inside a Tailscale tailnet, whose WireGuard tunnel already encrypts:
+          # the address from outside (D106). ATS counts neither range as local network.
+          NSExceptionDomains:
+            100.64.0.0/10:
+              NSExceptionAllowsInsecureHTTPLoads: true
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
         CFBundleURLTypes:
           - CFBundleURLName: com.symaira.media.link
             CFBundleURLSchemes: [symmedia]
@@ -129,6 +137,14 @@ targets:
         NSBonjourServices: [_symmedia._tcp]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          # Plain HTTP only inside a Tailscale tailnet, whose WireGuard tunnel already encrypts:
+          # the address from outside (D106). ATS counts neither range as local network.
+          NSExceptionDomains:
+            100.64.0.0/10:
+              NSExceptionAllowsInsecureHTTPLoads: true
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
         CFBundleURLTypes:
           - CFBundleURLName: com.symaira.media.link
             CFBundleURLSchemes: [symmedia]
@@ -189,6 +205,14 @@ targets:
         NSBonjourServices: [_symmedia._tcp]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          # Plain HTTP only inside a Tailscale tailnet, whose WireGuard tunnel already encrypts:
+          # the address from outside (D106). ATS counts neither range as local network.
+          NSExceptionDomains:
+            100.64.0.0/10:
+              NSExceptionAllowsInsecureHTTPLoads: true
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
         # symmedia://play and symmedia://title from the Top Shelf.
         CFBundleURLTypes:
           - CFBundleURLName: com.symaira.media.link
