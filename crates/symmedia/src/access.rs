@@ -229,6 +229,11 @@ pub const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/api/v1/activity", Access::Authenticated),
     ("POST", "/api/v1/wanted", REQUEST),
     ("GET", "/api/v1/wanted", Access::Authenticated),
+    // Watch now (D108): films wished without approval; the handler checks the request right.
+    ("POST", "/api/v1/watch-now", WATCH_NOW),
+    ("GET", "/api/v1/watch-now/{key}", WATCH_NOW),
+    ("DELETE", "/api/v1/watch-now/{key}", WATCH_NOW),
+    ("POST", "/api/v1/watch-now/{key}/keep", WATCH_NOW),
     ("GET", "/api/v1/requests", Access::Authenticated),
     (
         "POST",
@@ -360,6 +365,7 @@ pub const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/manage/server", SERVER_MANAGE),
     ("GET", "/manage/services", SERVER_MANAGE),
     ("GET", "/discover", Access::Requires(Permission::Discover)),
+    ("GET", "/watch-now/{key}", WATCH_NOW),
     ("GET", "/requests", Access::Authenticated),
     ("GET", "/manage/acquisition", ACQUISITION),
     ("GET", "/manage/cleanup", LIBRARY_DELETE),
@@ -375,6 +381,7 @@ const LIBRARY_EDIT: Access = Access::Requires(Permission::LibraryEdit);
 const LIBRARY_DELETE: Access = Access::Requires(Permission::LibraryDelete);
 const PLAY: Access = Access::Requires(Permission::Play);
 const ACQUISITION: Access = Access::Requires(Permission::AcquisitionManage);
+const WATCH_NOW: Access = Access::Requires(Permission::RequestAutoMovie);
 const REQUEST: Access = Access::AnyOf(&[
     Permission::RequestMovie,
     Permission::RequestSeries,

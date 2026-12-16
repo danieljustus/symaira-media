@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import StoreKit
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -303,6 +304,10 @@ public final class AppModel {
         }
         audiobook.localFile = { [weak self] fileId in self?.downloads.localURL(fileId: fileId) }
         #endif
+        Task { [weak self] in
+            let store = await Self.isAppStoreBuild()
+            self?.appStoreBuild = store
+        }
         audiobook.loadReading = { [weak self] titleId in await self?.readingState(titleId: titleId) }
         audiobook.storeReading = { [weak self] titleId, fileId, locator, chapter, fraction, finished in
             await self?.saveReading(titleId: titleId, fileId: fileId, format: .audiobook, locator: locator,
@@ -373,6 +378,24 @@ public final class AppModel {
     }
 
     public var canRequest: Bool { me?.permissions.canRequest ?? false }
+
+    /// "Watch Now" (D108) stays out of the App Store build (D34, Guideline 5.2.3): TestFlight,
+    /// Xcode and self-built apps offer it. Hidden until the check has run.
+    public private(set) var appStoreBuild = true
+    public var canWatchNow: Bool { !isDemo && !appStoreBuild && me?.watchNow == true }
+
+    /// Installed from the App Store itself, not TestFlight, Xcode or a self-built copy.
+    static func isAppStoreBuild() async -> Bool {
+        #if DEBUG
+        return false
+        #else
+        guard let result = try? await AppTransaction.shared else { return false }
+        switch result {
+        case let .verified(transaction), let .unverified(transaction, _):
+            return transaction.environment == .production
+        }
+        #endif
+    }
     public var canRequestBooks: Bool { me?.permissions.canRequestBooks ?? false }
 
     /// Pages of the server's web interface the app links to.

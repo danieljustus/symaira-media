@@ -389,8 +389,12 @@ async fn execute(state: &AppState, job: &Job) -> Result<Value, String> {
         }
         "research" => {
             let worker = state.clone();
-            let result =
-                tokio::task::spawn_blocking(move || crate::indexers::research_sweep(&worker)).await;
+            let result = tokio::task::spawn_blocking(move || {
+                // Unkept watch-now films that never started go here too (D108).
+                crate::watch_now::expire(&worker);
+                crate::indexers::research_sweep(&worker)
+            })
+            .await;
             // The next tick is queued even after a failure or a panic in the sweep; the job
             // itself never retries.
             crate::indexers::enqueue_research(state, crate::indexers::RESEARCH_TICK);

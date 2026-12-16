@@ -105,6 +105,9 @@ pub struct Wanted {
     pub last_search_candidates: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_search_accepted: Option<i64>,
+    /// Wished only to watch it now (D108): fetched as watched, removed unless kept.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub watch_now: bool,
 }
 
 /// A wish as a request: the command plus the title it names.
@@ -170,7 +173,7 @@ fn kind_str(kind: RequestKind) -> &'static str {
 
 const WANTED_COLUMNS: &str = "w.id, w.kind, w.name, w.year, w.wikidata_id, w.tvmaze_id, w.state,
     a.name, w.title_id, w.created_at, w.format, w.authors, w.scope, w.last_search_at,
-    w.last_search_candidates, w.last_search_accepted";
+    w.last_search_candidates, w.last_search_accepted, w.watch_now";
 
 fn wanted_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Wanted> {
     Ok(Wanted {
@@ -190,6 +193,7 @@ fn wanted_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Wanted> {
         last_search_at: r.get(13)?,
         last_search_candidates: r.get(14)?,
         last_search_accepted: r.get(15)?,
+        watch_now: r.get(16)?,
     })
 }
 
@@ -594,7 +598,7 @@ fn meta_error(e: MetaError) -> ApiError {
 }
 
 /// Looks the title up at its source; blocking network calls run off the async workers.
-async fn lookup(
+pub(crate) async fn lookup(
     state: &AppState,
     kind: RequestKind,
     wikidata_id: Option<String>,
@@ -777,7 +781,7 @@ fn wish_response(s: &Store, command: i64, account: i64) -> Result<Value, ApiErro
     Ok(json!({ "request": request }))
 }
 
-fn quota_reached(next_at: i64) -> ApiError {
+pub(crate) fn quota_reached(next_at: i64) -> ApiError {
     ApiError::new(
         StatusCode::TOO_MANY_REQUESTS,
         "request_quota_reached",
@@ -1666,6 +1670,88 @@ pub(crate) mod tests {
                 json!({"id": id, "name": format!("Serie {id}"), "premiered": "2021-05-01"}),
             ))
         }
+    }
+
+    /// D108: "Jetzt schauen" needs the built-in engine, a news server and a Usenet indexer;
+    /// it makes an auto wish marked `watch_now`, searches at once and a second press follows
+    /// the same wish. Its page follows it.
+    #[tokio::test]
+    async fn watch_now_wishes_a_film_and_follows_it() {
+        use crate::server::testing::*;
+        let (_dir, state) = state();
+        let state = state.with_metadata(std::sync::Arc::new(FakeSource));
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        let press = || {
+            let (app, owner) = (app.clone(), owner.clone());
+            async move {
+                send(
+                    &app,
+                    request(
+                        "POST",
+                        "/api/v1/watch-now",
+                        Some(&owner),
+                        json!({"wikidata_id": "Q7"}),
+                    ),
+                )
+                .await
+            }
+        };
+        let (status, body) = press().await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error"]["code"], json!("watch_now_unavailable"));
+        state
+            .with_store(|s| {
+                s.save_usenet_server(
+                    None,
+                    &crate::usenet::ServerInput {
+                        name: "Haupt".into(),
+                        host: "127.0.0.1".into(),
+                        port: Some(9),
+                        tls: false,
+                        username: None,
+                        password: None,
+                        connections: 1,
+                        priority: 0,
+                        enabled: true,
+                    },
+                )
+                .unwrap()
+                .unwrap();
+                s.conn().execute_batch(
+                    "INSERT INTO download_client (name, kind, url, created_at, options)
+                         VALUES ('Eingebaut', 'usenet', '', 0, '{}');
+                     INSERT INTO indexer (name, protocol, url, created_at)
+                         VALUES ('Test', 'newznab', 'http://127.0.0.1:9', 0);",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let (status, body) = press().await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["state"], json!("searching"));
+        assert_eq!(body["kept"], json!(false));
+        let id = body["wanted_id"].as_i64().unwrap();
+        let (watch_now, searches): (bool, i64) = state
+            .with_store(|s| {
+                s.conn().query_row(
+                    "SELECT watch_now, (SELECT COUNT(*) FROM job WHERE kind = 'search')
+                     FROM wanted WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!((watch_now, searches), (true, 1));
+        let (status, again) = press().await;
+        assert_eq!(
+            (status, &again["wanted_id"]),
+            (StatusCode::CREATED, &json!(id))
+        );
+        let (status, markup) = page(&app, &format!("/watch-now/{id}"), Some(&owner)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(markup.contains(&format!("data-watch-now=\"{id}\"")));
     }
 
     #[tokio::test]

@@ -1821,6 +1821,16 @@
         }
       }
     },
+    "Fetched only to watch it. Unless you keep it, the film is removed after a day nobody watches it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur zum Schauen geholt. Ohne „Behalten“ wird der Film nach einem Tag ohne Ansehen wieder entfernt."
+          }
+        }
+      }
+    },
     "Filter": {
       "localizations": {
         "de": {
@@ -2301,6 +2311,16 @@
         }
       }
     },
+    "Keep": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Behalten"
+          }
+        }
+      }
+    },
     "Keep it on this device to play it without a connection.": {
       "localizations": {
         "de": {
@@ -2587,6 +2607,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Der Zugriff auf das lokale Netzwerk ist aus. Erlaube ihn in den Systemeinstellungen unter Datenschutz & Sicherheit, Lokales Netzwerk."
+          }
+        }
+      }
+    },
+    "Looking for a suitable release…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suche eine passende Version …"
           }
         }
       }
@@ -2987,6 +3017,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Noch keine Titel"
+          }
+        }
+      }
+    },
+    "No release found that plays right away.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Version gefunden, die sich sofort abspielen lässt."
           }
         }
       }
@@ -4111,6 +4151,16 @@
         }
       }
     },
+    "Request Instead": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stattdessen anfragen"
+          }
+        }
+      }
+    },
     "Request Missing Episodes in This Season": {
       "localizations": {
         "de": {
@@ -4941,6 +4991,16 @@
         }
       }
     },
+    "Starting shortly…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gleich geht es los …"
+          }
+        }
+      }
+    },
     "Starting watch session…": {
       "localizations": {
         "de": {
@@ -5277,6 +5337,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Die Dateien kommen in den Papierkorb des Servers. Verlauf, Bewertung, Fortschritt und Merkliste dieses Profils werden gelöscht; andere Profile behalten ihre."
+          }
+        }
+      }
+    },
+    "The film stays only if you keep it on its page afterwards.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Film bleibt nur, wenn du ihn danach auf seiner Seite behältst."
+          }
+        }
+      }
+    },
+    "The film was removed.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Film wurde entfernt."
           }
         }
       }
@@ -5727,6 +5807,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dieses Profil ist mit einer PIN geschützt."
+          }
+        }
+      }
+    },
+    "This release can only be played later.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Version lässt sich erst später abspielen."
           }
         }
       }
@@ -6257,6 +6347,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Abspann ansehen"
+          }
+        }
+      }
+    },
+    "Watch Now": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jetzt schauen"
           }
         }
       }

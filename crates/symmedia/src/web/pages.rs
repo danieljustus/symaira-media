@@ -545,7 +545,29 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
         Some(_) => Vec::new(),
         None => files.iter().filter(|f| f.episode_id.is_none()).collect(),
     };
+    // Watch now (D108): a film fetched only to watch it offers to keep or remove it.
+    let watch_now = ctx
+        .has(Permission::RequestAutoMovie)
+        .then(|| crate::watch_now::open_for_title(&ctx.state, id))
+        .flatten();
+    let de = ctx.lang == Lang::De;
     let content = html! {
+        @if let Some(wish) = watch_now {
+            section.card.watch-now-keep {
+                p {
+                    (if de { "Nur zum Schauen geholt. Ohne „Behalten“ wird der Film nach einem Tag ohne Ansehen wieder entfernt." }
+                     else { "Fetched only to watch it. Unless you keep it, the film is removed after a day nobody watches it." })
+                }
+                div.toolbar {
+                    (api_form(&format!("/api/v1/watch-now/{wish}/keep"), "POST", "reload", html! {
+                        button.btn.primary type="submit" { (icon("confirm")) (if de { "Behalten" } else { "Keep" }) }
+                    }))
+                    (api_form(&format!("/api/v1/watch-now/{wish}"), "DELETE", "/", html! {
+                        button.btn.secondary type="submit" { (icon("close")) (if de { "Entfernen" } else { "Remove" }) }
+                    }))
+                }
+            }
+        }
         @if files.is_empty() {
             (empty("video", t.no_files_title, t.not_found_text, Some(("/", t.back_to_library))))
         }

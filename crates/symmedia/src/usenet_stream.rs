@@ -51,6 +51,8 @@ pub struct Hub {
     sources: Mutex<HashMap<i64, Arc<Source>>>,
     /// Downloads being prepared or already looked at in this run.
     considered: Mutex<HashSet<i64>>,
+    /// Why a download is not playable before its import, for "watch now" (D108).
+    failures: Mutex<HashMap<i64, String>>,
 }
 
 /// A download's film, readable at any offset while it downloads.
@@ -296,6 +298,15 @@ fn job_of(state: &AppState, download_id: i64) -> Option<i64> {
 }
 
 impl Hub {
+    /// Why the download's film did not become playable, if preparing it failed in this run.
+    pub fn failure(&self, download_id: i64) -> Option<String> {
+        self.failures
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&download_id)
+            .cloned()
+    }
+
     /// The film of a download, built on first use (blocking: it may wait for first articles).
     pub fn source(&self, state: &AppState, download_id: i64) -> Result<Arc<Source>, String> {
         if let Some(s) = self.lock_sources().get(&download_id) {
@@ -465,16 +476,22 @@ pub fn consider(state: &AppState, d: &Download, kind: ClientKind) {
     let Some(wanted) = d.wanted_id else {
         return;
     };
+    start(state, d.id, wanted);
+}
+
+/// Prepares a download's film once per server run, in its own thread; "watch now" calls it
+/// right after the hand-over instead of waiting for the next download poll.
+pub fn start(state: &AppState, download_id: i64, wanted: i64) {
     if !state
         .streams()
         .considered
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .insert(d.id)
+        .insert(download_id)
     {
         return;
     }
-    let (state, id) = (state.clone(), d.id);
+    let (state, id) = (state.clone(), download_id);
     let _ = std::thread::Builder::new()
         .name(format!("stream-prepare-{id}"))
         .spawn(move || {
@@ -490,6 +507,12 @@ pub fn consider(state: &AppState, d: &Download, kind: ClientKind) {
                     let _ = log.info(format!(
                         "download {id}: not playable before the import: {e}"
                     ));
+                    state
+                        .streams()
+                        .failures
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .insert(id, e);
                 }
             }
         });
@@ -937,5 +960,208 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(left, 1);
+    }
+
+    /// D108: a watch-now film fetches on demand and plays; "keep" completes the download, and
+    /// "remove" stops it with its files, its wish and its provisional row. The server offers it
+    /// once the engine, a news server and a Usenet indexer are there.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn watch_now_plays_then_keeps_or_removes() {
+        if !tools_present() {
+            eprintln!("SKIPPED: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        let film = std::fs::read(SAMPLE).unwrap();
+        let files = vec![("Film.2020.German.1080p.mkv".to_owned(), film.clone())];
+        for keep in [true, false] {
+            let env = env(&files, Duration::from_millis(30)).await;
+            let (state, download) = (env.state.clone(), env.download);
+            let job = state
+                .with_store(|s| s.download(download))
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .client_ref;
+            state
+                .with_store(|s| {
+                    s.conn().execute_batch(
+                        "UPDATE wanted SET watch_now = 1;
+                         INSERT INTO indexer (name, protocol, url, created_at)
+                             VALUES ('Test', 'newznab', 'http://127.0.0.1:9', 0);",
+                    )
+                })
+                .unwrap()
+                .unwrap();
+            crate::usenet_engine::set_on_demand(&state, &job, true).unwrap();
+            assert!(crate::watch_now::available(&state));
+            let (_, me) = send(
+                &env.app,
+                request("GET", "/api/v1/me", Some(&env.owner), json!(null)),
+            )
+            .await;
+            assert_eq!(me["watch_now"], json!(true));
+
+            let (file, _, _, _) = streamed(&state, download).await;
+            let (status, now) = send(
+                &env.app,
+                request("GET", "/api/v1/watch-now/1", Some(&env.owner), json!(null)),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(
+                (&now["state"], &now["file_id"], &now["kept"]),
+                (&json!("ready"), &json!(file), &json!(false)),
+                "{now}"
+            );
+            let (_, detail) = send(
+                &env.app,
+                request("GET", "/api/v1/titles/1", Some(&env.owner), json!(null)),
+            )
+            .await;
+            assert_eq!(
+                detail["watch_now_id"],
+                json!(1),
+                "the title page offers keep"
+            );
+            if keep {
+                let (status, kept) = send(
+                    &env.app,
+                    request(
+                        "POST",
+                        "/api/v1/watch-now/1/keep",
+                        Some(&env.owner),
+                        json!({}),
+                    ),
+                )
+                .await;
+                assert_eq!((status, &kept["kept"]), (StatusCode::OK, &json!(true)));
+                let st = state.clone();
+                let done = tokio::task::spawn_blocking(move || {
+                    let start = Instant::now();
+                    loop {
+                        let item = crate::usenet_engine::status(&st, std::slice::from_ref(&job))
+                            .unwrap()
+                            .remove(&job)
+                            .unwrap();
+                        if item.state == crate::downloads::ItemState::Completed {
+                            return true;
+                        }
+                        if start.elapsed() > Duration::from_secs(60) {
+                            return false;
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                })
+                .await
+                .unwrap();
+                assert!(done, "a kept film downloads completely");
+                // Kept films are not removed here.
+                let (status, _) = send(
+                    &env.app,
+                    request(
+                        "DELETE",
+                        "/api/v1/watch-now/1",
+                        Some(&env.owner),
+                        json!(null),
+                    ),
+                )
+                .await;
+                assert_eq!(status, StatusCode::CONFLICT);
+            } else {
+                let dir: String = state
+                    .with_store(|s| {
+                        s.conn().query_row(
+                            "SELECT dir FROM usenet_job WHERE id = ?1",
+                            [job.parse::<i64>().unwrap()],
+                            |r| r.get(0),
+                        )
+                    })
+                    .unwrap()
+                    .unwrap();
+                assert!(Path::new(&dir).is_dir());
+                let (status, _) = send(
+                    &env.app,
+                    request(
+                        "DELETE",
+                        "/api/v1/watch-now/1",
+                        Some(&env.owner),
+                        json!(null),
+                    ),
+                )
+                .await;
+                assert_eq!(status, StatusCode::NO_CONTENT);
+                assert!(!Path::new(&dir).exists(), "what it fetched is gone");
+                let (wish, rows): (String, i64) = state
+                    .with_store(|s| {
+                        s.conn().query_row(
+                            "SELECT state, (SELECT COUNT(*) FROM media_file) FROM wanted WHERE id = 1",
+                            [],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                    })
+                    .unwrap()
+                    .unwrap();
+                assert_eq!((wish.as_str(), rows), ("cancelled", 0));
+                let (_, now) = send(
+                    &env.app,
+                    request("GET", "/api/v1/watch-now/1", Some(&env.owner), json!(null)),
+                )
+                .await;
+                assert_eq!(now["state"], json!("gone"));
+            }
+        }
+    }
+
+    /// D108: an unkept watch-now film nobody watched for a day goes with the next poll; one
+    /// watched recently stays.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unwatched_watch_now_films_expire() {
+        if !tools_present() {
+            eprintln!("SKIPPED: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        let film = std::fs::read(SAMPLE).unwrap();
+        let files = vec![("Film.2020.German.1080p.mkv".to_owned(), film)];
+        let env = env(&files, Duration::from_millis(30)).await;
+        let (state, download) = (env.state.clone(), env.download);
+        state
+            .with_store(|s| s.conn().execute("UPDATE wanted SET watch_now = 1", []))
+            .unwrap()
+            .unwrap();
+        let (file, _, _, _) = streamed(&state, download).await;
+        let watched_now = auth::now();
+        state
+            .with_store(|s| {
+                s.conn().execute(
+                    "INSERT INTO progress (profile_id, file_id, position, updated_at)
+                     SELECT id, ?1, 10, ?2 FROM profile LIMIT 1",
+                    params![file, watched_now],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let st = state.clone();
+        tokio::task::spawn_blocking(move || crate::watch_now::expire(&st))
+            .await
+            .unwrap();
+        let wish = |state: &AppState| -> String {
+            state
+                .with_store(|s| {
+                    s.conn()
+                        .query_row("SELECT state FROM wanted WHERE id = 1", [], |r| r.get(0))
+                })
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(wish(&state), "downloading", "watched recently: stays");
+        state
+            .with_store(|s| s.conn().execute("UPDATE progress SET updated_at = 0", []))
+            .unwrap()
+            .unwrap();
+        let st = state.clone();
+        tokio::task::spawn_blocking(move || crate::watch_now::expire(&st))
+            .await
+            .unwrap();
+        assert_eq!(wish(&state), "cancelled");
     }
 }

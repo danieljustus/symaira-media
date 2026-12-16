@@ -79,6 +79,7 @@ pub mod wanted;
 mod wanted_acceptance;
 mod wanted_scope;
 pub mod watch;
+pub mod watch_now;
 pub mod watch_session;
 pub mod web;
 pub mod yenc;

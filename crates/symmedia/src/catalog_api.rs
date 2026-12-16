@@ -158,6 +158,13 @@ pub(crate) async fn get_title(
     if !household.is_empty() {
         body["household"] = json!(household);
     }
+    // Watch now (D108): fetched only to watch it; the page offers to keep or remove it.
+    if caller.agent_key.is_none()
+        && caller.effective.has(Permission::RequestAutoMovie)
+        && let Some(wish) = crate::watch_now::open_for_title(&state, id)
+    {
+        body["watch_now_id"] = json!(wish);
+    }
     if let Some(mut facts) = facts {
         // Open data only, and no portraits for agents (ADR 0006).
         if caller.agent_key.is_some() {

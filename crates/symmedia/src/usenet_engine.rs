@@ -11,6 +11,9 @@
 //! archive headers), a reader asks for a byte range with [`wait_span`] and the workers take the
 //! articles from there on before anything else.
 //!
+//! Watch now (D108): an on-demand job fetches only those first articles and a window after the
+//! reader; clearing the mark lets it complete like any other job.
+//!
 //! Plain threads, not tokio: NNTP is blocking and the engine also runs in contract tests
 //! without a runtime.
 
@@ -38,6 +41,9 @@ const IDLE: Duration = Duration::from_secs(60);
 const REST: Duration = Duration::from_secs(30);
 /// Broken connections on one article and server before it counts as missing there.
 const MAX_ATTEMPTS: u8 = 3;
+/// Articles an on-demand job fetches after the one a reader waits for (D108); about a minute
+/// of a typical film, so playback does not stall at every article.
+const AHEAD: usize = 96;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SegState {
@@ -91,6 +97,8 @@ struct Job {
     post: bool,
     /// Article a reader waits for; the workers take this job first, from here on (D99).
     focus: Option<usize>,
+    /// Watch now (D108): only the first article of each file and the window after the focus.
+    on_demand: bool,
 }
 
 impl Job {
@@ -167,8 +175,9 @@ impl Inner {
             // only when it and its unpacked copy fit above it.
             let begun = job.started || job.done > 0;
             // ponytail: twice the download size stands for the unpack; a release without
-            // archives needs less. Upgrade: read the NZB's file names.
-            let need = if begun {
+            // archives needs less. Upgrade: read the NZB's file names. An on-demand job
+            // writes only what is watched.
+            let need = if begun || job.on_demand {
                 1
             } else {
                 job.total.saturating_mul(2).max(1)
@@ -177,11 +186,23 @@ impl Inner {
                 self.held_for_space = true;
                 continue;
             }
+            let window = |f: usize| {
+                let end = if job.on_demand {
+                    (f + AHEAD).min(job.segs.len())
+                } else {
+                    job.segs.len()
+                };
+                job.segs.get(f..end)
+            };
             let pick = job
                 .focus
-                .and_then(|f| job.segs.get(f..)?.iter().position(&eligible).map(|i| i + f))
+                .and_then(|f| window(f)?.iter().position(&eligible).map(|i| i + f))
                 .or_else(|| job.segs.iter().position(|s| s.head && eligible(s)))
-                .or_else(|| job.segs.iter().position(&eligible));
+                .or_else(|| {
+                    (!job.on_demand)
+                        .then(|| job.segs.iter().position(&eligible))
+                        .flatten()
+                });
             if let Some(i) = pick {
                 job.segs[i].state = SegState::InFlight;
                 job.started = true;
@@ -231,10 +252,11 @@ pub fn engine(state: &AppState) -> Arc<Engine> {
                 .and_then(Result::ok)
                 .unwrap_or_default();
             let mut inner = engine.lock();
-            for (id, dir, nzb, done, paused) in jobs {
+            for (id, dir, nzb, done, paused, on_demand) in jobs {
                 match load_job(&dir, &nzb, &done) {
                     Ok(mut job) => {
                         job.paused = paused;
+                        job.on_demand = on_demand;
                         inner.jobs.insert(id, job);
                     }
                     Err(e) => {
@@ -362,6 +384,7 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
         done: 0,
         started: !done.is_empty(),
         paused: false,
+        on_demand: false,
         encrypted: parsed.password.is_some(),
         post: false,
         focus: None,
@@ -1239,6 +1262,13 @@ pub fn wait_span(
                 if asked != Some(k) {
                     asked = Some(k);
                     job.focus = Some(k);
+                    // Workers of an on-demand job end while nobody watches; bring them back.
+                    if job.on_demand && inner.workers.values().all(|n| *n == 0) {
+                        drop(inner);
+                        spawn_workers(state, &engine);
+                        inner = engine.lock();
+                        continue;
+                    }
                     engine.work.notify_all();
                 }
             }
@@ -1377,6 +1407,19 @@ pub fn set_paused(state: &AppState, job_ref: &str, paused: bool) -> Result<(), S
     Ok(())
 }
 
+/// Watch now (D108): `true` fetches only what is watched, `false` completes the job.
+pub fn set_on_demand(state: &AppState, job_ref: &str, on: bool) -> Result<(), String> {
+    let id: i64 = job_ref.parse().map_err(|_| "unknown download")?;
+    let e = engine(state);
+    e.lock()
+        .jobs
+        .get_mut(&id)
+        .ok_or("download no longer running")?
+        .on_demand = on;
+    spawn_workers(state, &e);
+    Ok(())
+}
+
 pub fn remove(
     state: &AppState,
     c: &Client,
@@ -1404,7 +1447,7 @@ pub fn remove(
 
 // Store -------------------------------------------------------------------------------------
 
-type JobRow = (i64, String, Vec<u8>, Vec<DonePart>, bool);
+type JobRow = (i64, String, Vec<u8>, Vec<DonePart>, bool, bool);
 /// State, folder, error and size of a finished or unknown job.
 type FinishedRow = (String, String, Option<String>, u64);
 
@@ -1423,21 +1466,28 @@ impl Store {
             "SELECT j.id, j.dir, j.nzb, EXISTS (
                        SELECT 1 FROM download d JOIN download_client c ON c.id = d.client_id
                        WHERE c.kind = 'usenet' AND d.client_ref = CAST(j.id AS TEXT)
-                         AND d.paused AND d.state IN ('queued', 'downloading'))
+                         AND d.paused AND d.state IN ('queued', 'downloading')),
+                   EXISTS (
+                       SELECT 1 FROM download d JOIN download_client c ON c.id = d.client_id
+                       JOIN wanted w ON w.id = d.wanted_id
+                       WHERE c.kind = 'usenet' AND d.client_ref = CAST(j.id AS TEXT)
+                         AND w.watch_now AND d.state IN ('queued', 'downloading'))
                      FROM usenet_job j WHERE j.state = 'queued' ORDER BY j.id",
         )?;
-        let jobs: Vec<(i64, String, Vec<u8>, bool)> = st
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        let jobs: Vec<(i64, String, Vec<u8>, bool, bool)> = st
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
             .collect::<Result<_, _>>()?;
         let mut parts = self
             .conn()
             .prepare("SELECT seg, begin, len FROM usenet_part WHERE job_id = ?1")?;
         jobs.into_iter()
-            .map(|(id, dir, nzb, paused)| {
+            .map(|(id, dir, nzb, paused, on_demand)| {
                 let done = parts
                     .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                     .collect::<Result<_, _>>()?;
-                Ok((id, dir, nzb, done, paused))
+                Ok((id, dir, nzb, done, paused, on_demand))
             })
             .collect()
     }
@@ -1675,6 +1725,52 @@ mod tests {
         inner.room = Some((Instant::now(), Some(0)));
         assert_eq!(inner.claim(&server), None);
         assert!(inner.held_for_space);
+    }
+
+    /// D108: an on-demand job claims the first article of each file, then only the window after
+    /// the reader; nothing else until the mark is cleared.
+    #[test]
+    fn an_on_demand_job_fetches_only_heads_and_the_window_after_the_reader() {
+        let posted = [
+            ("a.bin".to_owned(), data(300 * 100)),
+            ("b.bin".to_owned(), data(100)),
+        ];
+        let (_, nzb) = post_files("o", &posted, 100);
+        let mut job = load_job("/tmp/o", &nzb, &[]).unwrap();
+        job.on_demand = true;
+        let total = job.segs.len();
+        assert_eq!(total, 301);
+        let mut inner = Inner::default();
+        inner.jobs.insert(1, job);
+        let server = UsenetServer {
+            id: 9,
+            name: "n".into(),
+            host: "h".into(),
+            port: 119,
+            tls: false,
+            username: None,
+            connections: 1,
+            priority: 0,
+            enabled: true,
+            last_error: None,
+            last_ok_at: None,
+            has_password: false,
+        };
+        let mut claimed = Vec::new();
+        while let Some((_, i)) = inner.claim(&server) {
+            claimed.push(i);
+        }
+        assert_eq!(claimed, vec![0, 300], "the first article of each file only");
+        inner.jobs.get_mut(&1).unwrap().focus = Some(100);
+        claimed.clear();
+        while let Some((_, i)) = inner.claim(&server) {
+            claimed.push(i);
+        }
+        assert_eq!(claimed, (100..100 + AHEAD).collect::<Vec<_>>());
+        // Kept: the rest follows.
+        inner.jobs.get_mut(&1).unwrap().on_demand = false;
+        let rest = std::iter::from_fn(|| inner.claim(&server)).count();
+        assert_eq!(rest, total - 2 - AHEAD);
     }
 
     fn add_server(state: &AppState, name: &str, port: u16, priority: u32, connections: u32) {

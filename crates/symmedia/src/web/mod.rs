@@ -63,6 +63,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/manage/server", get(manage::server))
         .route("/manage/services", get(services::page))
         .route("/discover", get(wishes::discover))
+        .route("/watch-now/{key}", get(wishes::watch_now))
         .route("/manage/acquisition", get(acquisition::page))
         .route("/manage/cleanup", get(cleanup::page))
         .route("/manage/import", get(takeover::page))

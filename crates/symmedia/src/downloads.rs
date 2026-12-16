@@ -1329,6 +1329,10 @@ fn hand_over(state: &AppState, decision_id: i64, override_rules: bool) -> Result
             }
             Ok((w, p, clients, on))
         })?;
+    let watch_now = match wanted_id {
+        Some(w) => crate::watch_now::is_watch_now(state, w),
+        None => false,
+    };
     let protocol = match protocol.as_deref() {
         Some("torznab") => "torrent",
         Some("eapi") => "eapi",
@@ -1356,6 +1360,10 @@ fn hand_over(state: &AppState, decision_id: i64, override_rules: bool) -> Result
     }
     let client = client_for(&clients, protocol)
         .ok_or_else(|| format!("no enabled {protocol} download client"))?;
+    // Only the built-in Usenet engine fetches what is watched (D108).
+    if watch_now && client.kind != ClientKind::Usenet {
+        return Err("watch now needs the built-in Usenet engine".into());
+    }
     let grabbed = indexers::grab(state, decision_id).map_err(|e| match e {
         CallError::Closed(c) | CallError::Paused(c) => {
             format!("indexer not available: {}", c.reason)
@@ -1400,6 +1408,9 @@ fn hand_over(state: &AppState, decision_id: i64, override_rules: bool) -> Result
         .ok_or("the client transfer is already in use by another download")?;
     let _ = symaira_core_log::default_logger()
         .info(format!("download {id}: {name} handed to {}", client.name));
+    if watch_now && let Some(w) = wanted_id {
+        crate::watch_now::started(state, id, &client_ref, w);
+    }
     crate::status::emit(
         state,
         "download",
@@ -1420,10 +1431,13 @@ pub fn send_chosen(state: &AppState, wanted_id: i64, run_id: &str) -> Result<Opt
             if s.wish_for_search(wanted_id)?.is_none() || s.active_download_for(wanted_id)? {
                 return Ok((Vec::<Row>::new(), false));
             }
+            // Watch now (D108) streams from the built-in Usenet engine only.
             let mut st = s.conn().prepare(
                 "SELECT id, season, episodes FROM release_decision
                  WHERE wanted_id = ?1 AND run_id = ?2 AND outcome IN ('chosen', 'accepted')
                  AND grabbed_at IS NULL
+                 AND (protocol = 'newznab' OR NOT EXISTS
+                      (SELECT 1 FROM wanted WHERE id = ?1 AND watch_now))
                  ORDER BY outcome = 'chosen' DESC, score DESC, id",
             )?;
             let rows = st
@@ -1601,6 +1615,7 @@ pub fn poll(state: &AppState) -> Result<Value, String> {
             summary.push(json!({"download": d.id, "state": new_state, "progress": st.progress}));
         }
     }
+    crate::watch_now::expire(state);
     crate::usenet_stream::sweep(state);
     let still_active = state
         .with_store(|s| s.downloads(&["queued", "downloading"]))
@@ -1958,54 +1973,64 @@ pub(crate) async fn cancel(
 ) -> Result<StatusCode, ApiError> {
     let id = api::parse_id(&key)?;
     let requeue = query.requeue;
-    tokio::task::spawn_blocking(move || -> Result<StatusCode, ApiError> {
-        let _guard = state.handover.lock().map_err(ApiError::internal)?;
-        let d = state
-            .with_store(|s| s.download(id))?
+    let wish = if requeue { "monitored" } else { "cancelled" };
+    tokio::task::spawn_blocking(move || stop(&state, id, requeue, wish))
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Stops a running download (blocking): the client lets go of it, with its files when
+/// `delete_files`, and its wish moves to `wish` (`monitored` or `cancelled`).
+pub(crate) fn stop(
+    state: &AppState,
+    id: i64,
+    delete_files: bool,
+    wish: &str,
+) -> Result<(), ApiError> {
+    let _guard = state.handover.lock().map_err(ApiError::internal)?;
+    let d = state
+        .with_store(|s| s.download(id))?
+        .map_err(ApiError::internal)?
+        .ok_or_else(ApiError::not_found)?;
+    if d.state == "cancelled" {
+        return Ok(());
+    }
+    if !matches!(d.state.as_str(), "queued" | "downloading") {
+        return Err(ApiError::conflict(
+            "download_finished",
+            "only running downloads can be stopped",
+        ));
+    }
+    if let Some((client, secret)) = control_client(state, &d)?
+        && !state
+            .with_store(|s| s.transfer_in_use(client.id, &d.client_ref, Some(d.id)))?
             .map_err(ApiError::internal)?
-            .ok_or_else(ApiError::not_found)?;
-        if d.state == "cancelled" {
-            return Ok(StatusCode::NO_CONTENT);
-        }
-        if !matches!(d.state.as_str(), "queued" | "downloading") {
-            return Err(ApiError::conflict(
-                "download_finished",
-                "only running downloads can be stopped",
-            ));
-        }
-        if let Some((client, secret)) = control_client(&state, &d)?
-            && !state
-                .with_store(|s| s.transfer_in_use(client.id, &d.client_ref, Some(d.id)))?
-                .map_err(ApiError::internal)?
-        {
-            client_remove(&state, &client, &secret, &d.client_ref, requeue)
-                .map_err(|e| ApiError::conflict("client_failed", e))?;
-        }
-        state
-            .with_store(|s| -> Result<(), StoreError> {
-                let tx = s.conn().unchecked_transaction()?;
-                tx.execute(
-                    "UPDATE download SET state = 'cancelled', paused = 0, eta_seconds = NULL,
+    {
+        client_remove(state, &client, &secret, &d.client_ref, delete_files)
+            .map_err(|e| ApiError::conflict("client_failed", e))?;
+    }
+    state
+        .with_store(|s| -> Result<(), StoreError> {
+            let tx = s.conn().unchecked_transaction()?;
+            tx.execute(
+                "UPDATE download SET state = 'cancelled', paused = 0, eta_seconds = NULL,
                  updated_at = ?2, finished_at = ?2 WHERE id = ?1",
-                    params![d.id, auth::now()],
-                )?;
-                if let Some(w) = d.wanted_id {
-                    let wish = if requeue { "monitored" } else { "cancelled" };
-                    tx.execute(
-                        "UPDATE wanted SET state = ?3, updated_at = ?2 WHERE id = ?1
+                params![d.id, auth::now()],
+            )?;
+            if let Some(w) = d.wanted_id {
+                tx.execute(
+                    "UPDATE wanted SET state = ?3, updated_at = ?2 WHERE id = ?1
                        AND state IN ('monitored', 'downloading')",
-                        params![w, auth::now(), wish],
-                    )?;
-                }
-                tx.commit()?;
-                Ok(())
-            })?
-            .map_err(ApiError::internal)?;
-        crate::usenet_stream::sweep(&state);
-        Ok(StatusCode::NO_CONTENT)
-    })
-    .await
-    .map_err(ApiError::internal)?
+                    params![w, auth::now(), wish],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })?
+        .map_err(ApiError::internal)?;
+    crate::usenet_stream::sweep(state);
+    Ok(())
 }
 
 /// What a `grab` command fetches: a release the rules rejected, with the rules it overrides.

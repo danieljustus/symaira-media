@@ -2,9 +2,10 @@
 //! title, decide requests. Wording follows D63: "Anfragen", never "Kaufen" or "Laden", no
 //! sources named.
 
-use axum::extract::Query;
+use axum::extract::{Path, Query};
 use axum::response::Response;
 use maud::{Html, html};
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use symmedia_domain::permissions::{Permission, RequestKind};
 
@@ -142,9 +143,37 @@ pub(super) fn series_options<'a>(
     }
 }
 
-fn hit_card(ctx: &Ctx, hit: &DiscoverHit, kind: RequestKind, may_request: bool) -> Html {
+/// "Jetzt schauen" (D108): wishes the film only to watch it and follows it on its own page.
+fn watch_now_form(ctx: &Ctx, qid: &str) -> Html {
+    api_form(
+        "/api/v1/watch-now",
+        "POST",
+        "/watch-now/{wanted_id}",
+        html! {
+            input type="hidden" name="wikidata_id" value=(qid);
+            button.btn.primary type="submit" { (icon("play")) (watch_now_label(ctx)) }
+        },
+    )
+}
+
+fn watch_now_label(ctx: &Ctx) -> &'static str {
+    if ctx.lang == super::Lang::De {
+        "Jetzt schauen"
+    } else {
+        "Watch Now"
+    }
+}
+
+fn hit_card(
+    ctx: &Ctx,
+    hit: &DiscoverHit,
+    kind: RequestKind,
+    may_request: bool,
+    watch_now: bool,
+) -> Html {
     let t = ctx.t;
     let f = &hit.found;
+    let watch_now = watch_now && kind == RequestKind::Movie;
     html! {
         div.card.title-card {
             span.card-kind { (kind_label(ctx, kind)) }
@@ -167,8 +196,10 @@ fn hit_card(ctx: &Ctx, hit: &DiscoverHit, kind: RequestKind, may_request: bool) 
                     }
                     (Some(status), None) => {
                         span.badge { (icon("time")) (status_label(ctx, status)) }
+                        @if watch_now && status == "wanted" && let Some(qid) = &f.wikidata_id { (watch_now_form(ctx, qid)) }
                     }
                     (None, _) if may_request => {
+                        @if watch_now && let Some(qid) = &f.wikidata_id { (watch_now_form(ctx, qid)) }
                         (api_form("/api/v1/wanted", "POST", "reload", html! {
                             input type="hidden" name="kind" value=(kind_value(kind));
                             @if let Some(qid) = &f.wikidata_id { input type="hidden" name="wikidata_id" value=(qid); }
@@ -247,6 +278,10 @@ pub(crate) async fn discover(
         RequestKind::Series => Permission::RequestSeries,
         RequestKind::Book => Permission::RequestBook,
     });
+    let watch_now = kind == RequestKind::Movie
+        && ctx.has(Permission::RequestMovie)
+        && ctx.has(Permission::RequestAutoMovie)
+        && crate::watch_now::available(&ctx.state);
     let q = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
     let (hits, error) = match q {
         Some(q) => match crate::wanted::discover_hits(&ctx.state, &caller.effective, q, kind).await
@@ -292,7 +327,7 @@ pub(crate) async fn discover(
             (empty("search", t.empty_no_results_title, t.discover_empty, None))
         } @else {
             div.grid {
-                @for hit in &hits { (hit_card(&ctx, hit, kind, may_request)) }
+                @for hit in &hits { (hit_card(&ctx, hit, kind, may_request, watch_now)) }
             }
         }
     };
@@ -590,6 +625,58 @@ pub(crate) async fn requests(ctx: Ctx) -> Result<Response, PageError> {
             title: t.nav_requests,
             subtitle: Some(t.requests_subtitle),
             nav: Nav::Requests,
+            scripts: &[],
+        },
+        content,
+    ))
+}
+
+/// `/watch-now/{id}`: follows a watch-now wish until the film plays (D108); app.js polls.
+pub(crate) async fn watch_now(ctx: Ctx, Path(key): Path<String>) -> Result<Response, PageError> {
+    let id = super::parse_id(&ctx, &key)?;
+    let de = ctx.lang == super::Lang::De;
+    let name: Option<String> = ctx.store(|s| {
+        Ok(s.conn()
+            .query_row(
+                "SELECT name FROM wanted WHERE id = ?1 AND kind = 'movie'",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    })?;
+    let name = name.ok_or_else(|| ctx.not_found())?;
+    let text = |de_text: &'static str, en: &'static str| if de { de_text } else { en };
+    let content = html! {
+        section.card #watch-now data-watch-now=(id)
+            data-searching=(text("Suche eine passende Version …", "Looking for a suitable release …"))
+            data-loading=(text("Gleich geht es los …", "Starting shortly …"))
+            data-not-found=(text("Keine Version gefunden, die sich sofort abspielen lässt.", "No release found that plays right away."))
+            data-failed=(text("Diese Version lässt sich erst später abspielen.", "This release can only be played later."))
+            data-gone=(text("Der Film wurde entfernt.", "The film was removed.")) {
+            h2.card-heading { (name) }
+            p.watch-now-state role="status" aria-live="polite" {
+                (text("Suche eine passende Version …", "Looking for a suitable release …"))
+            }
+            p.caption {
+                (text("Der Film bleibt nur, wenn du ihn danach auf seiner Seite behältst.",
+                      "The film stays only if you keep it on its page afterwards."))
+            }
+            div.toolbar.watch-now-actions hidden {
+                (api_form(&format!("/api/v1/watch-now/{id}/keep"), "POST", "/requests", html! {
+                    button.btn.primary type="submit" { (icon("confirm")) (text("Stattdessen anfragen", "Request it instead")) }
+                }))
+                (api_form(&format!("/api/v1/watch-now/{id}"), "DELETE", "/discover", html! {
+                    button.btn.secondary type="submit" { (icon("close")) (text("Abbrechen", "Cancel")) }
+                }))
+            }
+        }
+    };
+    Ok(shell(
+        &ctx,
+        Head {
+            title: watch_now_label(&ctx),
+            subtitle: None,
+            nav: Nav::Discover,
             scripts: &[],
         },
         content,

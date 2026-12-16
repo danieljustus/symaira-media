@@ -41,7 +41,8 @@
     },
     "profile_id": 1,
     "remote_url": null,
-    "schema_version": 1
+    "schema_version": 1,
+    "watch_now": false
   },
   "method": "GET",
   "path": "/api/v1/me",

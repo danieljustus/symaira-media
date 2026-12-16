@@ -184,8 +184,35 @@ function after(form, data, status) {
   const next = form.dataset.next;
   if (next === "reload") location.reload();
   else if (next === "saved") show(status, i18n.saved, "positive");
-  else if (next) location.assign(next);
+  // "{key}" takes a value from the answer, e.g. the id of what was just made.
+  else if (next) location.assign(next.replace(/\{(\w+)\}/g, (_, key) => encodeURIComponent(data[key] ?? "")));
 }
+
+// Watch now (D108): follows the wish until the film plays, then opens the player.
+async function followWatchNow(card) {
+  const line = card.querySelector(".watch-now-state");
+  const actions = card.querySelector(".watch-now-actions");
+  for (;;) {
+    let s = null;
+    try {
+      s = await api("GET", `/api/v1/watch-now/${card.dataset.watchNow}`);
+    } catch {
+      /* try again with the next tick */
+    }
+    if (s?.state === "ready" && s.file_id) return location.assign(`/watch/${s.file_id}`);
+    if (s?.state === "ready" && s.title_id) return location.assign(`/titles/${s.title_id}`);
+    if (s) {
+      line.textContent = card.dataset[s.state.replace(/_(\w)/g, (_, c) => c.toUpperCase())] || "";
+      if (["failed", "not_found", "gone"].includes(s.state)) {
+        if (actions) actions.hidden = s.state === "gone";
+        return;
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+}
+const watchNowCard = document.querySelector("[data-watch-now]");
+if (watchNowCard) followWatchNow(watchNowCard);
 
 document.addEventListener("submit", async (event) => {
   const form = event.target.closest("form[data-api]");

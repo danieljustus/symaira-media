@@ -471,12 +471,16 @@ struct DiscoverPreview: View {
             }
         } else if hit.kind != .book {
             VStack(alignment: .leading, spacing: SymairaSpacing.small) {
+                // Watch Now (D108) first; a film already wished plays early too (D99).
+                if let qid = watchNowId {
+                    WatchNowSection(wikidataId: qid) { dismiss() }
+                }
                 HStack(spacing: SymairaSpacing.medium) {
                     if hit.status == "requested" || hit.status == "wanted" {
                         SymairaBadge(L("Requested"), tone: .informative)
                     } else if (hit.kind == .movie && model.canRequest) || (hit.kind == .series && model.me?.permissions.has(.requestSeries) == true) {
                         Button(working ? L("Requesting…") : L("Request")) { Task { await requestTitle() } }
-                            .symairaButtonStyle(.primary)
+                            .symairaButtonStyle(watchNowId == nil ? .primary : .secondary)
                             .disabled(working)
                     }
                     // Next to Request, as next to Play on a title page (D105); waits for the
@@ -491,6 +495,13 @@ struct DiscoverPreview: View {
                 }
             }
         }
+    }
+
+    /// The film's Wikidata id where "Watch Now" (D108) is offered: not yet here, not waiting for
+    /// an approval, and this app and server can do it.
+    private var watchNowId: String? {
+        guard hit.kind == .movie, hit.titleId == nil, hit.status != "requested", model.canWatchNow else { return nil }
+        return hit.wikidataId
     }
 
     private func load() async {

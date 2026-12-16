@@ -620,6 +620,9 @@
           },
           "schema_version": {
             "type": "integer"
+          },
+          "watch_now": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -628,7 +631,8 @@
           "permissions",
           "profile_id",
           "remote_url",
-          "schema_version"
+          "schema_version",
+          "watch_now"
         ],
         "type": "object"
       },
@@ -7512,6 +7516,152 @@
           "wanted"
         ],
         "x-symmedia-access": "acquisition.manage"
+      }
+    },
+    "/api/v1/watch-now": {
+      "post": {
+        "operationId": "postWatchNow",
+        "responses": {
+          "2XX": {
+            "description": "Success. No sample answer is recorded yet: add a golden case in `crates/symmedia/src/api_contract.rs`."
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "watch-now"
+        ],
+        "x-symmedia-access": "request.auto.movie"
+      }
+    },
+    "/api/v1/watch-now/{key}": {
+      "delete": {
+        "operationId": "deleteWatchNowByKey",
+        "parameters": [
+          {
+            "description": "`key` of the route pattern `/api/v1/watch-now/{key}`",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Success. No sample answer is recorded yet: add a golden case in `crates/symmedia/src/api_contract.rs`."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "watch-now"
+        ],
+        "x-symmedia-access": "request.auto.movie"
+      },
+      "get": {
+        "operationId": "getWatchNowByKey",
+        "parameters": [
+          {
+            "description": "`key` of the route pattern `/api/v1/watch-now/{key}`",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Success. No sample answer is recorded yet: add a golden case in `crates/symmedia/src/api_contract.rs`."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "watch-now"
+        ],
+        "x-symmedia-access": "request.auto.movie"
+      }
+    },
+    "/api/v1/watch-now/{key}/keep": {
+      "post": {
+        "operationId": "postWatchNowByKeyKeep",
+        "parameters": [
+          {
+            "description": "`key` of the route pattern `/api/v1/watch-now/{key}/keep`",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Success. No sample answer is recorded yet: add a golden case in `crates/symmedia/src/api_contract.rs`."
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "watch-now"
+        ],
+        "x-symmedia-access": "request.auto.movie"
       }
     },
     "/api/v1/watch-sessions": {

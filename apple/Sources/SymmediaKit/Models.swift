@@ -86,6 +86,9 @@ public struct Me: Codable, Sendable, Hashable {
     /// The server's address from outside the home network, while remote access is on; older
     /// servers never send it.
     public var remoteUrl: URL? = nil
+    /// The server can play a film right away for this account ("Watch Now", D108); older
+    /// servers never send it.
+    public var watchNow: Bool? = nil
 
     /// The owner cannot delete the own account (R54).
     public var canDeleteAccount: Bool { account.kind != "owner" }
@@ -296,6 +299,8 @@ public struct TitleDetail: Codable, Sendable, Hashable {
     /// What the other profiles of this server saw and rated, latest first (#1, D101). Absent
     /// when nobody shares, for guests and from older servers.
     public var household: [HouseholdView]? = nil
+    /// The film was fetched only to watch it (D108): the wish to keep or remove it.
+    public var watchNowId: Int? = nil
 
     public func progress(for file: MediaFile) -> WatchProgress? {
         progress.first { $0.fileId == file.id }
@@ -672,6 +677,32 @@ public struct FormatStatus: Codable, Sendable, Hashable {
         self.format = format
         self.status = status
     }
+}
+
+/// Where a "Watch Now" film stands (D108): `searching`, then `not_found` or `loading`, then
+/// `ready` (with `fileId`) or `failed`; `gone` once removed. `kept` once it stays.
+public struct WatchNowStatus: Codable, Sendable, Hashable {
+    public var wantedId: Int
+    public var state: String
+    public var kept: Bool
+    public var titleId: Int?
+    public var fileId: Int?
+    public var progress: Double?
+    public var reason: String?
+
+    public init(wantedId: Int, state: String, kept: Bool, titleId: Int? = nil, fileId: Int? = nil,
+                progress: Double? = nil, reason: String? = nil) {
+        self.wantedId = wantedId
+        self.state = state
+        self.kept = kept
+        self.titleId = titleId
+        self.fileId = fileId
+        self.progress = progress
+        self.reason = reason
+    }
+
+    /// Nothing more will happen without the person.
+    public var settled: Bool { ["ready", "failed", "not_found", "gone"].contains(state) }
 }
 
 /// A wish as a request (ADR 0003): proposed, executed (accepted), rejected or failed.

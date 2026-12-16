@@ -491,6 +491,12 @@ fn api_routes() -> Router<AppState> {
             get(crate::wanted::list_wanted).post(crate::wanted::create),
         )
         .route("/api/v1/requests", get(crate::wanted::list_requests))
+        .route("/api/v1/watch-now", post(crate::watch_now::create))
+        .route(
+            "/api/v1/watch-now/{key}",
+            get(crate::watch_now::show).delete(crate::watch_now::remove),
+        )
+        .route("/api/v1/watch-now/{key}/keep", post(crate::watch_now::keep))
         .route(
             "/api/v1/requests/{key}/approve",
             post(crate::wanted::approve),
@@ -1037,6 +1043,17 @@ async fn me(
     // Only to signed-in devices and only while the server answers from outside: the apps switch
     // to it when the home address does not answer (TestFlight feedback ACbb8gJiwCMy25csOhk49QA).
     payload["remote_url"] = json!(remote_url.filter(|_| policy.remote_access_enabled));
+    // Watch now (D108): the apps show the button only when the server can do it for this caller.
+    payload["watch_now"] = json!(
+        caller.agent_key.is_none()
+            && caller
+                .effective
+                .has(symmedia_domain::permissions::Permission::RequestMovie)
+            && caller
+                .effective
+                .has(symmedia_domain::permissions::Permission::RequestAutoMovie)
+            && crate::watch_now::available(&state)
+    );
     Ok(api::ok(payload))
 }
 

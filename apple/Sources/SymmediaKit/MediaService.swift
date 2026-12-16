@@ -89,6 +89,12 @@ public protocol MediaService: Sendable {
     /// The YouTube trailer the server found for a film or series without one in Wikidata
     /// (D105, via TMDB); nil when none is known or the server is older.
     func trailer(kind: TitleKind, wikidataId: String) async throws -> Trailer?
+    /// "Watch Now" (D108): wishes a film only to watch it right away; the server fetches what
+    /// is watched and removes the film unless it is kept.
+    func watchNow(wikidataId: String) async throws -> WatchNowStatus
+    func watchNowStatus(id: Int) async throws -> WatchNowStatus
+    func keepWatchNow(id: Int) async throws -> WatchNowStatus
+    func removeWatchNow(id: Int) async throws
     /// One media area page (`movies`, `series`, `books`) with genres, titles, "For You" and
     /// "Popular" (D95, issue #76); `format` narrows the books area to e-books or audiobooks (D107).
     func area(_ area: String, genre: String?, audience: AudienceFilter?, format: BookFormat?) async throws -> AreaPage
@@ -170,6 +176,19 @@ public extension MediaService {
     /// The demo shows nothing it cannot back.
     func discoverFacts(kind: TitleKind, wikidataId: String) async throws -> TitleFacts? { nil }
     func trailer(kind: TitleKind, wikidataId: String) async throws -> Trailer? { nil }
+    /// Only a server can fetch a film to watch now.
+    func watchNow(wikidataId: String) async throws -> WatchNowStatus {
+        throw APIError.server(status: 403, code: "forbidden", message: "not available here")
+    }
+    func watchNowStatus(id: Int) async throws -> WatchNowStatus {
+        throw APIError.server(status: 404, code: "not_found", message: "not available here")
+    }
+    func keepWatchNow(id: Int) async throws -> WatchNowStatus {
+        throw APIError.server(status: 403, code: "forbidden", message: "not available here")
+    }
+    func removeWatchNow(id: Int) async throws {
+        throw APIError.server(status: 403, code: "forbidden", message: "not available here")
+    }
     func area(_ area: String, genre: String?, audience: AudienceFilter?, format: BookFormat?) async throws -> AreaPage { .empty(area) }
     func startPlayback(fileId: Int, capabilities: DeviceCapabilities, audioLanguage: String?, profileIds: [Int]?, watchSessionId: Int?) async throws -> PlaybackDecision {
         try await startPlayback(fileId: fileId, capabilities: capabilities, audioLanguage: audioLanguage)
@@ -462,6 +481,23 @@ public struct LiveMediaService: MediaService {
             "POST", "/api/v1/wanted", body: Body(tvmazeId: tvmazeId, season: season, episode: episode)
         )
         return answer.request
+    }
+
+    public func watchNow(wikidataId: String) async throws -> WatchNowStatus {
+        struct Body: Encodable, Sendable { var wikidataId: String }
+        return try await client.send("POST", "/api/v1/watch-now", body: Body(wikidataId: wikidataId))
+    }
+
+    public func watchNowStatus(id: Int) async throws -> WatchNowStatus {
+        try await client.get("/api/v1/watch-now/\(id)")
+    }
+
+    public func keepWatchNow(id: Int) async throws -> WatchNowStatus {
+        try await client.send("POST", "/api/v1/watch-now/\(id)/keep", as: WatchNowStatus.self)
+    }
+
+    public func removeWatchNow(id: Int) async throws {
+        try await client.send("DELETE", "/api/v1/watch-now/\(id)")
     }
 
     public func requests() async throws -> [WishRequest] {

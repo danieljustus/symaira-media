@@ -7,6 +7,18 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+### Added
+
+- Watch now (D108): a film that is not in the library yet gets "Watch Now" next to "Request"
+  in the web and in the apps from TestFlight, Xcode and the self-build (not in the App Store
+  build). The server wishes it without approval, searches at once and hands a Usenet release
+  to the built-in engine, which fetches only the start of each file and the stretch the player
+  reads; the player opens after about a minute. The title page then offers "Keep" (the download
+  completes and imports like any wish) and "Remove"; an unkept film goes a day after nobody
+  watched it. New: `POST /api/v1/watch-now`, `GET` and `DELETE /api/v1/watch-now/{id}`,
+  `POST /api/v1/watch-now/{id}/keep`, `watch_now` in `GET /api/v1/me` and `watch_now_id` in
+  `GET /api/v1/titles/{id}`; migration 0058.
+
 ## [0.9.0] - 2026-12-16
 
 ### Security

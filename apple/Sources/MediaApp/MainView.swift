@@ -871,6 +871,14 @@ struct TitlePage: View {
             if let household = detail.household, !household.isEmpty {
                 HouseholdSection(views: household)
             }
+            // Fetched only to watch it (D108): keep it or remove it now.
+            if let wish = detail.watchNowId, model.canWatchNow {
+                WatchNowKeepCard(wantedId: wish) { removed in
+                    if removed { model.openTitle = nil }
+                    model.reload()
+                }
+                .id(wish)
+            }
             if detail.files.isEmpty {
                 SymairaPageEmpty(icon: .video, title: L("No File to Play"), message: L("This title has no playable file on the server right now."))
             } else if detail.title.kind == .book {
