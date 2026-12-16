@@ -101,7 +101,7 @@ pub(crate) async fn create_invitation(
         .filter(|n| !n.is_empty());
     let token = auth::new_token().map_err(ApiError::internal)?;
     let expires_at = auth::now() + i64::from(days) * 24 * 3600;
-    let (id, policy) = state
+    let (id, policy, remote_url) = state
         .with_store(|s| -> Result<_, crate::store::StoreError> {
             let id = s.create_invitation(
                 &token,
@@ -111,28 +111,33 @@ pub(crate) async fn create_invitation(
                 caller.account.id,
                 expires_at,
             )?;
-            Ok((id, s.server_policy()?))
+            Ok((id, s.server_policy()?, s.remote_url()?))
         })?
         .map_err(ApiError::internal)?;
+    // Invited people are mostly outside the home network: the links name the address from
+    // outside when the server has one (#41), else the address this page was opened with.
+    let reachable_from_outside = policy.remote_access_enabled && remote_url.is_some();
+    let base = remote_url
+        .filter(|_| policy.remote_access_enabled)
+        .or_else(|| crate::devices::request_origin(&headers));
+    let url = base.as_ref().map(|b| format!("{b}/invite/{token}"));
     // The QR opens the web page (works without the app); the app link opens the app directly (D74).
-    let origin = crate::devices::request_origin(&headers);
-    let qr = origin
+    let qr = url.as_deref().and_then(crate::qr::svg_data_url);
+    let app_link = base
         .as_ref()
-        .and_then(|o| crate::qr::svg_data_url(&format!("{o}/invite/{token}")));
-    let app_link = origin
-        .as_ref()
-        .map(|o| crate::devices::app_link("invite", o, &[("token", &token)]));
+        .map(|b| crate::devices::app_link("invite", b, &[("token", &token)]));
     let payload = api::ok(json!({
         "id": id,
         "token": token,
         "path": format!("/invite/{token}"),
+        "url": url,
         "app_link": app_link,
         "qr": qr,
         "expires_at": expires_at,
         "kind": kind,
         "permissions": permissions,
-        // Without remote access the link only works inside the home network (R26).
-        "reachable_from_outside": policy.remote_access_enabled,
+        // Without remote access and an address from outside the link only works at home (R26).
+        "reachable_from_outside": reachable_from_outside,
     }));
     Ok((StatusCode::CREATED, payload).into_response())
 }

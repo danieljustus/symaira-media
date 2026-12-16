@@ -69,6 +69,8 @@ public enum Right: String, Sendable, CaseIterable {
     case requestBook = "request.book"
     case libraryDelete = "library.delete"
     case remote
+    /// Own profiles, also child profiles; the app can add them (D110).
+    case profilesManage = "profiles.manage"
     /// Management rights: the app only links to their pages in the web interface (D34, D92).
     case libraryEdit = "library.edit"
     case usersManage = "users.manage"

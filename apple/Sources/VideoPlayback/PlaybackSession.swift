@@ -32,6 +32,9 @@ public final class PlaybackSession {
     public private(set) var duration: Double?
     /// Profiles of the same account watching together on this device (issue #77).
     public var profileIds: [Int]
+    /// Profiles of other accounts on this Apple TV watching along (D109): their progress goes to
+    /// their own account through that account's service.
+    public var alongside: [(service: MediaService, profileIds: [Int])] = []
     /// Optional watch session id for shared stream counting across devices (issue #78).
     public var watchSessionId: Int?
     /// Incremented on user-initiated seeks (not programmatic `seek(to:)`) so watch sessions push scrubs.
@@ -364,6 +367,12 @@ public final class PlaybackSession {
                 fileId: file.id, position: position, duration: duration,
                 profileIds: profileIds.isEmpty ? nil : profileIds
             )
+            for other in alongside {
+                try? await other.service.saveProgress(
+                    fileId: file.id, position: position, duration: duration,
+                    profileIds: other.profileIds.count > 1 ? other.profileIds : nil
+                )
+            }
         }
     }
 

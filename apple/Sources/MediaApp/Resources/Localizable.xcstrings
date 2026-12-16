@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ cannot watch along right now. Choose that profile once on its own on this TV.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ kann gerade nicht mitschauen. Wähle das Profil einmal allein auf diesem Apple TV."
+          }
+        }
+      }
+    },
     "%@ free": {
       "localizations": {
         "de": {
@@ -57,6 +67,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "%@, account %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, Konto %@"
           }
         }
       }
@@ -291,6 +311,26 @@
         }
       }
     },
+    "A profile keeps its own history, watchlist and audio languages. A child profile only sees titles up to its age.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Profil hat seinen eigenen Verlauf, seine Merkliste und Tonsprachen. Ein Kinderprofil sieht nur Titel bis zu seinem Alter."
+          }
+        }
+      }
+    },
+    "A profile with this name exists already.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Profil mit diesem Namen gibt es schon."
+          }
+        }
+      }
+    },
     "AUTHORS": {
       "localizations": {
         "de": {
@@ -361,6 +401,16 @@
         }
       }
     },
+    "Accounts on This Apple TV": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konten auf diesem Apple TV"
+          }
+        }
+      }
+    },
     "Accounts, libraries and settings in the web interface": {
       "localizations": {
         "de": {
@@ -387,6 +437,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Aktivität"
+          }
+        }
+      }
+    },
+    "Add Account": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto hinzufügen"
+          }
+        }
+      }
+    },
+    "Add Account…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto hinzufügen …"
           }
         }
       }
@@ -427,6 +497,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bibliothek hinzufügen …"
+          }
+        }
+      }
+    },
+    "Add an Account": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weiteres Konto anmelden"
           }
         }
       }
@@ -517,6 +597,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nach dem Ansehen"
+          }
+        }
+      }
+    },
+    "Age Limit": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Altersgrenze"
           }
         }
       }
@@ -1011,6 +1101,16 @@
         }
       }
     },
+    "Child Profile": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kinderprofil"
+          }
+        }
+      }
+    },
     "Choose your server. You then confirm this TV on your phone.": {
       "localizations": {
         "de": {
@@ -1297,6 +1397,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Herkunftsländer"
+          }
+        }
+      }
+    },
+    "Create Profile": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profil anlegen"
+          }
+        }
+      }
+    },
+    "Creating…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird angelegt …"
           }
         }
       }
@@ -1871,6 +1991,16 @@
         }
       }
     },
+    "For someone who watches with this account, also a child.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für jemanden, der mit diesem Konto schaut, auch ein Kind."
+          }
+        }
+      }
+    },
     "Format: All": {
       "localizations": {
         "de": {
@@ -2357,6 +2487,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Schrift größer"
+          }
+        }
+      }
+    },
+    "Later": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Später"
           }
         }
       }
@@ -2857,6 +2997,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Neuer Gast-Code"
+          }
+        }
+      }
+    },
+    "New Profile": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neues Profil"
+          }
+        }
+      }
+    },
+    "New Profile…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neues Profil …"
           }
         }
       }
@@ -3577,6 +3737,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Andere auf diesem Server sehen auf der Titelseite, was dieses Profil gesehen und bewertet hat. Gäste sehen nichts davon."
+          }
+        }
+      }
+    },
+    "Own sign-in": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eigene Anmeldung"
           }
         }
       }
@@ -4861,6 +5031,16 @@
         }
       }
     },
+    "Signed In": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angemeldet"
+          }
+        }
+      }
+    },
     "Signing out removes this Mac from your devices on the server. Your history stays.": {
       "localizations": {
         "de": {
@@ -4927,6 +5107,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Schrift kleiner"
+          }
+        }
+      }
+    },
+    "Someone else in the household signs in with their own account. Everyone keeps their own profiles, history and password; “Who’s watching?” shows all of them.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jemand anderes aus dem Haushalt meldet sich mit dem eigenen Konto an. Alle behalten ihre Profile, ihren Verlauf und ihr Passwort; „Wer schaut?“ zeigt alle."
+          }
+        }
+      }
+    },
+    "Someone else signs in with their own name and password.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jemand anderes meldet sich mit eigenem Namen und Passwort an."
           }
         }
       }
@@ -5641,6 +5841,16 @@
         }
       }
     },
+    "This Mac starts with this profile. You can switch any time in Settings.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Mac startet mit diesem Profil. Wechseln kannst du jederzeit in den Einstellungen."
+          }
+        }
+      }
+    },
     "This Mac stops playing from your server until you connect again.": {
       "localizations": {
         "de": {
@@ -5707,6 +5917,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dieses Gerät ist nicht mehr angemeldet."
+          }
+        }
+      }
+    },
+    "This device starts with this profile. You can switch any time in Settings.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Gerät startet mit diesem Profil. Wechseln kannst du jederzeit in den Einstellungen."
           }
         }
       }
@@ -6221,6 +6441,16 @@
         }
       }
     },
+    "Use This Profile": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Profil nutzen"
+          }
+        }
+      }
+    },
     "VERSIONS": {
       "localizations": {
         "de": {
@@ -6537,6 +6767,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Welcher Titel ist „%@“?"
+          }
+        }
+      }
+    },
+    "Who Uses This Device?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wer nutzt dieses Gerät?"
+          }
+        }
+      }
+    },
+    "Who Uses This Mac?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wer nutzt diesen Mac?"
           }
         }
       }
@@ -6917,6 +7167,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "© %@"
+          }
+        }
+      }
+    },
+    "“Who’s watching?” shows the profiles of every account here. Signing out removes only the active account; the next one takes over.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„Wer schaut?“ zeigt die Profile aller Konten hier. Abmelden entfernt nur das aktive Konto; das nächste übernimmt."
           }
         }
       }

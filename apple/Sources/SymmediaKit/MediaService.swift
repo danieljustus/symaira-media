@@ -9,6 +9,8 @@ public protocol MediaService: Sendable {
     /// (#1, D101). Older servers have no such setting and reject it.
     func setShareViews(_ share: Bool) async throws
     func switchProfile(id: Int, pin: String?, password: String?) async throws
+    /// A new profile of the own account, with `profiles.manage` (D110). Returns its id.
+    func createProfile(name: String, isChild: Bool, maxAge: Int?) async throws -> Int
     func titles(query: String?, kind: TitleKind?) async throws -> [TitleSummary]
     func title(id: Int) async throws -> TitleDetail
     func continueWatching() async throws -> [ContinueItem]
@@ -138,6 +140,10 @@ public enum RemoveScope: String, Codable, Sendable {
 }
 
 public extension MediaService {
+    /// Services without a server (tests, previews, the demo) add no profiles.
+    func createProfile(name: String, isChild: Bool, maxAge: Int?) async throws -> Int {
+        throw APIError.server(status: 403, code: "forbidden", message: "not available here")
+    }
     /// Services without a server (tests, previews) cannot delete.
     func removeTitle(id: Int, scope: RemoveScope, episodeId: Int?) async throws {
         throw APIError.server(status: 403, code: "forbidden", message: "not available here")
@@ -258,6 +264,17 @@ public struct LiveMediaService: MediaService {
         }
         struct Answer: Decodable { var activeProfileId: Int }
         let _: Answer = try await client.send("POST", "/api/v1/profiles/\(id)/switch", body: Body(pin: pin, password: password))
+    }
+
+    public func createProfile(name: String, isChild: Bool, maxAge: Int?) async throws -> Int {
+        struct Body: Encodable, Sendable {
+            var name: String
+            var isChild: Bool
+            var maxAge: Int?
+        }
+        struct Answer: Decodable { var id: Int }
+        let answer: Answer = try await client.send("POST", "/api/v1/profiles", body: Body(name: name, isChild: isChild, maxAge: maxAge))
+        return answer.id
     }
 
     public func titles(query: String?, kind: TitleKind?) async throws -> [TitleSummary] {

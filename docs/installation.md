@@ -1,6 +1,6 @@
 # Installation und Betrieb (M1 bis M4, Stufe 2)
 
-> Stand: 2026-11-13 · gilt für den Server aus den Meilensteinen M1 bis M4 und Stufe 2 (Bücher und Hörbücher): Docker auf Linux amd64 oder arm64, Menüleisten-App auf dem Mac (Apple-Chip)
+> Stand: 2026-12-16 · gilt für den Server aus den Meilensteinen M1 bis M4 und Stufe 2 (Bücher und Hörbücher): Docker auf Linux amd64 oder arm64, Menüleisten-App auf dem Mac (Apple-Chip)
 
 ## In fünf Minuten
 
@@ -106,10 +106,14 @@ Normalerweise meldest du dich in der App mit Name und Passwort an (mit zweitem F
 
 ### Mac-App „Symaira Media“
 
-1. Beim ersten Start fragt macOS, ob die App im lokalen Netzwerk suchen darf: **Erlauben**. Dann erscheinen Server im Heimnetz unter „Im Netzwerk“; ist es genau einer, ist er schon ausgewählt. Findet die App keinen, die Adresse eintippen (`192.168.1.20:8484`).
+1. Beim ersten Start fragt macOS, ob die App im lokalen Netzwerk suchen darf: **Erlauben**. Dann erscheinen Server im Heimnetz unter „Im Netzwerk“; ist es genau einer, ist er schon ausgewählt. Findet die App keinen, die Adresse eintippen (`192.168.1.20:8484`). Ein Name ohne `https://` (`media.example.org` oder `media.example.org:8443`) wird zuerst über HTTPS versucht, danach über HTTP mit Port 8484; IP-Adressen und `.local`-Namen gehen direkt über HTTP.
 2. Name und Passwort eingeben, „Verbinden“. Unter „Erweitert“ gibt es zusätzlich die Adresse und den Einmalcode aus dem Web; der Link „In der App öffnen“ füllt beides aus.
 3. Einladungen aus dem Web (`symmedia://invite`) öffnen in der App eine Übersicht der Rechte und was der Eigentümer sieht; „Einladung annehmen“ legt das Gastkonto an und koppelt den Mac.
-4. In den Einstellungen (⌘,) wechselst du Profil und Erscheinungsbild, meldest den Mac ab oder löschst dein Konto samt Profilen, Verlauf und Geräten. Das Konto des Eigentümers lässt sich in der App nicht löschen.
+4. In den Einstellungen (⌘,) wechselst du Profil und Erscheinungsbild, legst mit dem Recht „Profile verwalten“ ein neues Profil an (auch ein Kinderprofil mit Altersgrenze), meldest den Mac ab oder löschst dein Konto samt Profilen, Verlauf und Geräten. Das Konto des Eigentümers lässt sich in der App nicht löschen. Hat das Konto mehrere Profile, fragt ein neu gekoppeltes Gerät einmal, wer es nutzt.
+
+### Apple TV im Haushalt
+
+Jede Person im Haushalt bekommt ein eigenes Konto (Einladung unter Personen) und meldet sich damit auf dem eigenen iPhone an. Das gemeinsame Apple TV hält mehrere Konten gleichzeitig: unter „Wer schaut?“ die Kachel **Konto hinzufügen** (oder Einstellungen, „Konten auf diesem Apple TV“), dann mit dem Handy bestätigen oder Name und Passwort eingeben. Danach zeigt „Wer schaut?“ bei jedem Start die Profile aller Konten. Wer zu zweit schaut, wählt bei „Wer schaut mit?“ das andere Profil; der Fortschritt landet in beiden Konten. Abmelden in den Einstellungen entfernt nur das gerade aktive Konto.
 
 Ohne Server zeigt „Demo starten“ auf dem Verbinden-Bildschirm Bibliothek, Wiedergabe, Profile und Wünsche mit kurzen Clips offener Blender-Filme ([app-review.md](app-review.md)). Die Demo speichert nichts und öffnet keine Netzverbindung. Tastatur: ⌘1 bis ⌘4 für Start, Bibliothek, Suche und Entdecken, ⌘R lädt neu, Return spielt auf der Titelseite ab.
 
@@ -122,7 +126,7 @@ Fernzugriff schaltest du unter Server ein. Vorher brauchen alle Konten mit Verwa
 
 Von außen kommen nur Konten mit dem Recht „von unterwegs schauen“ herein, und nur solange Fernzugriff an ist; alle anderen bekommen `remote_not_allowed`. Alle Vorlagen bringen das Recht mit; wer nur zu Hause schauen soll, dem nimmst du es unter Personen ab.
 
-Trag die Adresse danach unter Server bei „Adresse von unterwegs“ ein: die HTTPS-Adresse des Proxys oder die Tailscale-Adresse des Servers (`http://100.x.y.z:8484` oder `http://<name>.<tailnet>.ts.net:8484`; einfaches HTTP nur im Tailnet, dessen Tunnel schon verschlüsselt). Angemeldete Apps lernen die Adresse beim nächsten Start im Heimnetz. Antwortet die Heimadresse nicht, etwa im Mobilfunk, wechseln sie von selbst dorthin und zurück, sobald sie wieder zu Hause sind. Neu koppeln musst du dafür nichts. Mit Tailscale braucht jedes Gerät die Tailscale-App und dasselbe Tailnet; das Apple TV kann Tailscale ebenfalls.
+Trag die Adresse danach unter Server bei „Adresse von unterwegs“ ein. Einladungen nennen dann diese Adresse, auch wenn du sie im Heimnetz erstellst; so kann eine Person aus einem anderen Haushalt den Link direkt öffnen. Ohne eingetragene Adresse steht im Link die Adresse, unter der du die Weboberfläche gerade geöffnet hast. Die Adresse ist: die HTTPS-Adresse des Proxys oder die Tailscale-Adresse des Servers (`http://100.x.y.z:8484` oder `http://<name>.<tailnet>.ts.net:8484`; einfaches HTTP nur im Tailnet, dessen Tunnel schon verschlüsselt). Angemeldete Apps lernen die Adresse beim nächsten Start im Heimnetz. Antwortet die Heimadresse nicht, etwa im Mobilfunk, wechseln sie von selbst dorthin und zurück, sobald sie wieder zu Hause sind. Neu koppeln musst du dafür nichts. Mit Tailscale braucht jedes Gerät die Tailscale-App und dasselbe Tailnet; das Apple TV kann Tailscale ebenfalls.
 
 ## Transcoding
 

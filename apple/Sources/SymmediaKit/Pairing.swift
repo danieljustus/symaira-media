@@ -30,6 +30,11 @@ public struct StoredServer: Codable, Sendable, Hashable {
         copy.url = address
         return copy
     }
+
+    /// The same account on the same server (account names are unique per server, any case).
+    public func isSameAccount(as other: StoredServer) -> Bool {
+        serverId == other.serverId && accountName.lowercased() == other.accountName.lowercased()
+    }
 }
 
 public enum PairingError: Error, Equatable, Sendable {
@@ -54,14 +59,28 @@ public enum Pairing {
     /// switching between the home address and the one from outside.
     public static func answers(at address: URL, serverId: String, timeout: TimeInterval = 4,
                                session: URLSession = .shared) async -> Bool {
-        guard let url = try? APIClient(base: address).url(path: "/api/v1/discovery") else { return false }
+        await quickDiscovery(at: address, timeout: timeout, session: session)?.serverId == serverId
+    }
+
+    /// The first of `candidates` (from `AppLink.typedServerURLs`) where a server answers, else the
+    /// first one, so the error that follows names the address the person most likely meant (#42).
+    public static func firstAnswering(_ candidates: [URL], timeout: TimeInterval = 4,
+                                      session: URLSession = .shared) async -> URL? {
+        guard candidates.count > 1 else { return candidates.first }
+        for candidate in candidates {
+            if await quickDiscovery(at: candidate, timeout: timeout, session: session) != nil { return candidate }
+        }
+        return candidates.first
+    }
+
+    private static func quickDiscovery(at address: URL, timeout: TimeInterval, session: URLSession) async -> Discovery? {
+        guard let url = try? APIClient(base: address).url(path: "/api/v1/discovery") else { return nil }
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         guard let (data, response) = try? await session.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let info = try? APIClient.decoder.decode(Discovery.self, from: data) else { return false }
-        return info.serverId == serverId
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? APIClient.decoder.decode(Discovery.self, from: data)
     }
 
     /// Checks the server, pairs and returns what to store. `expectedServerId` comes from a link

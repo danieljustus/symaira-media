@@ -42,6 +42,9 @@ pub const DEVICE_ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/api/v1/me"),
     ("POST", "/api/v1/auth/logout"),
     ("GET", "/api/v1/profiles"),
+    // Everyone sets up their own profiles in the app, within `profiles.manage` (D110); changing
+    // and deleting them stays in the web.
+    ("POST", "/api/v1/profiles"),
     ("POST", "/api/v1/profiles/{key}/switch"),
     ("GET", "/api/v1/titles"),
     ("GET", "/api/v1/titles/{key}"),
@@ -584,8 +587,33 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["services"][0]["id"], "tmdb");
+        // A new profile from the app (D110), with the account's `profiles.manage`.
+        let (status, body) = send(
+            &app,
+            request(
+                "POST",
+                "/api/v1/profiles",
+                Some(&token),
+                json!({"name": "Ada", "is_child": true, "max_age": 6}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let (_, list) = send(
+            &app,
+            request("GET", "/api/v1/profiles", Some(&token), json!(null)),
+        )
+        .await;
+        assert!(
+            list["profiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "Ada" && p["is_child"] == true)
+        );
         // The owner may manage, the owner's device may not (D34).
         for (method, uri) in [
+            ("DELETE", "/api/v1/profiles/1"),
             ("GET", "/api/v1/settings"),
             ("POST", "/api/v1/me/pairing-codes"),
             ("GET", "/api/v1/me/devices"),

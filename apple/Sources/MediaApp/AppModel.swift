@@ -134,10 +134,158 @@ public final class AppModel {
         return [active.id] + extras
     }
 
-    /// Names of the extra profiles currently selected to watch along.
+    /// Names of the extra profiles currently selected to watch along, also from other accounts.
     public var watchingCompanionNames: [String] {
         guard let list = profiles, let active = list.active, !active.isChild else { return [] }
-        return list.profiles.filter { $0.id != active.id && watchingWith.contains($0.id) }.map(\.name)
+        let own = list.profiles.filter { $0.id != active.id && watchingWith.contains($0.id) }.map(\.name)
+        return own + otherCompanionCandidates.filter { watchingWithOthers.contains($0.companion) }.map(\.profile.name)
+    }
+
+    // MARK: Several accounts on one Apple TV (D109)
+
+    /// Another account signed in on this device, with its profiles as last read.
+    public struct OtherAccount: Identifiable, Sendable, Hashable {
+        public var stored: StoredServer
+        public var profiles: [Profile]
+        public var id: String { "\(stored.serverId)/\(stored.deviceId)" }
+
+        public init(stored: StoredServer, profiles: [Profile] = []) {
+            self.stored = stored
+            self.profiles = profiles
+        }
+    }
+
+    /// An adult profile of another account on this device that watches along.
+    public struct Companion: Hashable, Sendable {
+        public var account: String
+        public var profileId: Int
+    }
+
+    /// Accounts signed in on this device besides the active one. Only the Apple TV adds them:
+    /// the household shares it, and everyone keeps their own account and password (D109).
+    public private(set) var otherAccounts: [OtherAccount] = []
+    /// Profiles of other accounts watching along; their progress goes to their own account.
+    public var watchingWithOthers: Set<Companion> = []
+    /// Apple TV: the screen to sign in one more account is open.
+    public var addingAccount = false
+
+    /// A profile of another account that may watch along.
+    public struct CompanionCandidate: Identifiable, Sendable {
+        public var account: OtherAccount
+        public var profile: Profile
+        public var companion: Companion { Companion(account: account.id, profileId: profile.id) }
+        public var id: Companion { companion }
+    }
+
+    /// Adult profiles of the other accounts on the same server that may watch along with the
+    /// active adult profile. Child profiles stay with their own account (age limits, R14).
+    public var otherCompanionCandidates: [CompanionCandidate] {
+        guard let server, profiles?.active?.isChild != true else { return [] }
+        return otherAccounts.filter { $0.stored.serverId == server.serverId }.flatMap { other in
+            other.profiles.filter { !$0.isChild }.map { CompanionCandidate(account: other, profile: $0) }
+        }
+    }
+
+    /// The other accounts' services and profiles that receive the progress of what plays now.
+    public var alongside: [(service: MediaService, profileIds: [Int])] {
+        let chosen = otherCompanionCandidates.filter { watchingWithOthers.contains($0.companion) }
+        return Dictionary(grouping: chosen, by: \.account.id).values.compactMap { entries in
+            guard let other = entries.first?.account else { return nil }
+            return (makeService(address(other.stored)), entries.map(\.profile.id))
+        }
+    }
+
+    /// Every profile on this device: the active account's, then the other accounts'.
+    public var allProfileCount: Int {
+        (profiles?.profiles.count ?? 0) + otherAccounts.reduce(0) { $0 + $1.profiles.count }
+    }
+
+    /// The stored pairing of another account at the address this device uses right now.
+    private func address(_ stored: StoredServer) -> StoredServer {
+        guard outside, let remote = stored.remoteURL else { return stored }
+        return stored.reached(at: remote)
+    }
+
+    /// Reads the profiles of the other accounts; drops an account whose device was signed out.
+    public func refreshOtherAccounts() async {
+        guard !isDemo, !otherAccounts.isEmpty else { return }
+        var kept: [OtherAccount] = []
+        for var other in otherAccounts {
+            do {
+                other.profiles = try await makeService(address(other.stored)).profiles().profiles
+                kept.append(other)
+            } catch let error as APIError where error.isSignedOut {
+                continue
+            } catch {
+                kept.append(other)
+            }
+        }
+        if kept.count != otherAccounts.count { try? store.saveOthers(kept.map(\.stored)) }
+        otherAccounts = kept
+    }
+
+    /// Apple TV: one more person's account joins this device and becomes the active one; the
+    /// one before stays signed in (D109). The same account again only renews its pairing.
+    public func addAccount(_ new: StoredServer) async {
+        addingAccount = false
+        if isDemo { forget() }
+        if let current = server, !isDemo, !current.isSameAccount(as: new) {
+            var others = otherAccounts.filter { !$0.stored.isSameAccount(as: new) }
+            others.insert(OtherAccount(stored: current, profiles: profiles?.profiles ?? []), at: 0)
+            otherAccounts = others
+        } else {
+            otherAccounts.removeAll { $0.stored.isSameAccount(as: new) }
+        }
+        try? store.saveOthers(otherAccounts.map(\.stored))
+        await didPair(new)
+    }
+
+    /// "Who's watching?" picked a profile of another account on this device: that account
+    /// becomes the active one; the profile switch follows like within one account.
+    public func activate(_ other: OtherAccount) async {
+        guard let current = server, !isDemo else { return }
+        var others = otherAccounts.filter { $0.id != other.id }
+        others.insert(OtherAccount(stored: current, profiles: profiles?.profiles ?? []), at: 0)
+        otherAccounts = others
+        try? store.saveOthers(others.map(\.stored))
+        try? store.save(other.stored)
+        connect(other.stored)
+        await checkAddress()
+        await refreshAccount()
+    }
+
+    /// The chosen profiles of other accounts become the active profile of their own device token,
+    /// so their progress lands there. Returns the names that could not (a child profile is active
+    /// there and wants its PIN); those no longer watch along.
+    public func prepareCompanions() async -> [String] {
+        var failed: [String] = []
+        let chosen = otherCompanionCandidates.filter { watchingWithOthers.contains($0.companion) }
+        for entries in Dictionary(grouping: chosen, by: \.account.id).values {
+            guard let first = entries.first else { continue }
+            do {
+                try await makeService(address(first.account.stored)).switchProfile(id: first.profile.id, pin: nil, password: nil)
+            } catch {
+                for entry in entries {
+                    watchingWithOthers.remove(entry.companion)
+                    failed.append(entry.profile.name)
+                }
+            }
+        }
+        return failed
+    }
+
+    /// Whether the active profile may add profiles here: the account's `profiles.manage`, never
+    /// from a child profile, not in the demo (D110).
+    public var canCreateProfiles: Bool {
+        !isDemo && me?.permissions.has(.profilesManage) == true && profiles?.active?.isChild != true
+    }
+
+    /// Adds a profile to the own account (D110) and returns it once the list is read again.
+    @discardableResult
+    public func createProfile(name: String, isChild: Bool, maxAge: Int?) async throws -> Profile? {
+        let id = try await call { try await $0.createProfile(name: name, isChild: isChild, maxAge: maxAge) }
+        profiles = try? await call { try await $0.profiles() }
+        return profiles?.profiles.first { $0.id == id }
     }
 
     /// Toggles another profile of the account for shared watching (adult profiles only).
@@ -257,9 +405,12 @@ public final class AppModel {
     /// Link from the web the connect screen or the invitation sheet should use.
     public var pendingLink: AppLink?
     /// Apple TV: "Who's watching?" before the workspace, once per start with several profiles.
+    /// iPhone, iPad and Mac: "Who uses this device?" once after pairing (D110).
     public var choosesProfile = false {
         didSet { openShelfLink() }
     }
+    /// Set by `didPair` until the first account load decides about "Who uses this device?".
+    private var pairedJustNow = false
     /// A Top Shelf item the person picked; it opens once the app is connected and the profile is
     /// chosen, so "Who's watching?" still comes first (R14).
     public private(set) var shelfLink: TopShelfLink?
@@ -493,6 +644,7 @@ public final class AppModel {
             phase = .disconnected
             return
         }
+        otherAccounts = ((try? store.loadOthers()) ?? []).map { OtherAccount(stored: $0) }
         connect(stored)
         // Away from home the first call would wait for the home address to time out.
         await checkAddress()
@@ -517,6 +669,7 @@ public final class AppModel {
     /// After pairing or accepting an invitation.
     public func didPair(_ stored: StoredServer) async {
         notice = nil
+        pairedJustNow = true
         do {
             try store.save(stored)
         } catch {
@@ -534,6 +687,12 @@ public final class AppModel {
         outside = false
         addressRevision += 1
         service = makeService(stored)
+        // Another account on the same device starts from its own state (D109).
+        me = nil
+        profiles = nil
+        serviceProblems = []
+        watchingWith = []
+        watchingWithOthers = []
         destination = .home
         openTitle = nil
         phase = .connected
@@ -585,9 +744,15 @@ public final class AppModel {
         if firstLoad {
             areaPrefs = areaPreferences(profile: profiles?.activeProfileId)
             #if os(tvOS)
-            // The TV is shared by the household: who watches is asked each start (M5, R14).
-            choosesProfile = (profiles?.profiles.count ?? 0) > 1
+            // The TV is shared by the household: who watches is asked each start (M5, R14), with
+            // the profiles of every account signed in here (D109).
+            await refreshOtherAccounts()
+            choosesProfile = allProfileCount > 1
+            #else
+            // A new device of an account with several profiles asks once who uses it (D110).
+            if pairedJustNow, (profiles?.profiles.count ?? 0) > 1 { choosesProfile = true }
             #endif
+            pairedJustNow = false
         }
         applyAreas()
         openShelfLink()
@@ -690,6 +855,7 @@ public final class AppModel {
     public func switchProfile(_ profile: Profile, pin: String?, password: String?) async throws {
         try await call { try await $0.switchProfile(id: profile.id, pin: pin, password: password) }
         watchingWith = []
+        watchingWithOthers = []
         await audiobook.stop()
         reloadToken += 1
         await refreshAccount()
@@ -730,16 +896,26 @@ public final class AppModel {
         TopShelfPublisher.clear()
         #endif
         shelfLink = nil
+        let wasDemo = isDemo
         isDemo = false
         server = nil
         service = nil
         me = nil
         profiles = nil
         watchingWith = []
+        watchingWithOthers = []
         choosesProfile = false
         openTitle = nil
         reachable = true
         phase = .disconnected
+        // Another account on this Apple TV takes over; who watches is asked again (D109).
+        if !wasDemo, !otherAccounts.isEmpty {
+            let next = otherAccounts.removeFirst()
+            try? store.saveOthers(otherAccounts.map(\.stored))
+            try? store.save(next.stored)
+            connect(next.stored)
+            Task { await refreshAccount() }
+        }
     }
 
     /// `symmedia://pair` and `symmedia://invite` from the web (D74), `symmedia://play` and

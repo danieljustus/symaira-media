@@ -59,15 +59,26 @@ public enum AppLink: Equatable, Sendable {
     }
 
     /// What a person types as server address: `192.168.1.10:8484`, `media.example.org` or a full
-    /// URL. Without a scheme, http with the default port 8484 for bare hosts.
+    /// URL; the first of `typedServerURLs`.
     public static func typedServerURL(_ text: String) -> URL? {
+        typedServerURLs(text).first
+    }
+
+    /// Addresses to try for what a person typed, best first (#42). With a scheme exactly that
+    /// one. An IP address, `localhost` or a `.local` name is the home network: http, port 8484
+    /// unless typed. Any other name is mostly a proxy with a certificate: https first (port as
+    /// typed, else 443), then http (port as typed, else 8484).
+    public static func typedServerURLs(_ text: String) -> [URL] {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
-        if trimmed.contains("://") { return serverURL(trimmed) }
-        let withScheme = "http://" + trimmed
-        guard let components = URLComponents(string: withScheme), components.host != nil else { return nil }
-        if components.port == nil, components.path.isEmpty || components.path == "/" {
-            return serverURL(withScheme.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + ":8484")
-        }
-        return serverURL(withScheme)
+        if trimmed.contains("://") { return serverURL(trimmed).map { [$0] } ?? [] }
+        guard let components = URLComponents(string: "http://" + trimmed), let host = components.host, !host.isEmpty,
+              components.path.isEmpty || components.path == "/", components.query == nil else { return [] }
+        let bare = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let http = serverURL("http://" + bare + (components.port == nil ? ":8484" : ""))
+        let lowered = host.lowercased()
+        let home = lowered == "localhost" || lowered.hasSuffix(".local") || host.contains(":")
+            || host.allSatisfy { $0.isNumber || $0 == "." }
+        if home { return http.map { [$0] } ?? [] }
+        return [serverURL("https://" + bare), http].compactMap { $0 }
     }
 }

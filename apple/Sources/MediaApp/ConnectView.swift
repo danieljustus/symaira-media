@@ -211,7 +211,7 @@ struct ConnectView: View {
             let url: URL
             if let chosen {
                 url = try await ServerBrowser.resolve(chosen)
-            } else if let typed = AppLink.typedServerURL(address) {
+            } else if let typed = await Pairing.firstAnswering(AppLink.typedServerURLs(address)) {
                 url = typed
             } else {
                 return

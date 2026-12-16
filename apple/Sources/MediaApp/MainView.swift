@@ -11,6 +11,7 @@ public struct MainView: View {
     public init() {}
 
     public var body: some View {
+        @Bindable var model = model
         Group {
             switch model.phase {
             case .starting:
@@ -33,6 +34,18 @@ public struct MainView: View {
         .font(SymairaTypography.body)
         .foregroundStyle(SymairaTokens.ink)
         .background(SymairaTokens.canvas)
+        #if os(tvOS)
+        // One more person's account on this TV (D109), from "Who's watching?" or Settings.
+        .fullScreenCover(isPresented: $model.addingAccount) {
+            TVConnectView(adding: true).environment(model)
+        }
+        #else
+        // Once after pairing an account with several profiles (D110).
+        .sheet(isPresented: Binding(get: { model.phase == .connected && model.choosesProfile },
+                                    set: { if !$0 { model.choosesProfile = false } })) {
+            WhoUsesThisDevice().environment(model)
+        }
+        #endif
         .task { await model.start() }
         .onOpenURL { model.handle(url: $0) }
         #if !os(tvOS)

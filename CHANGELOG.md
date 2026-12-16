@@ -18,6 +18,24 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   watched it. New: `POST /api/v1/watch-now`, `GET` and `DELETE /api/v1/watch-now/{id}`,
   `POST /api/v1/watch-now/{id}/keep`, `watch_now` in `GET /api/v1/me` and `watch_now_id` in
   `GET /api/v1/titles/{id}`; migration 0058.
+- Several accounts on one Apple TV (D109): everyone in the household keeps their own account and
+  password, and the TV holds all of them. "Who's watching?" shows every account's profiles; "Add
+  Account" signs in one more (with the phone or name and password). "Who is watching along?"
+  also takes adult profiles of the other accounts, whose progress goes to their own account.
+  Signing out removes only the active account.
+- Profiles from the app (D110): accounts with "Manage profiles" add profiles in Settings, also
+  child profiles with an age limit; `POST /api/v1/profiles` now accepts device tokens. A newly
+  paired iPhone, iPad or Mac asks once who uses it when the account has several profiles.
+
+### Fixed
+
+- Invitations name the server's address from outside when one is set, also when they are
+  created in the home network, so a person elsewhere can open them (#41). The answer of
+  `POST /api/v1/invitations` has the full link as `url`; `reachable_from_outside` is true only
+  when that link uses the address from outside.
+- An address typed into the apps without `https://` tries HTTPS first and then HTTP on port 8484,
+  so a server behind a reverse proxy is found as `media.example.org` or `media.example.org:8443`;
+  IP addresses and `.local` names stay on HTTP (#42).
 
 ## [0.9.0] - 2026-12-16
 

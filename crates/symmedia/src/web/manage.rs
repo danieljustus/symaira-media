@@ -283,7 +283,8 @@ pub(crate) async fn accounts(ctx: Ctx) -> Result<Response, PageError> {
         Ok((
             s.list_accounts()?,
             s.list_invitations()?,
-            s.server_policy()?.remote_access_enabled,
+            // The link names the address from outside only with remote access on and set (#41).
+            s.server_policy()?.remote_access_enabled && s.remote_url()?.is_some(),
         ))
     })?;
     let state_name = |state: InvitationState| match state {
@@ -313,7 +314,7 @@ pub(crate) async fn accounts(ctx: Ctx) -> Result<Response, PageError> {
         }
         section.card {
             h2.card-heading { (t.invite_section) }
-            form data-api="/api/v1/invitations" data-method="POST" data-fill="~path:#invite-link,qr:#invite-qr,app_link:#invite-app" data-reveal="#invite-result" novalidate {
+            form data-api="/api/v1/invitations" data-method="POST" data-fill="url:#invite-link,qr:#invite-qr,app_link:#invite-app" data-reveal="#invite-result" novalidate {
                 @if advanced {
                     (field(t.rights, None, template_select(&ctx, Some(Template::WatchAndRequest))))
                 } @else {

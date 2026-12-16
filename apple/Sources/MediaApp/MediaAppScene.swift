@@ -489,6 +489,7 @@ struct PlayerWindow: View {
                 service: service, file: file, preferredLanguages: model.preferredLanguages,
                 capabilities: .current, profileIds: initialIds, watchSessionId: request.watchSessionId
             )
+            session.alongside = model.alongside
             session.onCountdownEnd = { Task { await playNext() } }
             self.session = session
         } catch {

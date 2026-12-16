@@ -24,12 +24,24 @@ final class FakeService: MediaService, @unchecked Sendable {
         if let failure { throw failure }
     }
 
+    /// What `profiles()` answers; a switch moves the active one.
+    var profileList = ProfileList(activeProfileId: 3, profiles: [Profile(id: 3, name: "Gast", isChild: false, maxAge: nil, hasPin: false, languages: ["eng", "ger"])])
+
     func me() async throws -> Me { try record("me"); return me }
     func profiles() async throws -> ProfileList {
         try record("profiles")
-        return ProfileList(activeProfileId: 3, profiles: [Profile(id: 3, name: "Gast", isChild: false, maxAge: nil, hasPin: false, languages: ["eng", "ger"])])
+        return profileList
     }
-    func switchProfile(id: Int, pin: String?, password: String?) async throws { try record("switch") }
+    func switchProfile(id: Int, pin: String?, password: String?) async throws {
+        try record("switch")
+        profileList.activeProfileId = id
+    }
+    func createProfile(name: String, isChild: Bool, maxAge: Int?) async throws -> Int {
+        try record("createProfile")
+        let id = (profileList.profiles.map(\.id).max() ?? 0) + 1
+        profileList.profiles.append(Profile(id: id, name: name, isChild: isChild, maxAge: maxAge, hasPin: false, languages: []))
+        return id
+    }
     func titles(query: String?, kind: TitleKind?) async throws -> [TitleSummary] { try record("titles"); return [] }
     func title(id: Int) async throws -> TitleDetail { try record("title"); throw APIError.server(status: 404, code: "not_found", message: "") }
     func continueWatching() async throws -> [ContinueItem] { try record("continue"); return [] }

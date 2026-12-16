@@ -2295,6 +2295,82 @@ mod tests {
         assert_eq!(body["remote_url"], Value::Null);
     }
 
+    /// #41: an invitation made at home names the address from outside, so a person elsewhere can
+    /// open it; without remote access it keeps the address the page was opened with.
+    #[tokio::test]
+    async fn invitation_links_name_the_address_from_outside() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let invite = || {
+            let mut req = request(
+                "POST",
+                "/api/v1/invitations",
+                Some(&owner),
+                json!({"template": "watch_only"}),
+            );
+            req.headers_mut()
+                .insert("host", "192.168.1.10:8484".parse().unwrap());
+            req
+        };
+        let (status, body) = send(&app, invite()).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let token = body["token"].as_str().unwrap();
+        assert_eq!(
+            body["url"],
+            format!("http://192.168.1.10:8484/invite/{token}")
+        );
+        assert_eq!(
+            body["app_link"],
+            format!("symmedia://invite?server=http%3A//192.168.1.10%3A8484&token={token}")
+        );
+        assert_eq!(body["reachable_from_outside"], false);
+
+        let (status, _) = send(
+            &app,
+            request(
+                "PATCH",
+                "/api/v1/settings",
+                Some(&owner),
+                json!({"remote_url": "https://media.example.org:8443"}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        // An address alone does not count while remote access is off.
+        let (_, body) = send(&app, invite()).await;
+        assert_eq!(body["reachable_from_outside"], false);
+        assert!(
+            body["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("http://192.168.1.10:8484/")
+        );
+
+        state
+            .with_store(|s| s.set_remote_access(true))
+            .unwrap()
+            .unwrap();
+        let (status, body) = send(&app, invite()).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let token = body["token"].as_str().unwrap();
+        assert_eq!(
+            body["url"],
+            format!("https://media.example.org:8443/invite/{token}")
+        );
+        assert_eq!(
+            body["app_link"],
+            format!("symmedia://invite?server=https%3A//media.example.org%3A8443&token={token}")
+        );
+        assert!(
+            body["qr"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/svg+xml")
+        );
+        assert_eq!(body["reachable_from_outside"], true);
+    }
+
     /// R26: from outside the home network only accounts with the right to watch away from home
     /// get through, and only while the server allows remote access.
     #[tokio::test]

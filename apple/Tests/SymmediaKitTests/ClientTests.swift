@@ -282,6 +282,21 @@ struct ClientTests {
         #expect(AppLink.typedServerURL("ftp://x") == nil)
     }
 
+    /// #42: a name without scheme is mostly a proxy with a certificate, so https comes first.
+    @Test func typedAddressCandidates() {
+        func urls(_ text: String) -> [String] { AppLink.typedServerURLs(text).map(\.absoluteString) }
+        #expect(urls("media.example.org") == ["https://media.example.org", "http://media.example.org:8484"])
+        #expect(urls("media.example.org:8443") == ["https://media.example.org:8443", "http://media.example.org:8443"])
+        #expect(urls(" media.example.org/ ") == ["https://media.example.org", "http://media.example.org:8484"])
+        #expect(urls("192.168.1.10") == ["http://192.168.1.10:8484"])
+        #expect(urls("100.98.17.59:8484") == ["http://100.98.17.59:8484"])
+        #expect(urls("mac-mini.local") == ["http://mac-mini.local:8484"])
+        #expect(urls("localhost:9000") == ["http://localhost:9000"])
+        #expect(urls("http://media.example.org:8443") == ["http://media.example.org:8443"])
+        #expect(urls("media.example.org/path").isEmpty)
+        #expect(urls("").isEmpty)
+    }
+
     @Test func credentialStoreRoundTrip() throws {
         let store = MemoryCredentialStore()
         #expect(try store.load() == nil)

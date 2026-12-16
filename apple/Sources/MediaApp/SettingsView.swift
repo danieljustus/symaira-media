@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage("media_appearance") private var appearance: SymairaAppearance = .mediaDefault
     @AppStorage(AppModel.askForRatingKey) private var askForRating = false
     @State private var switchTo: Profile?
+    @State private var creatingProfile = false
     @State private var confirmSignOut = false
     @State private var confirmDelete = false
     @State private var failure: String?
@@ -146,6 +147,9 @@ struct SettingsView: View {
         .font(SymairaTypography.body)
         .foregroundStyle(SymairaTokens.ink)
         .modifier(SettingsDialogs(confirmSignOut: $confirmSignOut, confirmDelete: $confirmDelete, switchTo: $switchTo, delete: delete))
+        .sheet(isPresented: $creatingProfile) {
+            NewProfileForm { _ in creatingProfile = false }.environment(model)
+        }
     }
 
     @ViewBuilder private var profileFormSection: some View {
@@ -170,6 +174,16 @@ struct SettingsView: View {
                     }
                 }
                 if shareViewsProfile != nil { shareViewsToggle }
+                if model.canCreateProfiles {
+                    LabeledContent {
+                        Button(L("New Profile…")) { creatingProfile = true }.symairaButtonStyle(.secondary)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("New Profile"))
+                            Text(L("For someone who watches with this account, also a child.")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+                        }
+                    }
+                }
             } header: {
                 Text(L("Profile"))
             } footer: {
@@ -242,6 +256,7 @@ struct SettingsView: View {
                         }
                     }
                     profileSection
+                    accountsOnThisTV
                     AreaSettingsSection()
                     if let extra = model.settingsExtension { extra() }
                 }
@@ -295,6 +310,10 @@ struct SettingsView: View {
         .foregroundStyle(SymairaTokens.ink)
         .background(SymairaTokens.canvas.ignoresSafeArea())
         .modifier(SettingsDialogs(confirmSignOut: $confirmSignOut, confirmDelete: $confirmDelete, switchTo: $switchTo, delete: delete))
+        // Full screen: the system keyboard over a sheet closes the sheet on tvOS.
+        .fullScreenCover(isPresented: $creatingProfile) {
+            NewProfileForm { _ in creatingProfile = false }.environment(model)
+        }
     }
 
     @ViewBuilder private var profileSection: some View {
@@ -317,6 +336,22 @@ struct SettingsView: View {
                             .tint(SymairaTokens.selected)
                     }
                 }
+                if model.canCreateProfiles {
+                    SymairaFormRow(L("New Profile"), description: L("For someone who watches with this account, also a child.")) {
+                        Button(L("New Profile…")) { creatingProfile = true }.symairaButtonStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Everyone in the household with their own account on this TV (D109).
+    private var accountsOnThisTV: some View {
+        SymairaCardSection(L("Accounts on This Apple TV"), footer: L("“Who’s watching?” shows the profiles of every account here. Signing out removes only the active account; the next one takes over.")) {
+            SymairaFormRow(L("Signed In"), description: ([model.server?.accountName] + model.otherAccounts.map { Optional($0.stored.accountName) })
+                .compactMap { $0 }.joined(separator: ", "))
+            SymairaFormRow(L("Add Account"), description: L("Someone else signs in with their own name and password.")) {
+                Button(L("Add Account…")) { model.addingAccount = true }.symairaButtonStyle(.secondary)
             }
         }
     }

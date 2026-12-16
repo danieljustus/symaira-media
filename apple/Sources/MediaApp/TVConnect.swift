@@ -7,7 +7,8 @@ import SymmediaKit
 
 /// Apple TV without a server (M5): pick the server, then sign in with the phone. The TV shows a
 /// QR code with the server's `/link` page and the code; a person confirms there and the TV picks
-/// up its device token. Name and password stay as the way out (keyboard on screen).
+/// up its device token. Name and password stay as the way out (keyboard on screen). With
+/// `adding` one more person's account joins the TV (D109).
 struct TVConnectView: View {
     enum Step: Equatable {
         case server
@@ -15,6 +16,7 @@ struct TVConnectView: View {
         case password(URL)
     }
 
+    var adding = false
     @Environment(AppModel.self) private var model
     @State private var browser = ServerBrowser()
     @State private var address = ""
@@ -27,8 +29,12 @@ struct TVConnectView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: SymairaSpacing.large) {
-                Text(L("Connect to Your Server")).symairaText(.title)
-                if let notice = model.notice {
+                Text(adding ? L("Add an Account") : L("Connect to Your Server")).symairaText(.title)
+                if adding {
+                    Text(L("Someone else in the household signs in with their own account. Everyone keeps their own profiles, history and password; “Who’s watching?” shows all of them."))
+                        .symairaText(.secondary).foregroundStyle(SymairaTokens.ink2)
+                }
+                if !adding, let notice = model.notice {
                     SymairaNotice(message: notice, tone: .warning, onDismiss: { model.notice = nil })
                 }
                 if let failure {
@@ -36,7 +42,7 @@ struct TVConnectView: View {
                 }
                 switch step {
                 case .server: serverStep
-                case let .waiting(request, info, url): WaitingForPhone(request: request, info: info, server: url, restart: { Task { await start(url) } }, back: back)
+                case let .waiting(request, info, url): WaitingForPhone(request: request, info: info, server: url, restart: { Task { await start(url) } }, back: back, paired: finish)
                 case let .password(url): passwordStep(url)
                 }
             }
@@ -47,7 +53,11 @@ struct TVConnectView: View {
         // The whole screen; otherwise the system wallpaper showed beside the column.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SymairaTokens.canvas.ignoresSafeArea())
-        .onAppear { if !UserDefaults.standard.bool(forKey: "NoServerBrowse") { browser.start() } }
+        .onAppear {
+            // One more account mostly signs in on the server this TV already uses.
+            if adding, address.isEmpty, let server = model.server { address = server.url.absoluteString }
+            if !UserDefaults.standard.bool(forKey: "NoServerBrowse") { browser.start() }
+        }
         .onDisappear { browser.stop() }
     }
 
@@ -74,18 +84,39 @@ struct TVConnectView: View {
                     .frame(maxWidth: 520)
                     .accessibilityLabel(L("Server address"))
                 Button(working ? L("Connecting…") : L("Sign In with Phone")) {
-                    if let url = AppLink.typedServerURL(address) { Task { await start(url) } }
+                    Task { if let url = await typedServer() { await start(url) } }
                 }
                 .disabled(working || AppLink.typedServerURL(address) == nil)
                 Button(L("Name and Password")) {
-                    if let url = AppLink.typedServerURL(address) { step = .password(url) }
+                    Task { if let url = await typedServer() { step = .password(url) } }
                 }
                 .disabled(working || AppLink.typedServerURL(address) == nil)
             }
             Divider().padding(.vertical, SymairaSpacing.medium)
-            Button(L("Start Demo")) { Task { await model.startDemo() } }
-                .disabled(working)
-            Text(L("The demo plays short clips of open Blender films. It needs no server and sends nothing.")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+            if adding {
+                Button(L("Cancel")) { model.addingAccount = false }
+                    .disabled(working)
+            } else {
+                Button(L("Start Demo")) { Task { await model.startDemo() } }
+                    .disabled(working)
+                Text(L("The demo plays short clips of open Blender films. It needs no server and sends nothing.")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+            }
+        }
+    }
+
+    /// The typed address; without a scheme the one that answers, https first (#42).
+    private func typedServer() async -> URL? {
+        working = true
+        defer { working = false }
+        return await Pairing.firstAnswering(AppLink.typedServerURLs(address))
+    }
+
+    /// The first account, or one more on this TV (D109).
+    private func finish(_ stored: StoredServer) async {
+        if adding {
+            await model.addAccount(stored)
+        } else {
+            await model.didPair(stored)
         }
     }
 
@@ -141,7 +172,7 @@ struct TVConnectView: View {
                 deviceName: ThisDevice.name, platform: ThisDevice.platform
             )
             password = ""
-            await model.didPair(stored)
+            await finish(stored)
         } catch let error as APIError where error.code == "unauthenticated" {
             failure = L("Name or password is wrong.")
         } catch let error as APIError where error.code == "second_factor_required" {
@@ -168,7 +199,7 @@ struct WaitingForPhone: View {
     let server: URL
     let restart: () -> Void
     let back: () -> Void
-    @Environment(AppModel.self) private var model
+    let paired: (StoredServer) async -> Void
     @State private var denied = false
 
     var body: some View {
@@ -212,7 +243,7 @@ struct WaitingForPhone: View {
             guard !Task.isCancelled else { return }
             switch try? await DeviceLogin.poll(server: server, info: info, request: request) {
             case let .approved(stored):
-                await model.didPair(stored)
+                await paired(stored)
                 return
             case .denied:
                 denied = true
@@ -245,13 +276,16 @@ enum QRCode {
 }
 
 /// "Who's watching?" (M5, R14): profiles as large focusable tiles at every start, followed by an
-/// optional step "Who is watching along?" for adult profiles when the account has more than one
-/// profile (issue #77).
+/// optional step "Who is watching along?" for adult profiles (issue #77). With several accounts on
+/// this TV every account's profiles show, named with their account; one more account joins with
+/// "Add Account" (D109).
 struct ProfileChooser: View {
     @Environment(AppModel.self) private var model
     @State private var target: Profile?
     @State private var pickingCompanions = false
     @State private var companions: Set<Int> = []
+    @State private var otherCompanions: Set<AppModel.Companion> = []
+    @State private var working = false
 
     var body: some View {
         VStack(spacing: SymairaSpacing.xLarge) {
@@ -266,35 +300,93 @@ struct ProfileChooser: View {
         .profileSwitcher(target: $target, onSwitched: { finishPrimary() })
     }
 
+    /// The account under each tile only when more than one account is signed in here.
+    private var namesAccounts: Bool { !model.otherAccounts.isEmpty }
+
     private var primaryStep: some View {
         Group {
             Text(L("Who's watching?")).symairaText(.title)
-            HStack(alignment: .top, spacing: SymairaSpacing.xLarge) {
+            TileRow {
                 ForEach(model.profiles?.profiles ?? []) { profile in
-                    Button {
+                    tile(profile, account: model.server?.accountName) {
                         if profile.id == model.profiles?.activeProfileId {
                             finishPrimary()
                         } else {
                             target = profile
                         }
-                    } label: {
-                        VStack(spacing: SymairaSpacing.small) {
-                            Text(String(profile.name.prefix(1)).uppercased())
-                                .font(SymairaFont.font(size: 36, weight: 600, relativeTo: .largeTitle))  // 72 pt on the TV
-                                .frame(width: 180, height: 180)
-                                .background(SymairaTokens.selection, in: RoundedRectangle(cornerRadius: SymairaRadius.panel))
-                            Text(profile.name).symairaText(.bodyEmphasized)
-                            // Every tile keeps the line, so names and tiles line up.
-                            Text(L("Child")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
-                                .opacity(profile.isChild ? 1 : 0)
-                                .accessibilityHidden(true)
-                        }
-                        .padding(SymairaSpacing.medium)
                     }
-                    .buttonStyle(.card)
-                    .accessibilityLabel(profile.isChild ? String(format: L("%@, child profile"), profile.name) : profile.name)
                 }
+                ForEach(model.otherAccounts) { other in
+                    ForEach(other.profiles) { profile in
+                        tile(profile, account: other.stored.accountName) {
+                            Task { await choose(profile, of: other) }
+                        }
+                    }
+                }
+                // The demo has no server to add an account to.
+                if !model.isDemo { addAccountTile }
             }
+            .disabled(working)
+        }
+    }
+
+    private var addAccountTile: some View {
+        Button { model.addingAccount = true } label: {
+            VStack(spacing: SymairaSpacing.small) {
+                Image(symairaIcon: .userAdd)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 64, height: 64)
+                    .frame(width: 180, height: 180)
+                    .background(SymairaTokens.selection, in: RoundedRectangle(cornerRadius: SymairaRadius.panel))
+                Text(L("Add Account")).symairaText(.bodyEmphasized)
+                Text(L("Own sign-in")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+            }
+            .padding(SymairaSpacing.medium)
+        }
+        .buttonStyle(.card)
+        .accessibilityLabel(L("Add Account"))
+    }
+
+    private func tile(_ profile: Profile, account: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: SymairaSpacing.small) {
+                Text(String(profile.name.prefix(1)).uppercased())
+                    .font(SymairaFont.font(size: 36, weight: 600, relativeTo: .largeTitle))  // 72 pt on the TV
+                    .frame(width: 180, height: 180)
+                    .background(SymairaTokens.selection, in: RoundedRectangle(cornerRadius: SymairaRadius.panel))
+                Text(profile.name).symairaText(.bodyEmphasized)
+                // Every tile keeps the line, so names and tiles line up.
+                Text(caption(profile, account: account)).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+                    .accessibilityHidden(true)
+            }
+            .padding(SymairaSpacing.medium)
+        }
+        .buttonStyle(.card)
+        .accessibilityLabel(label(profile, account: account))
+    }
+
+    private func caption(_ profile: Profile, account: String?) -> String {
+        let parts = [profile.isChild ? L("Child") : nil, namesAccounts ? account : nil].compactMap { $0 }
+        return parts.isEmpty ? " " : parts.joined(separator: " · ")
+    }
+
+    private func label(_ profile: Profile, account: String?) -> String {
+        let base = profile.isChild ? String(format: L("%@, child profile"), profile.name) : profile.name
+        guard namesAccounts, let account else { return base }
+        return String(format: L("%@, account %@"), base, account)
+    }
+
+    /// A profile of another account: that account becomes the active one, then the switch runs
+    /// as within one account (PIN when leaving a child profile there).
+    private func choose(_ profile: Profile, of other: AppModel.OtherAccount) async {
+        working = true
+        defer { working = false }
+        await model.activate(other)
+        if profile.id == model.profiles?.activeProfileId {
+            finishPrimary()
+        } else if let fresh = model.profiles?.profiles.first(where: { $0.id == profile.id }) {
+            target = fresh
         }
     }
 
@@ -302,49 +394,94 @@ struct ProfileChooser: View {
         let others = (model.profiles?.profiles ?? []).filter { $0.id != model.profiles?.activeProfileId }
         return Group {
             Text(L("Who is watching along?")).symairaText(.title)
-            HStack(alignment: .top, spacing: SymairaSpacing.xLarge) {
+            TileRow {
                 ForEach(others) { profile in
-                    let on = companions.contains(profile.id)
-                    Button {
-                        if on { companions.remove(profile.id) } else { companions.insert(profile.id) }
-                    } label: {
-                        VStack(spacing: SymairaSpacing.small) {
-                            Text(String(profile.name.prefix(1)).uppercased())
-                                .font(SymairaFont.font(size: 36, weight: 600, relativeTo: .largeTitle))
-                                .frame(width: 160, height: 160)
-                                .background(on ? SymairaTokens.selected : SymairaTokens.selection,
-                                            in: RoundedRectangle(cornerRadius: SymairaRadius.panel))
-                            Text(profile.name).symairaText(.bodyEmphasized)
-                            Text(on ? L("Watching along") : (profile.isChild ? L("Child") : " "))
-                                .symairaText(.caption)
-                                .foregroundStyle(on ? SymairaTokens.selected : SymairaTokens.ink3)
-                        }
-                        .padding(SymairaSpacing.medium)
+                    companionTile(profile, account: model.server?.accountName, on: companions.contains(profile.id)) {
+                        if companions.contains(profile.id) { companions.remove(profile.id) } else { companions.insert(profile.id) }
                     }
-                    .buttonStyle(.card)
-                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+                ForEach(model.otherCompanionCandidates) { candidate in
+                    companionTile(candidate.profile, account: candidate.account.stored.accountName,
+                                  on: otherCompanions.contains(candidate.companion)) {
+                        if otherCompanions.contains(candidate.companion) {
+                            otherCompanions.remove(candidate.companion)
+                        } else {
+                            otherCompanions.insert(candidate.companion)
+                        }
+                    }
                 }
             }
             HStack(spacing: SymairaSpacing.large) {
-                Button(companions.isEmpty ? L("Just me") : L("Continue")) {
-                    model.watchingWith = companions
-                    model.choosesProfile = false
+                Button(companions.isEmpty && otherCompanions.isEmpty ? L("Just me") : L("Continue")) {
+                    Task { await finishCompanions() }
                 }
                 .symairaButtonStyle(.primary)
+                .disabled(working)
             }
         }
+    }
+
+    private func companionTile(_ profile: Profile, account: String?, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: SymairaSpacing.small) {
+                Text(String(profile.name.prefix(1)).uppercased())
+                    .font(SymairaFont.font(size: 36, weight: 600, relativeTo: .largeTitle))
+                    .frame(width: 160, height: 160)
+                    .background(on ? SymairaTokens.selected : SymairaTokens.selection,
+                                in: RoundedRectangle(cornerRadius: SymairaRadius.panel))
+                Text(profile.name).symairaText(.bodyEmphasized)
+                Text(on ? L("Watching along") : caption(profile, account: account))
+                    .symairaText(.caption)
+                    .foregroundStyle(on ? SymairaTokens.selected : SymairaTokens.ink3)
+            }
+            .padding(SymairaSpacing.medium)
+        }
+        .buttonStyle(.card)
+        .accessibilityLabel(label(profile, account: account))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func finishCompanions() async {
+        working = true
+        defer { working = false }
+        model.watchingWith = companions
+        model.watchingWithOthers = otherCompanions
+        let failed = await model.prepareCompanions()
+        if !failed.isEmpty {
+            model.notice = String(format: L("%@ cannot watch along right now. Choose that profile once on its own on this TV."),
+                                  failed.joined(separator: ", "))
+        }
+        model.choosesProfile = false
     }
 
     private func finishPrimary() {
         let profiles = model.profiles?.profiles ?? []
         let active = model.profiles?.active
-        // Child profiles never add other profiles; single-profile accounts skip directly to Home.
-        if active?.isChild != true, profiles.count > 1 {
+        // Child profiles never add other profiles; alone on the TV skips directly to Home.
+        if active?.isChild != true, profiles.count > 1 || !model.otherCompanionCandidates.isEmpty {
             companions = []
+            otherCompanions = []
             pickingCompanions = true
         } else {
             model.watchingWith = []
+            model.watchingWithOthers = []
             model.choosesProfile = false
+        }
+    }
+}
+/// Tiles of "Who's watching?" centred as one row, so the remote moves straight down to the buttons
+/// below; only more tiles than fit the screen scroll sideways (several accounts, D109).
+private struct TileRow<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: SymairaSpacing.xLarge) { content }
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: SymairaSpacing.xLarge) { content }
+                    .padding(SymairaSpacing.large)
+            }
+            .scrollClipDisabled()
         }
     }
 }
