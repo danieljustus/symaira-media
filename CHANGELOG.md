@@ -7,6 +7,19 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-16
+
+### Security
+
+- Accounts without the right to watch away from home can no longer use the server from outside
+  the home network; they get `remote_not_allowed` (403) in the web and the apps. Before, the
+  right was shown but not checked (GHSA-mjw4-6jx6-gfqr).
+- Remote detection fails closed behind a reverse proxy: a request that carries proxy headers
+  (`Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host`) without a usable client address counts
+  as remote, and `X-Real-IP`, `CF-Connecting-IP` and `True-Client-IP` are read when
+  `X-Forwarded-For` is missing (GHSA-x55r-56g3-jjj4). The installation guide now says to run the
+  proxy where it sees the real client address, not behind a container engine that rewrites it.
+
 ### Changes
 
 - Series pages in the apps list every episode the server knows: those it lacks show "Not on the
