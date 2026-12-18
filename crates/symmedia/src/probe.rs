@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
+use symmedia_domain::playback::Stereo;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,6 +46,10 @@ pub struct Stream {
     /// again by the next scan (`library::file_index`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_rate: Option<f64>,
+    /// Picture packing of a video stream (3D). Rows from before lack it and are probed again by
+    /// the next scan (`library::file_index`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stereo: Option<Stereo>,
     pub default: bool,
 }
 
@@ -123,6 +128,15 @@ struct RawStream {
     disposition: RawDisposition,
     #[serde(default)]
     tags: RawTags,
+    #[serde(default)]
+    side_data_list: Vec<RawSideData>,
+}
+
+#[derive(Deserialize)]
+struct RawSideData {
+    side_data_type: Option<String>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -135,6 +149,7 @@ struct RawDisposition {
 struct RawTags {
     language: Option<String>,
     title: Option<String>,
+    stereo_mode: Option<String>,
 }
 
 /// `24000/1001` as frames per second; `None` for `0/0` and other nonsense.
@@ -163,9 +178,17 @@ pub fn parse(output: &[u8]) -> Result<Probe, ProbeError> {
                     .or_else(|| rate(s.r_frame_rate.as_deref()))
                     .unwrap_or(0.0)
             });
-            (s, kind, frame_rate)
+            let stereo = (kind == StreamKind::Video).then(|| {
+                let side = s
+                    .side_data_list
+                    .iter()
+                    .find(|d| d.side_data_type.as_deref() == Some("Stereo 3D"))
+                    .and_then(|d| d.kind.as_deref());
+                Stereo::from_probe(side, s.tags.stereo_mode.as_deref())
+            });
+            (s, kind, frame_rate, stereo)
         })
-        .map(|(s, kind, frame_rate)| Stream {
+        .map(|(s, kind, frame_rate, stereo)| Stream {
             index: s.index,
             kind,
             codec: s.codec_name.unwrap_or_else(|| "unknown".into()),
@@ -182,6 +205,7 @@ pub fn parse(output: &[u8]) -> Result<Probe, ProbeError> {
             pix_fmt: s.pix_fmt,
             color_transfer: s.color_transfer,
             frame_rate,
+            stereo,
             default: s.disposition.default == 1,
         })
         .collect();
@@ -359,6 +383,22 @@ mod tests {
         assert_eq!(probe.streams[1].frame_rate, None, "audio has none");
         assert!((rate(Some("24000/1001")).unwrap() - 23.976).abs() < 1e-3);
         assert_eq!(rate(Some("0/0")), None);
+        assert_eq!(probe.streams[0].stereo, Some(Stereo::Mono));
+        assert_eq!(probe.streams[1].stereo, None, "audio has none");
+    }
+
+    /// Video stream of a half over-under 3D Matroska file, as the server's ffprobe reports it.
+    #[test]
+    fn packed_3d_is_recognised() {
+        let out = br#"{"streams":[{"index":0,"codec_type":"video","codec_name":"h264",
+            "width":1920,"height":1080,"sample_aspect_ratio":"1:2",
+            "tags":{"stereo_mode":"top_bottom"},
+            "side_data_list":[{"side_data_type":"Stereo 3D","type":"top and bottom",
+            "inverted":0,"view":"packed"}]}]}"#;
+        assert_eq!(
+            parse(out).unwrap().streams[0].stereo,
+            Some(Stereo::TopBottom)
+        );
     }
 
     #[test]

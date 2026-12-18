@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use symmedia_domain::permissions::{Permission, PermissionSet};
 use symmedia_domain::playback::{
-    self as decision, Capabilities, FileInfo, Mode, Policy, SeekPoint, Segment, StreamInfo,
+    self as decision, Capabilities, FileInfo, Mode, Policy, SeekPoint, Segment, Stereo, StreamInfo,
     StreamKind as DecisionKind, Variant,
 };
 
@@ -631,6 +631,7 @@ fn file_info(file: &PlayableFile) -> FileInfo {
                 default: s.default,
                 color_transfer: s.color_transfer.clone(),
                 sample_rate: s.sample_rate,
+                stereo: s.stereo,
             })
             .collect(),
         duration: file.duration,
@@ -1061,6 +1062,7 @@ fn variant(file: &PlayableFile, play: &PlayRow, segments: &[Segment]) -> Variant
             let kbps = u64::from(play.video_kbps.unwrap_or(8000));
             codecs.push(decision::TRANSCODE_VIDEO_CODEC.to_owned());
             if let (Some(w), Some(h)) = (width, height) {
+                let (w, h) = decision::eye_size(w, h, stereo(video));
                 let (w, h) = decision::transcode_size(w, h);
                 (width, height) = (Some(w), Some(h));
             }
@@ -1193,6 +1195,10 @@ fn audio_input(a: &mut Vec<String>, file: &Path, seg: &Segment, first: bool, nex
     a.extend(["-i".into(), file.to_string_lossy().into_owned()]);
 }
 
+fn stereo(video: Option<&Stream>) -> Stereo {
+    video.and_then(|v| v.stereo).unwrap_or(Stereo::Mono)
+}
+
 /// ffmpeg arguments for one segment; `next` is the following segment's start (`None` for the
 /// last). Segments start on cue points: ffmpeg backs a seek off by up to 0.13 s when the video has
 /// B-frames, so copy modes seek 0.2 s past the start (still before the next cue) and land exactly
@@ -1265,10 +1271,17 @@ pub fn segment_args(
     match mode {
         Mode::VideoTranscode => {
             let kbps = video_kbps.unwrap_or(8000);
-            let size = video
-                .width
-                .zip(video.height)
-                .map(|(w, h)| decision::transcode_size(w, h));
+            let packing = stereo(Some(video));
+            let size = video.width.zip(video.height).map(|(w, h)| {
+                let (w, h) = decision::eye_size(w, h, packing);
+                decision::transcode_size(w, h)
+            });
+            // A 3D file plays its left eye (the first half of the frame) as a flat picture.
+            let eye = match packing {
+                Stereo::TopBottom => "crop=iw:ih/2:0:0,",
+                Stereo::SideBySide => "crop=iw/2:ih:0:0,",
+                Stereo::Mono => "",
+            };
             let hdr = decision::video_range(video.color_transfer.as_deref()) != "SDR";
             let filters = match size {
                 // HDR to SDR as in the usual zimg chain (linear light, BT.709 primaries, Hable
@@ -1297,7 +1310,7 @@ pub fn segment_args(
                 // `setparams` marks the frames BT.709: without the zscale chain they keep PQ and
                 // BT.2020, the output flags below do not override that, and AVPlayer refuses PQ in
                 // a variant announced as SDR (CoreMedia -12927, M3 phase 4).
-                format!("{filters},format=yuv420p,{SDR_FRAMES},setsar=1"),
+                format!("{eye}{filters},format=yuv420p,{SDR_FRAMES},setsar=1"),
                 "-tag:v".into(),
                 "avc1".into(),
             ]);
@@ -2322,6 +2335,7 @@ mod tests {
             pix_fmt: None,
             color_transfer: None,
             frame_rate: None,
+            stereo: None,
             sample_rate: None,
             default: true,
         };
@@ -2497,6 +2511,30 @@ mod tests {
         )
         .join(" ");
         assert!(!joined.contains("-hwaccel"), "remux decodes nothing");
+        // Half over-under 3D: the upper eye, stretched back to a 16:9 frame.
+        play.mode = Mode::VideoTranscode;
+        let ou = Stream {
+            width: Some(1920),
+            height: Some(1080),
+            stereo: Some(Stereo::TopBottom),
+            ..video.clone()
+        };
+        let joined = segment_args(
+            Path::new("/m/a.mkv"),
+            &seg,
+            true,
+            Some(18.0),
+            &play,
+            &ou,
+            &Transcoding::default(),
+        )
+        .join(" ");
+        assert!(
+            joined.contains(&format!(
+                "-vf crop=iw:ih/2:0:0,scale=1920:1080,format=yuv420p,{SDR_FRAMES},setsar=1"
+            )),
+            "{joined}"
+        );
     }
 
     #[test]

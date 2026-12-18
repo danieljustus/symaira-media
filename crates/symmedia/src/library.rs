@@ -281,7 +281,8 @@ impl Store {
             "SELECT rel_path, size, mtime, probe_error IS NULL AND NOT EXISTS (
                  SELECT 1 FROM json_each(streams)
                  WHERE (json_extract(value, '$.kind') = 'video'
-                        AND json_extract(value, '$.frame_rate') IS NULL)
+                        AND (json_extract(value, '$.frame_rate') IS NULL
+                             OR json_extract(value, '$.stereo') IS NULL))
                     OR (json_extract(value, '$.codec') = 'ac3'
                         AND json_extract(value, '$.sample_rate') IS NULL))
                  AND (book IS NULL OR (json_extract(book, '$.title') NOT IN ('Importiert', 'Unbekannt')

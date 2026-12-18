@@ -93,6 +93,49 @@ pub struct StreamInfo {
     pub default: bool,
     pub color_transfer: Option<String>,
     pub sample_rate: Option<u32>,
+    /// How a video stream packs its picture; `None` when the row predates the field.
+    pub stereo: Option<Stereo>,
+}
+
+/// Picture packing of a video stream. Stereoscopic 3D files carry both eyes in one frame; flat
+/// screens show them as two pictures above or beside each other, so the server plays one eye.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stereo {
+    Mono,
+    /// Left eye above the right one ("OU", "TAB").
+    TopBottom,
+    /// Left eye beside the right one ("SBS").
+    SideBySide,
+}
+
+impl Stereo {
+    /// From ffprobe's Stereo 3D side data `type` or the Matroska `stereo_mode` tag. Frame
+    /// sequential, interleaved and anaglyph files stay `Mono`: no crop shows them as 2D.
+    pub fn from_probe(side_data_type: Option<&str>, stereo_mode: Option<&str>) -> Self {
+        match (side_data_type, stereo_mode) {
+            (Some("top and bottom"), _) | (_, Some("top_bottom" | "bottom_top")) => Self::TopBottom,
+            (Some("side by side"), _) | (_, Some("left_right" | "right_left")) => Self::SideBySide,
+            _ => Self::Mono,
+        }
+    }
+
+    pub fn is_packed(self) -> bool {
+        self != Self::Mono
+    }
+}
+
+/// Picture of one eye as it is meant to be seen. Half packings ("H-OU", "H-SBS") squeeze each
+/// eye into half a normal frame and are stretched back to the whole frame; full packings
+/// (frame twice as tall or wide) keep the eye's own size.
+pub fn eye_size(width: u32, height: u32, stereo: Stereo) -> (u32, u32) {
+    let half = (1.2..=2.5).contains(&(f64::from(width) / f64::from(height.max(1))));
+    match stereo {
+        Stereo::Mono => (width, height),
+        _ if half => (width, height),
+        Stereo::TopBottom => (width, height / 2),
+        Stereo::SideBySide => (width / 2, height),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,6 +247,8 @@ pub fn decide(
         Some(format!("video_codec_{}", video.codec))
     } else if is_hdr(video.color_transfer.as_deref()) && !caps.hdr {
         Some("hdr_not_supported".to_owned())
+    } else if video.stereo.is_some_and(Stereo::is_packed) {
+        Some("stereo_3d".to_owned())
     } else {
         None
     };
@@ -492,7 +537,39 @@ mod tests {
             default: false,
             color_transfer: None,
             sample_rate: None,
+            stereo: None,
         }
+    }
+
+    #[test]
+    fn packed_3d_plays_one_eye_through_a_transcode() {
+        let mut file = mkv("h264", &[("aac", "ger")]);
+        file.streams[0].stereo = Some(Stereo::TopBottom);
+        let d = decide(&file, &safari(), &[], &allowed()).unwrap();
+        assert_eq!(
+            (d.mode, d.reason.as_str()),
+            (Mode::VideoTranscode, "stereo_3d")
+        );
+        file.streams[0].stereo = Some(Stereo::Mono);
+        assert_eq!(
+            decide(&file, &safari(), &[], &allowed()).unwrap().mode,
+            Mode::Remux
+        );
+        assert_eq!(
+            Stereo::from_probe(Some("top and bottom"), None),
+            Stereo::TopBottom
+        );
+        assert_eq!(
+            Stereo::from_probe(None, Some("left_right")),
+            Stereo::SideBySide
+        );
+        assert_eq!(Stereo::from_probe(None, Some("block_lr")), Stereo::Mono);
+        // Half packings stretch back to the frame, full ones keep one eye's size.
+        assert_eq!(eye_size(1920, 1080, Stereo::TopBottom), (1920, 1080));
+        assert_eq!(eye_size(1920, 1080, Stereo::SideBySide), (1920, 1080));
+        assert_eq!(eye_size(1920, 2160, Stereo::TopBottom), (1920, 1080));
+        assert_eq!(eye_size(3840, 1080, Stereo::SideBySide), (1920, 1080));
+        assert_eq!(eye_size(1920, 800, Stereo::Mono), (1920, 800));
     }
 
     #[test]
