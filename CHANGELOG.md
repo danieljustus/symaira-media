@@ -36,6 +36,11 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - An address typed into the apps without `https://` tries HTTPS first and then HTTP on port 8484,
   so a server behind a reverse proxy is found as `media.example.org` or `media.example.org:8443`;
   IP addresses and `.local` names stay on HTTP (#42).
+- A pause from AirPods that notice the wearer fell asleep reaches the playing video: an
+  audiobook opened earlier kept the headphone and lock screen commands and could answer the
+  pause while the video played on. The audiobook gives them up when it closes, and starting a video
+  closes it (its position is saved). The video keeps the screen on only while it plays, also on
+  the Mac, so after such a pause the device dims and locks by its own settings.
 
 ## [0.9.0] - 2026-12-16
 

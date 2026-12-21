@@ -62,7 +62,10 @@ public final class AudiobookPlayer {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var lastSaved = Date.distantPast
-    @ObservationIgnored private var commandsReady = false
+    /// Lock screen and headphone commands, registered only while an audiobook is open: left
+    /// behind, they answer a pause meant for a video ("Pause Media When Falling Asleep" on
+    /// AirPods) with success while the video plays on.
+    @ObservationIgnored private var commandTargets: [(command: MPRemoteCommand, target: Any)] = []
     #if os(iOS) || os(tvOS)
     private static let audioSessionQueue = DispatchQueue(label: "com.symaira.media.audiobook-audio-session")
     @ObservationIgnored private var pendingPlay: Task<Void, Never>?
@@ -233,8 +236,13 @@ public final class AudiobookPlayer {
         position = 0
         sleep = .off
         artwork = nil
+        for (command, target) in commandTargets { command.removeTarget(target) }
+        commandTargets = []
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
+
+    /// Whether the audiobook answers lock screen and headphone commands right now.
+    var handlesRemoteCommands: Bool { !commandTargets.isEmpty }
 
     private func loadArtwork(_ path: String, service: MediaService, titleId: Int) async {
         // 960: the poster step of the server.
@@ -355,53 +363,55 @@ public final class AudiobookPlayer {
     }
 
     private func configureCommands() {
-        guard !commandsReady else { return }
-        commandsReady = true
+        guard commandTargets.isEmpty else { return }
         let center = MPRemoteCommandCenter.shared()
-        center.playCommand.addTarget { [weak self] _ in
+        func on(_ command: MPRemoteCommand, _ handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus) {
+            commandTargets.append((command, command.addTarget(handler: handler)))
+        }
+        on(center.playCommand) { [weak self] _ in
             MainActor.assumeIsolated { self?.play() }
             return .success
         }
-        center.pauseCommand.addTarget { [weak self] _ in
+        on(center.pauseCommand) { [weak self] _ in
             MainActor.assumeIsolated { self?.pause() }
             return .success
         }
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+        on(center.togglePlayPauseCommand) { [weak self] _ in
             MainActor.assumeIsolated { self?.togglePlay() }
             return .success
         }
         center.skipForwardCommand.preferredIntervals = [NSNumber(value: Self.step)]
-        center.skipForwardCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { Task { await self?.skip(by: Self.step) } }
+        on(center.skipForwardCommand) { [weak self] _ in
+            MainActor.assumeIsolated { _ = Task { await self?.skip(by: Self.step) } }
             return .success
         }
         center.skipBackwardCommand.preferredIntervals = [NSNumber(value: Self.step)]
-        center.skipBackwardCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { Task { await self?.skip(by: -Self.step) } }
+        on(center.skipBackwardCommand) { [weak self] _ in
+            MainActor.assumeIsolated { _ = Task { await self?.skip(by: -Self.step) } }
             return .success
         }
-        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+        on(center.changePlaybackPositionCommand) { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let target = event.positionTime
-            MainActor.assumeIsolated { Task { await self?.seek(to: target) } }
+            MainActor.assumeIsolated { _ = Task { await self?.seek(to: target) } }
             return .success
         }
         center.changePlaybackRateCommand.supportedPlaybackRates = Self.rates.map { NSNumber(value: $0) }
-        center.changePlaybackRateCommand.addTarget { [weak self] event in
+        on(center.changePlaybackRateCommand) { [weak self] event in
             guard let event = event as? MPChangePlaybackRateCommandEvent else { return .commandFailed }
             let value = event.playbackRate
             MainActor.assumeIsolated { self?.rate = value }
             return .success
         }
         // Chapters: next and previous track jump between them.
-        center.nextTrackCommand.addTarget { [weak self] _ in
+        on(center.nextTrackCommand) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let index = self.chapter else { return }
                 Task { await self.play(chapter: index + 1) }
             }
             return .success
         }
-        center.previousTrackCommand.addTarget { [weak self] _ in
+        on(center.previousTrackCommand) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let index = self.chapter, let item = self.item else { return }
                 // Within the first seconds of a chapter: the one before; otherwise its start.

@@ -140,6 +140,9 @@ public final class PlaybackSession {
             try? AVAudioSession.sharedInstance().setActive(true)
             #endif
             let player = AVPlayer(playerItem: item)
+            // The screen stays on while the picture plays and may dim and lock once it is paused,
+            // also by AirPods that notice someone fell asleep. The default is off on the Mac.
+            player.preventsDisplaySleepDuringVideoPlayback = true
             if let resume, watchSessionId == nil { Self.start(player, at: resume) }
             self.player = player
             try await waitUntilReady(item)

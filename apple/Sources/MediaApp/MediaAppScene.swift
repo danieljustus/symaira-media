@@ -436,6 +436,9 @@ struct PlayerWindow: View {
             failure = L("Connect to your server in the main window first.")
             return
         }
+        // One player answers the headphones and the lock screen: an open audiobook (saved) would
+        // otherwise take the pause AirPods send when someone falls asleep, and the video plays on.
+        await model.audiobook.stop()
         let initialIds = request.profileIds.isEmpty ? model.watchingProfileIds : request.profileIds
         if let activeId = model.profiles?.activeProfileId {
             selectedProfiles = Set(initialIds.filter { $0 != activeId })
