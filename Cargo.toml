@@ -16,7 +16,7 @@ symaira-core-sqlite = { git = "https://github.com/danieljustus/symaira-corekit",
 symaira-core-mcp = { git = "https://github.com/danieljustus/symaira-corekit", tag = "v0.31.3", version = "=0.0.0" }
 symaira-core-log = { git = "https://github.com/danieljustus/symaira-corekit", tag = "v0.31.3", version = "=0.0.0" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio"] }
-tokio = { version = "=1.54.2", default-features = false, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "=1.55.0", default-features = false, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tower = { version = "=0.5.3", default-features = false, features = ["util"] }
 http-body-util = "=0.1.5"
 clap = { version = "=4.6.10", features = ["derive", "env"] }
@@ -36,27 +36,27 @@ unicode-normalization = "=0.1.26"
 ureq = { version = "=3.6.0", default-features = false, features = ["rustls"] }
 maud = "=0.28.0"
 futures-core = { version = "=0.3.34", default-features = false }
-quick-xml = "=0.42.0"
+quick-xml = "=0.43.0"
 rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 webpki-roots = "=1.0.12"
 # Usenet post-processing (M2b phase 4, D73): pure Rust crypto, no aws-lc C library.
 par2-rs = { version = "=0.15.2", default-features = false, features = ["crypto-rust"] }
-unrar-rs = { version = "=0.16.11", default-features = false, features = ["crypto-rust"] }
+unrar-rs = { version = "=0.16.12", default-features = false, features = ["crypto-rust"] }
 # Volumes as file descriptors for the extraction helper (#51, D94) without unsafe code. Apache-2.0.
 # Built-in torrent engine (M2b phase 5, spike S9): no default features, rustls only.
 librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }
 rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", "ring"] }
 # Bonjour announcement for the apps (M3 phase 1, R44): own responder thread, no async runtime.
-mdns-sd = { version = "=0.22.1", default-features = false }
+mdns-sd = { version = "=0.23.1", default-features = false }
 # Folder watch (D76): FSEvents on macOS, inotify on Linux. CC0-1.0.
-notify = { version = "=9.0.0" }
+notify = { version = "=9.0.1" }
 # Free space of library folders (statvfs) without unsafe code; already in the tree via cap-std.
 rustix = { version = "=1.1.6", features = ["fs", "net"] }
 # QR codes as SVG for pairing, invitations and the second factor (M3 phase 2).
 qrcode = { version = "=0.15.0", default-features = false, features = ["svg"] }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
 # EPUB is a ZIP archive (Stufe 2); deflate only, through the flate2 already in the tree. MIT.
-zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2"] }
 
 [patch.crates-io]
 # ponytail: use the upstream ringbuf fix until a patched librqbit-utp is on crates.io.
