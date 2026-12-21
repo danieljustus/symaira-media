@@ -5221,6 +5221,16 @@
         }
       }
     },
+    "Still Watching? Yes (%d)": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schaust du noch? Ja (%d)"
+          }
+        }
+      }
+    },
     "Stops After the Chapter": {
       "localizations": {
         "de": {

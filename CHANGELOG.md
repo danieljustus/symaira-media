@@ -26,6 +26,12 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - Profiles from the app (D110): accounts with "Manage profiles" add profiles in Settings, also
   child profiles with an age limit; `POST /api/v1/profiles` now accepts device tokens. A newly
   paired iPhone, iPad or Mac asks once who uses it when the account has several profiles.
+- Falling asleep while watching (D111): with AirPods on an iPhone, iPad or Mac, the app reads
+  the head movement while a film or episode plays. A head that stays nearly still for ten
+  minutes, or tilts far forward or sideways and stays there for two, brings up "Still Watching?
+  Yes (60)"; without an answer the video pauses, the position is saved and the device dims and
+  locks by its own settings. Not on the Apple TV (tvOS gives apps no headphone motion) and not
+  in watch sessions.
 
 ### Fixed
 

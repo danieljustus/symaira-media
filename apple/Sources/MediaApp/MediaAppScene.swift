@@ -321,6 +321,12 @@ struct PlayerWindow: View {
     /// "Skip Intro" while the opening runs; "Watch Credits" and "Next Episode" with its
     /// countdown from the credits on, only "Next Episode" once the file has ended (D96).
     private func prompts(_ session: PlaybackSession) -> [PlayerAction] {
+        // AirPods suggest the person fell asleep (D111): one button, the video pauses at zero.
+        if let left = session.stillWatching {
+            return [PlayerAction(title: String(format: L("Still Watching? Yes (%d)"), max(left, 0)), icon: .play, prominent: true) {
+                session.keepWatching()
+            }]
+        }
         switch session.prompt {
         case let .skipIntro(to)?:
             return [PlayerAction(title: L("Skip Intro"), icon: .forward) {

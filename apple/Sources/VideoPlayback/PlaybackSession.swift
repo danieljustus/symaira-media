@@ -51,6 +51,14 @@ public final class PlaybackSession {
     }
     /// Runs when the countdown is over.
     @ObservationIgnored public var onCountdownEnd: (@MainActor () -> Void)?
+    /// Seconds left of "Still watching?" (D111): asked when the head movement of AirPods
+    /// suggests the person fell asleep; at zero the video pauses. `nil` while nobody is asked.
+    public private(set) var stillWatching: Int?
+    public static let stillWatchingSeconds = 60
+    @ObservationIgnored private var stillWatchingTask: Task<Void, Never>?
+    #if os(iOS) || os(macOS)
+    @ObservationIgnored private let sleepWatch = SleepWatch()
+    #endif
     @ObservationIgnored private var creditsDismissed = false
     @ObservationIgnored private var promptObserver: Any?
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
@@ -231,6 +239,7 @@ public final class PlaybackSession {
         guard let player else { return }
         player.pause()
         countdownTask?.cancel()
+        endSleepWatch()
         if finished { state = .ended }
         await saveProgress(force: true)
         if let decision { try? await service.stopPlayback(decision.playback) }
@@ -303,6 +312,7 @@ public final class PlaybackSession {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.state = .ended
+                self.endSleepWatch()
                 self.updatePrompt()
                 Task { await self.saveProgress(force: true) }
             }
@@ -347,12 +357,58 @@ public final class PlaybackSession {
         switch status {
         case .playing:
             state = .playing
+            startSleepWatch()
         case .paused:
             guard state == .playing else { return }
             state = .paused
+            endSleepWatch()
             Task { await saveProgress(force: true) }
         default:
             break
+        }
+    }
+
+    /// "Still watching?" answered: keeps playing and watches again from now on.
+    public func keepWatching() {
+        endSleepWatch()
+        startSleepWatch()
+    }
+
+    /// Watches for sleep while the picture plays; never inside a watch session, where a pause
+    /// would stop the others too.
+    private func startSleepWatch() {
+        #if os(iOS) || os(macOS)
+        guard watchSessionId == nil, stillWatching == nil else { return }
+        sleepWatch.onAsleep = { [weak self] in self?.askStillWatching() }
+        sleepWatch.start()
+        #endif
+    }
+
+    private func endSleepWatch() {
+        #if os(iOS) || os(macOS)
+        sleepWatch.stop()
+        #endif
+        stillWatchingTask?.cancel()
+        stillWatchingTask = nil
+        stillWatching = nil
+    }
+
+    /// Counts down while the picture plays, then pauses: the position is saved and the device
+    /// may dim and lock. A pause by hand ends the question.
+    private func askStillWatching() {
+        guard state == .playing else { return }
+        stillWatching = Self.stillWatchingSeconds
+        stillWatchingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled, let left = self.stillWatching else { return }
+                guard self.state == .playing else { continue }
+                if left <= 1 {
+                    self.pause()
+                    return
+                }
+                self.stillWatching = left - 1
+            }
         }
     }
 

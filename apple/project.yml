@@ -56,6 +56,8 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: Symaira Media finds your media server in the local network.
         NSBonjourServices: [_symmedia._tcp]
+        # AirPods head movement while a video plays, to ask "Still watching?" (D111).
+        NSMotionUsageDescription: While a video plays with AirPods, Symaira Media notices when you seem to have fallen asleep and pauses it after asking.
         # Servers in the home network speak plain HTTP to .local names and addresses; remote
         # access always goes through TLS (R26), so no general exception.
         NSAppTransportSecurity:
@@ -135,6 +137,8 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: Symaira Media finds your media server in the local network.
         NSBonjourServices: [_symmedia._tcp]
+        # AirPods head movement while a video plays, to ask "Still watching?" (D111).
+        NSMotionUsageDescription: While a video plays with AirPods, Symaira Media notices when you seem to have fallen asleep and pauses it after asking.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           # Plain HTTP only inside a Tailscale tailnet, whose WireGuard tunnel already encrypts:
