@@ -703,7 +703,7 @@ impl Store {
         for (id, name, authors, format) in manual {
             let authors: Vec<String> = serde_json::from_str(&authors).unwrap_or_default();
             let format = format.as_deref().and_then(BookFormat::parse);
-            if let Some(title) = self.held_book(&name, &authors, format)? {
+            if let Some(title) = self.held_book(&name, &authors, format, false)? {
                 settled += self.conn().execute(
                     "UPDATE wanted SET state = 'available', updated_at = ?2, title_id = ?3
                      WHERE id = ?1",

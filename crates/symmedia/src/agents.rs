@@ -27,8 +27,10 @@ pub const AGENT_WRITE_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/decisions/preview"),
 ];
 
-/// GET routes closed to agent keys: minting guest watch invites or reading guest watch visits (issue #79).
+/// GET routes closed to agent keys: minting guest watch invites, reading guest watch visits
+/// (issue #79) and following a "Watch Now" wish, which no agent can start (#49).
 pub const AGENT_DENIED_GET_ROUTES: &[&str] = &[
+    "/api/v1/watch-now/{key}",
     "/api/v1/watch-sessions/{key}/invite",
     "/api/v1/foreign-views",
 ];
@@ -203,5 +205,6 @@ mod tests {
         assert!(!agent_may_use("POST", "/api/v1/files/{key}/match"));
         assert!(!agent_may_use("POST", "/api/v1/me/agent-keys"));
         assert!(!agent_may_use("GET", "/manage/libraries"));
+        assert!(!agent_may_use("GET", "/api/v1/watch-now/{key}"));
     }
 }
