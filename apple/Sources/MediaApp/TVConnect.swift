@@ -357,7 +357,7 @@ struct ProfileChooser: View {
                     .frame(width: 180, height: 180)
                     .background(SymairaTokens.selection, in: RoundedRectangle(cornerRadius: SymairaRadius.panel))
                 Text(L("Add Account")).symairaText(.bodyEmphasized)
-                Text(L("Own sign-in")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+                Text(L("Own sign-in")).symairaText(.caption, respectsForeground: false).foregroundStyle(SymairaTokens.ink)
             }
             .padding(SymairaSpacing.medium)
         }
@@ -374,7 +374,7 @@ struct ProfileChooser: View {
                     .background(SymairaTokens.selection, in: RoundedRectangle(cornerRadius: SymairaRadius.panel))
                 Text(profile.name).symairaText(.bodyEmphasized)
                 // Every tile keeps the line, so names and tiles line up.
-                Text(caption(profile, account: account)).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+                Text(caption(profile, account: account)).symairaText(.caption, respectsForeground: false).foregroundStyle(SymairaTokens.ink)
                     .accessibilityHidden(true)
             }
             .padding(SymairaSpacing.medium)
