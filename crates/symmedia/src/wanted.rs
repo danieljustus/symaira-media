@@ -163,15 +163,18 @@ impl Conflict {
     }
 }
 
-/// Whether a stored JSON list of author names has one of `authors`. A side without authors
-/// cannot disagree.
-fn share_author(authors: &[String], stored: &str) -> bool {
-    let stored: Vec<String> = serde_json::from_str(stored).unwrap_or_default();
-    authors.is_empty()
-        || stored.is_empty()
-        || authors
-            .iter()
-            .any(|a| stored.iter().any(|b| crate::metadata::same_person(a, b)))
+/// Whether a stored book has this title and one of these authors. Without an author on either
+/// side it is not known to be the same book: many share a short title.
+fn same_book(name: &str, authors: &[String], stored_name: &str, stored_authors: &str) -> bool {
+    use symmedia_domain::matching::norm;
+    let (a, b) = (norm(name), norm(stored_name));
+    if a != b || (a.is_empty() && name != stored_name) {
+        return false;
+    }
+    let stored: Vec<String> = serde_json::from_str(stored_authors).unwrap_or_default();
+    authors
+        .iter()
+        .any(|a| stored.iter().any(|b| crate::metadata::same_person(a, b)))
 }
 
 fn kind_str(kind: RequestKind) -> &'static str {
@@ -239,7 +242,7 @@ impl Store {
             title.format_str(),
         );
         if title.kind == RequestKind::Book && wd.is_none() {
-            return self.manual_book_conflict(title);
+            return self.named_book_conflict(title);
         }
         let present = match &title.scope {
             Some(scope) => scope.missing(self, mz)?.is_empty(),
@@ -293,70 +296,84 @@ impl Store {
         {
             return Ok(Some(Conflict::Requested));
         }
+        if title.kind == RequestKind::Book {
+            return self.named_book_conflict(title);
+        }
         Ok(None)
     }
 
-    /// `wish_conflict` for a book wished by title and authors (#47): without a source id the
-    /// title, one common author and the format identify it, also against wishes and library
-    /// works that do have an id.
-    fn manual_book_conflict(&self, title: &WishTitle) -> Result<Option<Conflict>, StoreError> {
+    /// `wish_conflict` by title, one common author and format (#47). A book without a source id is
+    /// compared with every wish and library work, one with an id only with those that have none:
+    /// two different ids are two works.
+    fn named_book_conflict(&self, title: &WishTitle) -> Result<Option<Conflict>, StoreError> {
+        let without_id = title.wikidata_id.is_some();
         if self
-            .held_book(&title.name, &title.authors, title.format)?
+            .held_book(&title.name, &title.authors, title.format, without_id)?
             .is_some()
         {
             return Ok(Some(Conflict::Present));
         }
         let named = |sql: &str| -> Result<bool, StoreError> {
             let mut stmt = self.conn().prepare(sql)?;
-            let rows = stmt.query_map(params![title.name, title.format_str()], |r| {
-                r.get::<_, String>(0)
-            })?;
-            for authors in rows {
-                if share_author(&title.authors, &authors?) {
+            let mut rows = stmt.query(params![title.format_str(), without_id])?;
+            while let Some(row) = rows.next()? {
+                let (name, authors): (String, String) = (row.get(0)?, row.get(1)?);
+                if same_book(&title.name, &title.authors, &name, &authors) {
                     return Ok(true);
                 }
             }
             Ok(false)
         };
         if named(
-            "SELECT authors FROM wanted WHERE kind = 'book' AND state <> 'cancelled'
-             AND name = ?1 COLLATE NOCASE AND coalesce(format, '') = ?2 AND replacement IS NULL",
+            "SELECT name, authors FROM wanted WHERE kind = 'book' AND state <> 'cancelled'
+             AND coalesce(format, '') = ?1 AND (NOT ?2 OR wikidata_id IS NULL)
+             AND replacement IS NULL",
         )? {
             return Ok(Some(Conflict::Wanted));
         }
         let pending = named(
-            "SELECT coalesce(json_extract(payload, '$.authors'), '[]') FROM command
+            "SELECT json_extract(payload, '$.name'),
+                    coalesce(json_extract(payload, '$.authors'), '[]') FROM command
              WHERE kind = 'wanted' AND state IN ('proposed', 'running')
              AND json_extract(payload, '$.kind') = 'book'
-             AND json_extract(payload, '$.name') = ?1 COLLATE NOCASE
-             AND coalesce(json_extract(payload, '$.format'), '') = ?2",
+             AND coalesce(json_extract(payload, '$.format'), '') = ?1
+             AND (NOT ?2 OR json_extract(payload, '$.wikidata_id') IS NULL)
+             AND json_extract(payload, '$.replacement') IS NULL",
         )?;
         Ok(pending.then_some(Conflict::Requested))
     }
 
     /// The library work with this title and one of these authors that has a file in `format`
-    /// (any format with `None`).
+    /// (any format with `None`); `without_id` looks only at works no source identified.
+    // ponytail: reads every book of the library, since SQLite only folds ASCII; a stored
+    // normalised name with an index once this shows up in a profile.
     pub(crate) fn held_book(
         &self,
         name: &str,
         authors: &[String],
         format: Option<BookFormat>,
+        without_id: bool,
     ) -> Result<Option<i64>, StoreError> {
+        if authors.is_empty() {
+            return Ok(None);
+        }
         let mut stmt = self.conn().prepare(
-            "SELECT t.id, t.authors FROM title t
-             WHERE t.kind = 'book'
-               AND (t.name = ?1 COLLATE NOCASE OR t.original_name = ?1 COLLATE NOCASE)
+            "SELECT t.id, t.authors, t.name, t.original_name FROM title t
+             WHERE t.kind = 'book' AND (NOT ?2 OR t.wikidata_id IS NULL)
                AND EXISTS (SELECT 1 FROM media_file f WHERE f.title_id = t.id
-                           AND (?2 = '' OR json_extract(f.book, '$.format') = ?2))
+                           AND (?1 = '' OR json_extract(f.book, '$.format') = ?1))
              ORDER BY t.id",
         )?;
-        let rows = stmt.query_map(params![name, format.map_or("", BookFormat::as_str)], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            let (id, stored) = row?;
-            if share_author(authors, &stored) {
-                return Ok(Some(id));
+        let mut rows = stmt.query(params![format.map_or("", BookFormat::as_str), without_id])?;
+        while let Some(row) = rows.next()? {
+            let stored: String = row.get(1)?;
+            let names: [Option<String>; 2] = [row.get(2)?, row.get(3)?];
+            if names
+                .iter()
+                .flatten()
+                .any(|n| same_book(name, authors, n, &stored))
+            {
+                return Ok(Some(row.get(0)?));
             }
         }
         Ok(None)
@@ -1371,16 +1388,20 @@ fn annotate(
                     || formats.iter().any(|f| f.status == Some("present"));
                 let title_id = if !present {
                     None
-                } else if kind == RequestKind::Book && f.wikidata_id.is_none() {
-                    s.held_book(&f.name, &f.authors, None)
-                        .and_then(|id| match id {
-                            Some(id) => Ok(s.title(id, rights)?.map(|_| id)),
-                            None => Ok(None),
-                        })
-                        .map_err(ApiError::internal)?
                 } else {
-                    s.visible_title_by_source(f.wikidata_id.as_deref(), f.tvmaze_id, rights)
-                        .map_err(ApiError::internal)?
+                    let by_id = s
+                        .visible_title_by_source(f.wikidata_id.as_deref(), f.tvmaze_id, rights)
+                        .map_err(ApiError::internal)?;
+                    match by_id {
+                        None if kind == RequestKind::Book => s
+                            .held_book(&f.name, &f.authors, None, f.wikidata_id.is_some())
+                            .and_then(|id| match id {
+                                Some(id) => Ok(s.title(id, rights)?.map(|_| id)),
+                                None => Ok(None),
+                            })
+                            .map_err(ApiError::internal)?,
+                        other => other,
+                    }
                 };
                 Ok(DiscoverHit {
                     poster: discover_poster(&f, tmdb),
@@ -1519,16 +1540,21 @@ pub(crate) async fn activity(
 impl Store {
     /// The formats a work can be wished in, with what blocks each: only formats with a library
     /// of their kind, since the import needs one.
-    pub fn book_formats(&self, qid: &str) -> Result<Vec<FormatStatus>, StoreError> {
+    pub fn book_formats(
+        &self,
+        qid: &str,
+        name: &str,
+        authors: &[String],
+    ) -> Result<Vec<FormatStatus>, StoreError> {
         self.formats_of(&WishTitle {
             kind: RequestKind::Book,
-            name: String::new(),
+            name: name.to_owned(),
             year: None,
             wikidata_id: Some(qid.to_owned()),
             tvmaze_id: None,
             imdb_id: None,
             format: None,
-            authors: Vec::new(),
+            authors: authors.to_vec(),
             quality_height: None,
             scope: None,
             replacement: None,
@@ -1921,6 +1947,13 @@ pub(crate) mod tests {
         let path = format!("/api/v1/watch-now/{}", body["wanted_id"]);
         let (status, body) = from_app("GET", path.clone(), json!(null)).await;
         assert_eq!((status, &body["kept"]), (StatusCode::OK, &json!(false)));
+        let (_, key) = state
+            .with_store(|s| s.create_agent_key(1, "Agent"))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let (status, _) = send(&app, request("GET", &path, Some(&key), json!(null))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "agents follow no such wish");
         let (status, body) = from_app("POST", format!("{path}/keep"), json!(null)).await;
         assert_eq!((status, &body["kept"]), (StatusCode::OK, &json!(true)));
         let (_, body) = start("Q9").await;
@@ -2012,6 +2045,8 @@ pub(crate) mod tests {
             (status, &body["error"]["code"]),
             (409, &json!("already_wanted"))
         );
+        let (status, body) = wish(book("ÜBUNGSBUCH", "Erika Muster", "ebook")).await;
+        assert_eq!(status, 409, "{body}");
         let (status, _) = wish(book("Übungsbuch", "Erika Muster", "audiobook")).await;
         assert_eq!(status, 201, "the other format is a wish of its own");
         let (status, _) = wish(book("Übungsbuch", "Max Beispiel", "ebook")).await;
@@ -2029,6 +2064,43 @@ pub(crate) mod tests {
             let (status, body) = wish(bad.clone()).await;
             assert_eq!(status, 400, "{bad}: {body}");
         }
+
+        // The other way round: the same book with a Wikidata id is the wish that already stands.
+        let conflict = |name: &str, authors: &[&str]| {
+            let authors: Vec<String> = authors.iter().map(|&a| a.to_owned()).collect();
+            state
+                .with_store(|s| s.book_formats("Q1", name, &authors))
+                .unwrap()
+                .unwrap()
+        };
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    r#"INSERT INTO library (id, name, kind, path, created_at) VALUES (91, 'C', 'book', '/c', 0);
+                     INSERT INTO title (id, kind, name, authors, created_at, updated_at)
+                         VALUES (91, 'book', 'Übungsbuch', '[]', 0, 0);
+                     INSERT INTO media_file (library_id, rel_path, size, mtime, scanned_at, title_id, book)
+                         VALUES (91, 'c.epub', 1, 0, 0, 91, '{"format":"ebook"}');"#,
+                )?;
+                s.settle_present_wishes()
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            conflict("übungsbuch", &["Erika Muster"])[0].status,
+            Some("wanted")
+        );
+        assert_eq!(conflict("Übungsbuch", &["Eva Anders"])[0].status, None);
+        assert_eq!(conflict("Übungsbuch", &[])[0].status, None);
+        let (_, listed) = send(
+            &app,
+            request("GET", "/api/v1/wanted", Some(&owner), json!(null)),
+        )
+        .await;
+        assert!(
+            !listed.to_string().contains(r#""available""#),
+            "a book of unknown authors settles nothing: {listed}"
+        );
 
         // A copy that reaches the library ends the wish and blocks the next one.
         state

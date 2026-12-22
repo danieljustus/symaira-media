@@ -8,6 +8,6 @@ SET sql = replace(sql, 'CHECK (wikidata_id IS NOT NULL OR tvmaze_id IS NOT NULL)
 WHERE type = 'table' AND name = 'wanted';
 PRAGMA writable_schema = RESET;
 
--- Such wishes are told apart by name. Creating the index also bumps the schema cookie, so other
--- connections reload the edited text.
-CREATE INDEX wanted_book_name ON wanted (name COLLATE NOCASE) WHERE kind = 'book';
+-- Finds the open ones among them for every settling run. Creating the index also bumps the schema
+-- cookie, so other connections reload the edited text.
+CREATE INDEX wanted_manual_book ON wanted (state) WHERE kind = 'book' AND wikidata_id IS NULL;

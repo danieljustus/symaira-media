@@ -106,7 +106,7 @@ pub(crate) async fn get_title(
                     if title.summary.kind == "book"
                         && caller.effective.has(Permission::RequestBook) =>
                 {
-                    s.book_formats(qid)
+                    s.book_formats(qid, &title.summary.name, &title.summary.authors)
                         .map_err(ApiError::internal)?
                         .into_iter()
                         .filter(|f| !title.summary.formats.iter().any(|p| p == f.format.as_str()))

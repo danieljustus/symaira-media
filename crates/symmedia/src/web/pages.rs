@@ -516,7 +516,7 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
             .filter(|_| ctx.has(Permission::RequestBook))
         {
             let missing: Vec<_> = ctx
-                .store(|s| s.book_formats(qid))?
+                .store(|s| s.book_formats(qid, &title.summary.name, &title.summary.authors))?
                 .into_iter()
                 .filter(|f| !title.summary.formats.iter().any(|p| p == f.format.as_str()))
                 .collect();
