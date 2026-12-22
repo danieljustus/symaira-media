@@ -4,7 +4,7 @@ import XCTest
 final class FeedbackTextSizeTests: FeedbackTestCase {
     private let title = "Agent 327: Operation Barbershop"
 
-    func testRequestCardsAtLargestTextSize() {
+    private func openMoviesAtLargestTextSize() {
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
@@ -12,6 +12,48 @@ final class FeedbackTextSizeTests: FeedbackTestCase {
         if demo.waitForExistence(timeout: 5) { demo.tap() }
         XCTAssertTrue(app.tabBars.buttons["Filme"].waitForExistence(timeout: 10))
         tab("Filme")
+    }
+
+    /// Sort order and filters of the search (#61): the menu works, says what is chosen and resets.
+    func testSearchOptionsAtLargestTextSize() {
+        openMoviesAtLargestTextSize()
+        app.navigationBars.buttons["Suche"].tap()
+        let menu = app.buttons["Sortieren und filtern"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !menu.isHittable { app.swipeUp() }
+        attach("search-options-largest")
+        choose("Sortieren nach", "Neueste zuerst", in: menu)
+        choose("Jahre", "2010 – 2019", in: menu)
+        XCTAssertEqual(menu.value as? String, "Neueste zuerst · 2010 – 2019")
+        attach("search-options-chosen-largest")
+        let reset = app.buttons["Filter zurücksetzen"].firstMatch
+        let screen = app.windows.firstMatch.frame
+        for control in [menu, reset] {
+            XCTAssertTrue(control.isHittable, control.label)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44, control.label)
+            XCTAssertGreaterThanOrEqual(control.frame.minX, 0, control.label)
+            XCTAssertLessThanOrEqual(control.frame.maxX, screen.maxX, control.label)
+        }
+        reset.tap()
+        XCTAssertTrue(reset.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(menu.value as? String, "Sortieren und filtern")
+    }
+
+    private func choose(_ group: String, _ entry: String, in menu: XCUIElement) {
+        menu.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", group)).element(boundBy: 0)
+        XCTAssertTrue(row.waitForExistence(timeout: 5), group)
+        row.tap()
+        let item = app.buttons[entry].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), entry)
+        for _ in 0..<4 where !item.isHittable { app.swipeUp() }
+        attach("search-options-\(group)-largest")
+        item.tap()
+        sleep(1)
+    }
+
+    func testRequestCardsAtLargestTextSize() {
+        openMoviesAtLargestTextSize()
         app.navigationBars.buttons["Suche"].tap()
         app.buttons["Auch Neues"].firstMatch.tap()
         let field = app.textFields.firstMatch

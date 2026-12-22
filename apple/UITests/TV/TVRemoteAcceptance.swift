@@ -10,7 +10,7 @@ final class TVRemoteAcceptance: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = false
-        if name.contains("testDemoHomeFocus") {
+        if name.contains("testDemo") {
             app.launchArguments = ["--ui-test-demo", "-AppleLanguages", "(de)", "-AppleLocale", "de_DE", "-NoServerBrowse", "YES"]
             app.launch()
             let demo = app.buttons["Demo starten"]
@@ -50,6 +50,33 @@ final class TVRemoteAcceptance: XCTestCase {
             remote.press(key)
             XCTAssertTrue(target.wait(for: \.hasFocus, toEqual: true, timeout: 4), "Expected focus on \(target.label)")
         }
+    }
+
+    /// Sort order and filters of the search with the remote (#61): open, choose, reset.
+    func testDemoSearchOptions() {
+        openTab("Filme")
+        openMediaSearch()
+        let menu = app.buttons["Sortieren und filtern"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        moveFocus(to: menu)
+        remote.press(.select)
+        let group = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Sortieren nach'")).firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 5), app.debugDescription)
+        attach("tv-search-options-open")
+        remote.press(.select)  // the first row, "Sort by", has the focus
+        let newest = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Neueste zuerst'")).firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 5), app.debugDescription)
+        attach("tv-search-options-sorts")
+        moveFocus(to: newest)
+        remote.press(.select)
+        let reset = app.buttons["Filter zurücksetzen"].firstMatch
+        XCTAssertTrue(reset.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(menu.value as? String, "Neueste zuerst")
+        attach("tv-search-options-chosen")
+        moveFocus(to: reset)
+        remote.press(.select)
+        XCTAssertTrue(reset.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(menu.value as? String, "Sortieren und filtern")
     }
 
     /// Menu on "Who is watching along?" goes back to "Who's watching?" on the chosen profile;
@@ -498,6 +525,8 @@ final class TVRemoteAcceptance: XCTestCase {
             }
             // Labels may change while a page reloads ("Hören" → "Weiterhören").
             guard target.waitForExistence(timeout: 3) else { continue }
+            // A menu gives the focus to an unnamed element inside its button.
+            if focused.label.isEmpty, target.frame.contains(CGPoint(x: focused.frame.midX, y: focused.frame.midY)) { return }
             let from = focused.frame, to = target.frame
             let dx = to.midX - from.midX, dy = to.midY - from.midY
             // The larger distance first, like a person with the remote; when that press moved
