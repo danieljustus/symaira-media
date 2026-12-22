@@ -326,6 +326,8 @@ struct InvitationSheet: View {
         info = .loading
         do {
             info = .loaded(try await Pairing.invitation(at: server, token: token))
+        } catch APIError.loginWall {
+            info = .failed(AppModel.text(forCode: "login_wall"))
         } catch {
             info = .failed(L("This invitation is no longer valid. Ask for a new one."))
         }

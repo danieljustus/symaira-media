@@ -140,7 +140,7 @@ Fernzugriff schaltest du unter Server ein. Vorher brauchen alle Konten mit Verwa
 |---|---|---|---|---|
 | **Tailscale** | der einfachste Weg: kein Router-Umbau, keine Domain | ja | ja | Die Tailscale-App läuft auf dem Server-Rechner und auf jedem Gerät, das von unterwegs zugreift. |
 | **Eigene Domain** mit HTTPS-Reverse-Proxy und Portweiterleitung im Router | Geräte ohne Zusatz-App, auch für Gäste | ja | ja | Nur HTTPS (Port 443) zum Proxy weiterleiten, **nie** den Port 8484 ins Internet. |
-| **Cloudflare Tunnel** | ohne Portweiterleitung, für die Weboberfläche | ja | nicht hinter Cloudflare Access | Die Apps kommen an der Anmeldeseite von Access nicht vorbei. Im Gratis-Tarif erlauben die Bedingungen von Cloudflare keine Videos über das CDN (D15). |
+| **Cloudflare Tunnel** | ohne Portweiterleitung, für die Weboberfläche | ja | nicht hinter Cloudflare Access | Die Apps kommen an der Anmeldeseite von Access nicht vorbei und sagen das auch. Im Gratis-Tarif erlauben die Bedingungen von Cloudflare keine Videos über das CDN (D15). |
 
 Zum Proxy und zu Tailscale:
 

@@ -311,6 +311,16 @@
         }
       }
     },
+    "A login portal answers in front of the server. The app needs a way without the portal, for example your own HTTPS proxy or Tailscale.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vor dem Server antwortet ein Anmeldeportal. Die App braucht einen Weg ohne Portal, zum Beispiel einen eigenen HTTPS-Proxy oder Tailscale."
+          }
+        }
+      }
+    },
     "A profile keeps its own history, watchlist and audio languages. A child profile only sees titles up to its age.": {
       "localizations": {
         "de": {

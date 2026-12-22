@@ -254,6 +254,30 @@ struct AppModelTests {
         #expect(demo.isDemo && demo.webURL(.manage) == nil && demo.webURL(.libraries) == nil)
     }
 
+    /// #35: the fallback to the address from outside says why when a login portal answers there.
+    @Test func aPortalAtTheAddressFromOutsideIsNamed() async throws {
+        let outsideURL = URL(string: "https://media.example.org")!
+        let home = FakeService(rights: ["play"])
+        home.me.remoteUrl = outsideURL
+        let atHome = LockedFlag(true)
+        let model = AppModel(
+            store: MemoryCredentialStore(Self.server),
+            makeService: { _ in home },
+            answers: { url, _ in
+                if url == outsideURL { throw APIError.loginWall }
+                return atHome.value
+            },
+            offlineFolder: FileManager.default.temporaryDirectory.appending(path: "offline-\(UUID().uuidString)")
+        )
+        await model.start()
+        home.failure = .transport("offline")
+        atHome.value = false
+        await #expect(throws: APIError.loginWall) { try await model.call { try await $0.titles(query: nil, kind: nil) } }
+        #expect(!model.outside && !model.reachable)
+        #expect(model.message(for: APIError.loginWall) == AppModel.text(forCode: "login_wall"))
+        #expect(model.message(for: APIError.loginWall) != AppModel.text(forCode: "anything_else"))
+    }
+
     /// D103: the owner learns with the account which outside service needs a look; nobody else
     /// asks the server for it. Home showed nothing before the model read it (empty view's task).
     @Test func theOwnerGetsTheServicesThatNeedALook() async {
