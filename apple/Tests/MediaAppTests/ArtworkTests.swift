@@ -11,6 +11,17 @@ struct ArtworkTests {
         #expect(ArtworkCache.sized("demo:book/cover.jpg", maxPixels: 960) == "demo:book/cover.jpg")
     }
 
+    /// Cards with a label below pass no name; a placeholder standing alone still shows it (#23).
+    @MainActor @Test func aPlaceholderShowsItsNameOnlyWhenGivenOne() throws {
+        func pixels(_ name: String?) throws -> Data {
+            let renderer = ImageRenderer(content: ArtworkPlaceholder(icon: .video, name: name).frame(width: 200, height: 300))
+            return try #require(renderer.cgImage?.dataProvider?.data) as Data
+        }
+        #expect(try pixels("Sintel") != pixels("Tears of Steel"))
+        #expect(try pixels("Sintel") != pixels(nil))
+        #expect(try pixels(nil) == pixels(nil))
+    }
+
     @Test func everyKindAsksForAServerStep() {
         // `SIZE_STEPS` in crates/symmedia/src/artwork.rs.
         let steps: Set<Int> = [320, 640, 960, 1280, 1920, 2560]

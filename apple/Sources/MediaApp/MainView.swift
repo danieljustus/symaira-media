@@ -603,7 +603,7 @@ struct TitleGrid: View {
             ForEach(titles) { title in
                 Button { model.openTitle = title.id } label: {
                     VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
-                        CoverArt(path: title.poster, aspect: Format.coverAspect(title), icon: Format.icon(title), name: title.name)
+                        CoverArt(path: title.poster, aspect: Format.coverAspect(title), icon: Format.icon(title))
                             .overlay(alignment: .bottomLeading) { CoverScores(scores: title.scores ?? []) }
                             .padding(.bottom, SymairaSpacing.xSmall)
                         Text(title.name).symairaText(.heading).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)

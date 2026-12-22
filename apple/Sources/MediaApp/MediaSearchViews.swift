@@ -408,7 +408,7 @@ struct DiscoverPreview: View {
             : AnyLayout(HStackLayout(alignment: .top, spacing: SymairaSpacing.large))
         return VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
             coverAndName {
-                CoverArt(path: hit.poster, aspect: 2 / 3, icon: icon, name: hit.name, slot: nil)
+                CoverArt(path: hit.poster, aspect: 2 / 3, icon: icon, slot: nil)
                     .frame(width: 140 * SymairaMetrics.platformScale)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: SymairaSpacing.small) {

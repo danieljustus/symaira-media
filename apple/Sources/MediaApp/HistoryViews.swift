@@ -720,8 +720,7 @@ struct TonightSection: View {
                             let caption = c.reasons.first.map(Format.reason) ?? Format.kindAndYear(c.kind, c.year)
                             Button { model.openTitle = c.titleId } label: {
                                 VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
-                                    CoverArt(path: c.poster, aspect: 2 / 3, icon: c.kind == .series ? .stack : .video,
-                                             name: c.name, slot: nil)
+                                    CoverArt(path: c.poster, aspect: 2 / 3, icon: c.kind == .series ? .stack : .video, slot: nil)
                                         .padding(.bottom, SymairaSpacing.xSmall)
                                     Text(c.name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink).lineLimit(1)
                                     Text(caption).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
