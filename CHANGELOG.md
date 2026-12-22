@@ -7,6 +7,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-22
+
 ### Added
 
 - Watch now (D108): a film that is not in the library yet gets "Watch Now" next to "Request"
@@ -45,7 +47,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - Sort and filter in the library: best match, recently added, newest, oldest or name, and a range
   of years, in the web and in `GET /api/v1/titles` (`sort`, `year_from`, `year_to`). `GET
   /api/v1/me` says `search_filters: true` (#60).
-
+- The apps on iPhone, iPad, Mac and Apple TV sort and filter their search the same way, in one
+  menu that names what is chosen and resets it (#61).
 - Access from outside is easier to set up: the Server page says when remote access is on without
   an address, and the owner checks the saved address with one button that tells this server,
   another server, a login portal and silence apart (#36).
@@ -61,6 +64,11 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Fixed
 
+- 3D files that pack both eyes into one picture play as one flat picture on every client instead
+  of showing both halves. Files already in the library are checked again once.
+- Direct sources share one sign-in for searches and downloads, wait after a login limit instead of
+  signing in again and again, and try again or another address of the source when it is briefly
+  down (#56).
 - Requests, episodes and the Discover preview stay readable at the largest text sizes: the text
   stands above badge and buttons instead of breaking letter by letter (#50).
 - Apple TV: Back on "Who is watching along?" returns to the choice of the profile instead of

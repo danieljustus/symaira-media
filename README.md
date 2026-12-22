@@ -4,7 +4,7 @@
 
 Self-hosted media platform any household can run: request, find, download, organise, stream and remember films and series in one Rust server, administered in the browser and watched in an App Store app for iPhone, iPad, Mac and Apple TV. Agents work alongside humans through CLI and MCP; humans approve.
 
-**Status:** pre-release. The MVP roadmap is built and verified locally: server and web (M1), acquisition with external clients and built-in Usenet and torrent engines (M2a, M2b), the macOS client and server app (M3), iPhone and iPad (M4), books and audiobooks (Stufe 2) and Apple TV (M5). The apps are in internal TestFlight only; no public release yet. Next is validation by people, see [docs/05-validierung-und-roadmap.md](docs/05-validierung-und-roadmap.md).
+**Status:** pre-1.0. The MVP roadmap is built and verified locally: server and web (M1), acquisition with external clients and built-in Usenet and torrent engines (M2a, M2b), the macOS client and server app (M3), iPhone and iPad (M4), books and audiobooks (Stufe 2) and Apple TV (M5). The server for Mac is on the [releases page](https://github.com/danieljustus/symaira-media/releases); the apps are in internal TestFlight only. Next is validation by people, see [docs/05-validierung-und-roadmap.md](docs/05-validierung-und-roadmap.md).
 
 What the server does: accounts, permissions and invitations, libraries with matching against TVmaze and Wikidata, age ratings, playback in the browser (direct file or HLS), secret store, backup and restore, CLI and MCP for agents, Docker image for Linux amd64 and arm64.
 
