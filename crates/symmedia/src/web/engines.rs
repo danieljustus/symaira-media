@@ -36,6 +36,7 @@ pub struct EngineTexts {
     pub password_keep: &'static str,
     pub password_stored: &'static str,
     pub connections: &'static str,
+    pub connections_hint: &'static str,
     pub priority: &'static str,
     pub priority_hint: &'static str,
     pub delete_server_confirm: &'static str,
@@ -80,6 +81,7 @@ pub const DE: EngineTexts = EngineTexts {
     password_keep: "Leer lassen, um das gespeicherte zu behalten.",
     password_stored: "Passwort gespeichert",
     connections: "Verbindungen",
+    connections_hint: "Unter der Verbindungsgrenze deines Anbieters bleiben.",
     priority: "Priorität",
     priority_hint: "0 zuerst; höhere Werte holen nur, was davor fehlt.",
     delete_server_confirm: "Diesen Newsserver löschen?",
@@ -124,6 +126,7 @@ pub const EN: EngineTexts = EngineTexts {
     password_keep: "Leave empty to keep the stored one.",
     password_stored: "password stored",
     connections: "Connections",
+    connections_hint: "Stay below the connection limit of your provider.",
     priority: "Priority",
     priority_hint: "0 first; higher values only fetch what is missing before them.",
     delete_server_confirm: "Delete this news server?",
@@ -219,7 +222,7 @@ fn server_fields(ctx: &Ctx, s: Option<&UsenetServer>) -> Html {
             (field(e.password, s.map(|_| e.password_keep), html! { input type="password" name="password" maxlength="500" autocomplete="new-password"; }))
         }
         div.row {
-            (field(e.connections, None, html! { input type="number" name="connections" data-type="int" min="1" max="100" value=(s.map_or(8, |s| s.connections)); }))
+            (field(e.connections, Some(e.connections_hint), html! { input type="number" name="connections" data-type="int" min="1" max="100" value=(s.map_or(8, |s| s.connections)); }))
             (field(e.priority, Some(e.priority_hint), html! { input type="number" name="priority" data-type="int" min="0" max="99" value=(s.map_or(0, |s| s.priority)); }))
         }
         label.check { input type="checkbox" name="tls" checked[s.is_none_or(|s| s.tls)]; span { (e.tls) } }

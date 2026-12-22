@@ -20,7 +20,8 @@ pub enum NntpError {
     Io(String),
     #[error("login rejected ({0})")]
     Auth(String),
-    /// 400 or 502 at the greeting: busy or too many connections for this account.
+    /// 400 or 502 at the greeting, or a 502 to the login that names too many connections:
+    /// busy or at the connection limit of the account.
     #[error("server refuses the connection ({0})")]
     Refused(String),
     /// 430 (or 423): the article is not on this server.
@@ -181,7 +182,7 @@ impl Conn {
     }
 
     /// AUTHINFO USER/PASS. 281 is success; 481, 482 and 502 mean wrong credentials or a
-    /// blocked account.
+    /// blocked account, except a 502 "too many connections", which is a connection limit (#34).
     pub fn login(&mut self, user: &str, password: &str) -> Result<(), NntpError> {
         let (code, text) = self.command(&format!("AUTHINFO USER {user}"))?;
         let (code, text) = match code {
@@ -191,6 +192,9 @@ impl Conn {
         };
         match code {
             281 => Ok(()),
+            502 if text.to_ascii_lowercase().contains("too many connections") => {
+                Err(NntpError::Refused(format!("{code} {text}")))
+            }
             481 | 482 | 502 => Err(NntpError::Auth(format!("{code} {text}"))),
             _ => Err(NntpError::Protocol(format!("{code} {text}"))),
         }
@@ -265,13 +269,43 @@ pub(crate) mod testing {
         articles: Vec<(String, Vec<u8>)>,
         delay: std::time::Duration,
     ) -> (u16, Arc<Mutex<Vec<String>>>) {
+        serve_full(user, password, articles, delay, Vec::new())
+    }
+
+    /// `serve` whose first connections answer the password with the given lines, one each,
+    /// and close; later connections are served.
+    pub fn serve_refusing(
+        user: &'static str,
+        password: &'static str,
+        articles: Vec<(String, Vec<u8>)>,
+        refusals: Vec<&'static str>,
+    ) -> u16 {
+        serve_full(
+            user,
+            password,
+            articles,
+            std::time::Duration::ZERO,
+            refusals,
+        )
+        .0
+    }
+
+    fn serve_full(
+        user: &'static str,
+        password: &'static str,
+        articles: Vec<(String, Vec<u8>)>,
+        delay: std::time::Duration,
+        refusals: Vec<&'static str>,
+    ) -> (u16, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let log = Arc::new(Mutex::new(Vec::new()));
         let articles = Arc::new(articles);
         let requests = log.clone();
         std::thread::spawn(move || {
+            let mut refusals = refusals.into_iter();
             for stream in listener.incoming().flatten() {
+                let refusal = refusals.next();
                 let articles = articles.clone();
                 let requests = requests.clone();
                 std::thread::spawn(move || {
@@ -285,6 +319,11 @@ pub(crate) mod testing {
                         line.clear();
                         let reply: Vec<u8> = if l == format!("AUTHINFO USER {user}") {
                             b"381 password required\r\n".to_vec()
+                        } else if let Some(answer) = refusal
+                            && l.starts_with("AUTHINFO PASS")
+                        {
+                            let _ = w.write_all(format!("{answer}\r\n").as_bytes());
+                            return;
                         } else if l == format!("AUTHINFO PASS {password}") {
                             authed = true;
                             b"281 ok\r\n".to_vec()
@@ -437,6 +476,34 @@ mod tests {
         );
         // Plain text against a TLS port is no greeting either.
         assert!(Conn::open("127.0.0.1", port, false, Duration::from_secs(2)).is_err());
+    }
+
+    #[test]
+    fn a_502_naming_too_many_connections_is_a_limit_not_a_rejected_login() {
+        let port = testing::serve_refusing(
+            "u",
+            "p",
+            Vec::new(),
+            vec![
+                "502 Too Many Connections for this account",
+                "502 access denied",
+                "481 too many connections",
+                "482 rejected",
+            ],
+        );
+        let login = || {
+            Conn::open("127.0.0.1", port, false, Duration::from_secs(5))
+                .unwrap()
+                .login("u", "p")
+                .unwrap_err()
+        };
+        assert_eq!(
+            login(),
+            NntpError::Refused("502 Too Many Connections for this account".into())
+        );
+        assert_eq!(login(), NntpError::Auth("502 access denied".into()));
+        assert_eq!(login(), NntpError::Auth("481 too many connections".into()));
+        assert_eq!(login(), NntpError::Auth("482 rejected".into()));
     }
 
     #[test]
