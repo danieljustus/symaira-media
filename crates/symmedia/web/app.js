@@ -203,6 +203,8 @@ async function followWatchNow(card) {
     }
     if (s?.state === "ready" && s.file_id) return location.assign(`/watch/${s.file_id}`);
     if (s?.state === "ready" && s.title_id) return location.assign(`/titles/${s.title_id}`);
+    // Kept from another device or tab: the page then has nothing left to decide.
+    if (s?.kept && actions) return location.reload();
     if (s) {
       line.textContent = card.dataset[s.state.replace(/_(\w)/g, (_, c) => c.toUpperCase())] || "";
       if (["failed", "not_found", "gone"].includes(s.state)) {

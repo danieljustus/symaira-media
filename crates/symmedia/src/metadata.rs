@@ -332,6 +332,33 @@ fn book_filter(person: Option<&str>) -> String {
 /// of both sources, wanted books start at 0.5 and unrelated ones end at 0.25.
 const BOOK_WORDS: f64 = 0.5;
 
+/// Notes whether the search names this book's title or its authors, and returns whether both
+/// together name enough of it. `by_person`: the search found the author, who may be named
+/// differently on the work.
+fn name_the_match(query: &str, found: &mut Found, names: &[String], by_person: bool) -> bool {
+    let named = |names: &[String]| matching::word_share(query, names) >= BOOK_WORDS;
+    found.extra.by_title = named(names);
+    found.extra.by_author = by_person || named(&found.authors);
+    found.extra.by_title || found.extra.by_author || named(&[names, &found.authors[..]].concat())
+}
+
+/// Original languages of an item from `property` (P364 of films, P407 of books).
+fn languages_of(e: &Value, property: &str) -> Vec<&'static str> {
+    let mut codes = Vec::new();
+    for value in claim_vals(e, property) {
+        for code in value["id"]
+            .as_str()
+            .into_iter()
+            .flat_map(crate::languages::of_wikidata)
+        {
+            if !codes.contains(&code) {
+                codes.push(code);
+            }
+        }
+    }
+    codes
+}
+
 /// Whether an item is a written work somebody may want as a book: the one rule for search,
 /// wishes, a person's titles and matching (#57).
 fn is_book(e: &Value) -> bool {
@@ -366,6 +393,9 @@ fn same_work(a: &Found, b: &Found) -> bool {
                 .any(|x| b.authors.iter().any(|y| same_person(x, y))))
 }
 
+/// How many hits the "Entdecken" search shows.
+pub const DISCOVER_LIMIT: usize = 20;
+
 /// One hit of the "Entdecken" search; it may or may not be in the library.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Found {
@@ -383,12 +413,20 @@ pub struct Found {
 }
 
 /// What the "Entdecken" search reads besides the ids, for display: review scores and age
-/// ratings from Wikidata and TVmaze, and the Open Library id of a book for its cover.
+/// ratings from Wikidata and TVmaze, and the Open Library id of a book for its cover; plus what
+/// the search filters by (#58).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Extra {
     pub scores: Vec<Score>,
     pub ratings: Vec<crate::ratings::Rating>,
     pub openlibrary_id: Option<String>,
+    /// Original language (ISO 639-1; several for a film shot in several); empty when unknown.
+    pub languages: Vec<&'static str>,
+    /// Sitelinks in Wikidata or the TVmaze weight; comparable within one kind only.
+    pub popularity: u32,
+    /// Books: whether the search named the title, and whether it named the author.
+    pub by_title: bool,
+    pub by_author: bool,
 }
 
 /// A review score as the source writes it (`80%`, `73/100`, `8.7/10`).
@@ -816,6 +854,13 @@ impl<'a> Catalog<'a> {
     /// "Entdecken" search (R01, D63): titles from open sources by free text, best first.
     /// Films come from Wikidata, series from TVmaze.
     pub fn discover(&self, query: &str, kind: Kind) -> Result<Vec<Found>, MetaError> {
+        let mut found = self.discover_all(query, kind)?;
+        found.truncate(DISCOVER_LIMIT);
+        Ok(found)
+    }
+
+    /// `discover` before the cut: every candidate the sources gave, for filters and other orders.
+    pub fn discover_all(&self, query: &str, kind: Kind) -> Result<Vec<Found>, MetaError> {
         let mut hits: Vec<(f64, u32, Found)> = Vec::new();
         match kind {
             Kind::Movie => {
@@ -841,7 +886,8 @@ impl<'a> Catalog<'a> {
                             extra: Extra {
                                 scores: review_scores(e),
                                 ratings: crate::ratings::from_entity(e),
-                                openlibrary_id: None,
+                                languages: languages_of(e, "P364"),
+                                ..Extra::default()
                             },
                         },
                     ));
@@ -863,14 +909,13 @@ impl<'a> Catalog<'a> {
                     by_person.extend(self.works_by(person)?);
                 }
                 ids.extend(by_person.iter().cloned());
-                for (found, links, mut names) in self.works(&unique(ids))? {
+                for (mut found, links, names) in self.works(&unique(ids))? {
                     // The person may be named differently on the work than in the query.
                     let theirs = found
                         .wikidata_id
                         .as_ref()
                         .is_some_and(|q| by_person.contains(q));
-                    names.extend(found.authors.iter().cloned());
-                    if !theirs && matching::word_share(query, &names) < BOOK_WORDS {
+                    if !name_the_match(query, &mut found, &names, theirs) {
                         continue;
                     }
                     let title = matching::sim(query, std::slice::from_ref(&found.name));
@@ -879,9 +924,9 @@ impl<'a> Catalog<'a> {
                 }
                 // Works Wikidata has no item for (#47). Optional: when Open Library does not
                 // answer, the Wikidata hits stay.
-                for found in self.openlibrary_books(query).unwrap_or_default() {
-                    let names = [&found.authors[..], std::slice::from_ref(&found.name)].concat();
-                    if matching::word_share(query, &names) >= BOOK_WORDS
+                for mut found in self.openlibrary_books(query).unwrap_or_default() {
+                    let names = [found.name.clone()];
+                    if name_the_match(query, &mut found, &names, false)
                         && !hits.iter().any(|(_, _, known)| same_work(known, &found))
                     {
                         let title = matching::sim(query, std::slice::from_ref(&found.name));
@@ -915,7 +960,13 @@ impl<'a> Catalog<'a> {
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then(b.1.cmp(&a.1))
         });
-        Ok(hits.into_iter().take(20).map(|(_, _, f)| f).collect())
+        Ok(hits
+            .into_iter()
+            .map(|(_, popularity, mut found)| {
+                found.extra.popularity = popularity;
+                found
+            })
+            .collect())
     }
 
     /// Works with this author (P50), best known first.
@@ -1008,6 +1059,7 @@ impl<'a> Catalog<'a> {
                                 .and_then(|v| v.as_str().map(str::to_owned))
                         })
                         .flatten(),
+                    ..Extra::default()
                 },
             });
         }
@@ -1338,6 +1390,7 @@ impl<'a> Catalog<'a> {
                             .first()
                             .and_then(|v| v.as_str())
                             .map(str::to_owned),
+                        languages: languages_of(e, "P407"),
                         ..Extra::default()
                     },
                 };
@@ -1592,6 +1645,11 @@ fn tvmaze_hit(show: &Value, name: String) -> Option<(u32, Found)> {
                         source: "tvmaze",
                         value: format!("{a:.1}/10"),
                     })
+                    .into_iter()
+                    .collect(),
+                languages: show["language"]
+                    .as_str()
+                    .and_then(crate::languages::of_english_name)
                     .into_iter()
                     .collect(),
                 ..Extra::default()

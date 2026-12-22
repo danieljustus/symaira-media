@@ -10,9 +10,11 @@ use serde::Deserialize;
 use symmedia_domain::permissions::{Permission, RequestKind};
 
 use super::pages::{api_form, empty, field};
+use super::search_controls::{self, Address};
 use super::{Ctx, Head, Nav, PageError, icon, shell};
 use crate::downloads::Download;
-use crate::wanted::{DiscoverHit, FormatStatus, Wanted, WishRequest};
+use crate::search_filter::{DiscoverFilter, DiscoverInput};
+use crate::wanted::{DiscoverHit, Discovered, FormatStatus, Wanted, WishRequest};
 use symmedia_domain::books::BookFormat;
 
 #[derive(Deserialize)]
@@ -20,6 +22,13 @@ pub(crate) struct DiscoverQuery {
     q: Option<String>,
     kind: Option<String>,
     series: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct WatchNowQuery {
+    /// From the requests list (#52): offer Keep and Remove instead of waiting for the film.
+    #[serde(default)]
+    decide: bool,
 }
 
 fn status_label(ctx: &Ctx, status: &str) -> &'static str {
@@ -115,9 +124,10 @@ pub(super) fn quality_replacement(ctx: &Ctx, title: i64, file: i64) -> Html {
 
 /// One request button per format a work can still be wished in (D64).
 pub(crate) fn format_requests(ctx: &Ctx, qid: &str, formats: &[FormatStatus]) -> Html {
+    let main = first_free(formats);
     html! {
         @for f in formats {
-            (format_request(ctx, f, html! {
+            (format_request(ctx, f, main == Some(f.format), html! {
                 input type="hidden" name="wikidata_id" value=(qid);
             }))
         }
@@ -132,9 +142,10 @@ pub(crate) fn manual_format_requests(
     formats: &[FormatStatus],
 ) -> Html {
     let authors = serde_json::to_string(authors).unwrap_or_else(|_| "[]".into());
+    let main = first_free(formats);
     html! {
         @for f in formats {
-            (format_request(ctx, f, html! {
+            (format_request(ctx, f, main == Some(f.format), html! {
                 input type="hidden" name="name" value=(name);
                 input type="hidden" name="authors" value=(authors) data-type="json";
             }))
@@ -142,7 +153,24 @@ pub(crate) fn manual_format_requests(
     }
 }
 
-fn format_request(ctx: &Ctx, f: &FormatStatus, ids: Html) -> Html {
+/// The one format whose button is the main action of a card (#51).
+fn first_free(formats: &[FormatStatus]) -> Option<BookFormat> {
+    formats
+        .iter()
+        .find(|f| f.status.is_none())
+        .map(|f| f.format)
+}
+
+/// Class of a button: a card has one main action.
+fn weight(primary: bool) -> &'static str {
+    if primary {
+        "btn primary"
+    } else {
+        "btn secondary"
+    }
+}
+
+fn format_request(ctx: &Ctx, f: &FormatStatus, primary: bool, ids: Html) -> Html {
     let t = ctx.t;
     let label = match f.format {
         BookFormat::Ebook => t.request_ebook,
@@ -158,7 +186,7 @@ fn format_request(ctx: &Ctx, f: &FormatStatus, ids: Html) -> Html {
                     input type="hidden" name="kind" value="book";
                     input type="hidden" name="format" value=(f.format.as_str());
                     (ids)
-                    button.btn.primary type="submit" { (icon("confirm")) (label) }
+                    button class=(weight(primary)) type="submit" { (icon("confirm")) (label) }
                 }))
             }
         }
@@ -268,12 +296,13 @@ fn hit_card(
                         @if watch_now && status == "wanted" && let Some(qid) = &f.wikidata_id { (watch_now_form(ctx, qid)) }
                     }
                     (None, _) if may_request => {
-                        @if watch_now && let Some(qid) = &f.wikidata_id { (watch_now_form(ctx, qid)) }
+                        @let playable = f.wikidata_id.as_ref().filter(|_| watch_now);
+                        @if let Some(qid) = playable { (watch_now_form(ctx, qid)) }
                         (api_form("/api/v1/wanted", "POST", "reload", html! {
                             input type="hidden" name="kind" value=(kind_value(kind));
                             @if let Some(qid) = &f.wikidata_id { input type="hidden" name="wikidata_id" value=(qid); }
                             @if let Some(id) = f.tvmaze_id { input type="hidden" name="tvmaze_id" value=(id) data-type="int"; }
-                            button.btn.primary type="submit" { (icon("confirm")) (t.request_action) }
+                            button class=(weight(playable.is_none())) type="submit" { (icon("confirm")) (t.request_action) }
                             details {
                                 summary { (if ctx.lang == super::Lang::De { "Anfrageoptionen" } else { "Request options" }) }
                                 label {
@@ -301,6 +330,7 @@ fn hit_card(
 pub(crate) async fn discover(
     ctx: Ctx,
     Query(query): Query<DiscoverQuery>,
+    Query(mut input): Query<DiscoverInput>,
 ) -> Result<Response, PageError> {
     let t = ctx.t;
     let caller = ctx.caller()?;
@@ -361,24 +391,54 @@ pub(crate) async fn discover(
         && ctx.has(Permission::RequestAutoMovie)
         && crate::watch_now::available(&ctx.state);
     let q = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
-    let (hits, error) = match q {
-        Some(q) => match crate::wanted::discover_hits(&ctx.state, &caller.effective, q, kind).await
-        {
-            Ok(hits) => (hits, None),
-            Err(e) => (Vec::new(), Some(e.code())),
-        },
-        None => (Vec::new(), None),
+    // Kept from the Books tab, where it means something.
+    if kind != RequestKind::Book {
+        input.match_in = None;
+    }
+    let parsed = DiscoverFilter::parse(&input, kind);
+    let invalid = parsed.is_err();
+    let filter = parsed.unwrap_or_default();
+    let (found, error) = match q {
+        Some(q) => {
+            let rights = &caller.effective;
+            match crate::wanted::discover_hits(&ctx.state, rights, q, kind, filter).await {
+                Ok(found) => (found, None),
+                Err(e) => (Discovered::default(), Some(e.code())),
+            }
+        }
+        None => (Discovered::default(), None),
     };
+    let hits = &found.hits;
     let kind_value = kind_value(kind);
-    let tab = |value: &str, label: &str| {
-        let href = match q {
-            Some(q) => format!(
-                "/discover?kind={value}&q={}",
-                crate::access::encode_component(q)
-            ),
-            None => format!("/discover?kind={value}"),
-        };
-        html! { a href=(href) aria-current=[(kind_value == value).then_some("page")] { (label) } }
+    let address = Address::new(
+        "/discover",
+        &[
+            ("kind", Some(kind_value)),
+            ("q", q),
+            ("sort", input.sort.as_deref()),
+            ("year_from", input.year_from.as_deref()),
+            ("year_to", input.year_to.as_deref()),
+            ("language", input.language.as_deref()),
+            ("match", input.match_in.as_deref()),
+            ("status", input.status.as_deref()),
+        ],
+    );
+    let active = search_controls::discover_active(&ctx, &filter);
+    let tab = |value: &'static str, label: &str| {
+        let mut changes = vec![("kind", Some(value))];
+        if value != "book" {
+            changes.push(("match", None));
+        }
+        html! {
+            a href=(address.with(&changes)) aria-current=[(kind_value == value).then_some("page")] { (label) }
+        }
+    };
+    let count = match (hits.len(), ctx.lang == super::Lang::De) {
+        (crate::metadata::DISCOVER_LIMIT, true) => format!("Erste {} Treffer", hits.len()),
+        (crate::metadata::DISCOVER_LIMIT, false) => format!("First {} hits", hits.len()),
+        (n, true) => format!("{n} Treffer"),
+        (1, false) => "1 hit".to_owned(),
+        (n, false) => format!("{n} hits"),
     };
     let content = html! {
         div.toolbar {
@@ -387,10 +447,13 @@ pub(crate) async fn discover(
                 (tab("series", t.filter_series))
                 @if books { (tab("book", t.filter_books)) }
             }
-            form.search role="search" method="get" action="/discover" {
+            form.search-form role="search" method="get" action="/discover" {
                 input type="hidden" name="kind" value=(kind_value);
-                input type="search" name="q" value=[q] placeholder=(t.discover_placeholder) aria-label=(t.search) minlength="2" maxlength="200";
-                button.btn.secondary type="submit" { (icon("search")) (t.search) }
+                div.search {
+                    input type="search" name="q" value=[q] placeholder=(t.discover_placeholder) aria-label=(t.search) minlength="2" maxlength="200";
+                    button.btn.secondary type="submit" { (icon("search")) (t.search) }
+                }
+                (search_controls::discover(&ctx, &filter, kind == RequestKind::Book, !active.is_empty()))
             }
         }
         @if let Some(code) = error {
@@ -399,17 +462,22 @@ pub(crate) async fn discover(
                 p { (t.errors.iter().find(|(c, _)| *c == code).map_or(t.error_generic, |(_, m)| m)) }
             }
         }
+        @if invalid { (search_controls::invalid(&ctx)) }
+        @if q.is_some() && error.is_none() { (search_controls::chips(&ctx, &address, &active, &count)) }
+        (search_controls::left_out(&ctx, found.unknown))
         @if q.is_none() {
             (empty("search", t.discover_title, t.discover_hint, None))
+        } @else if hits.is_empty() && error.is_none() && !active.is_empty() {
+            (search_controls::empty_filtered(&ctx, &address, &active))
         } @else if hits.is_empty() && error.is_none() {
             (empty("search", t.empty_no_results_title, t.discover_empty, None))
         } @else {
             div.grid {
-                @for hit in &hits { (hit_card(&ctx, hit, kind, may_request, watch_now)) }
+                @for hit in hits { (hit_card(&ctx, hit, kind, may_request, watch_now)) }
             }
         }
         @if kind == RequestKind::Book && let Some(q) = q {
-            (book_by_name(&ctx, q, &formats, hits.is_empty()))
+            (book_by_name(&ctx, q, &formats, hits.is_empty() && active.is_empty()))
         }
     };
     Ok(shell(
@@ -529,6 +597,8 @@ fn wish_row(ctx: &Ctx, w: &Wanted, download: Option<&Download>, by: bool) -> Htm
     let t = ctx.t;
     let de = ctx.lang == super::Lang::De;
     let manager = ctx.has(Permission::AcquisitionManage);
+    // "Watch Now" (D108): the wish ends on its own; its page offers Keep and Remove (#52).
+    let watching = w.watch_now && matches!(w.state.as_str(), "monitored" | "downloading");
     html! {
         li {
             div {
@@ -553,11 +623,23 @@ fn wish_row(ctx: &Ctx, w: &Wanted, download: Option<&Download>, by: bool) -> Htm
                     }
                     @if by { " · " (t.requested_by) " " (w.requested_by.as_deref().unwrap_or("–")) }
                 }
+                @if watching {
+                    p.caption {
+                        span.badge { (if de { "Nur zum Schauen" } else { "Only to watch" }) } " "
+                        (if de { "Wird nach einem Tag entfernt, wenn niemand den Film behält." }
+                         else { "Removed after a day unless somebody keeps it." })
+                    }
+                }
                 @if let Some(d) = download.filter(|d| d.state == "downloading" && d.progress > 0.0) {
                     progress value=(format!("{:.3}", d.progress)) max="1" {}
                 }
             }
             div.actions {
+                @if watching {
+                    a.btn.secondary.small href=(format!("/watch-now/{}?decide=true", w.id)) {
+                        (if de { "Behalten oder entfernen" } else { "Keep or remove" })
+                    }
+                }
                 @if let Some(id) = w.title_id {
                     a.btn.secondary.small href=(format!("/titles/{id}")) {
                         (icon("play"))
@@ -713,7 +795,11 @@ pub(crate) async fn requests(ctx: Ctx) -> Result<Response, PageError> {
 }
 
 /// `/watch-now/{id}`: follows a watch-now wish until the film plays (D108); app.js polls.
-pub(crate) async fn watch_now(ctx: Ctx, Path(key): Path<String>) -> Result<Response, PageError> {
+pub(crate) async fn watch_now(
+    ctx: Ctx,
+    Path(key): Path<String>,
+    Query(query): Query<WatchNowQuery>,
+) -> Result<Response, PageError> {
     let id = super::parse_id(&ctx, &key)?;
     let de = ctx.lang == super::Lang::De;
     let name: Option<String> = ctx.store(|s| {
@@ -726,29 +812,85 @@ pub(crate) async fn watch_now(ctx: Ctx, Path(key): Path<String>) -> Result<Respo
             .optional()?)
     })?;
     let name = name.ok_or_else(|| ctx.not_found())?;
+    let status = crate::watch_now::status_of(&ctx.state, id)
+        .map_err(|e| ctx.err(e.status(), e.code()))?
+        .ok_or_else(|| ctx.not_found())?;
+    let state = status["state"].as_str().unwrap_or_default();
+    // A normal wish followed from here (#51): it stays anyway and nothing here can end it.
+    let kept = status["kept"] == true;
+    let decide = query.decide && !kept && state != "gone";
     let text = |de_text: &'static str, en: &'static str| if de { de_text } else { en };
+    let searching = text(
+        "Suche eine passende Version …",
+        "Looking for a suitable release …",
+    );
+    let loading = text("Gleich geht es los …", "Starting shortly …");
+    let not_found = if kept {
+        text(
+            "Noch keine Version gefunden, die sich sofort abspielen lässt. Der Server sucht weiter.",
+            "No release found yet that plays right away. The server keeps looking.",
+        )
+    } else {
+        text(
+            "Keine Version gefunden, die sich sofort abspielen lässt.",
+            "No release found that plays right away.",
+        )
+    };
+    let failed = text(
+        "Diese Version lässt sich erst später abspielen.",
+        "This release can only be played later.",
+    );
+    let gone = text("Der Film wurde entfernt.", "The film was removed.");
+    let now = match state {
+        "loading" if decide => text("Der Film wird vorbereitet.", "The film is being prepared."),
+        "ready" if decide => text("Der Film ist bereit.", "The film is ready."),
+        "not_found" => not_found,
+        "failed" => failed,
+        "gone" => gone,
+        _ => searching,
+    };
     let content = html! {
-        section.card #watch-now data-watch-now=(id)
-            data-searching=(text("Suche eine passende Version …", "Looking for a suitable release …"))
-            data-loading=(text("Gleich geht es los …", "Starting shortly …"))
-            data-not-found=(text("Keine Version gefunden, die sich sofort abspielen lässt.", "No release found that plays right away."))
-            data-failed=(text("Diese Version lässt sich erst später abspielen.", "This release can only be played later."))
-            data-gone=(text("Der Film wurde entfernt.", "The film was removed.")) {
+        // Deciding does not follow the wish: a film that is ready would open the player.
+        section.card #watch-now data-watch-now=[(!decide).then_some(id)]
+            data-searching=(searching)
+            data-loading=(loading)
+            data-not-found=(not_found)
+            data-failed=(failed)
+            data-gone=(gone) {
             h2.card-heading { (name) }
-            p.watch-now-state role="status" aria-live="polite" {
-                (text("Suche eine passende Version …", "Looking for a suitable release …"))
-            }
-            p.caption {
-                (text("Der Film bleibt nur, wenn du ihn danach auf seiner Seite behältst.",
-                      "The film stays only if you keep it on its page afterwards."))
-            }
-            div.toolbar.watch-now-actions hidden {
-                (api_form(&format!("/api/v1/watch-now/{id}/keep"), "POST", "/requests", html! {
-                    button.btn.primary type="submit" { (icon("confirm")) (text("Stattdessen anfragen", "Request it instead")) }
-                }))
-                (api_form(&format!("/api/v1/watch-now/{id}"), "DELETE", "/discover", html! {
-                    button.btn.secondary type="submit" { (icon("close")) (text("Abbrechen", "Cancel")) }
-                }))
+            p.watch-now-state role="status" aria-live="polite" { (now) }
+            @if kept {
+                p.caption { (text("Der Film ist angefragt und bleibt.", "The film is requested and stays.")) }
+                div.toolbar {
+                    a.btn.secondary href="/requests" { (text("Zu den Anfragen", "Back to the requests")) }
+                }
+            } @else {
+                p.caption {
+                    @if decide {
+                        (text("Er wird nach einem Tag entfernt, wenn niemand ihn behält.",
+                              "It is removed after a day unless somebody keeps it."))
+                    } @else {
+                        (text("Der Film bleibt nur, wenn du ihn danach auf seiner Seite behältst.",
+                              "The film stays only if you keep it on its page afterwards."))
+                    }
+                }
+                div.toolbar.watch-now-actions hidden[!decide] {
+                    (api_form(&format!("/api/v1/watch-now/{id}/keep"), "POST", "/requests", html! {
+                        button.btn.primary type="submit" {
+                            (icon("confirm"))
+                            (if decide { text("Behalten", "Keep") } else { text("Stattdessen anfragen", "Request it instead") })
+                        }
+                    }))
+                    (api_form(&format!("/api/v1/watch-now/{id}"), "DELETE", if decide { "/requests" } else { "/discover" }, html! {
+                        button.btn.secondary type="submit" {
+                            (icon("close"))
+                            (if decide { text("Entfernen", "Remove") } else { text("Abbrechen", "Cancel") })
+                        }
+                    }))
+                    @if decide && state == "ready" {
+                        a.btn.secondary href=(format!("/watch-now/{id}")) { (icon("play")) (watch_now_label(&ctx)) }
+                    }
+                }
             }
         }
     };
@@ -770,6 +912,231 @@ mod tests {
 
     use crate::server::router;
     use crate::server::testing::*;
+
+    /// A film made to be watched now, a lasting wish for another, and a session.
+    async fn two_wishes() -> (
+        tempfile::TempDir,
+        crate::server::AppState,
+        axum::Router,
+        String,
+    ) {
+        let (dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO wanted (id, kind, name, wikidata_id, state, watch_now, created_at,
+                        updated_at) VALUES
+                        (1, 'movie', 'Nur heute', 'Q1', 'monitored', 1, 0, 0),
+                        (2, 'movie', 'Für immer', 'Q2', 'monitored', 0, 0, 0);",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        (dir, state, app, owner)
+    }
+
+    fn speak(state: &crate::server::AppState, language: &str) {
+        state
+            .with_store(|s| {
+                s.conn().execute(
+                    "INSERT INTO server_setting (key, value) VALUES ('language', ?1)
+                     ON CONFLICT (key) DO UPDATE SET value = ?1",
+                    [language],
+                )
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    /// #51: a wish that stays offers no action that would fail; one made to watch keeps both.
+    #[tokio::test]
+    async fn watch_now_page_tells_a_kept_wish_apart() {
+        let (_dir, state, app, owner) = two_wishes().await;
+        for (language, keep, cancel, hint, stays) in [
+            (
+                "de",
+                "Stattdessen anfragen",
+                "Abbrechen",
+                "Der Film bleibt nur",
+                "Der Film ist angefragt und bleibt.",
+            ),
+            (
+                "en",
+                "Request it instead",
+                "Cancel",
+                "The film stays only",
+                "The film is requested and stays.",
+            ),
+        ] {
+            speak(&state, language);
+            let (_, new) = page(&app, "/watch-now/1", Some(&owner)).await;
+            let (_, kept) = page(&app, "/watch-now/2", Some(&owner)).await;
+            for text in [keep, hint, "/api/v1/watch-now/"] {
+                assert!(new.contains(text), "{text}");
+                assert!(!kept.contains(text), "{text}");
+            }
+            // Dialogs of every page have a "Cancel" too, so only the new wish is asked.
+            assert!(new.contains(cancel));
+            assert!(kept.contains(stays) && !new.contains(stays));
+            assert!(kept.contains(r#"<a class="btn secondary" href="/requests">"#));
+            assert!(kept.contains(r#"data-watch-now="2""#), "still followed");
+        }
+    }
+
+    /// #52: the list marks the film that goes again and leads to Keep and Remove; kept, it reads
+    /// like any other wish.
+    #[tokio::test]
+    async fn requests_page_marks_films_fetched_only_to_watch() {
+        let (_dir, state, app, owner) = two_wishes().await;
+        let row = |markup: &str, name: &str| {
+            let start = markup.find(name).unwrap();
+            markup[start..start + markup[start..].find("</li>").unwrap()].to_owned()
+        };
+        for (language, label, end) in [
+            ("de", "Nur zum Schauen", "Wird nach einem Tag entfernt"),
+            ("en", "Only to watch", "Removed after a day"),
+        ] {
+            speak(&state, language);
+            let (_, markup) = page(&app, "/requests", Some(&owner)).await;
+            let marked = row(&markup, "Nur heute");
+            assert!(marked.contains(label) && marked.contains(end));
+            assert!(marked.contains("/watch-now/1?decide=true"));
+            let lasting = row(&markup, "Für immer");
+            assert!(!lasting.contains(label) && !lasting.contains("/watch-now/"));
+        }
+        let (_, markup) = page(&app, "/watch-now/1?decide=true", Some(&owner)).await;
+        assert!(markup.contains("Keep") && markup.contains("Remove"));
+        assert!(!markup.contains("data-watch-now="), "does not jump away");
+
+        let keep = request(
+            "POST",
+            "/api/v1/watch-now/1/keep",
+            Some(&owner),
+            serde_json::json!(null),
+        );
+        assert_eq!(send(&app, keep).await.0, StatusCode::OK);
+        let (_, markup) = page(&app, "/requests", Some(&owner)).await;
+        assert!(!markup.contains("Only to watch"));
+    }
+
+    /// #59: the address carries every choice, tabs keep what the next kind has, chips drop one
+    /// filter each, and a wrong value is said instead of failing the page.
+    #[tokio::test]
+    async fn discover_keeps_sort_and_filters_in_the_address() {
+        let (_dir, state) = state();
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO library (name, kind, path, created_at) VALUES ('B', 'book', '/b', 0)",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        speak(&state, "de");
+        let app = router(state.with_metadata(std::sync::Arc::new(Nothing)));
+        let owner = owner_token(&app).await;
+        let (_, plain) = page(&app, "/discover?kind=book&q=Harbor", Some(&owner)).await;
+        assert!(plain.contains(r#"<select name="sort">"#));
+        assert!(
+            plain.contains("<details><summary>Filter</summary>"),
+            "closed"
+        );
+        assert!(!plain.contains(r#"class="chips""#));
+        assert!(plain.contains(r#"<select name="match">"#));
+
+        let uri = "/discover?kind=book&q=Harbor&sort=newest&year_from=1990&language=de&match=title&status=new";
+        let (_, markup) = page(&app, uri, Some(&owner)).await;
+        assert!(markup.contains("<details open><summary>Filter</summary>"));
+        assert!(markup.contains(r#"<option value="newest" selected>"#));
+        assert!(markup.contains(r#"<option value="de" selected>Deutsch</option>"#));
+        for (chip, href) in [
+            (
+                "Ab 1990",
+                "/discover?kind=book&amp;q=Harbor&amp;sort=newest&amp;language=de&amp;match=title&amp;status=new",
+            ),
+            (
+                "Originalsprache: Deutsch",
+                "/discover?kind=book&amp;q=Harbor&amp;sort=newest&amp;year_from=1990&amp;match=title&amp;status=new",
+            ),
+        ] {
+            assert!(
+                markup.contains(&format!(
+                    r#"href="{href}" aria-label="Filter entfernen: {chip}""#
+                )),
+                "{chip}"
+            );
+        }
+        assert!(markup.contains(
+            r#"href="/discover?kind=book&amp;q=Harbor&amp;sort=newest">Filter zurücksetzen"#
+        ));
+        assert!(markup.contains("Kein Treffer mit diesen Filtern"));
+        // Films have no "search in"; the rest goes along.
+        assert!(markup.contains(r#"href="/discover?kind=movie&amp;q=Harbor&amp;sort=newest&amp;year_from=1990&amp;language=de&amp;status=new""#));
+
+        let (status, markup) = page(
+            &app,
+            "/discover?kind=movie&q=Harbor&year_from=abc",
+            Some(&owner),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(markup.contains("Diese Filter gibt es so nicht"));
+        // Left over from the Books tab.
+        let (_, markup) = page(
+            &app,
+            "/discover?kind=movie&q=Harbor&match=title",
+            Some(&owner),
+        )
+        .await;
+        assert!(!markup.contains("Diese Filter gibt es so nicht"));
+    }
+
+    /// Sources that answer and know nothing.
+    struct Nothing;
+
+    impl crate::metadata::Http for Nothing {
+        fn get_json(
+            &self,
+            _: &str,
+            _: &[(&str, String)],
+        ) -> Result<Option<serde_json::Value>, crate::metadata::MetaError> {
+            Ok(Some(
+                serde_json::json!({"search": [], "query": {"search": []}, "docs": []}),
+            ))
+        }
+    }
+
+    /// #60: the library page sorts, narrows by year and keeps both when the kind changes.
+    #[tokio::test]
+    async fn library_page_sorts_and_narrows_by_year() {
+        let (_dir, state) = state();
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO library (id, name, kind, path, created_at) VALUES (1, 'A', 'movie', '/a', 0);
+                     INSERT INTO title (id, kind, name, year, created_at, updated_at) VALUES
+                        (1, 'movie', 'Anker', 1990, 0, 0), (2, 'movie', 'Boje', 2010, 0, 0);
+                     INSERT INTO media_file (library_id, rel_path, size, mtime, scanned_at, title_id)
+                        VALUES (1, '1.mkv', 1, 0, 0, 1), (1, '2.mkv', 1, 0, 0, 2);",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        speak(&state, "de");
+        let app = router(state);
+        let owner = owner_token(&app).await;
+        let (_, plain) = page(&app, "/", Some(&owner)).await;
+        assert!(plain.find("Anker") < plain.find("Boje"));
+        assert!(plain.contains(r#"<details class="search-options"><summary>"#));
+        let (_, newest) = page(&app, "/?sort=newest", Some(&owner)).await;
+        assert!(newest.find("Boje") < newest.find("Anker"));
+        let (_, late) = page(&app, "/?sort=newest&year_from=2000", Some(&owner)).await;
+        assert!(late.contains("Boje") && !late.contains("Anker"));
+        assert!(late.contains(r#"href="/?kind=movie&amp;sort=newest&amp;year_from=2000""#));
+        assert!(late.contains(r#"href="/?sort=newest">Filter zurücksetzen"#));
+    }
 
     /// A monitored wish shows when it was last searched and what the search found (#91), so an
     /// empty result is visible instead of a wish that silently waits.

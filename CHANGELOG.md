@@ -36,9 +36,44 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   Library knows, and "Book not listed?" requests a book by title, author and format. The search
   then looks for exactly that title and author. `POST /api/v1/wanted` takes `name` and `authors`
   for books instead of `wikidata_id`; migration 0059 (#47).
+- Sort and filter in Discover: by popularity, year or title, from and to a year, by original
+  language, without what is already here or requested, and for books only in the title or only the
+  author. The filters look at every hit of the sources, not only the 20 shown, and say how many
+  were left out because their year or language is unknown. `GET /api/v1/discover` takes `sort`,
+  `year_from`, `year_to`, `match`, `language` and `status`; the web page keeps all of it in the
+  address (#58, #59).
+- Sort and filter in the library: best match, recently added, newest, oldest or name, and a range
+  of years, in the web and in `GET /api/v1/titles` (`sort`, `year_from`, `year_to`). `GET
+  /api/v1/me` says `search_filters: true` (#60).
+
+- Access from outside is easier to set up: the Server page says when remote access is on without
+  an address, and the owner checks the saved address with one button that tells this server,
+  another server, a login portal and silence apart (#36).
+- `symmedia serve` in a container says why apps cannot find it over Bonjour and how to change that;
+  `deploy/compose.yaml` and the installation guide show host networking (#43).
+- The apps name a login portal in front of the server instead of an unclear error (#35), and keep
+  the address used from outside right when pairing (#37).
+
+### Changed
+
+- A search in the library shows the best match first instead of the alphabet; `sort=name` brings
+  the old order back, also for `GET /api/v1/titles?q=` (#60).
 
 ### Fixed
 
+- "Watch Now" on a film that is already requested no longer offers to request or cancel it, says
+  that the film stays and leads back to the requests. A card in Discover has one main button (#51).
+- The requests list marks films fetched only to watch, says that they go after a day and leads to
+  "Keep" and "Remove"; `GET /api/v1/requests` carries `watch_now` (#52).
+- The address from outside looks like every other field, and the storage table on Services wraps on
+  phones instead of scrolling sideways out of reach of the keyboard (#54).
+- A single refused request (HTTP 401 or 403) pauses an indexer for 15 minutes instead of a day;
+  the day follows once the indexer names wrong credentials, refuses `t=caps` too, or refuses three
+  times in a row (#48).
+- A news server no longer stays marked as failing after one refused connection while its downloads
+  go through; "too many connections" at sign-in counts as a limit, not as a wrong password (#34).
+- The automatic search leaves 3D versions out when a film is wished; picking one by hand still
+  works (#45).
 - The Books tab of Discover no longer lists scientific articles, theses, blog posts and other
   things with an author that are not books, nor books whose title and authors have little to do
   with the search. They no longer use up places in the results, cannot be requested by their

@@ -146,6 +146,77 @@ fn path_parameters(route: &str) -> Value {
     json!(parameters)
 }
 
+/// Query parameters by route: name, allowed values (none: free text or a number) and meaning.
+type QueryParameter = (&'static str, &'static [&'static str], &'static str);
+const QUERY_PARAMETERS: &[(&str, &[QueryParameter])] = &[
+    (
+        "/api/v1/discover",
+        &[
+            ("q", &[], "Search text, 2 to 200 characters. Required."),
+            ("kind", &["movie", "series", "book"], "Default `movie`."),
+            (
+                "sort",
+                &["relevance", "popularity", "newest", "oldest", "title"],
+                "Default `relevance`. Hits without a year come last when sorting by year.",
+            ),
+            YEAR_FROM,
+            YEAR_TO,
+            (
+                "match",
+                &["any", "title", "author"],
+                "Books only: where the search text must match. Default `any`.",
+            ),
+            (
+                "language",
+                &[],
+                "Original language as ISO 639-1 code; says nothing about translations.",
+            ),
+            (
+                "status",
+                &["any", "new"],
+                "`new`: neither in the library nor requested; a book while a format is free.",
+            ),
+        ],
+    ),
+    (
+        "/api/v1/titles",
+        &[
+            ("q", &[], "Search text."),
+            ("kind", &["movie", "series", "book"], "Default: every kind."),
+            (
+                "sort",
+                &["relevance", "added", "newest", "oldest", "name"],
+                "Default `relevance` with `q`, `name` without.",
+            ),
+            YEAR_FROM,
+            YEAR_TO,
+        ],
+    ),
+];
+const YEAR_FROM: QueryParameter = (
+    "year_from",
+    &[],
+    "First year, inclusive. Without a known year a hit is left out.",
+);
+const YEAR_TO: QueryParameter = ("year_to", &[], "Last year, inclusive.");
+
+fn query_parameters(method: &str, route: &str) -> Vec<Value> {
+    QUERY_PARAMETERS
+        .iter()
+        .filter(|(r, _)| method == "GET" && *r == route)
+        .flat_map(|(_, parameters)| *parameters)
+        .map(|(name, values, description)| {
+            let schema = match (*name, values.is_empty()) {
+                ("year_from" | "year_to", _) => json!({ "type": "integer" }),
+                (_, true) => json!({ "type": "string" }),
+                (_, false) => json!({ "type": "string", "enum": values }),
+            };
+            json!({ "name": name, "in": "query", "required": false,
+                "schema": schema, "description": description })
+        })
+        .collect()
+}
+
 /// The error answers every route shares, kept in `components.responses` so the document stays
 /// small and one wording change touches one place.
 fn shared_responses() -> Map<String, Value> {
@@ -231,7 +302,11 @@ fn responses(method: &str, route: &str, access: Access, golden: Option<&Golden>)
     if route.contains('{') {
         responses.insert("404".to_owned(), error_response("NotFound"));
     }
-    if method == "POST" || method == "PATCH" || method == "PUT" {
+    if method == "POST"
+        || method == "PATCH"
+        || method == "PUT"
+        || !query_parameters(method, route).is_empty()
+    {
         responses.insert("400".to_owned(), error_response("InvalidRequest"));
     }
     Value::Object(responses)
@@ -362,9 +437,12 @@ pub fn document(golden: &[Golden]) -> Value {
             operation.insert("x-symmedia-child-denied".to_owned(), json!(true));
         }
         operation.insert("security".to_owned(), security(*access));
-        let parameters = path_parameters(route);
-        if route.contains('{') {
-            operation.insert("parameters".to_owned(), parameters);
+        let mut parameters = path_parameters(route);
+        if let Some(all) = parameters.as_array_mut() {
+            all.extend(query_parameters(method, route));
+            if !all.is_empty() {
+                operation.insert("parameters".to_owned(), parameters);
+            }
         }
         operation.insert(
             "responses".to_owned(),
@@ -468,6 +546,38 @@ mod tests {
     const OWNER: &str = "fixture-session-000000000000000000000000";
     const PASSWORD: &str = "fixture-password";
 
+    /// Knows one film for the search "Harbor" and is offline for everything else.
+    struct OneFilm;
+
+    impl crate::metadata::Http for OneFilm {
+        fn get_json(
+            &self,
+            url: &str,
+            params: &[(&str, String)],
+        ) -> Result<Option<Value>, crate::metadata::MetaError> {
+            let has = |k: &str, v: &str| params.iter().any(|(n, p)| *n == k && p.contains(v));
+            let item =
+                |id: &str| json!([{ "mainsnak": { "datavalue": { "value": { "id": id } } } }]);
+            if has("search", "Harbor") {
+                Ok(Some(json!({ "search": [{ "id": "Q900001" }] })))
+            } else if has("srsearch", "Harbor") {
+                Ok(Some(json!({ "query": { "search": [] } })))
+            } else if params.iter().any(|(k, v)| *k == "ids" && v == "Q900001") {
+                Ok(Some(json!({ "entities": { "Q900001": {
+                    "labels": { "de": { "value": "Harbor Lights" } },
+                    "claims": {
+                        "P31": item("Q11424"),
+                        "P364": item("Q1860"),
+                        "P577": [{ "mainsnak": { "datavalue":
+                            { "value": { "time": "+2019-05-01T00:00:00Z" } } } }],
+                    },
+                } } })))
+            } else {
+                crate::metadata::Offline.get_json(url, params)
+            }
+        }
+    }
+
     /// The in-process server with a small library: two films, one series with an episode, one
     /// book with a reading position and an annotation, plus progress, history, a star and a
     /// watchlist entry. Metadata is offline, so nothing leaves the machine.
@@ -479,7 +589,9 @@ mod tests {
     impl World {
         fn seed() -> Self {
             let (dir, state) = state();
-            let state = state.with_data_dir(dir.path().to_path_buf());
+            let state = state
+                .with_data_dir(dir.path().to_path_buf())
+                .with_metadata(std::sync::Arc::new(OneFilm));
             let hash = crate::auth::hash_password(PASSWORD).unwrap();
             state
                 .with_store(|s| {
@@ -554,6 +666,19 @@ mod tests {
                     s.set_stars(1, 2, 4.0)?;
                     s.add_to_watchlist(1, 2)?;
                     s.record_manual_view(1, 2, 1700000000)?;
+                    // A lasting wish and one made only to watch the film now (#52).
+                    s.conn().execute_batch(
+                        r#"INSERT INTO command (id, kind, payload, reason, state, account_id,
+                                created_at, decided_by, decided_at) VALUES
+                            (1, 'wanted', '{"kind":"movie","name":"Harbor Lights","year":2019,"wikidata_id":"Q900001"}',
+                                '', 'executed', 1, 1700000000, 1, 1700000000),
+                            (2, 'wanted', '{"kind":"movie","name":"Night Train","year":2021,"wikidata_id":"Q900002"}',
+                                '', 'executed', 1, 1700000000, 1, 1700000000);
+                         INSERT INTO wanted (kind, name, year, wikidata_id, account_id, command_id,
+                                watch_now, created_at, updated_at) VALUES
+                            ('movie', 'Harbor Lights', 2019, 'Q900001', 1, 1, 0, 1700000000, 1700000000),
+                            ('movie', 'Night Train', 2021, 'Q900002', 1, 2, 1, 1700000000, 1700000000);"#,
+                    )?;
                     Ok::<_, StoreError>(())
                 })
                 .unwrap()
@@ -638,6 +763,13 @@ mod tests {
             .await;
         recorder
             .get("titles_search", "/api/v1/titles", "/api/v1/titles?q=Sintel")
+            .await;
+        recorder
+            .get(
+                "discover",
+                "/api/v1/discover",
+                "/api/v1/discover?q=Harbor&kind=movie&sort=newest&year_from=2010&language=en",
+            )
             .await;
         recorder
             .get("title_detail", "/api/v1/titles/{key}", "/api/v1/titles/1")

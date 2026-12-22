@@ -9,6 +9,7 @@ use maud::{Html, html};
 use serde::Deserialize;
 use symmedia_domain::permissions::Permission;
 
+use super::search_controls::{self, Address};
 use super::{
     Ctx, Head, Lang, Nav, PageError, bare, duration, icon, parse_id, redirect, safe_next, shell,
     time,
@@ -19,6 +20,7 @@ use crate::invitations::InvitationState;
 use crate::library::Library;
 use crate::playback::Progress;
 use crate::probe::StreamKind;
+use crate::search_filter::TitleFilter;
 
 /// Form with a status line; app.js sends it as JSON to `api` (D18).
 pub(crate) fn api_form(api: &str, method: &str, next: &str, body: Html) -> Html {
@@ -78,6 +80,9 @@ fn episode_label(ctx: &Ctx, season: Option<u32>, episode: Option<u32>) -> Option
 pub(crate) struct LibraryQuery {
     kind: Option<String>,
     q: Option<String>,
+    sort: Option<String>,
+    year_from: Option<String>,
+    year_to: Option<String>,
 }
 
 pub(crate) async fn library(
@@ -99,11 +104,27 @@ pub(crate) async fn library(
     // and narrows by format (D107).
     let books_kind = matches!(kind, Some("book" | "ebook" | "audiobook"));
     let q = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
+    let parsed = TitleFilter::parse(&query.sort, &query.year_from, &query.year_to);
+    let invalid = parsed.is_err();
+    let order = parsed.unwrap_or_default();
+    let address = Address::new(
+        "/",
+        &[
+            ("kind", kind),
+            ("q", q),
+            ("sort", query.sort.as_deref()),
+            ("year_from", query.year_from.as_deref()),
+            ("year_to", query.year_to.as_deref()),
+        ],
+    );
+    let active = search_controls::library_active(&ctx, &order);
+    // The shelf of started titles belongs to the plain page only.
+    let plain = kind.is_none() && q.is_none() && order == TitleFilter::default();
     let profile = caller.profile;
     let manage = ctx.has(Permission::ServerManage);
     let (libraries, mut titles, items, books, unmatched, posters_missing) = ctx.store(|s| {
         let (items, books) = match profile {
-            Some(p) if kind.is_none() && q.is_none() => (
+            Some(p) if plain => (
                 s.continue_watching(p, &caller.effective)?,
                 s.continue_books(p, &caller.effective)?,
             ),
@@ -115,7 +136,7 @@ pub(crate) async fn library(
         };
         Ok((
             s.list_libraries(scope)?,
-            s.titles(&caller.effective, title_kind, q)?,
+            s.search_titles(&caller.effective, title_kind, q, order)?,
             items,
             books,
             s.unmatched_file_count(scope)?,
@@ -129,11 +150,8 @@ pub(crate) async fn library(
     }
     // Areas only for kinds the caller has a visible library of (D61).
     let has_kind = |k: crate::library::LibraryKind| libraries.iter().any(|l| l.kind == k);
-    let filter = |value: Option<&str>, label: &str, current: bool| {
-        let href = match value {
-            Some(k) => format!("/?kind={k}"),
-            None => "/".to_owned(),
-        };
+    let filter = |value: Option<&'static str>, label: &str, current: bool| {
+        let href = address.with(&[("kind", value)]);
         html! { a href=(href) aria-current=[current.then_some("page")] { (label) } }
     };
     // Empty-state folders in the order of the filter above (D61).
@@ -156,10 +174,13 @@ pub(crate) async fn library(
                     (filter(Some("audiobook"), t.listen, kind == Some("audiobook")))
                 }
             }
-            form.search role="search" method="get" action="/" {
+            form.search-form role="search" method="get" action="/" {
                 @if let Some(k) = kind { input type="hidden" name="kind" value=(k); }
-                input type="search" name="q" value=[q] placeholder=(t.search_placeholder) aria-label=(t.search);
-                button.btn.secondary type="submit" { (icon("search")) (t.search) }
+                div.search {
+                    input type="search" name="q" value=[q] placeholder=(t.search_placeholder) aria-label=(t.search);
+                    button.btn.secondary type="submit" { (icon("search")) (t.search) }
+                }
+                (search_controls::library(&ctx, &order, q.is_some()))
             }
             // One group, so the links wrap together instead of spreading over the row.
             div.actions {
@@ -170,6 +191,8 @@ pub(crate) async fn library(
                 }
             }
         }
+        @if invalid { (search_controls::invalid(&ctx)) }
+        (search_controls::chips(&ctx, &address, &active, &format!("{} {}", titles.len(), t.titles)))
         @if !items.is_empty() {
             h2.section-label { (t.continue_watching) }
             div.grid {
@@ -205,7 +228,9 @@ pub(crate) async fn library(
                 (empty("folder", t.empty_no_library_title, t.empty_no_library_ask, None))
             }
         } @else if titles.is_empty() {
-            @if q.is_some() || kind.is_some() {
+            @if !active.is_empty() {
+                (search_controls::empty_filtered(&ctx, &address, &active))
+            } @else if q.is_some() || kind.is_some() {
                 (empty("search", t.empty_no_results_title, t.empty_no_results_text, Some(("/", t.filter_all))))
             } @else if ctx.has(Permission::LibraryEdit) && unmatched > 0 {
                 (empty("time", t.empty_no_titles_title, t.empty_no_titles_text, Some(("/manage/libraries#unmatched", t.open_unmatched))))
@@ -224,10 +249,10 @@ pub(crate) async fn library(
                 (empty("time", t.empty_no_titles_title, t.empty_no_titles_text, None))
             }
         } @else {
-            @if ctx.has(Permission::LibraryEdit) && unmatched > 0 && q.is_none() && kind.is_none() {
+            @if ctx.has(Permission::LibraryEdit) && unmatched > 0 && plain {
                 p.notice { (icon("warning")) (t.unmatched_notice) " " a href="/manage/libraries#unmatched" { (t.open_unmatched) } }
             }
-            @if posters_missing && q.is_none() && kind.is_none() {
+            @if posters_missing && plain {
                 p.notice.artwork-hint { span { (icon("warning")) (t.posters_missing_notice) } " " a href="/manage/services#tmdb" { (t.open_artwork_key) } }
             }
             h2.section-label { (t.titles) " · " (titles.len()) }

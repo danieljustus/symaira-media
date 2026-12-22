@@ -40,6 +40,7 @@ struct ContractTests {
             case "profiles": "ProfileList"
             case "libraries": "LibrariesAnswer"
             case "titles", "titles_search": "TitlesAnswer"
+            case "discover": "DiscoverAnswer"
             case "title_detail": "TitleDetail"
             case "continue": "ContinueAnswer"
             case "history": "HistoryAnswer"
@@ -69,6 +70,7 @@ struct ContractTests {
             case "profiles": _ = try decode(ProfileList.self)
             case "libraries": _ = try decode(LibrariesAnswer.self)
             case "titles", "titles_search": _ = try decode(TitlesAnswer.self)
+            case "discover": _ = try decode(DiscoverAnswer.self)
             case "title_detail": _ = try decode(TitleDetail.self)
             case "continue": _ = try decode(ContinueAnswer.self)
             case "history": _ = try decode(HistoryAnswer.self)
@@ -98,6 +100,7 @@ struct ContractTests {
     // test fails when the server renames a key inside them.
     struct LibrariesAnswer: Decodable { var libraries: [LibraryInfo] }
     struct TitlesAnswer: Decodable { var titles: [TitleSummary] }
+    struct DiscoverAnswer: Decodable { var results: [DiscoverHit]; var leftOutUnknown: Int? }
     struct ContinueAnswer: Decodable { var items: [ContinueItem]; var books: [ContinueBook]? }
     struct HistoryAnswer: Decodable { var items: [HistoryItem] }
     struct WatchlistAnswer: Decodable { var items: [WatchlistItem] }
@@ -191,7 +194,7 @@ struct ContractTests {
         let foreign = try Self.golden("foreign_views").decode(ForeignViewsAnswer.self)
         #expect(foreign.items.isEmpty)
         let requests = try Self.golden("requests").decode(RequestsAnswer.self)
-        #expect(requests.requests.isEmpty)
+        #expect(requests.requests.map(\.watchNow) == [true, false])
     }
 
     @Test func booksAndAnnotations() throws {

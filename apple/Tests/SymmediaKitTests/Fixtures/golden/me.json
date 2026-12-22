@@ -42,6 +42,7 @@
     "profile_id": 1,
     "remote_url": null,
     "schema_version": 1,
+    "search_filters": true,
     "watch_now": false
   },
   "method": "GET",

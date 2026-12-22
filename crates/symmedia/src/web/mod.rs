@@ -12,6 +12,7 @@ pub mod i18n;
 mod link;
 mod manage;
 mod pages;
+mod search_controls;
 mod services;
 pub mod takeover;
 mod tonight;

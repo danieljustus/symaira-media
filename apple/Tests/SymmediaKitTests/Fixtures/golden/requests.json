@@ -1,6 +1,53 @@
 {
   "body": {
-    "requests": [],
+    "requests": [
+      {
+        "created_at": 1767225600,
+        "decided_at": 1767225600,
+        "decided_by": "Daniel",
+        "download_state": null,
+        "eta_seconds": null,
+        "id": 2,
+        "note": "",
+        "progress": null,
+        "requested_by": "Daniel",
+        "result": null,
+        "state": "executed",
+        "title": {
+          "kind": "movie",
+          "name": "Night Train",
+          "wikidata_id": "Q900002",
+          "year": 2021
+        },
+        "title_id": null,
+        "via_agent": false,
+        "wanted_state": "monitored",
+        "watch_now": true
+      },
+      {
+        "created_at": 1767225600,
+        "decided_at": 1767225600,
+        "decided_by": "Daniel",
+        "download_state": null,
+        "eta_seconds": null,
+        "id": 1,
+        "note": "",
+        "progress": null,
+        "requested_by": "Daniel",
+        "result": null,
+        "state": "executed",
+        "title": {
+          "kind": "movie",
+          "name": "Harbor Lights",
+          "wikidata_id": "Q900001",
+          "year": 2019
+        },
+        "title_id": null,
+        "via_agent": false,
+        "wanted_state": "monitored",
+        "watch_now": false
+      }
+    ],
     "schema_version": 1
   },
   "method": "GET",

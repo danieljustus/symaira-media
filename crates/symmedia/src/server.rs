@@ -1068,6 +1068,9 @@ async fn me(
                 .has(symmedia_domain::permissions::Permission::RequestAutoMovie)
             && crate::watch_now::available(&state)
     );
+    // The searches know the sort orders and filters (#58, #60); older servers ignore them, so the
+    // apps offer them only then.
+    payload["search_filters"] = json!(true);
     Ok(api::ok(payload))
 }
 

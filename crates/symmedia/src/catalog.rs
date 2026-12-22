@@ -16,6 +16,7 @@ use crate::auth;
 use crate::library::{LibraryKind, library_scope};
 use crate::metadata::{Catalog, EpisodeInfo, Kind, MetaError, TitleInfo};
 use crate::ratings::age_scope;
+use crate::search_filter::{TitleFilter, TitleSort, Years};
 use crate::store::{Store, StoreError};
 
 #[derive(Clone, Debug, Serialize)]
@@ -487,7 +488,23 @@ impl Store {
         kind: Option<&str>,
         query: Option<&str>,
     ) -> Result<Vec<TitleSummary>, StoreError> {
+        let by_name = TitleFilter {
+            sort: Some(TitleSort::Name),
+            years: Years::default(),
+        };
+        self.search_titles(rights, kind, query, by_name)
+    }
+
+    /// `titles` with a year range and an order (#60).
+    pub fn search_titles(
+        &self,
+        rights: &PermissionSet,
+        kind: Option<&str>,
+        query: Option<&str>,
+        filter: TitleFilter,
+    ) -> Result<Vec<TitleSummary>, StoreError> {
         let fts = query.and_then(fts_query);
+        let relevance = fts.is_some() && filter.sort.is_none_or(|s| s == TitleSort::Relevance);
         let batch_artwork = kind.is_none() && fts.is_none();
         let columns = if batch_artwork {
             SUMMARY_COLUMNS_NO_ARTWORK
@@ -513,12 +530,30 @@ impl Store {
                 args.len()
             ));
         }
-        sql.push_str(" GROUP BY t.id ORDER BY t.name COLLATE NOCASE, t.year");
+        if let Some(year) = filter.years.from {
+            sql.push_str(&format!(" AND t.year >= {year}"));
+        }
+        if let Some(year) = filter.years.to {
+            sql.push_str(&format!(" AND t.year <= {year}"));
+        }
+        sql.push_str(" GROUP BY t.id ORDER BY ");
+        sql.push_str(match filter.sort {
+            Some(TitleSort::Added) => "t.created_at DESC, ",
+            Some(TitleSort::Newest) => "t.year IS NULL, t.year DESC, ",
+            Some(TitleSort::Oldest) => "t.year IS NULL, t.year, ",
+            None | Some(TitleSort::Relevance | TitleSort::Name) => "",
+        });
+        sql.push_str("t.name COLLATE NOCASE, t.year, t.id");
         let mut stmt = self.conn().prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), summary_from_row)?;
         let mut titles: Vec<TitleSummary> = rows.collect::<Result<_, _>>()?;
         if batch_artwork {
             self.attach_artwork(&mut titles)?;
+        }
+        if relevance {
+            let query = matching::norm(query.unwrap_or_default());
+            // Stable: equally good matches stay in the order of their names.
+            titles.sort_by_cached_key(|t| name_rank(&query, t));
         }
         Ok(titles)
     }
@@ -1226,6 +1261,22 @@ fn match_group(
     Ok(false)
 }
 
+/// How well a title's name fits a normalised search text: the same (0), begins with it (1),
+/// contains it as whole words (2), or matches in some other way (3).
+fn name_rank(query: &str, title: &TitleSummary) -> u8 {
+    let rank = |name: &str| {
+        let name = format!(" {} ", matching::norm(name));
+        match name.find(&format!(" {query} ")) {
+            Some(0) if name.len() == query.len() + 2 => 0,
+            Some(0) => 1,
+            Some(_) => 2,
+            None => 3,
+        }
+    };
+    let original = title.original_name.as_deref().map_or(3, rank);
+    rank(&title.name).min(original)
+}
+
 /// FTS5 expression for user input (D66): every word as a quoted prefix, all words required.
 /// Quoting keeps operators and punctuation in the input from being read as query syntax.
 fn fts_query(input: &str) -> Option<String> {
@@ -1346,6 +1397,57 @@ mod tests {
             .unwrap();
         conn.execute("DELETE FROM title WHERE id = 1", []).unwrap();
         assert_eq!(names("amelie"), Vec::<i64>::new());
+    }
+
+    /// #60: the best match first, every order with a fixed tie-breaker, years inclusive, and
+    /// never a title outside the libraries or the age limit.
+    #[test]
+    fn the_library_search_sorts_and_narrows_by_year() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store
+            .conn()
+            .execute_batch(
+                "INSERT INTO library (id, name, kind, path, created_at) VALUES
+                    (1, 'A', 'movie', '/a', 0), (2, 'B', 'movie', '/b', 0);
+                 INSERT INTO title (id, kind, name, original_name, year, created_at, updated_at) VALUES
+                    (1, 'movie', 'A Harbor Tale', NULL, 2001, 50, 0),
+                    (2, 'movie', 'Harbor', NULL, 2010, 10, 0),
+                    (3, 'movie', 'Harbor Lights', NULL, NULL, 30, 0),
+                    (4, 'movie', 'Harborough', NULL, 1990, 40, 0),
+                    (5, 'movie', 'Am Kai', 'Harbor', 2001, 30, 0),
+                    (6, 'movie', 'Harbor', NULL, 1980, 60, 0);
+                 INSERT INTO media_file (library_id, rel_path, size, mtime, scanned_at, title_id)
+                    SELECT CASE id WHEN 6 THEN 2 ELSE 1 END, id || '.mkv', 1, 0, 0, id FROM title;",
+            )
+            .unwrap();
+        let mut rights = PermissionSet {
+            libraries: Libraries::Only([1].into()),
+            ..Default::default()
+        };
+        let ids = |rights: &PermissionSet, q: Option<&str>, [sort, from, to]: [&str; 3]| {
+            let given = |v: &str| Some(v.to_owned());
+            let filter = TitleFilter::parse(&given(sort), &given(from), &given(to)).unwrap();
+            store
+                .search_titles(rights, None, q, filter)
+                .unwrap()
+                .iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>()
+        };
+        let q = Some("harbor");
+        assert_eq!(ids(&rights, q, ["", "", ""]), [5, 2, 3, 1, 4], "relevance");
+        assert_eq!(ids(&rights, None, ["", "", ""]), [1, 5, 2, 3, 4], "name");
+        assert_eq!(ids(&rights, None, ["relevance", "", ""]), [1, 5, 2, 3, 4]);
+        assert_eq!(ids(&rights, q, ["name", "", ""]), [1, 5, 2, 3, 4]);
+        assert_eq!(ids(&rights, q, ["added", "", ""]), [1, 4, 5, 3, 2]);
+        assert_eq!(ids(&rights, q, ["newest", "", ""]), [2, 1, 5, 4, 3]);
+        assert_eq!(ids(&rights, q, ["oldest", "", ""]), [4, 1, 5, 2, 3]);
+        assert_eq!(ids(&rights, q, ["name", "1990", "2001"]), [1, 5, 4]);
+        rights.max_age = Some(12);
+        for sort in ["relevance", "added", "newest", "oldest", "name"] {
+            assert!(ids(&rights, q, [sort, "1900", ""]).is_empty(), "unrated");
+        }
     }
 
     #[test]

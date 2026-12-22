@@ -460,7 +460,7 @@ pub fn parse(name: &str) -> Release {
     } else if let Some(i) = base.rfind('-') {
         let tail = &base[i + 1..];
         let lower = tail.to_lowercase();
-        // \"H-OU\" or \"3D-SBS\" at the end is a tag, not a group.
+        // "H-OU" or "3D-SBS" at the end is a tag, not a group.
         let split_3d = short_3d(&lower)
             && base[..i]
                 .rsplit(['.', ' ', '_', '-', '[', '('])
@@ -522,7 +522,7 @@ pub fn parse(name: &str) -> Release {
                 || height(t).is_some()
                 || codec(t).is_some()
                 || layout_3d(&tokens, i)
-                // \"3D\" alone may belong to the title; next to a layout it is a tag.
+                // "3D" alone may belong to the title; next to a layout it is a tag.
                 || (t == "3d"
                     && (layout_3d(&tokens, i + 1)
                         || tokens.get(i + 1).is_some_and(|n| short_3d(n) || *n == "hou")))
@@ -625,7 +625,7 @@ pub fn parse(name: &str) -> Release {
         {
             release.episodes.push(ep);
         }
-        // \"OU\", \"SBS\" and \"TAB\" count next to a 3D tag or after the year or resolution.
+        // "OU", "SBS" and "TAB" count next to a 3D tag or after the year or resolution.
         if i > 0
             && (tag_3d(&tokens, i)
                 || short_3d(t)

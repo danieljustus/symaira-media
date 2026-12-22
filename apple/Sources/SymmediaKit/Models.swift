@@ -727,6 +727,9 @@ public struct WishRequest: Codable, Sendable, Hashable, Identifiable {
     public var etaSeconds: Int? = nil
     /// The catalog title once the wish is in the library; older servers send none.
     public var titleId: Int? = nil
+    /// Made only to watch the film now (D108): it ends after a day unless kept; older servers
+    /// send none.
+    public var watchNow: Bool? = nil
 }
 
 public struct AdminVisibility: Codable, Sendable, Hashable {

@@ -289,7 +289,7 @@ pub(crate) async fn page(ctx: Ctx) -> Result<Response, PageError> {
             @if drives.iter().any(|e| e.attention) {
                 p.notice { (icon("warning")) (s.low_space_hint) }
             }
-            table.list {
+            table.list.wrapping {
                 tbody {
                     @for e in &drives {
                         tr data-service=(e.id) {

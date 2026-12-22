@@ -339,6 +339,60 @@
         ],
         "type": "object"
       },
+      "GetDiscoverAnswer": {
+        "properties": {
+          "left_out_unknown": {
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title_id": {
+                  "type": "null"
+                },
+                "tvmaze_id": {
+                  "type": "null"
+                },
+                "wikidata_id": {
+                  "type": "string"
+                },
+                "year": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "name",
+                "status",
+                "title_id",
+                "tvmaze_id",
+                "wikidata_id",
+                "year"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "schema_version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "left_out_unknown",
+          "results",
+          "schema_version"
+        ],
+        "type": "object"
+      },
       "GetDiscoveryAnswer": {
         "properties": {
           "api": {
@@ -621,6 +675,9 @@
           "schema_version": {
             "type": "integer"
           },
+          "search_filters": {
+            "type": "boolean"
+          },
           "watch_now": {
             "type": "boolean"
           }
@@ -632,6 +689,7 @@
           "profile_id",
           "remote_url",
           "schema_version",
+          "search_filters",
           "watch_now"
         ],
         "type": "object"
@@ -694,7 +752,97 @@
       "GetRequestsAnswer": {
         "properties": {
           "requests": {
-            "items": {},
+            "items": {
+              "properties": {
+                "created_at": {
+                  "type": "integer"
+                },
+                "decided_at": {
+                  "type": "integer"
+                },
+                "decided_by": {
+                  "type": "string"
+                },
+                "download_state": {
+                  "type": "null"
+                },
+                "eta_seconds": {
+                  "type": "null"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "note": {
+                  "type": "string"
+                },
+                "progress": {
+                  "type": "null"
+                },
+                "requested_by": {
+                  "type": "string"
+                },
+                "result": {
+                  "type": "null"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "title": {
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "wikidata_id": {
+                      "type": "string"
+                    },
+                    "year": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "name",
+                    "wikidata_id",
+                    "year"
+                  ],
+                  "type": "object"
+                },
+                "title_id": {
+                  "type": "null"
+                },
+                "via_agent": {
+                  "type": "boolean"
+                },
+                "wanted_state": {
+                  "type": "string"
+                },
+                "watch_now": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "created_at",
+                "decided_at",
+                "decided_by",
+                "download_state",
+                "eta_seconds",
+                "id",
+                "note",
+                "progress",
+                "requested_by",
+                "result",
+                "state",
+                "title",
+                "title_id",
+                "via_agent",
+                "wanted_state",
+                "watch_now"
+              ],
+              "type": "object"
+            },
             "type": "array"
           },
           "schema_version": {
@@ -3005,9 +3153,114 @@
     "/api/v1/discover": {
       "get": {
         "operationId": "getDiscover",
+        "parameters": [
+          {
+            "description": "Search text, 2 to 200 characters. Required.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Default `movie`.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "movie",
+                "series",
+                "book"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Default `relevance`. Hits without a year come last when sorting by year.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "enum": [
+                "relevance",
+                "popularity",
+                "newest",
+                "oldest",
+                "title"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "First year, inclusive. Without a known year a hit is left out.",
+            "in": "query",
+            "name": "year_from",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Last year, inclusive.",
+            "in": "query",
+            "name": "year_to",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Books only: where the search text must match. Default `any`.",
+            "in": "query",
+            "name": "match",
+            "required": false,
+            "schema": {
+              "enum": [
+                "any",
+                "title",
+                "author"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Original language as ISO 639-1 code; says nothing about translations.",
+            "in": "query",
+            "name": "language",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`new`: neither in the library nor requested; a book while a format is free.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "any",
+                "new"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
-          "2XX": {
-            "description": "Success. No sample answer is recorded yet: add a golden case in `crates/symmedia/src/api_contract.rs`."
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetDiscoverAnswer"
+                }
+              }
+            },
+            "description": "Recorded answer; see `apple/Tests/SymmediaKitTests/Fixtures/golden/discover.json`."
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
@@ -6440,6 +6693,65 @@
     "/api/v1/titles": {
       "get": {
         "operationId": "getTitles",
+        "parameters": [
+          {
+            "description": "Search text.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Default: every kind.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "movie",
+                "series",
+                "book"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Default `relevance` with `q`, `name` without.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "enum": [
+                "relevance",
+                "added",
+                "newest",
+                "oldest",
+                "name"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "First year, inclusive. Without a known year a hit is left out.",
+            "in": "query",
+            "name": "year_from",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Last year, inclusive.",
+            "in": "query",
+            "name": "year_to",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -6450,6 +6762,9 @@
               }
             },
             "description": "Recorded answer; see `apple/Tests/SymmediaKitTests/Fixtures/golden/titles.json`."
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"

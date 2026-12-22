@@ -13,6 +13,7 @@ use crate::api::{self, ApiError, JsonBody};
 use crate::catalog::{self, MatchReport, StoreAccess};
 use crate::library::LibraryKind;
 use crate::metadata::Catalog;
+use crate::search_filter::TitleFilter;
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
 
@@ -28,6 +29,9 @@ impl StoreAccess for AppState {
 pub(crate) struct TitleQuery {
     kind: Option<String>,
     q: Option<String>,
+    sort: Option<String>,
+    year_from: Option<String>,
+    year_to: Option<String>,
 }
 
 pub(crate) async fn list_titles(
@@ -40,9 +44,12 @@ pub(crate) async fn list_titles(
         Some(k @ ("movie" | "series" | "book")) => Some(k),
         Some(_) => return Err(ApiError::invalid("kind must be movie, series or book")),
     };
+    let filter = TitleFilter::parse(&query.sort, &query.year_from, &query.year_to)
+        .map_err(ApiError::invalid)?;
     let mut titles = state
         .with_store(|s| -> Result<_, crate::store::StoreError> {
-            let mut titles = s.titles(&caller.effective, kind, query.q.as_deref())?;
+            let mut titles =
+                s.search_titles(&caller.effective, kind, query.q.as_deref(), filter)?;
             let mut scores = s.title_scores()?;
             for t in &mut titles {
                 t.scores = scores.remove(&t.id).unwrap_or_default();

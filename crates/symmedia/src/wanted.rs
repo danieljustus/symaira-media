@@ -17,8 +17,9 @@ use symmedia_domain::permissions::{Libraries, Permission, PermissionSet, Request
 use crate::accounts::Caller;
 use crate::api::{self, ApiError, JsonBody};
 use crate::auth;
-use crate::metadata::{Catalog, Kind, MetaError, TitleInfo};
+use crate::metadata::{Catalog, DISCOVER_LIMIT, Kind, MetaError, TitleInfo};
 use crate::replacement::Replacement;
+use crate::search_filter::{DiscoverFilter, DiscoverInput};
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
 use crate::wanted_scope::{SeriesScope, json_column};
@@ -133,6 +134,8 @@ pub struct WishRequest {
     pub eta_seconds: Option<i64>,
     /// The catalog title once the wish is in the library, so the apps can open it.
     pub title_id: Option<i64>,
+    /// An open wish made only to watch the film now (D108): it ends after a day unless kept.
+    pub watch_now: bool,
 }
 
 /// Why a wish cannot be made; the code goes to the client.
@@ -610,7 +613,8 @@ impl Store {
                      WHEN w.state = 'monitored' AND ?3 THEN 'shadow'
                      ELSE active.state END,
                 CASE WHEN active.updated_at >= unixepoch() - 30 AND NOT active.paused
-                     THEN active.eta_seconds END
+                     THEN active.eta_seconds END,
+                coalesce(w.watch_now AND w.state IN ('monitored', 'downloading'), 0)
              FROM command c LEFT JOIN account a ON a.id = c.account_id
              LEFT JOIN account d ON d.id = c.decided_by
              LEFT JOIN wanted w ON w.id = (SELECT MAX(id) FROM wanted WHERE command_id = c.id)
@@ -650,6 +654,7 @@ impl Store {
                 title_id: r.get(12)?,
                 download_state: r.get(13)?,
                 eta_seconds: r.get(14)?,
+                watch_now: r.get(15)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -1306,13 +1311,23 @@ fn conflict_status(c: Conflict) -> &'static str {
     }
 }
 
-/// Runs the open-source search and marks hits the server already has or watches.
+/// What an "Entdecken" search shows.
+#[derive(Default)]
+pub struct Discovered {
+    pub hits: Vec<DiscoverHit>,
+    /// Hits a year or language filter left out because the sources do not know the value.
+    pub unknown: usize,
+}
+
+/// Runs the open-source search, filters and sorts all its candidates and marks the shown ones
+/// the server already has or watches.
 pub async fn discover_hits(
     state: &AppState,
     rights: &PermissionSet,
     query: &str,
     kind: RequestKind,
-) -> Result<Vec<DiscoverHit>, ApiError> {
+    filter: DiscoverFilter,
+) -> Result<Discovered, ApiError> {
     let query = query.trim().to_owned();
     if query.chars().count() < 2 || query.chars().count() > 200 {
         return Err(ApiError::invalid("q must have 2 to 200 characters"));
@@ -1329,12 +1344,29 @@ pub async fn discover_hits(
             RequestKind::Series => Kind::Series,
             RequestKind::Book => Kind::Book,
         };
-        Catalog::new(worker.metadata(), &language).discover(&query, meta_kind)
+        Catalog::new(worker.metadata(), &language).discover_all(&query, meta_kind)
     })
     .await
     .map_err(ApiError::internal)?
     .map_err(meta_error)?;
-    annotate(state, rights, found, &country, tmdb)
+    let (found, unknown) = filter.apply(found);
+    // Only as many as are shown are looked up; hiding known ones takes the next in line.
+    let mut hits: Vec<DiscoverHit> = Vec::new();
+    let mut rest = found.into_iter();
+    while hits.len() < DISCOVER_LIMIT {
+        let next: Vec<_> = rest.by_ref().take(DISCOVER_LIMIT).collect();
+        if next.is_empty() {
+            break;
+        }
+        let marked = annotate(state, rights, next, &country, tmdb)?;
+        hits.extend(
+            marked
+                .into_iter()
+                .filter(|h| !filter.only_new || h.status.is_none()),
+        );
+    }
+    hits.truncate(DISCOVER_LIMIT);
+    Ok(Discovered { hits, unknown })
 }
 
 /// Marks open-source hits the server already has or watches, with the title the caller may
@@ -1421,14 +1453,21 @@ pub(crate) async fn discover(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     Query(query): Query<DiscoverQuery>,
+    Query(input): Query<DiscoverInput>,
 ) -> Result<Json<Value>, ApiError> {
     let kind = query.kind.unwrap_or(RequestKind::Movie);
-    let mut hits = discover_hits(&state, &caller.effective, &query.q, kind).await?;
+    let filter = DiscoverFilter::parse(&input, kind).map_err(ApiError::invalid)?;
+    let Discovered { mut hits, unknown } =
+        discover_hits(&state, &caller.effective, &query.q, kind, filter).await?;
     if caller.agent_key.is_some() {
         // Images are for people only (ADR 0006).
         hits.iter_mut().for_each(|h| h.poster = None);
     }
-    Ok(api::ok(json!({ "results": hits })))
+    let mut answer = json!({ "results": hits });
+    if filter.needs_facts() {
+        answer["left_out_unknown"] = json!(unknown);
+    }
+    Ok(api::ok(answer))
 }
 
 /// `GET /api/v1/people/{qid}/titles`: a person's films and series from Wikidata, newest first,
@@ -2213,6 +2252,97 @@ pub(crate) mod tests {
         assert!(markup.contains(r#"name="name" value="Unbekannt""#));
         let (_, markup) = page(&app, "/discover?kind=movie&q=Unbekannt", Some(&owner)).await;
         assert!(!markup.contains(r#"data-type="names""#));
+    }
+
+    /// Thirty films "Harbor 1" to "Harbor 30" of the years 1991 to 2020; every third is French,
+    /// the last has no year. Counts the requests.
+    #[derive(Default)]
+    struct ManyFilms(std::sync::atomic::AtomicUsize);
+
+    impl crate::metadata::Http for ManyFilms {
+        fn get_json(&self, _: &str, params: &[(&str, String)]) -> Result<Option<Value>, MetaError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let param = |k: &str| params.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
+            let item = |id: &str| json!([{"mainsnak": {"datavalue": {"value": {"id": id}}}}]);
+            Ok(Some(match param("action").as_deref() {
+                Some("wbsearchentities") => {
+                    let ids: Vec<Value> =
+                        (1..=30).map(|n| json!({"id": format!("Q{n}")})).collect();
+                    json!({ "search": ids })
+                }
+                Some("wbgetentities") => {
+                    let ids = param("ids").unwrap();
+                    let entities = ids.split('|').map(|id| {
+                        let n: i32 = id[1..].parse().unwrap();
+                        let mut e = json!({"labels": {"de": {"value": format!("Harbor {n}")}},
+                            "claims": {"P31": item("Q11424"),
+                                "P364": item(if n % 3 == 0 { "Q150" } else { "Q1860" })}});
+                        if n < 30 {
+                            e["claims"]["P577"] = json!([{"mainsnak": {"datavalue":
+                                {"value": {"time": format!("+{}-01-01T00:00:00Z", 1990 + n)}}}}]);
+                        }
+                        (id.to_owned(), e)
+                    });
+                    json!({ "entities": entities.collect::<serde_json::Map<_, _>>() })
+                }
+                _ => json!({"query": {"search": []}}),
+            }))
+        }
+    }
+
+    /// #58: filters and orders see every candidate, not only the 20 that are shown, and ask the
+    /// sources nothing more.
+    #[tokio::test]
+    async fn discover_filters_and_sorts_before_the_cut() {
+        use crate::server::testing::*;
+        let (_dir, state) = state();
+        let films = std::sync::Arc::new(ManyFilms::default());
+        let app = crate::server::router(state.clone().with_metadata(films.clone()));
+        let owner = owner_token(&app).await;
+        let search = |more: &str| {
+            let (app, owner) = (app.clone(), owner.clone());
+            let uri = format!("/api/v1/discover?kind=movie&q=Harbor{more}");
+            async move { send(&app, request("GET", &uri, Some(&owner), json!(null))).await }
+        };
+        let names = |body: &Value| -> Vec<String> {
+            let results = body["results"].as_array().unwrap();
+            results
+                .iter()
+                .map(|h| h["name"].as_str().unwrap().replace("Harbor ", ""))
+                .collect()
+        };
+        let calls = || films.0.load(std::sync::atomic::Ordering::SeqCst);
+
+        let (_, plain) = search("").await;
+        assert_eq!(names(&plain).len(), 20);
+        assert!(plain.get("left_out_unknown").is_none(), "answer unchanged");
+        assert_eq!(names(&plain), names(&search("&sort=&year_from=").await.1));
+        let per_search = calls() / 2;
+
+        let (_, newest) = search("&sort=newest").await;
+        assert_eq!(names(&newest)[..3], ["29", "28", "27"]);
+        let (_, french) = search("&language=fr&sort=oldest&year_from=2010").await;
+        assert_eq!(names(&french), ["21", "24", "27"]);
+        assert_eq!(french["left_out_unknown"], 1, "30 is French without a year");
+        assert_eq!(calls(), per_search * 4);
+
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO wanted (kind, name, wikidata_id, created_at, updated_at)
+                     VALUES ('movie', 'x', 'Q29', 0, 0)",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let (_, new) = search("&sort=newest&status=new").await;
+        assert_eq!(names(&new)[..2], ["28", "27"]);
+        assert_eq!(names(&new).len(), 20, "the next in line fill up");
+
+        for bad in ["&sort=best", "&year_from=2001&year_to=2000", "&match=title"] {
+            let (status, body) = search(bad).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+        }
     }
 
     /// Phase 2 acceptance over the API: request without auto right waits for approval, the
