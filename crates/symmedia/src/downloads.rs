@@ -1291,16 +1291,16 @@ pub fn send_decision_override(state: &AppState, decision_id: i64) -> Result<i64,
 fn hand_over(state: &AppState, decision_id: i64, override_rules: bool) -> Result<i64, String> {
     let (wanted_id, protocol, clients, torrent_on) = state
         .with_store(|s| -> Result<_, StoreError> {
-            type Decision = (Option<i64>, Option<String>, String, String);
+            type Decision = (Option<i64>, Option<String>, Option<i64>, String, String);
             let row: Option<Decision> = s
                 .conn()
                 .query_row(
-                    "SELECT wanted_id, protocol, name, outcome FROM release_decision WHERE id = ?1",
+                    "SELECT wanted_id, protocol, eapi_source_id, name, outcome FROM release_decision WHERE id = ?1",
                     [decision_id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
                 )
                 .optional()?;
-            let eligible = if let Some((Some(w), _, name, outcome)) = &row
+            let eligible = if let Some((Some(w), _, _, name, outcome)) = &row
                 && s.scoped_wish(*w)?
             {
                 if let Some(wish) = s.wish_for_search(*w)? {
@@ -1323,11 +1323,18 @@ fn hand_over(state: &AppState, decision_id: i64, override_rules: bool) -> Result
         .map_err(|e| e.message().to_owned())?
         .map_err(|e| e.to_string())
         .and_then(|(row, clients, on, eligible)| {
-            let (w, p, _, _) = row.ok_or("unknown decision")?;
+            let (w, p, eapi_id, _, _) = row.ok_or("unknown decision")?;
             if !eligible {
                 return Err("the scoped wish no longer needs this release".to_owned());
             }
-            Ok((w, p, clients, on))
+            // Direct-source decisions never go to `indexers::grab` (#56), even if a stored row
+            // lost its protocol label.
+            let protocol = if eapi_id.is_some() {
+                Some("eapi".to_owned())
+            } else {
+                p
+            };
+            Ok((w, protocol, clients, on))
         })?;
     let watch_now = match wanted_id {
         Some(w) => crate::watch_now::is_watch_now(state, w),

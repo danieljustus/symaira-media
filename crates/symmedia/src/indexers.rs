@@ -1001,7 +1001,8 @@ fn decide_and_record(
         ),
         _ => None,
     };
-    let mut meta: HashMap<(String, String), ReleaseMeta> = HashMap::new();
+    let mut meta: HashMap<(String, String), std::collections::VecDeque<ReleaseMeta>> =
+        HashMap::new();
     let candidates: Vec<Candidate> = found
         .into_iter()
         .filter(|(c, _)| wish.matches_scope(&c.name, missing.as_deref()))
@@ -1010,7 +1011,9 @@ fn decide_and_record(
                 .is_none_or(|h| h.fills_gap(&release::parse(&c.name)))
         })
         .map(|(c, m)| {
-            meta.insert((c.indexer.clone(), c.name.clone()), m);
+            meta.entry((c.indexer.clone(), c.name.clone()))
+                .or_default()
+                .push_back(m);
             c
         })
         .collect();
@@ -1054,7 +1057,8 @@ fn decide_and_record(
                 verdict: v,
                 chosen: pick,
                 meta: meta
-                    .remove(&(v.candidate.indexer.clone(), v.candidate.name.clone()))
+                    .get_mut(&(v.candidate.indexer.clone(), v.candidate.name.clone()))
+                    .and_then(std::collections::VecDeque::pop_front)
                     .unwrap_or_default(),
             }
         })

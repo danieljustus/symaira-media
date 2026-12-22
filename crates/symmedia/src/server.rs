@@ -63,6 +63,8 @@ pub struct AppState {
     facts_flight: Arc<Mutex<std::collections::HashSet<i64>>>,
     /// Last answers of the outside sources, for the services page (D103).
     services: Arc<crate::services::Recorder>,
+    /// Cached EAPI sessions and alternative domains per direct source (#56).
+    eapi: Arc<crate::eapi::Runtime>,
 }
 
 impl AppState {
@@ -90,7 +92,12 @@ impl AppState {
             data_dir: None,
             facts_flight: Arc::default(),
             services,
+            eapi: Arc::default(),
         }
+    }
+
+    pub(crate) fn eapi(&self) -> &crate::eapi::Runtime {
+        &self.eapi
     }
 
     pub(crate) fn services(&self) -> &crate::services::Recorder {

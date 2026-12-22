@@ -30,6 +30,13 @@ use crate::store::{Store, StoreError};
 pub const DAY: i64 = 86_400;
 /// Books stay far below `net::MAX_BODY`; a larger answer is refused.
 const MAX_FILE: usize = 200 * 1024 * 1024;
+/// Cached sessions are reused until they expire or the source rejects them (#56).
+const SESSION_TTL: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+const DOMAINS_TTL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+/// Default cooldown after a login rate limit without `Retry-After` (15 minutes).
+const RATE_LIMIT_PAUSE: i64 = 15 * 60;
+/// Additional attempts on a transient 502/503/504, rotating over `contentAvailable` domains.
+const TRANSIENT_RETRIES: usize = 3;
 
 fn next_day(now: i64) -> i64 {
     (now.div_euclid(DAY) + 1) * DAY
@@ -290,28 +297,94 @@ impl Book {
     }
 }
 
-/// A signed-in session. Cookies are carried explicitly because `Net` keeps none.
+type SessionKey = (i64, String);
+type CachedSession = (String, std::time::Instant, Vec<(String, String)>);
+
+/// Sessions and `contentAvailable` domains cached per source on one server instance (#56).
+#[derive(Default)]
+pub(crate) struct Runtime {
+    sessions: std::sync::Mutex<std::collections::HashMap<SessionKey, CachedSession>>,
+    domains: std::sync::Mutex<std::collections::HashMap<i64, (std::time::Instant, Vec<String>)>>,
+}
+
+impl Runtime {
+    fn session(&self, id: i64, base: &str, username: &str) -> Option<Vec<(String, String)>> {
+        let map = self.sessions.lock().ok()?;
+        let (user, at, cookies) = map.get(&(id, base.to_owned()))?;
+        if user != username || at.elapsed() >= SESSION_TTL {
+            return None;
+        }
+        Some(cookies.clone())
+    }
+
+    fn put_session(&self, id: i64, base: &str, username: &str, cookies: Vec<(String, String)>) {
+        if let Ok(mut map) = self.sessions.lock() {
+            map.insert(
+                (id, base.to_owned()),
+                (username.to_owned(), std::time::Instant::now(), cookies),
+            );
+        }
+    }
+
+    fn drop_session(&self, id: i64, base: &str) {
+        if let Ok(mut map) = self.sessions.lock() {
+            map.remove(&(id, base.to_owned()));
+        }
+    }
+
+    fn domains(&self, id: i64) -> Option<Vec<String>> {
+        let map = self.domains.lock().ok()?;
+        let (at, domains) = map.get(&id)?;
+        (at.elapsed() < DOMAINS_TTL).then(|| domains.clone())
+    }
+
+    fn put_domains(&self, id: i64, domains: Vec<String>) {
+        if let Ok(mut map) = self.domains.lock() {
+            map.insert(id, (std::time::Instant::now(), domains));
+        }
+    }
+}
+
+struct CachedCookies(Vec<(String, String)>);
+
+impl From<Option<Vec<(String, String)>>> for CachedCookies {
+    fn from(value: Option<Vec<(String, String)>>) -> Self {
+        Self(value.unwrap_or_default())
+    }
+}
+
+/// One signed-in session. Cookies are carried explicitly because `Net` keeps none; they are
+/// cached per source and base URL so searches and grabs share a session (#56).
 pub struct Client<'a> {
     state: &'a AppState,
     pub source: Source,
     email: String,
     password: String,
     cookies: Vec<(String, String)>,
+    /// Base URL this client's cookies belong to; moves to an alternative domain on 502/503.
+    base: String,
+    domains: Vec<String>,
+    rate_limited: bool,
 }
 
 impl<'a> Client<'a> {
     pub fn new(state: &'a AppState, source: Source, email: String, password: String) -> Self {
+        let base = source.domain.trim_end_matches('/').to_owned();
+        let cookies: CachedCookies = state.eapi().session(source.id, &base, &email).into();
         Self {
             state,
             source,
             email,
             password,
-            cookies: Vec::new(),
+            cookies: cookies.0,
+            base,
+            domains: Vec::new(),
+            rate_limited: false,
         }
     }
 
     fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.source.domain.trim_end_matches('/'))
+        format!("{}{path}", self.base.trim_end_matches('/'))
     }
 
     fn cookie_header(&self) -> Option<String> {
@@ -324,13 +397,47 @@ impl<'a> Client<'a> {
         })
     }
 
-    /// Sends one request with the session's cookies and keeps new ones.
+    fn remember_session(&self) {
+        if self.cookies.is_empty() {
+            self.state.eapi().drop_session(self.source.id, &self.base);
+        } else {
+            self.state.eapi().put_session(
+                self.source.id,
+                &self.base,
+                &self.email,
+                self.cookies.clone(),
+            );
+        }
+    }
+
+    fn switch_base(&mut self, base: &str) {
+        let base = base.trim_end_matches('/');
+        if self.base == base {
+            return;
+        }
+        self.base = base.to_owned();
+        self.cookies = self
+            .state
+            .eapi()
+            .session(self.source.id, &self.base, &self.email)
+            .unwrap_or_default();
+    }
+
+    /// Sends one request with the session's cookies and keeps new ones. Cookies only go to the
+    /// base URL of this session, never to another origin.
     fn send(&mut self, request: Request) -> Result<Reply, String> {
-        let request = match self.cookie_header() {
-            Some(cookie) => request.header("cookie", cookie),
-            None => request,
-        };
-        let reply = self.state.net().send(request).map_err(|e| e.to_string())?;
+        let cookie = self.cookie_header();
+        let reply = match cookie {
+            Some(cookie) => self.state.net().send(request.header("cookie", cookie)),
+            None => self.state.net().send(request),
+        }
+        .map_err(|e| e.to_string())?;
+        self.store_cookies(&reply);
+        Ok(reply)
+    }
+
+    fn store_cookies(&mut self, reply: &Reply) {
+        let mut changed = false;
         for (name, value) in &reply.headers {
             if !name.eq_ignore_ascii_case("set-cookie") {
                 continue;
@@ -344,11 +451,34 @@ impl<'a> Client<'a> {
                 Some(slot) => slot.1 = value,
                 None => self.cookies.push((key, value)),
             }
+            changed = true;
         }
-        Ok(reply)
+        if changed {
+            self.remember_session();
+        }
     }
 
     pub fn login(&mut self) -> Result<(), String> {
+        self.login_inner().map_err(|(e, _)| e)
+    }
+
+    /// `Err((message, transient))`: `transient` is only true for a 502/503/504 on the sign-in
+    /// endpoint itself. Rate limits and credential errors are never retried in a loop (#56).
+    fn login_inner(&mut self) -> Result<(), (String, bool)> {
+        // A source already cooling down from a rate limit stays closed until its pause ends
+        // (or a person re-enables it in settings, which clears the pause).
+        let paused = self
+            .state
+            .with_store(|s| s.eapi_source(self.source.id))
+            .ok()
+            .and_then(Result::ok)
+            .flatten()
+            .and_then(|s| s.paused_until.filter(|&u| u > auth::now()));
+        if let Some(until) = paused {
+            self.rate_limited = true;
+            return Err((format!("login paused until {until} (cooldown)"), false));
+        }
+
         let request = Request::post(
             self.url("/eapi/user/login"),
             Body::Form(vec![
@@ -360,13 +490,34 @@ impl<'a> Client<'a> {
             .state
             .net()
             .send(request)
-            .map_err(|e| self.redact(&e.to_string()))?;
+            .map_err(|e| (self.redact(&e.to_string()), false))?;
+        if reply.status == 429 {
+            let message = "HTTP 429: rate limit".to_owned();
+            let reason = self.rate_limit_pause(&reply, &message);
+            return Err((reason, false));
+        }
+        let parsed: Option<Value> = serde_json::from_slice(&reply.body).ok();
+        if let Some(p) = parsed.as_ref()
+            && is_rate_limit_json(p)
+            && (reply.status == 400 || p.get("success").and_then(Value::as_i64) == Some(0))
+        {
+            let message = self.redact(&error_text(
+                parsed.as_ref().unwrap(),
+                "Too many logins. Try again later.",
+            ));
+            let reason = self.rate_limit_pause(&reply, &message);
+            return Err((reason, false));
+        }
         if reply.status == 401 || reply.status == 403 {
-            return Err("credentials rejected".into());
+            return Err(("credentials rejected".into(), false));
+        }
+        if matches!(reply.status, 502..=504) {
+            return Err((format!("HTTP {}", reply.status), true));
         }
         if !(200..300).contains(&reply.status) {
-            return Err(format!("HTTP {}", reply.status));
+            return Err((format!("HTTP {}", reply.status), false));
         }
+        self.cookies.clear();
         for (name, value) in &reply.headers {
             if name.eq_ignore_ascii_case("set-cookie")
                 && let Some((key, rest)) = value.split_once('=')
@@ -378,9 +529,12 @@ impl<'a> Client<'a> {
             }
         }
         let value: Value = serde_json::from_slice(&reply.body)
-            .map_err(|_| "the sign-in answered no JSON".to_owned())?;
+            .map_err(|_| ("the sign-in answered no JSON".to_owned(), false))?;
         if value.get("success").and_then(Value::as_i64) != Some(1) {
-            return Err(self.redact(&error_text(&value, "the sign-in was rejected")));
+            return Err((
+                self.redact(&error_text(&value, "the sign-in was rejected")),
+                false,
+            ));
         }
         // Servers that only name the session in the body: use it like a cookie.
         if self.cookie_header().is_none()
@@ -396,45 +550,116 @@ impl<'a> Client<'a> {
             }
         }
         if self.cookie_header().is_none() {
-            return Err("the sign-in set no session".into());
+            return Err(("the sign-in set no session".into(), false));
         }
+        self.remember_session();
         Ok(())
+    }
+
+    /// Records a provider cooldown in `eapi_source` so every later search, grab and test skips
+    /// the source until `until`, instead of logging in again right away (#56).
+    fn rate_limit_pause(&mut self, reply: &Reply, message: &str) -> String {
+        let retry_after = reply
+            .header("retry-after")
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|&s| s > 0)
+            .map(|s| s.min(DAY));
+        let wait = retry_after.unwrap_or(RATE_LIMIT_PAUSE);
+        let now = auth::now();
+        let until = now + wait;
+        let message = self.redact(message);
+        let reason = format!("rate_limited ({message})");
+        self.rate_limited = true;
+        let _ = self
+            .state
+            .with_store(|s| s.pause_eapi_source(self.source.id, until, &reason));
+        let _ = self
+            .state
+            .with_store(|s| s.eapi_outcome(self.source.id, Some(&reason), now));
+        self.source.paused_until = Some(until);
+        self.source.pause_reason = Some(reason.clone());
+        reason
     }
 
     fn redact(&self, text: &str) -> String {
         crate::indexers::redact(text, Some(&self.password), "***")
     }
 
-    /// One JSON call; a lost session signs in again once.
+    /// One JSON call; a lost session signs in once, transient 502/503/504 rotate over the
+    /// source's `contentAvailable` domains with a short backoff (#56).
     fn call(&mut self, build: impl Fn(&Self) -> Request) -> Result<Value, String> {
+        let mut left = TRANSIENT_RETRIES;
+        let mut tried: Vec<String> = Vec::new();
+        loop {
+            tried.push(self.base.clone());
+            match self.call_once(&build) {
+                Ok(value) => return Ok(value),
+                Err((_, true)) if left > 0 && !self.rate_limited => {
+                    left -= 1;
+                    self.ensure_domains();
+                    let mut candidates = Vec::with_capacity(self.domains.len() + 1);
+                    candidates.push(self.source.domain.clone());
+                    candidates.extend(self.domains.clone());
+                    let next = candidates
+                        .iter()
+                        .map(|d| d.trim_end_matches('/'))
+                        .find(|d| *d != self.base && !tried.contains(&d.to_string()));
+                    if let Some(next) = next {
+                        self.switch_base(next);
+                    }
+                    std::thread::sleep(retry_backoff(TRANSIENT_RETRIES - left));
+                }
+                Err((message, _)) => return Err(message),
+            }
+        }
+    }
+
+    fn call_once(&mut self, build: &dyn Fn(&Self) -> Request) -> Result<Value, (String, bool)> {
         for attempt in 0..2 {
             if self.cookie_header().is_none() {
-                self.login()?;
+                self.login_inner()?;
             }
-            let reply = self.send(build(self))?;
+            let reply = self
+                .send(build(self))
+                .map_err(|e| (self.redact(&e.to_string()), true))?;
             if reply.status == 401 || reply.status == 403 {
+                self.cookies.clear();
+                self.remember_session();
                 if attempt == 0 {
-                    self.cookies.clear();
                     continue;
                 }
-                return Err(format!("HTTP {}", reply.status));
+                return Err((format!("HTTP {}", reply.status), false));
+            }
+            if matches!(reply.status, 502..=504) {
+                return Err((format!("HTTP {}", reply.status), true));
             }
             if !(200..300).contains(&reply.status) {
-                return Err(format!("HTTP {}", reply.status));
+                return Err((format!("HTTP {}", reply.status), false));
             }
             let value: Value = serde_json::from_slice(&reply.body)
-                .map_err(|_| "the answer is not JSON".to_owned())?;
+                .map_err(|_| ("the answer is not JSON".to_owned(), false))?;
             if value.get("success").and_then(Value::as_i64) == Some(1) {
                 return Ok(value);
             }
             let message = self.redact(&error_text(&value, "the source refused the request"));
+            if is_rate_limit_json(&value) {
+                let reason = format!("rate_limited ({message})");
+                self.rate_limited = true;
+                let now = auth::now();
+                let until = now + RATE_LIMIT_PAUSE;
+                let _ = self
+                    .state
+                    .with_store(|s| s.pause_eapi_source(self.source.id, until, &reason));
+                return Err((reason, false));
+            }
             if attempt == 0 && is_auth_error(&message) {
                 self.cookies.clear();
+                self.remember_session();
                 continue;
             }
-            return Err(message);
+            return Err((message, false));
         }
-        Err("the session expired".into())
+        Err(("the session expired".into(), false))
     }
 
     /// `GET /eapi/info/domains`: the source answers without an account.
@@ -456,6 +681,43 @@ impl<'a> Client<'a> {
             .get("domains")
             .and_then(Value::as_array)
             .map_or(0, Vec::len))
+    }
+
+    /// Alternative domains from `/eapi/info/domains` with `contentAvailable != false`. Only
+    /// fetched when needed and cached briefly per source.
+    fn ensure_domains(&mut self) {
+        if !self.domains.is_empty() {
+            return;
+        }
+        if let Some(cached) = self.state.eapi().domains(self.source.id) {
+            self.domains = cached;
+            return;
+        }
+        let mut origins = vec![
+            self.base.clone(),
+            self.source.domain.trim_end_matches('/').to_owned(),
+        ];
+        origins.dedup();
+        for origin in origins {
+            let reply = self
+                .state
+                .net()
+                .send(Request::get(format!("{origin}/eapi/info/domains")));
+            let Ok(reply) = reply else { continue };
+            if !(200..300).contains(&reply.status) {
+                continue;
+            }
+            let Ok(value) = serde_json::from_slice::<Value>(&reply.body) else {
+                continue;
+            };
+            if value.get("success").and_then(Value::as_i64) != Some(1) {
+                continue;
+            }
+            let list = parse_domains(&value);
+            self.state.eapi().put_domains(self.source.id, list.clone());
+            self.domains = list;
+            return;
+        }
     }
 
     /// Search hits; `extension` is `epub` or `pdf`.
@@ -480,7 +742,8 @@ impl<'a> Client<'a> {
 
     /// The book with a fresh `dl` link.
     pub fn book(&mut self, id: &str, hash: &str) -> Result<Book, String> {
-        let value = self.call(|c| Request::get(c.url(&format!("/eapi/book/{id}/{hash}"))))?;
+        let path = format!("/eapi/book/{id}/{hash}");
+        let value = self.call(|c| Request::get(c.url(&path)))?;
         value
             .get("book")
             .and_then(Book::parse)
@@ -493,14 +756,13 @@ impl<'a> Client<'a> {
         let Some(dl) = book.dl.clone() else {
             return Err("the book names no file".into());
         };
-        let url = absolute(&self.source.domain, &dl);
-        if !same_origin(&self.source.domain, &url)
-            || !url.contains("/eapi/book/")
-            || !url.ends_with("/file")
+        let url = absolute(&self.base, &dl);
+        if !same_origin(&self.base, &url) || !url.contains("/eapi/book/") || !url.ends_with("/file")
         {
             return Ok(url);
         }
-        let value = self.call(|_| Request::get(url.clone()))?;
+        let path = path_and_query(&url);
+        let value = self.call(|c| Request::get(c.url(&path)))?;
         let link = value
             .get("file")
             .and_then(|f| {
@@ -513,39 +775,100 @@ impl<'a> Client<'a> {
             .and_then(Value::as_str)
             .filter(|l| !l.is_empty())
             .ok_or("the answer names no download link")?;
-        Ok(absolute(&self.source.domain, link))
+        Ok(absolute(&self.base, link))
     }
 
     /// The file with its name from `Content-Disposition`. An HTML page instead of a file is the
-    /// source's anti-bot answer and is refused, not parsed (R35). Session cookies only go to the
-    /// source's own origin, never to third-party download hosts.
+    /// source's anti-bot answer and is refused, not parsed (R35). Transient 502/503/504 on a
+    /// source download link (e.g. `/dl/...`) are retried on alternative `contentAvailable`
+    /// domains with backoff. Session cookies only go to the session's own origin, never to
+    /// third-party download hosts.
     pub fn download(&mut self, link: &str, expected: &str) -> Result<(String, Vec<u8>), String> {
-        let reply = if same_origin(&self.source.domain, link) {
-            self.send(Request::get(link))?
+        let mut urls = vec![link.to_owned()];
+        let ours = same_origin(&self.base, link) || same_origin(&self.source.domain, link);
+        if ours {
+            self.ensure_domains();
+            let mut origins = vec![
+                self.base.clone(),
+                self.source.domain.trim_end_matches('/').to_owned(),
+            ];
+            origins.extend(
+                self.domains
+                    .iter()
+                    .map(|d| d.trim_end_matches('/').to_owned()),
+            );
+            origins.dedup();
+            let suffix = path_and_query(link);
+            for origin in origins {
+                let candidate = format!("{origin}{suffix}");
+                if !urls.contains(&candidate) {
+                    urls.push(candidate);
+                }
+            }
+        }
+        let tries = if urls.len() > 1 {
+            urls.len().min(1 + TRANSIENT_RETRIES)
         } else {
-            self.state
-                .net()
-                .send(Request::get(link))
-                .map_err(|e| self.redact(&e.to_string()))?
+            1 + TRANSIENT_RETRIES
         };
-        if reply.status != 200 {
-            return Err(format!("HTTP {}", reply.status));
+        let mut last_error = String::new();
+        for attempt in 0..tries {
+            if attempt > 0 {
+                std::thread::sleep(retry_backoff(attempt));
+            }
+            let url = &urls[attempt % urls.len()];
+            let allowed = same_origin(&self.base, url)
+                || same_origin(&self.source.domain, url)
+                || self.domains.iter().any(|d| same_origin(d, url));
+            let sent = if allowed {
+                let cookie = self.cookie_header();
+                match cookie {
+                    Some(cookie) => self
+                        .state
+                        .net()
+                        .send(Request::get(url.clone()).header("cookie", cookie)),
+                    None => self.state.net().send(Request::get(url.clone())),
+                }
+                .map_err(|e| e.to_string())
+            } else {
+                self.state
+                    .net()
+                    .send(Request::get(url.clone()))
+                    .map_err(|e| self.redact(&e.to_string()))
+            };
+            let reply = match sent {
+                Ok(reply) => reply,
+                Err(e) => {
+                    last_error = e;
+                    continue;
+                }
+            };
+            if matches!(reply.status, 502..=504) {
+                last_error = format!("HTTP {}", reply.status);
+                continue;
+            }
+            if reply.status != 200 {
+                return Err(format!("HTTP {}", reply.status));
+            }
+            if reply.body.len() > MAX_FILE {
+                return Err("the file is too large".into());
+            }
+            let name = reply
+                .header("content-disposition")
+                .and_then(file_name)
+                .unwrap_or_else(|| format!("book.{expected}"));
+            let content_type = reply
+                .header("content-type")
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if content_type.starts_with("text/html")
+                && !name.to_ascii_lowercase().ends_with(".html")
+            {
+                return Err("the source answered with a web page instead of the file".into());
+            }
+            return Ok((name, reply.body));
         }
-        if reply.body.len() > MAX_FILE {
-            return Err("the file is too large".into());
-        }
-        let name = reply
-            .header("content-disposition")
-            .and_then(file_name)
-            .unwrap_or_else(|| format!("book.{expected}"));
-        let content_type = reply
-            .header("content-type")
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if content_type.starts_with("text/html") && !name.to_ascii_lowercase().ends_with(".html") {
-            return Err("the source answered with a web page instead of the file".into());
-        }
-        Ok((name, reply.body))
+        Err(last_error)
     }
 
     /// `(used, limit)` from the profile, 0 when the source names neither.
@@ -565,6 +888,75 @@ impl<'a> Client<'a> {
             number(&["downloads_limit", "dailyDownloadLimit"]),
         ))
     }
+}
+
+fn retry_backoff(attempt: usize) -> std::time::Duration {
+    let millis = if cfg!(test) {
+        2
+    } else {
+        (300u64 << attempt.min(3)).min(3000)
+    };
+    std::time::Duration::from_millis(millis)
+}
+
+fn path_and_query(url: &str) -> String {
+    let rest = url.find("://").map(|i| &url[i + 3..]).unwrap_or(url);
+    match rest.find('/') {
+        Some(slash) => rest[slash..].to_owned(),
+        None => "/".to_owned(),
+    }
+}
+
+/// True for provider login/request rate limits like HTTP 400 `{"success":0,"error":"Too many
+/// logins #2. Try again later."}` (#56).
+fn is_rate_limit_json(value: &Value) -> bool {
+    let text = value
+        .get("error")
+        .and_then(Value::as_str)
+        .or_else(|| value.get("message").and_then(Value::as_str))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    text.contains("too many logins")
+        || text.contains("too many requests")
+        || text.contains("rate limit")
+        || text.contains("ratelimit")
+}
+
+/// Domains of `/eapi/info/domains`: accepts both strings and objects with `domain` and
+/// `contentAvailable` (#56). Unavailable domains are skipped.
+fn parse_domains(value: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(list) = value.get("domains").and_then(Value::as_array) else {
+        return out;
+    };
+    for entry in list {
+        let raw = match entry {
+            Value::String(s) => s.as_str(),
+            Value::Object(map) => {
+                if map.get("contentAvailable").and_then(Value::as_bool) == Some(false) {
+                    continue;
+                }
+                ["domain", "url", "host", "name"]
+                    .iter()
+                    .find_map(|k| map.get(*k).and_then(Value::as_str))
+                    .unwrap_or("")
+            }
+            _ => "",
+        };
+        let raw = raw.trim().trim_end_matches('/');
+        if raw.is_empty() {
+            continue;
+        }
+        let url = if raw.starts_with("http://") || raw.starts_with("https://") {
+            raw.to_owned()
+        } else {
+            format!("https://{raw}")
+        };
+        if !out.contains(&url) {
+            out.push(url);
+        }
+    }
+    out
 }
 
 fn error_text(value: &Value, fallback: &str) -> String {
@@ -872,6 +1264,7 @@ pub fn candidates(
         for extension in ["epub", "pdf"] {
             match client.search(&text, extension) {
                 Ok(hits) => {
+                    error = None;
                     books = hits
                         .into_iter()
                         .filter(|b| b.extension == extension)
@@ -882,11 +1275,16 @@ pub fn candidates(
                 }
                 Err(e) => {
                     error = Some(e);
-                    break;
+                    if client.rate_limited {
+                        break;
+                    }
                 }
             }
         }
         match error {
+            Some(reason) if client.rate_limited => {
+                runs.push(run("skipped", Some(reason), client.source.paused_until, 0));
+            }
             Some(reason) => {
                 let _ = state.with_store(|s| s.eapi_outcome(source.id, Some(&reason), now));
                 runs.push(run("failed", Some(reason), None, 0));
@@ -956,8 +1354,24 @@ pub fn grab(state: &AppState, decision_id: i64) -> Result<i64, CallError> {
     if let Err(closed) = gate(&source, now) {
         return Err(CallError::Closed(closed));
     }
-    let fail = |message: String| -> CallError {
+    let fail = |client: &Client<'_>, message: String| -> CallError {
         let message = crate::indexers::redact(&message, Some(&password), "***");
+        if client.rate_limited {
+            let now = auth::now();
+            let until = client.source.paused_until.unwrap_or(now + RATE_LIMIT_PAUSE);
+            let reason =
+                if message.starts_with("rate_limited") || message.starts_with("login paused") {
+                    message
+                } else {
+                    format!("rate_limited ({message})")
+                };
+            let _ = state.with_store(|s| s.pause_eapi_source(source.id, until, &reason));
+            let _ = state.with_store(|s| s.eapi_outcome(source.id, Some(&reason), now));
+            return CallError::Paused(Closed {
+                reason,
+                until: Some(until),
+            });
+        }
         let _ = state.with_store(|s| s.eapi_outcome(source.id, Some(&message), now));
         CallError::Failed(message)
     };
@@ -975,7 +1389,7 @@ pub fn grab(state: &AppState, decision_id: i64) -> Result<i64, CallError> {
         source.username.clone(),
         password.clone(),
     );
-    let (used, limit) = client.quota().map_err(&fail)?;
+    let (used, limit) = client.quota().map_err(|m| fail(&client, m))?;
     let _ = state.with_store(|s| s.save_quota(source.id, used, limit, now));
     if limit > 0 && used >= limit {
         return Err(pause(
@@ -986,21 +1400,24 @@ pub fn grab(state: &AppState, decision_id: i64) -> Result<i64, CallError> {
     let (id, hash) = guid
         .as_deref()
         .and_then(|g| g.split_once('/'))
-        .ok_or_else(|| fail("the release names no book".into()))?;
-    let book = client.book(id, hash).map_err(&fail)?;
-    let link = client.file_link(&book).map_err(&fail)?;
-    let (file_name, data) = client.download(&link, &book.extension).map_err(&fail)?;
+        .ok_or_else(|| fail(&client, "the release names no book".into()))?;
+    let book = client.book(id, hash).map_err(|m| fail(&client, m))?;
+    let link = client.file_link(&book).map_err(|m| fail(&client, m))?;
+    let (file_name, data) = client
+        .download(&link, &book.extension)
+        .map_err(|m| fail(&client, m))?;
     let extension = std::path::Path::new(&file_name)
         .extension()
         .and_then(std::ffi::OsStr::to_str)
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     if !crate::books::EBOOK_EXTENSIONS.contains(&extension.as_str()) {
-        return Err(fail(format!("unsupported file type: {file_name}")));
+        return Err(fail(&client, format!("unsupported file type: {file_name}")));
     }
-    let token = auth::new_token().map_err(|e| fail(e.to_string()))?;
+    let token = auth::new_token().map_err(|e| fail(&client, e.to_string()))?;
     let temp = std::env::temp_dir().join(format!(".symmedia-eapi-{token}.{extension}"));
-    std::fs::write(&temp, &data).map_err(|e| fail(format!("writing the download: {e}")))?;
+    std::fs::write(&temp, &data)
+        .map_err(|e| fail(&client, format!("writing the download: {e}")))?;
     let path = temp.to_string_lossy().into_owned();
     let download_id = state
         .with_store(|s| -> Result<i64, StoreError> {
@@ -1020,8 +1437,8 @@ pub fn grab(state: &AppState, decision_id: i64) -> Result<i64, CallError> {
             )?;
             Ok(s.conn().last_insert_rowid())
         })
-        .map_err(|e| fail(e.message().to_owned()))?
-        .map_err(|e| fail(e.to_string()))?;
+        .map_err(|e| fail(&client, e.message().to_owned()))?
+        .map_err(|e| fail(&client, e.to_string()))?;
     let imported = crate::import::run(state, download_id);
     let _ = std::fs::remove_file(&temp);
     match imported {
@@ -1048,7 +1465,7 @@ pub fn grab(state: &AppState, decision_id: i64) -> Result<i64, CallError> {
                     params![download_id, error, now],
                 )
             });
-            Err(fail(error))
+            Err(fail(&client, error))
         }
     }
 }
@@ -1600,5 +2017,298 @@ mod tests {
             "https://Source.Example:443",
             "https://source.example/file"
         ));
+    }
+
+    /// Issue #56: two editions share the display name. Both decisions must keep their own
+    /// `eapi` protocol, source and book id, and a failing first grab falls over to the second
+    /// EAPI book instead of reporting `decision without indexer link`.
+    #[tokio::test]
+    async fn same_titled_eapi_editions_keep_their_source_and_hand_over_after_a_failure() {
+        let base = serve(|r| match (r.method.as_str(), r.path.as_str()) {
+            ("POST", "/eapi/user/login") => login_reply(),
+            ("POST", "/eapi/book/search") => json_reply(
+                r#"{"success":1,"books":[
+                    {"id":42,"hash":"h42","title":"Die Verwandlung","author":"Franz Kafka","extension":"epub","filesize":1048576,"dl":"/dl/42","language":"german"},
+                    {"id":43,"hash":"h43","title":"Die Verwandlung","author":"Franz Kafka","extension":"epub","filesize":2097152,"dl":"/dl/43","language":"german"}
+                ]}"#,
+            ),
+            ("GET", "/eapi/book/42/h42") => json_reply(
+                r#"{"success":1,"book":{"id":42,"hash":"h42","title":"Die Verwandlung","author":"Franz Kafka","extension":"epub","dl":"/dl/42","language":"german"}}"#,
+            ),
+            ("GET", "/eapi/book/43/h43") => json_reply(
+                r#"{"success":1,"book":{"id":43,"hash":"h43","title":"Die Verwandlung","author":"Franz Kafka","extension":"epub","dl":"/dl/43","language":"german"}}"#,
+            ),
+            ("GET", "/dl/42") => (503, Vec::new(), b"upstream down".to_vec()),
+            ("GET", "/dl/43") => (
+                200,
+                vec![
+                    ("content-type".into(), "application/epub+zip".into()),
+                    (
+                        "content-disposition".into(),
+                        "attachment; filename=\"Verwandlung.epub\"".into(),
+                    ),
+                ],
+                EPUB.to_vec(),
+            ),
+            ("GET", "/eapi/user/profile") => {
+                json_reply(r#"{"success":1,"user":{"downloads_today":0,"downloads_limit":10}}"#)
+            }
+            _ => (404, Vec::new(), Vec::new()),
+        });
+        let (_dir, state, source_id) = book_setup(&base);
+        let result = crate::indexers::search_now(
+            axum::extract::State(state.clone()),
+            axum::extract::Path("1".to_owned()),
+        )
+        .await
+        .expect("search_now answers");
+        let json = result.0;
+        assert_eq!(json["handover_error"], Value::Null, "{json}");
+        assert!(
+            json["download"].is_number(),
+            "the second edition was grabbed: {json}"
+        );
+        type DecisionRow = (String, Option<String>, Option<i64>, Option<String>);
+        let rows: Vec<DecisionRow> = state
+            .with_store(|s| {
+                let mut stmt = s
+                    .conn()
+                    .prepare(
+                        "SELECT outcome, protocol, eapi_source_id, guid FROM release_decision
+                         WHERE wanted_id = 1 AND outcome IN ('chosen', 'accepted') ORDER BY id",
+                    )
+                    .unwrap();
+                stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                    .unwrap()
+                    .collect::<Result<Vec<DecisionRow>, _>>()
+                    .unwrap()
+            })
+            .unwrap();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(
+            rows.iter().all(|(_, p, sid, guid)| {
+                p.as_deref() == Some("eapi")
+                    && *sid == Some(source_id)
+                    && guid
+                        .as_deref()
+                        .is_some_and(|g| g.starts_with("42/") || g.starts_with("43/"))
+            }),
+            "{rows:?}"
+        );
+        let guids: std::collections::BTreeSet<_> =
+            rows.iter().filter_map(|(_, _, _, g)| g.clone()).collect();
+        assert_eq!(
+            guids.len(),
+            2,
+            "each decision keeps its own book guid: {rows:?}"
+        );
+    }
+
+    /// Issue #56: one session is shared across clients and both formats instead of a fresh
+    /// login per search or grab.
+    #[test]
+    fn sessions_are_shared_across_clients_and_formats() {
+        let logins = Arc::new(AtomicUsize::new(0));
+        let logins_srv = logins.clone();
+        let searches = Arc::new(AtomicUsize::new(0));
+        let searches_srv = searches.clone();
+        let base = serve(move |r| match (r.method.as_str(), r.path.as_str()) {
+            ("POST", "/eapi/user/login") => {
+                logins_srv.fetch_add(1, Ordering::SeqCst);
+                login_reply()
+            }
+            ("POST", "/eapi/book/search") => {
+                searches_srv.fetch_add(1, Ordering::SeqCst);
+                assert!(r.cookie.contains("remix_userkey=key7"), "{}", r.cookie);
+                if r.body.contains("pdf") {
+                    json_reply(BOOK)
+                } else {
+                    json_reply(r#"{"success":1,"books":[]}"#)
+                }
+            }
+            ("GET", "/eapi/user/profile") => {
+                assert!(r.cookie.contains("remix_userkey=key7"), "{}", r.cookie);
+                json_reply(r#"{"success":1,"user":{"downloads_today":1,"downloads_limit":10}}"#)
+            }
+            _ => (404, Vec::new(), Vec::new()),
+        });
+        let (_dir, state, _sid) = book_setup(&base);
+
+        let mut first = client(&state, &base);
+        first.search("Kafka", "epub").unwrap();
+        first.search("Kafka", "pdf").unwrap();
+        drop(first);
+
+        // A separate Client value (as built per search and per grab) reuses the session too.
+        let mut second = client(&state, &base);
+        second.search("Kafka", "epub").unwrap();
+        assert_eq!(second.quota().unwrap(), (1, 10));
+
+        assert_eq!(
+            logins.load(Ordering::SeqCst),
+            1,
+            "session was logged in once"
+        );
+        assert_eq!(searches.load(Ordering::SeqCst), 3);
+    }
+
+    /// Issue #56: `HTTP 400 {"success":0,"error":"Too many logins..."}` and `HTTP 429` pause the
+    /// source instead of looping over fresh logins.
+    #[test]
+    fn login_rate_limits_pause_the_source_without_retry_loops() {
+        for (status, extra_header) in [
+            (400u16, None),
+            (429u16, Some(("retry-after".to_string(), "60".to_string()))),
+        ] {
+            let logins = Arc::new(AtomicUsize::new(0));
+            let logins_srv = logins.clone();
+            let searches = Arc::new(AtomicUsize::new(0));
+            let searches_srv = searches.clone();
+            let base = serve(move |r| match (r.method.as_str(), r.path.as_str()) {
+                ("POST", "/eapi/user/login") => {
+                    logins_srv.fetch_add(1, Ordering::SeqCst);
+                    let mut reply = json_reply(
+                        r#"{"success":0,"error":"Too many logins #2. Try again later."}"#,
+                    );
+                    reply.0 = status;
+                    if let Some(ref h) = extra_header {
+                        reply.1.push(h.clone());
+                    }
+                    reply
+                }
+                ("POST", "/eapi/book/search") => {
+                    searches_srv.fetch_add(1, Ordering::SeqCst);
+                    json_reply(BOOK)
+                }
+                _ => (404, Vec::new(), Vec::new()),
+            });
+            let (_dir, state, source_id) = book_setup(&base);
+            let report = crate::indexers::search_wanted(&state, 1).unwrap();
+            assert_eq!(report.direct[0].outcome, "skipped", "{report:?}");
+            assert_eq!(logins.load(Ordering::SeqCst), 1, "only one sign-in tried");
+            assert_eq!(searches.load(Ordering::SeqCst), 0);
+
+            let row = state
+                .with_store(|s| s.eapi_source(source_id))
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let now = crate::auth::now();
+            let until = row.paused_until.expect("rate limit pauses the source");
+            assert!(until > now, "{row:?}");
+            if status == 429 {
+                assert!(until - now <= 60, "Retry-After honoured: {row:?}");
+            } else {
+                assert!(until - now >= 14 * 60, "cooldown window: {row:?}");
+            }
+            assert!(
+                row.pause_reason
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("rate_limited")
+            );
+
+            // Further searches and direct logins stay closed while the cooldown runs.
+            let report = crate::indexers::search_wanted(&state, 1).unwrap();
+            assert_eq!(report.direct[0].outcome, "skipped");
+            assert!(client(&state, &base).login().is_err());
+            assert_eq!(
+                logins.load(Ordering::SeqCst),
+                1,
+                "no login storm during cooldown"
+            );
+        }
+    }
+
+    /// Issue #56: transient 502/503 answers are retried on `contentAvailable` domains from
+    /// `/eapi/info/domains`, for search as well as `/dl/...` downloads; unavailable domains are
+    /// never contacted.
+    #[test]
+    fn transient_errors_rotate_over_available_domains_for_search_and_download() {
+        let unavailable_hits = Arc::new(AtomicUsize::new(0));
+        let hits_srv = unavailable_hits.clone();
+        let unavailable_url = serve(move |_| {
+            hits_srv.fetch_add(1, Ordering::SeqCst);
+            (503, Vec::new(), Vec::new())
+        });
+
+        let alt_dl_calls = Arc::new(AtomicUsize::new(0));
+        let alt_dl_srv = alt_dl_calls.clone();
+        let alt_search_calls = Arc::new(AtomicUsize::new(0));
+        let alt_search_srv = alt_search_calls.clone();
+        let alt_url = serve(move |r| match (r.method.as_str(), r.path.as_str()) {
+            ("POST", "/eapi/user/login") => login_reply(),
+            ("POST", "/eapi/book/search") => {
+                alt_search_srv.fetch_add(1, Ordering::SeqCst);
+                json_reply(BOOK)
+            }
+            ("GET", "/dl/dl42") => {
+                alt_dl_srv.fetch_add(1, Ordering::SeqCst);
+                (
+                    200,
+                    vec![
+                        ("content-type".into(), "application/epub+zip".into()),
+                        (
+                            "content-disposition".into(),
+                            "attachment; filename=\"Verwandlung.epub\"".into(),
+                        ),
+                    ],
+                    EPUB.to_vec(),
+                )
+            }
+            _ => (404, Vec::new(), Vec::new()),
+        });
+
+        let primary_search_calls = Arc::new(AtomicUsize::new(0));
+        let primary_search_srv = primary_search_calls.clone();
+        let domains_body = format!(
+            r#"{{"success":1,"domains":[{{"domain":"{alt_url}","contentAvailable":true}},{{"domain":"{unavailable_url}","contentAvailable":false}},{{"domain":"{alt_url}","contentAvailable":true}}]}}"#
+        );
+        let primary_url = serve(move |r| match (r.method.as_str(), r.path.as_str()) {
+            ("POST", "/eapi/user/login") => login_reply(),
+            ("POST", "/eapi/book/search") => {
+                primary_search_srv.fetch_add(1, Ordering::SeqCst);
+                (503, Vec::new(), Vec::new())
+            }
+            ("GET", "/eapi/info/domains") => json_reply(&domains_body),
+            ("GET", "/dl/dl42") => (502, Vec::new(), Vec::new()),
+            _ => (404, Vec::new(), Vec::new()),
+        });
+
+        // Domains from the same source are resolved once and cached; unavailable ones skipped.
+        let parsed = parse_domains(&serde_json::json!({
+            "domains": [
+                {"domain": alt_url, "contentAvailable": true},
+                {"domain": unavailable_url, "contentAvailable": false},
+                "https://bare.example"
+            ]
+        }));
+        assert_eq!(
+            parsed,
+            vec![alt_url.clone(), "https://bare.example".to_owned()]
+        );
+
+        let (_dir, state, _sid) = book_setup(&primary_url);
+        let mut client = client(&state, &primary_url);
+        let books = client.search("Kafka", "epub").unwrap();
+        assert_eq!(books.len(), 1, "search rotated to the available domain");
+        assert_eq!(alt_search_calls.load(Ordering::SeqCst), 1);
+        assert!(primary_search_calls.load(Ordering::SeqCst) >= 1);
+
+        let link = format!("{primary_url}/dl/dl42");
+        let (name, data) = client.download(&link, "epub").unwrap();
+        assert_eq!(name, "Verwandlung.epub");
+        assert_eq!(data, EPUB);
+        assert_eq!(
+            alt_dl_calls.load(Ordering::SeqCst),
+            1,
+            "download rotated to alt"
+        );
+
+        assert_eq!(
+            unavailable_hits.load(Ordering::SeqCst),
+            0,
+            "contentAvailable:false domains must never be contacted"
+        );
     }
 }
