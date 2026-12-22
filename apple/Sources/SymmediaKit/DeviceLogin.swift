@@ -70,7 +70,8 @@ public enum DeviceLogin {
             }
             return .approved(StoredServer(
                 url: server, serverId: serverId, name: info.name, token: token,
-                deviceId: device.id, accountName: me.account.name
+                deviceId: device.id, accountName: me.account.name,
+                remoteURL: await Pairing.remoteURL(named: me, at: server, token: token, session: session)
             ))
         case "denied": return .denied
         case "expired": return .expired

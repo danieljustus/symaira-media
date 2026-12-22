@@ -115,8 +115,17 @@ public enum Pairing {
             name: info.name,
             token: result.token,
             deviceId: result.device.id,
-            accountName: result.me.account.name
+            accountName: result.me.account.name,
+            remoteURL: await remoteURL(named: result.me, at: server, token: result.token, session: session)
         )
+    }
+
+    /// The server's address from outside, for a new pairing (#37): from the pairing answer, else
+    /// asked right away with `GET /me`. A failing question costs the address, not the pairing.
+    static func remoteURL(named me: Me, at server: URL, token: String, session: URLSession) async -> URL? {
+        if let url = me.remoteUrl { return url }
+        let client = APIClient(base: server, token: token, session: session)
+        return (try? await client.get("/api/v1/me", as: Me.self))?.remoteUrl
     }
 
     /// Invitation details before accepting (R55).
