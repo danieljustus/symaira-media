@@ -135,6 +135,7 @@ struct LoginWallTests {
         #expect(allows("http://media.example.org:8484/a", "http://media.example.org:8484/b"))
         #expect(!allows("https://media.example.org/a", "http://media.example.org/a"))
         #expect(!allows("https://media.example.org/a", "https://media.example.org:9091/a"))
+        #expect(!allows("https://media.example.org:80/a", "https://media.example.org/a"))
         #expect(!allows("http://media.example.org:8484/a", "http://media.example.org/a"))
         #expect(!allows("http://media.example.org:8484/a", "https://media.example.org:9443/a"))
         #expect(!allows("https://media.example.org/a", "https://login.example.org/a"))
