@@ -352,6 +352,7 @@ struct DiscoverPreview: View {
     var shelf: HomeShelf?
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var facts: TitleFacts?
     @State private var loaded = false
     @State private var request: WishRequest?
@@ -401,8 +402,12 @@ struct DiscoverPreview: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
-            HStack(alignment: .top, spacing: SymairaSpacing.large) {
+        // Cover above the name at accessibility sizes: beside it the name breaks inside words (#50).
+        let coverAndName = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: SymairaSpacing.large))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: SymairaSpacing.large))
+        return VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
+            coverAndName {
                 CoverArt(path: hit.poster, aspect: 2 / 3, icon: icon, name: hit.name, slot: nil)
                     .frame(width: 140 * SymairaMetrics.platformScale)
                     .accessibilityHidden(true)
@@ -439,10 +444,10 @@ struct DiscoverPreview: View {
     private func requestCard(_ request: WishRequest) -> some View {
         let stage = Format.requestStage(request)
         return VStack(alignment: .leading, spacing: SymairaSpacing.small) {
-            HStack(alignment: .firstTextBaseline) {
+            TextActionRow(alignment: .firstTextBaseline, spacing: nil, minimumGap: SymairaSpacing.small) {
                 Text(String(format: L("Requested on %@"), Format.dateTime(request.createdAt))).symairaText(.bodyEmphasized)
-                Spacer(minLength: SymairaSpacing.small)
-                SymairaBadge(stage.text, tone: stage.tone)
+            } actions: {
+                StateBadge(stage.text, tone: stage.tone)
             }
             if let why = Format.requestExplanation(request) {
                 Text(why).symairaText(.caption).foregroundStyle(SymairaTokens.ink2)

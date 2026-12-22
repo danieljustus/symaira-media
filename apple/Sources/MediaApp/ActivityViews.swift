@@ -176,7 +176,7 @@ struct RequestRow: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: SymairaSpacing.small) {
-            HStack {
+            TextActionRow(spacing: nil) {
                 VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
                     Text(request.title.name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink)
                     Text(Format.wishMeta(request.title)).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
@@ -186,10 +186,10 @@ struct RequestRow: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Spacer()
+            } actions: {
                 if model.isDemo { SymairaBadge(L("Demo"), tone: .neutral) }
                 let stage = Format.requestStage(request)
-                SymairaBadge(stage.text, tone: stage.tone)
+                StateBadge(stage.text, tone: stage.tone)
                 Image(symairaIcon: .forward).foregroundStyle(SymairaTokens.ink3).accessibilityHidden(true)
             }
             if request.wantedState == "downloading", let progress = request.progress {
