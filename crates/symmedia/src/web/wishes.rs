@@ -31,6 +31,42 @@ fn status_label(ctx: &Ctx, status: &str) -> &'static str {
     }
 }
 
+/// "Request by title and author" (#47) for a book the search does not know; open when it found
+/// nothing at all.
+fn book_by_name(ctx: &Ctx, query: &str, formats: &[BookFormat], open: bool) -> Html {
+    let de = ctx.lang == super::Lang::De;
+    html! {
+        details.card open[open] {
+            summary { h2 { (if de { "Buch nicht dabei?" } else { "Book not listed?" }) } }
+            p.caption {
+                (if de { "Frage es mit Titel und Autor an. Der Server sucht dann genau danach." }
+                 else { "Request it by title and author. The server then searches for exactly these." })
+            }
+            (api_form("/api/v1/wanted", "POST", "/requests", html! {
+                input type="hidden" name="kind" value="book";
+                (field(if de { "Titel" } else { "Title" }, None, html! {
+                    input type="text" name="name" value=(query) required maxlength="200";
+                }))
+                (field(
+                    if de { "Autor" } else { "Author" },
+                    Some(if de { "Mehrere mit Semikolon trennen." } else { "Separate several with semicolons." }),
+                    html! { input type="text" name="authors" data-type="names" required maxlength="1000"; },
+                ))
+                (field("Format", None, html! {
+                    select name="format" {
+                        @for f in formats {
+                            option value=(f.as_str()) {
+                                (match f { BookFormat::Ebook => ctx.t.ebook, BookFormat::Audiobook => ctx.t.audiobook })
+                            }
+                        }
+                    }
+                }))
+                button.btn.secondary type="submit" { (icon("confirm")) (ctx.t.request_action) }
+            }))
+        }
+    }
+}
+
 fn kind_label(ctx: &Ctx, kind: RequestKind) -> &'static str {
     match kind {
         RequestKind::Movie => ctx.t.filter_movies,
@@ -79,22 +115,51 @@ pub(super) fn quality_replacement(ctx: &Ctx, title: i64, file: i64) -> Html {
 
 /// One request button per format a work can still be wished in (D64).
 pub(crate) fn format_requests(ctx: &Ctx, qid: &str, formats: &[FormatStatus]) -> Html {
-    let t = ctx.t;
     html! {
         @for f in formats {
-            @let label = match f.format { BookFormat::Ebook => t.request_ebook, BookFormat::Audiobook => t.request_audiobook };
-            @match f.status {
-                Some(status) => {
-                    span.badge { (icon("time")) (match f.format { BookFormat::Ebook => t.ebook, BookFormat::Audiobook => t.audiobook }) ": " (status_label(ctx, status)) }
-                }
-                None => {
-                    (api_form("/api/v1/wanted", "POST", "reload", html! {
-                        input type="hidden" name="kind" value="book";
-                        input type="hidden" name="wikidata_id" value=(qid);
-                        input type="hidden" name="format" value=(f.format.as_str());
-                        button.btn.primary type="submit" { (icon("confirm")) (label) }
-                    }))
-                }
+            (format_request(ctx, f, html! {
+                input type="hidden" name="wikidata_id" value=(qid);
+            }))
+        }
+    }
+}
+
+/// The same for a book without a Wikidata item (#47): the wish carries its title and authors.
+pub(crate) fn manual_format_requests(
+    ctx: &Ctx,
+    name: &str,
+    authors: &[String],
+    formats: &[FormatStatus],
+) -> Html {
+    let authors = serde_json::to_string(authors).unwrap_or_else(|_| "[]".into());
+    html! {
+        @for f in formats {
+            (format_request(ctx, f, html! {
+                input type="hidden" name="name" value=(name);
+                input type="hidden" name="authors" value=(authors) data-type="json";
+            }))
+        }
+    }
+}
+
+fn format_request(ctx: &Ctx, f: &FormatStatus, ids: Html) -> Html {
+    let t = ctx.t;
+    let label = match f.format {
+        BookFormat::Ebook => t.request_ebook,
+        BookFormat::Audiobook => t.request_audiobook,
+    };
+    html! {
+        @match f.status {
+            Some(status) => {
+                span.badge { (icon("time")) (match f.format { BookFormat::Ebook => t.ebook, BookFormat::Audiobook => t.audiobook }) ": " (status_label(ctx, status)) }
+            }
+            None => {
+                (api_form("/api/v1/wanted", "POST", "reload", html! {
+                    input type="hidden" name="kind" value="book";
+                    input type="hidden" name="format" value=(f.format.as_str());
+                    (ids)
+                    button.btn.primary type="submit" { (icon("confirm")) (label) }
+                }))
             }
         }
     }
@@ -186,8 +251,12 @@ fn hit_card(
                 @if let Some(id) = hit.title_id {
                     a.btn.secondary href=(format!("/titles/{id}")) { (icon("play")) (t.status_present) }
                 }
-                @if may_request && let Some(qid) = &f.wikidata_id {
-                    (format_requests(ctx, qid, &hit.formats))
+                @if may_request {
+                    @if let Some(qid) = &f.wikidata_id {
+                        (format_requests(ctx, qid, &hit.formats))
+                    } @else {
+                        (manual_format_requests(ctx, &f.name, &f.authors, &hit.formats))
+                    }
                 }
             } @else {
                 @match (hit.status, hit.title_id) {
@@ -260,14 +329,23 @@ pub(crate) async fn discover(
         ));
     }
     // Books only with the right and a book or audiobook library to import into (D61, D63).
-    let books = ctx.has(Permission::RequestBook)
-        && ctx.store(|s| {
-            Ok(s.conn().query_row(
-                "SELECT EXISTS (SELECT 1 FROM library WHERE kind IN ('book', 'audiobook'))",
-                [],
-                |r| r.get::<_, bool>(0),
-            )?)
+    let mut formats = Vec::new();
+    if ctx.has(Permission::RequestBook) {
+        let kinds = ctx.store(|s| {
+            let mut stmt = s.conn().prepare("SELECT DISTINCT kind FROM library")?;
+            let kinds = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            Ok(kinds.collect::<Result<Vec<_>, _>>()?)
         })?;
+        for (kind, format) in [
+            ("book", BookFormat::Ebook),
+            ("audiobook", BookFormat::Audiobook),
+        ] {
+            if kinds.iter().any(|k| k == kind) {
+                formats.push(format);
+            }
+        }
+    }
+    let books = !formats.is_empty();
     let kind = match query.kind.as_deref() {
         Some("series") => RequestKind::Series,
         Some("book") if books => RequestKind::Book,
@@ -329,6 +407,9 @@ pub(crate) async fn discover(
             div.grid {
                 @for hit in &hits { (hit_card(&ctx, hit, kind, may_request, watch_now)) }
             }
+        }
+        @if kind == RequestKind::Book && let Some(q) = q {
+            (book_by_name(&ctx, q, &formats, hits.is_empty()))
         }
     };
     Ok(shell(

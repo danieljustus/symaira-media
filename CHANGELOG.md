@@ -32,6 +32,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   Yes (60)"; without an answer the video pauses, the position is saved and the device dims and
   locks by its own settings. Not on the Apple TV (tvOS gives apps no headphone motion) and not
   in watch sessions.
+- Books without a Wikidata item (D112): the Books tab of Discover also lists works only Open
+  Library knows, and "Book not listed?" requests a book by title, author and format. The search
+  then looks for exactly that title and author. `POST /api/v1/wanted` takes `name` and `authors`
+  for books instead of `wikidata_id`; migration 0059 (#47).
 
 ### Fixed
 

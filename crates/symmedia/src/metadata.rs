@@ -287,6 +287,16 @@ pub(crate) fn same_person(a: &str, b: &str) -> bool {
     !small.is_empty() && small.is_subset(large) && small.iter().any(|t| t.chars().count() >= 3)
 }
 
+/// Two book hits of different sources (or Open Library duplicates) that name one work.
+fn same_work(a: &Found, b: &Found) -> bool {
+    let id = |f: &Found| f.extra.openlibrary_id.clone();
+    (id(a).is_some() && id(a) == id(b))
+        || (matching::norm(&a.name) == matching::norm(&b.name)
+            && a.authors
+                .iter()
+                .any(|x| b.authors.iter().any(|y| same_person(x, y))))
+}
+
 /// One hit of the "Entdecken" search; it may or may not be in the library.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Found {
@@ -786,6 +796,15 @@ impl<'a> Catalog<'a> {
                     let author = matching::sim(query, &found.authors);
                     hits.push((title.max(author), links, found));
                 }
+                // Works Wikidata has no item for (#47). Optional: when Open Library does not
+                // answer, the Wikidata hits stay.
+                for found in self.openlibrary_books(query).unwrap_or_default() {
+                    if !hits.iter().any(|(_, _, known)| same_work(known, &found)) {
+                        let title = matching::sim(query, std::slice::from_ref(&found.name));
+                        let author = matching::sim(query, &found.authors);
+                        hits.push((title.max(author), 0, found));
+                    }
+                }
             }
             Kind::Series => {
                 let results = self.tvmaze("/search/shows", &[("q", query.to_owned())])?;
@@ -1263,6 +1282,60 @@ impl<'a> Catalog<'a> {
             .map(|(f, _)| f))
     }
 
+    /// Works Open Library finds for this text (#47, ADR 0006). One without an author is left
+    /// out: a wish for it could not be told from other books with the same title.
+    fn openlibrary_books(&self, query: &str) -> Result<Vec<Found>, MetaError> {
+        let body = self
+            .http
+            .get_json(
+                &format!("{OPENLIBRARY_API}/search.json"),
+                &[
+                    ("q", query.to_owned()),
+                    ("limit", "20".to_owned()),
+                    (
+                        "fields",
+                        "key,title,first_publish_year,author_name".to_owned(),
+                    ),
+                ],
+            )?
+            .unwrap_or(Value::Null);
+        Ok(body["docs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|doc| {
+                let name = doc["title"].as_str()?.trim();
+                let authors: Vec<String> = doc["author_name"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(|a| a.as_str())
+                    .take(5)
+                    .map(str::to_owned)
+                    .collect();
+                if name.is_empty() || authors.is_empty() {
+                    return None;
+                }
+                Some(Found {
+                    kind: Kind::Book,
+                    name: name.to_owned(),
+                    year: doc["first_publish_year"]
+                        .as_i64()
+                        .and_then(|y| i32::try_from(y).ok()),
+                    wikidata_id: None,
+                    tvmaze_id: None,
+                    authors,
+                    extra: Extra {
+                        openlibrary_id: doc["key"]
+                            .as_str()
+                            .and_then(|k| k.strip_prefix("/works/"))
+                            .map(str::to_owned),
+                        ..Extra::default()
+                    },
+                })
+            })
+            .collect())
+    }
+
     fn book_info(&self, qid: &str, e: &Value) -> BookInfo {
         let name = self.label(e);
         let original = claim_vals(e, "P1476")
@@ -1688,6 +1761,63 @@ mod tests {
         assert_eq!(found[0].name, "Narnia");
         assert_eq!(found[0].authors, ["C. S. Lewis"]);
         assert_eq!(found[0].extra.openlibrary_id.as_deref(), Some("OL1W"));
+    }
+
+    /// Wikidata with one work, Open Library with that work under two records, one more work and
+    /// one record without an author (#47).
+    struct TwoBookSources {
+        openlibrary: bool,
+    }
+
+    impl Http for TwoBookSources {
+        fn get_json(
+            &self,
+            url: &str,
+            params: &[(&str, String)],
+        ) -> Result<Option<serde_json::Value>, MetaError> {
+            use serde_json::json;
+            let param = |k: &str| params.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
+            if url.ends_with("/search.json") {
+                if !self.openlibrary {
+                    return Err(MetaError::Unavailable("offline".into()));
+                }
+                return Ok(Some(json!({"docs": [
+                    {"key": "/works/OL1W", "title": "Beispielbuch", "author_name": ["Erika Muster"]},
+                    {"key": "/works/OL2W", "title": "beispielbuch", "author_name": ["Muster, Erika"]},
+                    {"key": "/works/OL3W", "title": "Beispielbuch für Fortgeschrittene",
+                     "first_publish_year": 2017, "author_name": ["Max Beispiel"]},
+                    {"key": "/works/OL4W", "title": "Beispielbuch ohne Autor"}
+                ]})));
+            }
+            Ok(Some(match param("action").as_deref() {
+                Some("wbsearchentities") => json!({"search": [{"id": "Q1"}]}),
+                Some("query") => json!({"query": {"search": []}}),
+                _ => json!({"entities": {
+                    "Q1": {"labels": {"de": {"value": "Beispielbuch"}}, "claims": {
+                        "P50": [{"mainsnak": {"datavalue": {"value": {"id": "Q2"}}}}]}},
+                    "Q2": {"labels": {"de": {"value": "Erika Muster"}}, "claims": {}}
+                }}),
+            }))
+        }
+    }
+
+    #[test]
+    fn discover_adds_books_only_open_library_knows() {
+        let found = Catalog::new(&TwoBookSources { openlibrary: true }, "de")
+            .discover("Beispielbuch", super::Kind::Book)
+            .unwrap();
+        let ids: Vec<_> = found
+            .iter()
+            .map(|f| (f.wikidata_id.as_deref(), f.extra.openlibrary_id.as_deref()))
+            .collect();
+        assert_eq!(ids, [(Some("Q1"), None), (None, Some("OL3W"))]);
+        assert_eq!(found[1].authors, ["Max Beispiel"]);
+        assert_eq!(found[1].year, Some(2017));
+
+        let found = Catalog::new(&TwoBookSources { openlibrary: false }, "de")
+            .discover("Beispielbuch", super::Kind::Book)
+            .unwrap();
+        assert_eq!(found.len(), 1, "the Wikidata hit stays: {found:?}");
     }
 
     /// TVmaze that knows a series only by its original title, and Wikidata whose item for it
