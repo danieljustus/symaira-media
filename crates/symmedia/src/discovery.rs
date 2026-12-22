@@ -1,6 +1,7 @@
 //! Discovery for the apps (R44): the public server identity behind `GET /api/v1/discovery` and
 //! the Bonjour announcement `_symmedia._tcp` in the local network.
 
+use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
@@ -48,6 +49,61 @@ pub fn valid_name(name: &str) -> bool {
         && trimmed.len() == name.len()
         && name.len() <= MAX_NAME_BYTES
         && !name.chars().any(char::is_control)
+}
+
+/// What answers at the address from outside (#36).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reached {
+    ThisServer,
+    OtherServer,
+    /// Something in front of the server asks to sign in: a web page, a redirect or a refusal.
+    LoginPortal,
+    /// No connection, no answer in time, or a server error such as a proxy's 502.
+    Silent,
+}
+
+/// The discovery answer is a few hundred bytes; a portal page shows itself within this much.
+const CHECK_BODY: u64 = 64 * 1024;
+pub const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Asks `<address>/api/v1/discovery` who answers. Sends no cookie and no token and follows no
+/// redirect; `address` is the stored setting, never something a request names. Blocks.
+pub fn reach(address: &str, server_id: &str, timeout: Duration) -> Reached {
+    let agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .timeout_global(Some(timeout))
+        .user_agent(crate::metadata::USER_AGENT)
+        .build()
+        .new_agent();
+    let url = format!("{}/api/v1/discovery", address.trim_end_matches('/'));
+    let Ok(mut response) = agent.get(&url).header("accept", "application/json").call() else {
+        return Reached::Silent;
+    };
+    let status = response.status().as_u16();
+    let html_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.to_ascii_lowercase().starts_with("text/html"));
+    let mut body = Vec::new();
+    let read = response
+        .body_mut()
+        .as_reader()
+        .take(CHECK_BODY)
+        .read_to_end(&mut body);
+    match status {
+        300..=399 | 401 | 403 => Reached::LoginPortal,
+        500.. => Reached::Silent,
+        _ if read.is_err() => Reached::Silent,
+        _ => match serde_json::from_slice::<Value>(&body) {
+            Ok(answer) if status == 200 && answer["server_id"] == server_id => Reached::ThisServer,
+            _ if status < 300 && (html_type || body.trim_ascii_start().starts_with(b"<")) => {
+                Reached::LoginPortal
+            }
+            _ => Reached::OtherServer,
+        },
+    }
 }
 
 /// `GET /api/v1/discovery`: what an app needs before pairing. Public, no secrets.
@@ -378,6 +434,193 @@ mod tests {
         for name in ["en0", "en7", "eth0", "enp3s0", "wlan0", "lo0", "lo"] {
             assert!(!is_virtual_interface(name), "{name}");
         }
+    }
+
+    /// A local web server that answers every request with `response` and keeps what it was sent.
+    fn fake(response: String) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 1024];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buffer[..n]),
+                    }
+                }
+                log.lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&request).into_owned());
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (address, seen)
+    }
+
+    fn answer(status: &str, headers: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    const ID: &str = "0123456789abcdef0123456789abcdef";
+
+    fn reached(response: String) -> Reached {
+        reach(&fake(response).0, ID, Duration::from_secs(5))
+    }
+
+    #[test]
+    fn the_address_check_tells_the_four_answers_apart() {
+        let json = "content-type: application/json\r\n";
+        let html = "content-type: text/html; charset=utf-8\r\n";
+        let ours = format!(r#"{{"server_id":"{ID}"}}"#);
+        let (address, seen) = fake(answer("200 OK", json, &ours));
+        assert_eq!(
+            reach(&format!("{address}/"), ID, Duration::from_secs(5)),
+            Reached::ThisServer
+        );
+        let request = seen.lock().unwrap().remove(0).to_ascii_lowercase();
+        assert!(
+            request.starts_with("get /api/v1/discovery http/1.1\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("cookie:"), "{request}");
+        assert!(!request.contains("authorization:"), "{request}");
+
+        for other in [
+            answer(
+                "200 OK",
+                json,
+                r#"{"server_id":"ffffffffffffffffffffffffffffffff"}"#,
+            ),
+            answer("404 Not Found", html, "<html>no such page</html>"),
+        ] {
+            assert_eq!(reached(other), Reached::OtherServer);
+        }
+
+        // The redirect is reported, not followed.
+        let (login, visited) = fake(answer("200 OK", html, "<html>sign in</html>"));
+        let redirect = answer("302 Found", &format!("location: {login}/login\r\n"), "");
+        assert_eq!(reached(redirect), Reached::LoginPortal);
+        assert!(visited.lock().unwrap().is_empty());
+        for portal in [
+            answer("200 OK", html, "<!doctype html><title>Sign in</title>"),
+            answer("200 OK", "", "  <html></html>"),
+            answer("403 Forbidden", html, "<html></html>"),
+            answer("401 Unauthorized", "", ""),
+            // Longer than what is read: still recognised by its start.
+            answer("200 OK", html, &"<p>".repeat(100_000)),
+        ] {
+            assert_eq!(reached(portal), Reached::LoginPortal);
+        }
+
+        assert_eq!(
+            reached(answer("502 Bad Gateway", html, "<html></html>")),
+            Reached::Silent
+        );
+        // Nothing listens there any more.
+        let closed = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}", listener.local_addr().unwrap())
+        };
+        assert_eq!(reach(&closed, ID, Duration::from_secs(5)), Reached::Silent);
+        // Accepts the connection and never answers.
+        let mute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", mute.local_addr().unwrap());
+        assert_eq!(
+            reach(&address, ID, Duration::from_millis(200)),
+            Reached::Silent
+        );
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_checks_the_saved_address_from_the_server_page() {
+        use crate::accounts::AccountKind;
+        use crate::server::testing::send_raw;
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode, header};
+        use http_body_util::BodyExt;
+        use symmedia_domain::permissions::{Permission, Template};
+
+        let (_dir, state) = state();
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        let admin = "admin-session-token";
+        state
+            .with_store(|s| {
+                // Server management without being the owner.
+                let mut set = Template::CoAdmin.permission_set();
+                set.rights.insert(Permission::ServerManage);
+                let id = s.create_account("Admin", AccountKind::Household, "unused", &set)?;
+                s.create_session(id, admin)
+            })
+            .unwrap()
+            .unwrap();
+        let id = state.with_store(|s| s.server_id()).unwrap().unwrap();
+        let (address, seen) = fake(answer("200 OK", "", &format!(r#"{{"server_id":"{id}"}}"#)));
+
+        let page = async |method: &str, token: &str, site: Option<&str>| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri("/manage/server")
+                .header(header::COOKIE, format!("symmedia_session={token}"))
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            if let Some(site) = site {
+                request = request.header("sec-fetch-site", site);
+            }
+            // An address in the request changes nothing.
+            let body = Body::from("remote_url=http%3A%2F%2F192.0.2.1");
+            let response = send_raw(&app, request.body(body).unwrap()).await;
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (status, String::from_utf8_lossy(&bytes).into_owned())
+        };
+
+        // Remote access without an address: the page says so.
+        state
+            .with_store(|s| s.set_remote_access(true))
+            .unwrap()
+            .unwrap();
+        let (status, html) = page("GET", &owner, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains("data-remote=\"missing\""), "{html}");
+        let (_, html) = page("POST", &owner, None).await;
+        assert!(html.contains("data-check=\"unset\""), "{html}");
+
+        state
+            .with_store(|s| s.set_setting("remote_url", &address))
+            .unwrap()
+            .unwrap();
+        let (_, html) = page("GET", &owner, None).await;
+        assert!(html.contains("form=\"check-address\""), "{html}");
+        assert!(!html.contains("data-remote=\"missing\""), "{html}");
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "showing the page calls nothing"
+        );
+
+        let (status, _) = page("POST", &owner, Some("cross-site")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, html) = page("GET", admin, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!html.contains("check-address"), "{html}");
+        let (status, _) = page("POST", admin, None).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert!(seen.lock().unwrap().is_empty());
+
+        let (status, html) = page("POST", &owner, Some("same-origin")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains("data-check=\"this\""), "{html}");
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert!(!calls[0].contains(&owner), "no session leaves the server");
     }
 
     #[test]

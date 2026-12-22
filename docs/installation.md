@@ -134,10 +134,20 @@ Ohne Server zeigt „Demo starten“ auf dem Verbinden-Bildschirm Bibliothek, Wi
 
 ## Zugriff von unterwegs
 
-Fernzugriff schaltest du unter Server ein. Vorher brauchen alle Konten mit Verwaltungsrechten einen zweiten Faktor (Einstellungen, Erweiterte Ansicht, Sicherheit). Zwei Wege:
+Fernzugriff schaltest du unter Server ein. Vorher brauchen alle Konten mit Verwaltungsrechten einen zweiten Faktor (Einstellungen, Erweiterte Ansicht, Sicherheit). Dann brauchst du einen Weg von draußen zum Server:
+
+| Weg | Wofür | Web | Apps | Zu beachten |
+|---|---|---|---|---|
+| **Tailscale** | der einfachste Weg: kein Router-Umbau, keine Domain | ja | ja | Die Tailscale-App läuft auf dem Server-Rechner und auf jedem Gerät, das von unterwegs zugreift. |
+| **Eigene Domain** mit HTTPS-Reverse-Proxy und Portweiterleitung im Router | Geräte ohne Zusatz-App, auch für Gäste | ja | ja | Nur HTTPS (Port 443) zum Proxy weiterleiten, **nie** den Port 8484 ins Internet. |
+| **Cloudflare Tunnel** | ohne Portweiterleitung, für die Weboberfläche | ja | nicht hinter Cloudflare Access | Die Apps kommen an der Anmeldeseite von Access nicht vorbei. Im Gratis-Tarif erlauben die Bedingungen von Cloudflare keine Videos über das CDN (D15). |
+
+Zum Proxy und zu Tailscale:
 
 - **Reverse-Proxy** mit HTTPS vor Port 8484, zum Beispiel Caddy: `media.example.org { reverse_proxy 127.0.0.1:8484 }`. Der Proxy muss `X-Forwarded-For` mit der echten Adresse setzen (Caddy macht das selbst). Kommt ein Proxy-Header ohne verwertbare Adresse an, zählt der Zugriff als fern. Der Proxy muss die echte Adresse auch selbst sehen: Docker Desktop, OrbStack und ähnliche Engines auf dem Mac ersetzen sie bei Portweiterleitungen durch eine interne Adresse. Dort den Proxy direkt auf dem Mac starten, nicht im Container, und Port 8484 nie direkt ins Internet weiterleiten.
 - **Tailscale**: Zugriffe aus dem Tailnet (100.x) gelten als fern.
+
+Unter Server prüft **Prüfen** neben „Adresse von unterwegs“ (nur für den Eigentümer) die gespeicherte Adresse: ob dort dieser Server antwortet, ein anderer, ein Anmeldeportal oder niemand. Der Server ruft die Adresse selbst auf, ohne Anmeldung und ohne Weiterleitungen zu folgen. Kommt keine Antwort, kann es auch am Weg vom Server aus liegen: Manche Router erreichen die eigene Domain nicht von innen, und ein Container ohne Tailscale erreicht keine Tailnet-Adresse. Dann prüfst du mit dem Handy im Mobilfunk.
 
 Von außen kommen nur Konten mit dem Recht „von unterwegs schauen“ herein, und nur solange Fernzugriff an ist; alle anderen bekommen `remote_not_allowed`. Alle Vorlagen bringen das Recht mit; wer nur zu Hause schauen soll, dem nimmst du es unter Personen ab.
 
