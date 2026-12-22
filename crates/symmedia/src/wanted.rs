@@ -163,6 +163,20 @@ impl Conflict {
     }
 }
 
+/// Whether a stored book has this title and one of these authors. Without an author on either
+/// side it is not known to be the same book: many share a short title.
+fn same_book(name: &str, authors: &[String], stored_name: &str, stored_authors: &str) -> bool {
+    use symmedia_domain::matching::norm;
+    let (a, b) = (norm(name), norm(stored_name));
+    if a != b || (a.is_empty() && name != stored_name) {
+        return false;
+    }
+    let stored: Vec<String> = serde_json::from_str(stored_authors).unwrap_or_default();
+    authors
+        .iter()
+        .any(|a| stored.iter().any(|b| crate::metadata::same_person(a, b)))
+}
+
 fn kind_str(kind: RequestKind) -> &'static str {
     match kind {
         RequestKind::Movie => "movie",
@@ -227,6 +241,9 @@ impl Store {
             title.tvmaze_id,
             title.format_str(),
         );
+        if title.kind == RequestKind::Book && wd.is_none() {
+            return self.named_book_conflict(title);
+        }
         let present = match &title.scope {
             Some(scope) => scope.missing(self, mz)?.is_empty(),
             None => self.conn().query_row(
@@ -266,6 +283,16 @@ impl Store {
         )? {
             return Ok(Some(Conflict::Wanted));
         }
+        // Before the open requests: approving one ignores that it is itself requested, but not a
+        // book that arrived or was wished by name meanwhile.
+        let named = if title.kind == RequestKind::Book {
+            self.named_book_conflict(title)?
+        } else {
+            None
+        };
+        if matches!(named, Some(Conflict::Present | Conflict::Wanted)) {
+            return Ok(named);
+        }
         if hit("SELECT EXISTS (SELECT 1 FROM command WHERE kind = 'wanted'
              AND state IN ('proposed', 'running')
              AND (json_extract(payload, '$.wikidata_id') = ?1
@@ -278,6 +305,83 @@ impl Store {
                   json_extract(payload, '$.scope.episode') IS NULL OR json_extract(payload, '$.scope.episode') = ?5))))")?
         {
             return Ok(Some(Conflict::Requested));
+        }
+        Ok(named)
+    }
+
+    /// `wish_conflict` by title, one common author and format (#47). A book without a source id is
+    /// compared with every wish and library work, one with an id only with those that have none:
+    /// two different ids are two works.
+    fn named_book_conflict(&self, title: &WishTitle) -> Result<Option<Conflict>, StoreError> {
+        let without_id = title.wikidata_id.is_some();
+        if self
+            .held_book(&title.name, &title.authors, title.format, without_id)?
+            .is_some()
+        {
+            return Ok(Some(Conflict::Present));
+        }
+        let named = |sql: &str| -> Result<bool, StoreError> {
+            let mut stmt = self.conn().prepare(sql)?;
+            let mut rows = stmt.query(params![title.format_str(), without_id])?;
+            while let Some(row) = rows.next()? {
+                let (name, authors): (String, String) = (row.get(0)?, row.get(1)?);
+                if same_book(&title.name, &title.authors, &name, &authors) {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        if named(
+            "SELECT name, authors FROM wanted WHERE kind = 'book' AND state <> 'cancelled'
+             AND coalesce(format, '') = ?1 AND (NOT ?2 OR wikidata_id IS NULL)
+             AND replacement IS NULL",
+        )? {
+            return Ok(Some(Conflict::Wanted));
+        }
+        let pending = named(
+            "SELECT json_extract(payload, '$.name'),
+                    coalesce(json_extract(payload, '$.authors'), '[]') FROM command
+             WHERE kind = 'wanted' AND state IN ('proposed', 'running')
+             AND json_extract(payload, '$.kind') = 'book'
+             AND coalesce(json_extract(payload, '$.format'), '') = ?1
+             AND (NOT ?2 OR json_extract(payload, '$.wikidata_id') IS NULL)
+             AND json_extract(payload, '$.replacement') IS NULL",
+        )?;
+        Ok(pending.then_some(Conflict::Requested))
+    }
+
+    /// The library work with this title and one of these authors that has a file in `format`
+    /// (any format with `None`); `without_id` looks only at works no source identified.
+    // ponytail: reads every book of the library, since SQLite only folds ASCII; a stored
+    // normalised name with an index once this shows up in a profile.
+    pub(crate) fn held_book(
+        &self,
+        name: &str,
+        authors: &[String],
+        format: Option<BookFormat>,
+        without_id: bool,
+    ) -> Result<Option<i64>, StoreError> {
+        if authors.is_empty() {
+            return Ok(None);
+        }
+        let mut stmt = self.conn().prepare(
+            "SELECT t.id, t.authors, t.name, t.original_name FROM title t
+             WHERE t.kind = 'book' AND (NOT ?2 OR t.wikidata_id IS NULL)
+               AND EXISTS (SELECT 1 FROM media_file f WHERE f.title_id = t.id
+                           AND (?1 = '' OR json_extract(f.book, '$.format') = ?1))
+             ORDER BY t.id",
+        )?;
+        let mut rows = stmt.query(params![format.map_or("", BookFormat::as_str), without_id])?;
+        while let Some(row) = rows.next()? {
+            let stored: String = row.get(1)?;
+            let names: [Option<String>; 2] = [row.get(2)?, row.get(3)?];
+            if names
+                .iter()
+                .flatten()
+                .any(|n| same_book(name, authors, n, &stored))
+            {
+                return Ok(Some(row.get(0)?));
+            }
         }
         Ok(None)
     }
@@ -597,6 +701,45 @@ fn meta_error(e: MetaError) -> ApiError {
     )
 }
 
+/// A book wished by title and authors because no source has an item for it (#47). The
+/// acquisition search matches releases on exactly these, so an author is required: a short title
+/// alone would accept foreign books.
+fn manual_book(
+    name: &str,
+    authors: &[String],
+    format: Option<BookFormat>,
+) -> Result<WishTitle, ApiError> {
+    let format =
+        format.ok_or_else(|| ApiError::invalid("a book wish needs format (ebook or audiobook)"))?;
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 200 {
+        return Err(ApiError::invalid("name must have 1 to 200 characters"));
+    }
+    let authors: Vec<String> = authors
+        .iter()
+        .map(|a| a.trim().to_owned())
+        .filter(|a| !a.is_empty())
+        .collect();
+    if authors.is_empty() || authors.len() > 10 || authors.iter().any(|a| a.chars().count() > 100) {
+        return Err(ApiError::invalid(
+            "authors must name 1 to 10 people with at most 100 characters each",
+        ));
+    }
+    Ok(WishTitle {
+        kind: RequestKind::Book,
+        name: name.to_owned(),
+        year: None,
+        wikidata_id: None,
+        tvmaze_id: None,
+        imdb_id: None,
+        format: Some(format),
+        authors,
+        quality_height: None,
+        scope: None,
+        replacement: None,
+    })
+}
+
 /// Looks the title up at its source; blocking network calls run off the async workers.
 pub(crate) async fn lookup(
     state: &AppState,
@@ -684,7 +827,9 @@ pub(crate) async fn lookup(
                 return Err(ApiError::invalid("a series needs tvmaze_id"));
             }
             (RequestKind::Book, ..) => {
-                return Err(ApiError::invalid("a book needs wikidata_id"));
+                return Err(ApiError::invalid(
+                    "a book needs wikidata_id, or name and authors",
+                ));
             }
         };
         info.map(|i| WishTitle::from_info(kind, i))
@@ -735,6 +880,31 @@ pub(crate) struct NewWish {
     quality_height: Option<u32>,
     season: Option<u32>,
     episode: Option<u32>,
+    /// A book without a Wikidata item (#47): title and authors instead of `wikidata_id`.
+    name: Option<String>,
+    #[serde(default)]
+    authors: Vec<String>,
+}
+
+impl NewWish {
+    async fn title(&self, state: &AppState) -> Result<WishTitle, ApiError> {
+        if self.kind == RequestKind::Book
+            && self.wikidata_id.is_none()
+            && let Some(name) = &self.name
+        {
+            return manual_book(name, &self.authors, self.format);
+        }
+        lookup(
+            state,
+            self.kind,
+            self.wikidata_id.clone(),
+            self.tvmaze_id,
+            self.format,
+            self.season,
+            self.episode,
+        )
+        .await
+    }
 }
 
 fn set_request_quality(
@@ -810,16 +980,7 @@ pub(crate) async fn propose_wish(
     if !caller.effective.has(right) {
         return Err(ApiError::forbidden());
     }
-    let mut title = lookup(
-        state,
-        body.kind,
-        body.wikidata_id,
-        body.tvmaze_id,
-        body.format,
-        body.season,
-        body.episode,
-    )
-    .await?;
+    let mut title = body.title(state).await?;
     let account = caller.account.id;
     state.with_store(|s| -> Result<i64, ApiError> {
         bind_series_library(s, &mut title, &caller.effective.libraries)?;
@@ -851,16 +1012,7 @@ pub(crate) async fn create(
     if note.chars().count() > 500 {
         return Err(ApiError::invalid("note must have at most 500 characters"));
     }
-    let mut title = lookup(
-        &state,
-        body.kind,
-        body.wikidata_id,
-        body.tvmaze_id,
-        body.format,
-        body.season,
-        body.episode,
-    )
-    .await?;
+    let mut title = body.title(&state).await?;
     let account = caller.account.id;
     let auto = caller.effective.has(auto_right);
     let value = state.with_store(|s| -> Result<(Value, Option<i64>), ApiError> {
@@ -1218,16 +1370,13 @@ fn annotate(
                     tvmaze_id: f.tvmaze_id,
                     imdb_id: None,
                     format: None,
-                    authors: Vec::new(),
+                    authors: f.authors.clone(),
                     quality_height: None,
                     scope: None,
                     replacement: None,
                 };
                 let (status, formats) = if kind == RequestKind::Book {
-                    let formats = match f.wikidata_id.as_deref() {
-                        Some(qid) => s.book_formats(qid).map_err(ApiError::internal)?,
-                        None => Vec::new(),
-                    };
+                    let formats = s.formats_of(&title).map_err(ApiError::internal)?;
                     let all_taken = formats.iter().all(|f| f.status.is_some());
                     let status = if all_taken {
                         formats.iter().find_map(|f| f.status)
@@ -1244,11 +1393,22 @@ fn annotate(
                 };
                 let present = status == Some("present")
                     || formats.iter().any(|f| f.status == Some("present"));
-                let title_id = if present {
-                    s.visible_title_by_source(f.wikidata_id.as_deref(), f.tvmaze_id, rights)
-                        .map_err(ApiError::internal)?
-                } else {
+                let title_id = if !present {
                     None
+                } else {
+                    let by_id = s
+                        .visible_title_by_source(f.wikidata_id.as_deref(), f.tvmaze_id, rights)
+                        .map_err(ApiError::internal)?;
+                    match by_id {
+                        None if kind == RequestKind::Book => s
+                            .held_book(&f.name, &f.authors, None, f.wikidata_id.is_some())
+                            .and_then(|id| match id {
+                                Some(id) => Ok(s.title(id, rights)?.map(|_| id)),
+                                None => Ok(None),
+                            })
+                            .map_err(ApiError::internal)?,
+                        other => other,
+                    }
                 };
                 Ok(DiscoverHit {
                     poster: discover_poster(&f, tmdb),
@@ -1387,7 +1547,29 @@ pub(crate) async fn activity(
 impl Store {
     /// The formats a work can be wished in, with what blocks each: only formats with a library
     /// of their kind, since the import needs one.
-    pub fn book_formats(&self, qid: &str) -> Result<Vec<FormatStatus>, StoreError> {
+    pub fn book_formats(
+        &self,
+        qid: &str,
+        name: &str,
+        authors: &[String],
+    ) -> Result<Vec<FormatStatus>, StoreError> {
+        self.formats_of(&WishTitle {
+            kind: RequestKind::Book,
+            name: name.to_owned(),
+            year: None,
+            wikidata_id: Some(qid.to_owned()),
+            tvmaze_id: None,
+            imdb_id: None,
+            format: None,
+            authors: authors.to_vec(),
+            quality_height: None,
+            scope: None,
+            replacement: None,
+        })
+    }
+
+    /// `book_formats` for any book hit; one without a source id counts by title and author (#47).
+    pub(crate) fn formats_of(&self, book: &WishTitle) -> Result<Vec<FormatStatus>, StoreError> {
         let mut out = Vec::new();
         for (format, library) in [
             (BookFormat::Ebook, "book"),
@@ -1402,17 +1584,8 @@ impl Store {
                 continue;
             }
             let title = WishTitle {
-                kind: RequestKind::Book,
-                name: String::new(),
-                year: None,
-                wikidata_id: Some(qid.to_owned()),
-                tvmaze_id: None,
-                imdb_id: None,
                 format: Some(format),
-                authors: Vec::new(),
-                quality_height: None,
-                scope: None,
-                replacement: None,
+                ..book.clone()
             };
             out.push(FormatStatus {
                 format,
@@ -1752,6 +1925,48 @@ pub(crate) mod tests {
         let (status, markup) = page(&app, &format!("/watch-now/{id}"), Some(&owner)).await;
         assert_eq!(status, StatusCode::OK);
         assert!(markup.contains(&format!("data-watch-now=\"{id}\"")));
+
+        // The paired app of the same account does all of it too (#49).
+        let (_, paired) = send(
+            &app,
+            request(
+                "POST",
+                "/api/v1/auth/pair",
+                None,
+                json!({"device_name": "iPhone", "platform": "ios", "name": "Daniel", "password": "geheim123"}),
+            ),
+        )
+        .await;
+        let device = paired["token"].as_str().unwrap().to_owned();
+        let from_app = |method: &'static str, uri: String, body: Value| {
+            let (app, device) = (app.clone(), device.clone());
+            async move { send(&app, request(method, &uri, Some(&device), body)).await }
+        };
+        let start = |qid: &str| {
+            from_app(
+                "POST",
+                "/api/v1/watch-now".into(),
+                json!({ "wikidata_id": qid }),
+            )
+        };
+        let (status, body) = start("Q8").await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let path = format!("/api/v1/watch-now/{}", body["wanted_id"]);
+        let (status, body) = from_app("GET", path.clone(), json!(null)).await;
+        assert_eq!((status, &body["kept"]), (StatusCode::OK, &json!(false)));
+        let (_, key) = state
+            .with_store(|s| s.create_agent_key(1, "Agent"))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let (status, _) = send(&app, request("GET", &path, Some(&key), json!(null))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "agents follow no such wish");
+        let (status, body) = from_app("POST", format!("{path}/keep"), json!(null)).await;
+        assert_eq!((status, &body["kept"]), (StatusCode::OK, &json!(true)));
+        let (_, body) = start("Q9").await;
+        let path = format!("/api/v1/watch-now/{}", body["wanted_id"]);
+        let (status, _) = from_app("DELETE", path, json!(null)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
     }
 
     #[tokio::test]
@@ -1805,6 +2020,242 @@ pub(crate) mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(markup.contains("Serie 42 · S01E02"));
         assert!(markup.contains("Serie 42 · S02"));
+    }
+
+    /// #47: a book no source has an item for is wished by title and authors; title, author and
+    /// format identify it against wishes, open requests and the library.
+    #[tokio::test]
+    async fn books_can_be_wished_by_title_and_author() {
+        use crate::server::testing::*;
+        let (_dir, state) = state();
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        let wish = |body: Value| {
+            let (app, owner) = (app.clone(), owner.clone());
+            async move {
+                let (status, body) =
+                    send(&app, request("POST", "/api/v1/wanted", Some(&owner), body)).await;
+                (status.as_u16(), body)
+            }
+        };
+        let book = |name: &str, author: &str, format: &str| json!({"kind": "book", "name": name, "authors": [author], "format": format});
+
+        let (status, body) = wish(book(" Übungsbuch ", "Erika Muster", "ebook")).await;
+        assert_eq!(status, 201, "{body}");
+        let title = &body["request"]["title"];
+        assert_eq!(title["name"], "Übungsbuch");
+        assert_eq!(title["authors"], json!(["Erika Muster"]));
+        assert!(title["wikidata_id"].is_null());
+
+        let (status, body) = wish(book("Übungsbuch", "Muster, Erika", "ebook")).await;
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (409, &json!("already_wanted"))
+        );
+        let (status, body) = wish(book("ÜBUNGSBUCH", "Erika Muster", "ebook")).await;
+        assert_eq!(status, 409, "{body}");
+        let (status, _) = wish(book("Übungsbuch", "Erika Muster", "audiobook")).await;
+        assert_eq!(status, 201, "the other format is a wish of its own");
+        let (status, _) = wish(book("Übungsbuch", "Max Beispiel", "ebook")).await;
+        assert_eq!(status, 201, "same title, other author");
+
+        for bad in [
+            json!({"kind": "book", "format": "ebook"}),
+            json!({"kind": "book", "format": "ebook", "name": "Übungsbuch"}),
+            json!({"kind": "book", "format": "ebook", "name": " ", "authors": ["Erika Muster"]}),
+            json!({"kind": "book", "name": "Anderes Buch", "authors": ["Erika Muster"]}),
+            book(&"x".repeat(201), "Erika Muster", "ebook"),
+            book("Anderes Buch", &"x".repeat(101), "ebook"),
+            json!({"kind": "movie", "name": "Ein Film", "authors": ["Erika Muster"]}),
+        ] {
+            let (status, body) = wish(bad.clone()).await;
+            assert_eq!(status, 400, "{bad}: {body}");
+        }
+
+        // The other way round: the same book with a Wikidata id is the wish that already stands.
+        let conflict = |name: &str, authors: &[&str]| {
+            let authors: Vec<String> = authors.iter().map(|&a| a.to_owned()).collect();
+            state
+                .with_store(|s| s.book_formats("Q1", name, &authors))
+                .unwrap()
+                .unwrap()
+        };
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    r#"INSERT INTO library (id, name, kind, path, created_at) VALUES (91, 'C', 'book', '/c', 0);
+                     INSERT INTO title (id, kind, name, authors, created_at, updated_at)
+                         VALUES (91, 'book', 'Übungsbuch', '[]', 0, 0);
+                     INSERT INTO media_file (library_id, rel_path, size, mtime, scanned_at, title_id, book)
+                         VALUES (91, 'c.epub', 1, 0, 0, 91, '{"format":"ebook"}');"#,
+                )?;
+                s.settle_present_wishes()
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            conflict("übungsbuch", &["Erika Muster"])[0].status,
+            Some("wanted")
+        );
+        assert_eq!(conflict("Übungsbuch", &["Eva Anders"])[0].status, None);
+        assert_eq!(conflict("Übungsbuch", &[])[0].status, None);
+        let (_, listed) = send(
+            &app,
+            request("GET", "/api/v1/wanted", Some(&owner), json!(null)),
+        )
+        .await;
+        assert!(
+            !listed.to_string().contains(r#""available""#),
+            "a book of unknown authors settles nothing: {listed}"
+        );
+
+        // A request with an id waits while the same book arrives without one: approving it must
+        // not fetch it again.
+        let waiting = WishTitle {
+            kind: RequestKind::Book,
+            name: "Wartebuch".into(),
+            year: None,
+            wikidata_id: Some("Q2".into()),
+            tvmaze_id: None,
+            imdb_id: None,
+            format: Some(BookFormat::Ebook),
+            authors: vec!["Erika Muster".into()],
+            quality_height: None,
+            scope: None,
+            replacement: None,
+        };
+        let approved = state
+            .with_store(|s| {
+                let payload = serde_json::to_string(&waiting).unwrap();
+                s.conn().execute(
+                    "INSERT INTO command (id, kind, payload, reason, account_id, created_at)
+                     VALUES (900, 'wanted', ?1, '', 1, 0)",
+                    [payload],
+                )?;
+                assert_eq!(s.wish_conflict(&waiting)?, Some(Conflict::Requested));
+                s.conn().execute_batch(
+                    r#"INSERT INTO title (id, kind, name, authors, created_at, updated_at)
+                         VALUES (92, 'book', 'WARTEBUCH', '["Muster, Erika"]', 0, 0);
+                     INSERT INTO media_file (library_id, rel_path, size, mtime, scanned_at, title_id, book)
+                         VALUES (91, 'w.epub', 1, 0, 0, 92, '{"format":"ebook"}');"#,
+                )?;
+                s.approve_wish(900, 1)
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(approved, Some(Err(Conflict::Present)));
+
+        // A copy that reaches the library ends the wish and blocks the next one.
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    r#"INSERT INTO library (id, name, kind, path, created_at) VALUES (90, 'B', 'book', '/b', 0);
+                     INSERT INTO title (id, kind, name, authors, created_at, updated_at)
+                         VALUES (90, 'book', 'Übungsbuch', '["Erika Muster"]', 0, 0);
+                     INSERT INTO media_file (library_id, rel_path, size, mtime, scanned_at, title_id, book)
+                         VALUES (90, 'a.epub', 1, 0, 0, 90, '{"format":"ebook"}');"#,
+                )?;
+                s.settle_present_wishes()
+            })
+            .unwrap()
+            .unwrap();
+        let settled: Vec<(String, Option<i64>)> = state
+            .with_store(|s| {
+                s.conn()
+                    .prepare("SELECT state, title_id FROM wanted ORDER BY id")?
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<Result<_, _>>()
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            settled,
+            [
+                ("available".to_owned(), Some(90)),
+                ("monitored".to_owned(), None),
+                ("monitored".to_owned(), None)
+            ]
+        );
+        let (_, body) = wish(book("Übungsbuch", "Erika Muster", "ebook")).await;
+        assert_eq!(body["error"]["code"], "already_present");
+    }
+
+    /// Wikidata knows nothing, Open Library one book (#47).
+    struct OnlyOpenLibrary;
+
+    impl crate::metadata::Http for OnlyOpenLibrary {
+        fn get_json(
+            &self,
+            url: &str,
+            params: &[(&str, String)],
+        ) -> Result<Option<Value>, MetaError> {
+            let nothing = params.iter().any(|(_, v)| v == "Unbekannt");
+            Ok(Some(if url.ends_with("/search.json") && !nothing {
+                json!({"docs": [{"key": "/works/OL3W", "title": "Übungsbuch",
+                                 "first_publish_year": 2017, "author_name": ["Erika Muster"]}]})
+            } else {
+                json!({"search": [], "query": {"search": []}, "entities": {}, "docs": []})
+            }))
+        }
+    }
+
+    /// The Books tab offers an Open Library hit per format, marks a wished one, and always has
+    /// the form for a book nobody lists (#47).
+    #[tokio::test]
+    async fn the_books_tab_requests_books_without_a_wikidata_item() {
+        use crate::server::testing::*;
+        let (_dir, state) = state();
+        let state = state.with_metadata(std::sync::Arc::new(OnlyOpenLibrary));
+        state
+            .with_store(|s| {
+                s.conn().execute(
+                    "INSERT INTO library (name, kind, path, created_at) VALUES ('B', 'book', '/b', 0)",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let app = crate::server::router(state);
+        let owner = owner_token(&app).await;
+        let (_, markup) = page(&app, "/discover?kind=book&q=%C3%9Cbungsbuch", Some(&owner)).await;
+        assert!(markup.contains(r#"name="authors" value="[&quot;Erika Muster&quot;]""#));
+        assert!(
+            markup.contains(r#"<details class="card"><summary>"#),
+            "closed"
+        );
+        assert!(
+            !markup.contains(r#"value="audiobook""#),
+            "no audiobook library, no such format"
+        );
+
+        let (status, _) = send(
+            &app,
+            request(
+                "POST",
+                "/api/v1/wanted",
+                Some(&owner),
+                json!({"kind": "book", "name": "Übungsbuch", "authors": ["Erika Muster"], "format": "ebook"}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (_, body) = send(
+            &app,
+            request(
+                "GET",
+                "/api/v1/discover?kind=book&q=%C3%9Cbungsbuch",
+                Some(&owner),
+                json!(null),
+            ),
+        )
+        .await;
+        assert_eq!(body["results"][0]["status"], "wanted", "{body}");
+
+        let (_, markup) = page(&app, "/discover?kind=book&q=Unbekannt", Some(&owner)).await;
+        assert!(markup.contains(r#"<details class="card" open><summary>"#));
+        assert!(markup.contains(r#"name="name" value="Unbekannt""#));
+        let (_, markup) = page(&app, "/discover?kind=movie&q=Unbekannt", Some(&owner)).await;
+        assert!(!markup.contains(r#"data-type="names""#));
     }
 
     /// Phase 2 acceptance over the API: request without auto right waits for approval, the

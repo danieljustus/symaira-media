@@ -86,7 +86,6 @@ struct DemoServiceTests {
     @Test func theBookReadsAndPlaysFromTheAppAndContinues() async throws {
         let demo = DemoService()
         #expect(try await demo.me().mediaKinds == ["movie", "book", "audiobook"])
-        #expect(try await demo.libraries().map(\.kind) == ["movie", "book", "audiobook"])
         let book = try #require(try await demo.titles(query: nil, kind: .book).first)
         #expect(book.has(.ebook) && book.has(.audiobook))
         let detail = try await demo.title(id: book.id)

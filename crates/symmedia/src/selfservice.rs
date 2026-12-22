@@ -229,6 +229,16 @@ pub(crate) async fn update_me(
     if body.share_views.is_some() && (caller.profile.is_none() || caller.agent_key.is_some()) {
         return Err(ApiError::conflict("no_profile", "select a profile first"));
     }
+    // Who may see the history and how the web looks is decided in the web (D34, #49).
+    if caller.device.is_some()
+        && (body.history_visible_to_admin.is_some() || body.advanced_ui.is_some())
+    {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "device_not_allowed",
+            "a device may only change share_views",
+        ));
+    }
     let id = caller.account.id;
     state
         .with_store(|s| -> Result<(), crate::store::StoreError> {

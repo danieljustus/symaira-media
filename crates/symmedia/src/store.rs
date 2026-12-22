@@ -236,6 +236,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0058_watch_now.sql",
         include_str!("../migrations/0058_watch_now.sql"),
     ),
+    (
+        "0059_manual_book_wishes.sql",
+        include_str!("../migrations/0059_manual_book_wishes.sql"),
+    ),
 ];
 
 pub const DATABASE_FILE: &str = "symmedia.db";
@@ -507,6 +511,60 @@ mod tests {
                 )
                 .is_ok()
         );
+    }
+
+    /// #47: books may be wished without a source id, films and series still may not; existing
+    /// wishes stay, also for a connection that was open before the schema text changed.
+    #[test]
+    fn manual_book_wishes_migration_widens_the_check_for_books_only() {
+        struct Before;
+        impl MigrationSource for Before {
+            fn entries(&self) -> io::Result<Vec<Entry>> {
+                let mut all = Embedded.entries()?;
+                all.retain(|e| e.name.as_str() < "0059");
+                Ok(all)
+            }
+            fn read(&self, name: &str) -> io::Result<Vec<u8>> {
+                Embedded.read(name)
+            }
+        }
+        let insert = |conn: &rusqlite::Connection, kind: &str| {
+            conn.execute(
+                "INSERT INTO wanted (kind, name, created_at, updated_at) VALUES (?1, 'x', 0, 0)",
+                [kind],
+            )
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(DATABASE_FILE);
+        let mut conn = symaira_core_sqlite::open(&path).unwrap();
+        symaira_core_sqlite::migrate(&mut conn, &Before).unwrap();
+        conn.execute_batch(
+            "INSERT INTO wanted (id, kind, wikidata_id, format, name, created_at, updated_at)
+                 VALUES (1, 'book', 'Q1', 'ebook', 'Alt', 0, 0), (2, 'movie', 'Q2', NULL, 'Film', 0, 0);",
+        )
+        .unwrap();
+        assert!(insert(&conn, "book").is_err());
+
+        let store = Store::open(dir.path()).unwrap();
+        for conn in [store.conn(), &conn] {
+            assert!(insert(conn, "book").is_ok());
+            assert!(insert(conn, "movie").is_err());
+            assert!(insert(conn, "series").is_err());
+        }
+        let names: String = store
+            .conn()
+            .query_row(
+                "SELECT group_concat(name) FROM wanted WHERE id < 3",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(names, "Alt,Film");
+        let integrity: String = store
+            .conn()
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
     }
 
     /// Rebuilding `command` (0037, 0052) keeps every wish's link to its request, and 0038 restores
