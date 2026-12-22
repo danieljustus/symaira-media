@@ -79,7 +79,7 @@ struct ConnectView: View {
     private var serverCard: some View {
         SymairaCardSection(L("Server")) {
             if browser.servers.isEmpty {
-                SymairaFormRow(L("In this network"), description: browser.failure.map { _ in L("Local network access is off. Allow it in System Settings, Privacy & Security, Local Network.") } ?? L("Searching…")) {
+                SymairaFormRow(L("In this network"), description: browser.status) {
                     if browser.failure == nil {
                         ProgressView()
                             .controlSize(.small)
@@ -343,6 +343,14 @@ struct InvitationSheet: View {
         } catch {
             failure = model.message(for: error)
         }
+    }
+}
+
+extension ServerBrowser {
+    /// What the search says while no server is listed (also on Apple TV, D88).
+    var status: String {
+        if failure != nil { return L("Local network access is off. Allow it in System Settings, Privacy & Security, Local Network.") }
+        return nothingFound ? L("No server found. If it runs in Docker, type its address.") : L("Searching…")
     }
 }
 

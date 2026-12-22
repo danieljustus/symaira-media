@@ -307,6 +307,17 @@ struct ClientTests {
         #expect(try store.load() == nil)
     }
 
+    /// #43: the search says so when nothing shows up, without ending. No browsing here.
+    @Test @MainActor func aSearchWithoutAFindSaysSoAfterAWhile() async throws {
+        let browser = ServerBrowser()
+        #expect(!browser.nothingFound)
+        browser.wait(.milliseconds(1))
+        for _ in 0..<500 where !browser.nothingFound { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(browser.nothingFound)
+        browser.stop()
+        #expect(!browser.nothingFound)
+    }
+
     @Test func bonjourEndpointsBecomeHTTPURLs() {
         #expect(ServerBrowser.httpURL(.hostPort(host: "192.168.1.159", port: 8484))?.absoluteString == "http://192.168.1.159:8484")
         #expect(ServerBrowser.httpURL(.hostPort(host: "fe80::1%en0", port: 8484))?.absoluteString == "http://[fe80::1%25en0]:8484")

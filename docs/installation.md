@@ -96,9 +96,24 @@ E-Books (EPUB, PDF) gehören in `Bücher`, Hörbücher (M4B, M4A, MP3, AAC, Ogg,
 
 Der Server meldet sich im lokalen Netz als `_symmedia._tcp` an, damit die Apps ihn ohne Adresse finden. Den Namen, unter dem er erscheint, legst du unter Server fest; die Bonjour-Anzeige übernimmt ihn nach dem nächsten Start. Bonjour reicht nur so weit wie das lokale Netz:
 
-- **Docker unter Linux:** Im üblichen Bridge-Netz sehen die Apps die Anzeige nicht. Mit `network_mode: host` in der Compose-Datei (dann ohne `ports:`) sind sie sichtbar. Sonst gibst du in der App die Adresse ein, etwa `http://192.168.1.10:8484`.
+- **Docker unter Linux:** Im üblichen Bridge-Netz (so ist `deploy/compose.yaml` voreingestellt) bleibt die Anzeige im Netz des Containers, die Apps finden den Server nicht. Mit `network_mode: host` sind sie sichtbar: in der Compose-Datei die Zeile einkommentieren und den Block `ports:` entfernen. Der Server lauscht dann direkt auf Port 8484 des Rechners; eine Firewall muss 8484/TCP und 5353/UDP (mDNS) im Heimnetz durchlassen.
+- **Docker auf dem Mac** (Docker Desktop, OrbStack, Colima) kann sich nicht anmelden, auch nicht mit `network_mode: host`, weil Docker dort in einer virtuellen Maschine läuft. Der unterstützte Weg ist die [Mac-App](#mac-symaira-media-server); sonst gibst du in den Apps die Adresse ein.
+- Läuft der Server in einem Container-Netz, steht beim Start einmal im Protokoll: `bonjour: running in a container network, apps in the LAN will not find this server; use host networking or enter the address`. Die Erkennung schätzt nach den Netzschnittstellen und den üblichen Docker-Adressen; bei eigenen Docker-Netzen kann der Hinweis fehlen.
+- **Ohne Anzeige** gibst du in der App die Adresse ein, etwa `http://192.0.2.10:8484` mit der Adresse deines Rechners. Findet die App nach ein paar Sekunden nichts, sagt sie das und sucht weiter.
+- **Anzeige vom Host aus,** wenn das Bridge-Netz bleiben soll: Der Rechner, auf dem Docker läuft, kann den veröffentlichten Port selbst anmelden. Auf dem Mac, solange der Befehl läuft: `dns-sd -R "Symaira Media" _symmedia._tcp local 8484`. Unter Linux mit Avahi als Datei `/etc/avahi/services/symmedia.service`:
+
+  ```xml
+  <?xml version="1.0" standalone="no"?>
+  <!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+  <service-group>
+    <name>Symaira Media</name>
+    <service><type>_symmedia._tcp</type><port>8484</port></service>
+  </service-group>
+  ```
+
+- **Mehrere Netze:** `SYMMEDIA_ANNOUNCE_IP=192.0.2.10` (oder `--announce-ip`) meldet genau diese Adresse. Sie muss zum Netz einer Schnittstelle gehören, die der Server sieht; in Docker also nur mit `network_mode: host`. Eine ungültige Angabe steht einmal im Protokoll, der Server meldet dann seine Schnittstellen-Adressen.
 - **Lauscht der Server nur auf `127.0.0.1`,** meldet er sich nicht an, weil ihn ohnehin kein anderes Gerät erreicht.
-- **Ausschalten:** `SYMMEDIA_NO_MDNS=true` (oder `--no-mdns`).
+- **Ausschalten:** `SYMMEDIA_ANNOUNCE=off` (oder `SYMMEDIA_NO_MDNS=true`, `--no-mdns`).
 
 ## Apps koppeln
 

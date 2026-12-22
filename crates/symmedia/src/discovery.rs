@@ -1,7 +1,7 @@
 //! Discovery for the apps (R44): the public server identity behind `GET /api/v1/discovery` and
 //! the Bonjour announcement `_symmedia._tcp` in the local network.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use axum::Json;
@@ -112,6 +112,109 @@ pub fn is_virtual_interface(name: &str) -> bool {
     PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
+/// What the operator asked of the announcement (`SYMMEDIA_ANNOUNCE`, `SYMMEDIA_ANNOUNCE_IP`).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct AnnounceSettings {
+    pub off: bool,
+    /// The address to announce instead of the interfaces' own.
+    pub ip: Option<IpAddr>,
+    /// A `SYMMEDIA_ANNOUNCE_IP` no app could reach: logged, then ignored.
+    pub rejected_ip: Option<String>,
+}
+
+impl AnnounceSettings {
+    pub fn new(no_mdns: bool, announce: Option<&str>, ip: Option<&str>) -> Self {
+        let mut settings = Self {
+            off: no_mdns || announce.is_some_and(|a| a.trim().eq_ignore_ascii_case("off")),
+            ..Self::default()
+        };
+        // Compose files pass unset variables as empty strings.
+        if let Some(text) = ip.map(str::trim).filter(|t| !t.is_empty()) {
+            match text.parse::<IpAddr>() {
+                Ok(ip) if reachable_address(ip) => settings.ip = Some(ip),
+                _ => settings.rejected_ip = Some(text.to_owned()),
+            }
+        }
+        settings
+    }
+}
+
+fn reachable_address(ip: IpAddr) -> bool {
+    !(ip.is_unspecified()
+        || ip.is_loopback()
+        || ip.is_multicast()
+        || ip == IpAddr::V4(Ipv4Addr::BROADCAST))
+}
+
+/// What the server sees of its own network, to tell a container network from the LAN.
+#[derive(Debug, Default)]
+pub struct Surroundings {
+    /// Docker or Podman left their marker file.
+    pub container: bool,
+    /// Kernel release; names the virtual machine of Docker Desktop and OrbStack.
+    pub kernel: String,
+    /// Names of all network interfaces.
+    pub interfaces: Vec<String>,
+    /// Source address of the default route.
+    pub address: Option<Ipv4Addr>,
+}
+
+impl Surroundings {
+    pub fn read() -> Self {
+        let exists = |path: &str| std::path::Path::new(path).exists();
+        let interfaces = std::fs::read_dir("/sys/class/net")
+            .map(|dir| {
+                dir.filter_map(|e| e.ok()?.file_name().into_string().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            container: exists("/.dockerenv") || exists("/run/.containerenv"),
+            kernel: std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default(),
+            interfaces,
+            address: default_route_address(),
+        }
+    }
+
+    /// True when the announcement stays inside a container network. `/.dockerenv` alone does not
+    /// say so: with `network_mode: host` it exists too, but the host's bridges are visible.
+    pub fn hidden_from_lan(&self) -> bool {
+        if !self.container {
+            return false;
+        }
+        // Docker Desktop and OrbStack run in a virtual machine: multicast stays inside it, with
+        // host networking too.
+        let kernel = self.kernel.to_ascii_lowercase();
+        if kernel.contains("linuxkit") || kernel.contains("orbstack") {
+            return true;
+        }
+        const HOST_ONLY: &[&str] = &["docker", "br-", "veth", "podman", "cni"];
+        if self
+            .interfaces
+            .iter()
+            .any(|i| HOST_ONLY.iter().any(|p| i.starts_with(p)))
+        {
+            return false;
+        }
+        // The default ranges of Docker (172.16.0.0/12) and Podman (10.88.0.0/16); a container
+        // with a LAN address of its own (macvlan) is reachable.
+        self.address.is_none_or(|a| {
+            let o = a.octets();
+            (o[0] == 172 && (16..32).contains(&o[1])) || (o[0] == 10 && o[1] == 88)
+        })
+    }
+}
+
+/// Connecting a UDP socket only picks the route; no packet leaves the machine.
+fn default_route_address() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_unspecified() => Some(ip),
+        _ => None,
+    }
+}
+
 /// A running Bonjour announcement; dropping it sends the goodbye and stops the responder.
 pub struct Announcement {
     daemon: ServiceDaemon,
@@ -120,11 +223,17 @@ pub struct Announcement {
 
 impl Announcement {
     /// Announces the server unless it listens on loopback only, where no app could reach it.
-    pub fn start(name: &str, server_id: &str, bind: SocketAddr) -> Result<Option<Self>, String> {
+    /// `named` is the operator's address; mDNS sends it on the interface of its subnet.
+    pub fn start(
+        name: &str,
+        server_id: &str,
+        bind: SocketAddr,
+        named: Option<IpAddr>,
+    ) -> Result<Option<Self>, String> {
         if bind.ip().is_loopback() {
             return Ok(None);
         }
-        let ip = (!bind.ip().is_unspecified()).then_some(bind.ip());
+        let ip = named.or_else(|| (!bind.ip().is_unspecified()).then_some(bind.ip()));
         let info = service_info(name, server_id, bind.port(), ip).map_err(|e| e.to_string())?;
         let fullname = info.get_fullname().to_owned();
         let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
@@ -273,7 +382,85 @@ mod tests {
 
     #[test]
     fn loopback_servers_are_not_announced() {
-        let none = Announcement::start("x", "ab", "127.0.0.1:8484".parse().unwrap()).unwrap();
+        let bind = "127.0.0.1:8484".parse().unwrap();
+        let none = Announcement::start("x", "ab", bind, None).unwrap();
         assert!(none.is_none());
+    }
+
+    #[test]
+    fn the_operator_switches_the_announcement_off_or_names_its_address() {
+        let none = AnnounceSettings::new(false, None, Some(""));
+        assert_eq!(none, AnnounceSettings::default());
+        assert!(AnnounceSettings::new(true, None, None).off);
+        assert!(AnnounceSettings::new(false, Some("OFF"), None).off);
+        assert!(!AnnounceSettings::new(false, Some("on"), None).off);
+        let named = AnnounceSettings::new(false, None, Some(" 192.0.2.10 "));
+        assert_eq!(named.ip, Some("192.0.2.10".parse().unwrap()));
+        assert_eq!(named.rejected_ip, None);
+        for bad in [
+            "nas.example.org",
+            "192.0.2.10:8484",
+            "0.0.0.0",
+            "127.0.0.1",
+            "224.0.0.251",
+            "255.255.255.255",
+            "::",
+        ] {
+            let settings = AnnounceSettings::new(false, None, Some(bad));
+            assert_eq!(settings.ip, None, "{bad}");
+            assert_eq!(settings.rejected_ip.as_deref(), Some(bad));
+            assert!(
+                !settings.off,
+                "a bad address does not switch announcing off"
+            );
+        }
+    }
+
+    #[test]
+    fn container_networks_are_told_from_the_lan() {
+        let bridge = || Surroundings {
+            container: true,
+            kernel: "6.8.0-45-generic".into(),
+            interfaces: vec!["lo".into(), "eth0".into()],
+            address: Some(Ipv4Addr::new(172, 18, 0, 2)),
+        };
+        assert!(bridge().hidden_from_lan());
+        let podman = Surroundings {
+            address: Some(Ipv4Addr::new(10, 88, 0, 5)),
+            ..bridge()
+        };
+        assert!(podman.hidden_from_lan());
+        let isolated = Surroundings {
+            address: None,
+            ..bridge()
+        };
+        assert!(isolated.hidden_from_lan());
+        let not_a_container = Surroundings {
+            container: false,
+            ..bridge()
+        };
+        assert!(!not_a_container.hidden_from_lan());
+        // Host networking: the host's own bridges show, whatever its LAN range is.
+        let host = Surroundings {
+            interfaces: vec!["lo".into(), "enp3s0".into(), "docker0".into()],
+            address: Some(Ipv4Addr::new(172, 20, 1, 9)),
+            ..bridge()
+        };
+        assert!(!host.hidden_from_lan());
+        let macvlan = Surroundings {
+            address: Some(Ipv4Addr::new(192, 168, 1, 40)),
+            ..bridge()
+        };
+        assert!(!macvlan.hidden_from_lan());
+        // A virtual machine on a Mac hides even host networking.
+        for kernel in ["6.10.14-linuxkit", "6.11.4-orbstack-00280"] {
+            let vm = Surroundings {
+                kernel: kernel.into(),
+                interfaces: vec!["eth0".into(), "docker0".into()],
+                address: Some(Ipv4Addr::new(192, 168, 64, 2)),
+                ..bridge()
+            };
+            assert!(vm.hidden_from_lan(), "{kernel}");
+        }
     }
 }

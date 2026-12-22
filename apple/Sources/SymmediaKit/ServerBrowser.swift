@@ -23,8 +23,12 @@ public final class ServerBrowser {
     public private(set) var servers: [FoundServer] = []
     /// Set when browsing fails, for example when local network access is denied.
     public private(set) var failure: String?
+    /// True once the search has run for a few seconds without a server; it goes on (#43).
+    public var nothingFound: Bool { waitedLongEnough && servers.isEmpty }
+    private var waitedLongEnough = false
 
     private var browser: NWBrowser?
+    private var patience: Task<Void, Never>?
 
     public init() {}
 
@@ -46,11 +50,21 @@ public final class ServerBrowser {
         }
         browser.start(queue: .main)
         self.browser = browser
+        wait(.seconds(5))
     }
 
     public func stop() {
         browser?.cancel()
         browser = nil
+        patience?.cancel()
+        waitedLongEnough = false
+    }
+
+    func wait(_ duration: Duration) {
+        patience = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            if !Task.isCancelled { self?.waitedLongEnough = true }
+        }
     }
 
     nonisolated static func server(from result: NWBrowser.Result) -> FoundServer? {

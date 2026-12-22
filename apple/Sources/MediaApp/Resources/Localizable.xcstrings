@@ -3191,6 +3191,16 @@
         }
       }
     },
+    "No server found. If it runs in Docker, type its address.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein Server gefunden. Läuft er in Docker, gib die Adresse ein."
+          }
+        }
+      }
+    },
     "No title here matches the chosen filters.": {
       "localizations": {
         "de": {

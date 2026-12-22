@@ -67,7 +67,7 @@ struct TVConnectView: View {
             if browser.servers.isEmpty {
                 HStack(spacing: SymairaSpacing.small) {
                     if browser.failure == nil { ProgressView() }
-                    Text(browser.failure == nil ? L("Searching…") : L("Local network access is off. Allow it in System Settings, Privacy & Security, Local Network.")).foregroundStyle(SymairaTokens.ink2)
+                    Text(browser.status).foregroundStyle(SymairaTokens.ink2)
                 }
             }
             ForEach(browser.servers) { server in
