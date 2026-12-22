@@ -695,7 +695,7 @@ struct TonightSection: View {
                         ForEach(profiles) { profile in
                             let on = selection.contains(profile.id)
                             Button(profile.name) { toggle(profile.id) }
-                                .symairaButtonStyle(on ? .primary : .secondary)
+                                .chipStyle(selected: on)
                                 .accessibilityAddTraits(on ? .isSelected : [])
                         }
                     }
@@ -767,6 +767,42 @@ struct TonightSection: View {
         }
     }
 }
+
+private extension View {
+    /// A "Who is watching?" chip: primary while selected, else secondary. On iPhone and iPad the
+    /// secondary glass is drawn still: with interactive glass under it, the tapped entry of a long
+    /// press menu above the chips never ran (#28).
+    @ViewBuilder func chipStyle(selected: Bool) -> some View {
+        #if os(iOS)
+        if selected { symairaButtonStyle(.primary) } else { buttonStyle(StillGlassButtonStyle()) }
+        #else
+        symairaButtonStyle(selected ? .primary : .secondary)
+        #endif
+    }
+}
+
+#if os(iOS)
+/// The Symaira secondary button without the glass reacting to touches.
+private struct StillGlassButtonStyle: ButtonStyle {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        let label = configuration.label
+            .font(SymairaTypography.bodyEmphasized)
+            .foregroundStyle(SymairaTheme.foregroundPrimary(for: colorScheme))
+            .padding(.horizontal, SymairaMetrics.contentActionHorizontalPadding)
+            .frame(minHeight: SymairaMetrics.contentActionHeight)
+            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.7 : 1)
+        if #available(iOS 26, *) {
+            label.glassEffect(.regular, in: Capsule())
+        } else {
+            label.background(SymairaTheme.surfaceRaised(for: colorScheme), in: Capsule())
+                .overlay(Capsule().stroke(SymairaTheme.raisedOutline(for: colorScheme), lineWidth: 1))
+        }
+    }
+}
+#endif
 
 extension Format {
     /// "4 von 5 Sternen", "3,5 von 5 Sternen".
