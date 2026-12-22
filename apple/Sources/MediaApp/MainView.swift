@@ -603,7 +603,7 @@ struct TitleGrid: View {
             ForEach(titles) { title in
                 Button { model.openTitle = title.id } label: {
                     VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
-                        CoverArt(path: title.poster, aspect: Format.coverAspect(title), icon: Format.icon(title), name: title.name)
+                        CoverArt(path: title.poster, aspect: Format.coverAspect(title), icon: Format.icon(title))
                             .overlay(alignment: .bottomLeading) { CoverScores(scores: title.scores ?? []) }
                             .padding(.bottom, SymairaSpacing.xSmall)
                         Text(title.name).symairaText(.heading).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
@@ -1103,6 +1103,62 @@ struct EpisodeList: View {
     }
 }
 
+/// Text beside its badges and buttons. At accessibility text sizes the text stands above them:
+/// badges and buttons keep their width, so beside them the text column shrinks to letters (#50).
+struct TextActionRow<Content: View, Actions: View>: View {
+    var alignment: VerticalAlignment = .center
+    var spacing: CGFloat? = SymairaSpacing.medium
+    var minimumGap: CGFloat? = nil
+    @ViewBuilder let text: Content
+    @ViewBuilder let actions: Actions
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: SymairaSpacing.small) {
+                text
+                WrappingRow(spacing: SymairaSpacing.medium) { actions }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: alignment, spacing: spacing) {
+                text
+                Spacer(minLength: minimumGap)
+                actions
+            }
+        }
+    }
+}
+
+/// A state as a badge that wraps at accessibility text sizes: `SymairaBadge` keeps one line, so a
+/// long state would be wider than its card there (#50).
+struct StateBadge: View {
+    let text: String
+    let tone: SymairaTone
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
+
+    init(_ text: String, tone: SymairaTone) {
+        self.text = text
+        self.tone = tone
+    }
+
+    var body: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            let color = tone.foreground(for: colorScheme)
+            Text(text)
+                .font(SymairaTypography.label)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, SymairaSpacing.small)
+                .padding(.vertical, SymairaSpacing.xSmall)
+                .foregroundStyle(color)
+                .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: SymairaRadius.control, style: .continuous))
+        } else {
+            SymairaBadge(text, tone: tone)
+        }
+    }
+}
+
 struct FileRow: View {
     let label: String
     let progress: WatchProgress?
@@ -1113,11 +1169,16 @@ struct FileRow: View {
     var download: (detail: TitleDetail, file: MediaFile)?
     /// The episode's TVmaze score, shown with the same mark as the title's.
     var score: Double?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        HStack(spacing: SymairaSpacing.medium) {
+        // The score goes below the name too, so the name keeps the row's width (#50).
+        let nameLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: SymairaSpacing.xSmall))
+            : AnyLayout(HStackLayout(spacing: SymairaSpacing.small))
+        TextActionRow {
             VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
-                HStack(spacing: SymairaSpacing.small) {
+                nameLayout {
                     Text(label).symairaText(.body)
                     if let score { ScoreMark(score: Score(source: "tvmaze", value: String(format: "%.1f/10", score))) }
                 }
@@ -1130,7 +1191,7 @@ struct FileRow: View {
                         .accessibilityLabel(String(format: L("%d percent watched"), Int(progress.position / duration * 100)))
                 }
             }
-            Spacer()
+        } actions: {
             // Symbols instead of words that the iPhone cut to "Abspi…" (TestFlight feedback
             // AGRPDvk3fHUQNeyPoMpAPR8); the words stay as accessibility labels.
             #if !os(tvOS)
@@ -1172,7 +1233,7 @@ struct MissingEpisodeRow: View {
     }
 
     private var row: some View {
-        HStack(spacing: SymairaSpacing.medium) {
+        TextActionRow {
             VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
                 Text(Format.episode(season: episode.season, number: episode.number, name: episode.name) ?? String(episode.number))
                     .symairaText(.body)
@@ -1180,7 +1241,7 @@ struct MissingEpisodeRow: View {
                 SymairaStatusLabel(requested ? L("Requested") : L("Not on the Server"), tone: requested ? .informative : .neutral)
                 if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
             }
-            Spacer()
+        } actions: {
             if let tvmazeId {
                 // Stays after the request: a button that vanished or turned disabled would throw
                 // the remote's focus back to the top of the page (D88).

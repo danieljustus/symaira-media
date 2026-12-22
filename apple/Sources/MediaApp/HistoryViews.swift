@@ -695,7 +695,7 @@ struct TonightSection: View {
                         ForEach(profiles) { profile in
                             let on = selection.contains(profile.id)
                             Button(profile.name) { toggle(profile.id) }
-                                .symairaButtonStyle(on ? .primary : .secondary)
+                                .chipStyle(selected: on)
                                 .accessibilityAddTraits(on ? .isSelected : [])
                         }
                     }
@@ -720,8 +720,7 @@ struct TonightSection: View {
                             let caption = c.reasons.first.map(Format.reason) ?? Format.kindAndYear(c.kind, c.year)
                             Button { model.openTitle = c.titleId } label: {
                                 VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
-                                    CoverArt(path: c.poster, aspect: 2 / 3, icon: c.kind == .series ? .stack : .video,
-                                             name: c.name, slot: nil)
+                                    CoverArt(path: c.poster, aspect: 2 / 3, icon: c.kind == .series ? .stack : .video, slot: nil)
                                         .padding(.bottom, SymairaSpacing.xSmall)
                                     Text(c.name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink).lineLimit(1)
                                     Text(caption).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
@@ -767,6 +766,42 @@ struct TonightSection: View {
         }
     }
 }
+
+private extension View {
+    /// A "Who is watching?" chip: primary while selected, else secondary. On iPhone and iPad the
+    /// secondary glass is drawn still: with interactive glass under it, the tapped entry of a long
+    /// press menu above the chips never ran (#28).
+    @ViewBuilder func chipStyle(selected: Bool) -> some View {
+        #if os(iOS)
+        if selected { symairaButtonStyle(.primary) } else { buttonStyle(StillGlassButtonStyle()) }
+        #else
+        symairaButtonStyle(selected ? .primary : .secondary)
+        #endif
+    }
+}
+
+#if os(iOS)
+/// The Symaira secondary button without the glass reacting to touches.
+private struct StillGlassButtonStyle: ButtonStyle {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        let label = configuration.label
+            .font(SymairaTypography.bodyEmphasized)
+            .foregroundStyle(SymairaTheme.foregroundPrimary(for: colorScheme))
+            .padding(.horizontal, SymairaMetrics.contentActionHorizontalPadding)
+            .frame(minHeight: SymairaMetrics.contentActionHeight)
+            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.7 : 1)
+        if #available(iOS 26, *) {
+            label.glassEffect(.regular, in: Capsule())
+        } else {
+            label.background(SymairaTheme.surfaceRaised(for: colorScheme), in: Capsule())
+                .overlay(Capsule().stroke(SymairaTheme.raisedOutline(for: colorScheme), lineWidth: 1))
+        }
+    }
+}
+#endif
 
 extension Format {
     /// "4 von 5 Sternen", "3,5 von 5 Sternen".

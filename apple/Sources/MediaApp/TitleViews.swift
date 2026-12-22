@@ -543,14 +543,23 @@ struct WrappingRow: Layout {
     var spacing: CGFloat = SymairaSpacing.xSmall
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        Self.arrange(subviews.map { $0.sizeThatFits(.unspecified) }, width: proposal.width ?? .infinity, spacing: spacing).size
+        let width = proposal.width ?? .infinity
+        return Self.arrange(subviews.map { Self.size($0, width: width) }, width: width, spacing: spacing).size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let points = Self.arrange(subviews.map { $0.sizeThatFits(.unspecified) }, width: bounds.width, spacing: spacing).points
-        for (view, point) in zip(subviews, points) {
-            view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: .unspecified)
+        let sizes = subviews.map { Self.size($0, width: bounds.width) }
+        let points = Self.arrange(sizes, width: bounds.width, spacing: spacing).points
+        for (index, view) in subviews.enumerated() {
+            view.place(at: CGPoint(x: bounds.minX + points[index].x, y: bounds.minY + points[index].y),
+                       proposal: ProposedViewSize(sizes[index]))
         }
+    }
+
+    /// An item's own size; one wider than the row gets the row's width, so it can wrap (#50).
+    private static func size(_ view: LayoutSubview, width: CGFloat) -> CGSize {
+        let ideal = view.sizeThatFits(.unspecified)
+        return ideal.width > width ? view.sizeThatFits(ProposedViewSize(width: width, height: nil)) : ideal
     }
 
     /// Where each item goes, left to right, a new row when the next one does not fit.

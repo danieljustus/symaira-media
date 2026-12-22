@@ -61,6 +61,16 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Fixed
 
+- Requests, episodes and the Discover preview stay readable at the largest text sizes: the text
+  stands above badge and buttons instead of breaking letter by letter (#50).
+- Apple TV: Back on "Who is watching along?" returns to the choice of the profile instead of
+  leaving the app, selected tiles are readable, and "Add Account" starts on "Sign In with
+  Phone" (#53).
+- iPhone and iPad: the long-press menu of a Continue tile runs its entries again (#28).
+- Without a cover, a card names its title once in the media areas, on "What are we watching
+  today?" and in the Discover preview (#23).
+- The apps follow a redirect only on the server's own address and port, so a password or token
+  never reaches another service on the same machine (#35).
 - "Watch Now" on a film that is already requested no longer offers to request or cancel it, says
   that the film stays and leads back to the requests. A card in Discover has one main button (#51).
 - The requests list marks films fetched only to watch, says that they go after a day and leads to

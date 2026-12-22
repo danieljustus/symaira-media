@@ -25,6 +25,7 @@ struct TVConnectView: View {
     @State private var failure: String?
     @State private var name = ""
     @State private var password = ""
+    @FocusState private var phoneFocused: Bool
 
     var body: some View {
         ScrollView {
@@ -56,6 +57,9 @@ struct TVConnectView: View {
         .onAppear {
             // One more account mostly signs in on the server this TV already uses.
             if adding, address.isEmpty, let server = model.server { address = server.url.absoluteString }
+            // A filled address needs one press, so the remote starts there and not on Cancel. The
+            // button is enabled only from the next update on; servers found later leave the focus.
+            if !address.isEmpty { Task { @MainActor in phoneFocused = true } }
             if !UserDefaults.standard.bool(forKey: "NoServerBrowse") { browser.start() }
         }
         .onDisappear { browser.stop() }
@@ -87,6 +91,7 @@ struct TVConnectView: View {
                     Task { if let url = await typedServer() { await start(url) } }
                 }
                 .disabled(working || AppLink.typedServerURL(address) == nil)
+                .focused($phoneFocused)
                 Button(L("Name and Password")) {
                     Task { if let url = await typedServer() { step = .password(url) } }
                 }
@@ -286,6 +291,9 @@ struct ProfileChooser: View {
     @State private var companions: Set<Int> = []
     @State private var otherCompanions: Set<AppModel.Companion> = []
     @State private var working = false
+    @FocusState private var focusedProfile: Int?
+    /// The profile the remote returns to from the companion step.
+    @State private var returnsTo: Int?
 
     var body: some View {
         VStack(spacing: SymairaSpacing.xLarge) {
@@ -297,7 +305,14 @@ struct ProfileChooser: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SymairaTokens.canvas.ignoresSafeArea())
+        // Menu corrects a wrong first choice; on the first step it leaves the app (nil).
+        .onExitCommand(perform: pickingCompanions ? { backToProfiles() } : nil)
         .profileSwitcher(target: $target, onSwitched: { finishPrimary() })
+    }
+
+    private func backToProfiles() {
+        returnsTo = model.profiles?.activeProfileId
+        pickingCompanions = false
     }
 
     /// The account under each tile only when more than one account is signed in here.
@@ -315,6 +330,7 @@ struct ProfileChooser: View {
                             target = profile
                         }
                     }
+                    .focused($focusedProfile, equals: profile.id)
                 }
                 ForEach(model.otherAccounts) { other in
                     ForEach(other.profiles) { profile in
@@ -327,6 +343,7 @@ struct ProfileChooser: View {
                 if !model.isDemo { addAccountTile }
             }
             .disabled(working)
+            .defaultFocus($focusedProfile, returnsTo, priority: .userInitiated)
         }
     }
 
@@ -426,13 +443,16 @@ struct ProfileChooser: View {
             VStack(spacing: SymairaSpacing.small) {
                 Text(String(profile.name.prefix(1)).uppercased())
                     .font(SymairaFont.font(size: 36, weight: 600, relativeTo: .largeTitle))
+                    .foregroundStyle(on ? AnyShapeStyle(SymairaTokens.onSelected) : AnyShapeStyle(.primary))
                     .frame(width: 160, height: 160)
                     .background(on ? SymairaTokens.selected : SymairaTokens.selection,
                                 in: RoundedRectangle(cornerRadius: SymairaRadius.panel))
                 Text(profile.name).symairaText(.bodyEmphasized)
+                // Primary text: the focused card is a lighter grey, on which the quiet caption
+                // colour is unreadable.
                 Text(on ? L("Watching along") : caption(profile, account: account))
-                    .symairaText(.caption)
-                    .foregroundStyle(on ? SymairaTokens.selected : SymairaTokens.ink3)
+                    .symairaText(.caption, respectsForeground: false)
+                    .foregroundStyle(SymairaTokens.ink)
             }
             .padding(SymairaSpacing.medium)
         }

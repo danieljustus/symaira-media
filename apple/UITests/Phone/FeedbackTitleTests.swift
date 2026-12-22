@@ -43,4 +43,15 @@ final class FeedbackTitleTests: FeedbackTestCase {
         open.tap()
         XCTAssertTrue(app.buttons["Abspielen"].firstMatch.waitForExistence(timeout: 10))
     }
+
+    /// "Resume" in the Continue tile's menu starts the player (#28).
+    func testLongPressResumesPlayback() {
+        let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sintel,' AND label CONTAINS 'Fortsetzen'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        tile.press(forDuration: 1.2)
+        let resume = app.buttons["Fortsetzen"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        resume.tap()
+        XCTAssertTrue(app.otherElements["symaira.player"].waitForExistence(timeout: 10), "the player opened")
+    }
 }

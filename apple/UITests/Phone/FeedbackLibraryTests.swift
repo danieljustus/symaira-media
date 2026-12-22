@@ -12,7 +12,8 @@ class FeedbackTestCase: XCTestCase {
         let demo = app.buttons["Demo starten"]
         XCTAssertTrue(demo.waitForExistence(timeout: 10))
         demo.tap()
-        XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 10))
+        // iPad shows the tabs as a top bar or sidebar, not as a tab bar.
+        XCTAssertTrue(app.buttons["Start"].firstMatch.waitForExistence(timeout: 10))
     }
 
     func tab(_ label: String) {

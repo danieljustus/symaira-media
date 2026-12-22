@@ -18,6 +18,20 @@ final class TVRemoteAcceptance: XCTestCase {
             moveFocus(to: demo)
             remote.press(.select)
             chooseProfile("Alex")
+        } else if name.contains("testWhoIsWatching") {
+            // These start on "Who's watching?" themselves, against the demo or a test server.
+            app.launchArguments = ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE"]
+            // `TEST_RUNNER_SIGNIN_BROWSE` lets the app search the network, to see that servers found
+            // there do not move the focus.
+            if ProcessInfo.processInfo.environment["SIGNIN_BROWSE"] == nil {
+                app.launchArguments += ["-NoServerBrowse", "YES"]
+            }
+            if name.contains("Demo") { app.launchArguments.append("--ui-test-demo") }
+            // The TV app is dark unless chosen otherwise in its settings.
+            if ProcessInfo.processInfo.environment["SIGNIN_APPEARANCE"] == "light" {
+                app.launchArguments += ["-media_appearance", "light"]
+            }
+            app.launch()
         } else {
             app.launch()
             chooseProfile("Daniel")
@@ -36,6 +50,75 @@ final class TVRemoteAcceptance: XCTestCase {
             remote.press(key)
             XCTAssertTrue(target.wait(for: \.hasFocus, toEqual: true, timeout: 4), "Expected focus on \(target.label)")
         }
+    }
+
+    /// Menu on "Who is watching along?" goes back to "Who's watching?" on the chosen profile;
+    /// there it leaves the app as before (#53). Demo content, no server.
+    func testWhoIsWatchingDemoBackReturnsToTheProfiles() {
+        let demo = app.buttons["Demo starten"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        moveFocus(to: demo)
+        remote.press(.select)
+        let alex = app.buttons["Alex"].firstMatch
+        XCTAssertTrue(alex.waitForExistence(timeout: 15))
+        moveFocus(to: alex)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Wer schaut mit?"].waitForExistence(timeout: 5))
+        remote.press(.menu)
+        XCTAssertTrue(app.staticTexts["Wer schaut?"].waitForExistence(timeout: 5), "Menu returns to the first step")
+        XCTAssertTrue(alex.wait(for: \.hasFocus, toEqual: true, timeout: 4), "focus on the chosen profile")
+        attach("who-is-watching-after-back")
+        remote.press(.menu)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "Menu on the first step leaves the app")
+    }
+
+    /// The same with a profile that is not the first one, the selected tile for the contrast
+    /// check, and the first focus of "Add Account" (#53). Needs a test server whose account has
+    /// the profiles named in `TEST_RUNNER_SIGNIN_CHOOSE` and `_ALONG`, in this appearance.
+    func testWhoIsWatchingBackAndFirstFocusOnAServer() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let chosenName = env["SIGNIN_CHOOSE"], let alongName = env["SIGNIN_ALONG"] else {
+            throw XCTSkip("no SIGNIN_* environment")
+        }
+        try signInIfNeeded()
+        if !app.staticTexts["Wer schaut?"].waitForExistence(timeout: 10) {
+            app.terminate()
+            app.launch()
+        }
+        let chosen = app.buttons[chosenName].firstMatch
+        XCTAssertTrue(chosen.waitForExistence(timeout: 15))
+        moveFocus(to: chosen)
+        remote.press(.select)
+        let along = app.buttons[alongName].firstMatch
+        XCTAssertTrue(app.staticTexts["Wer schaut mit?"].waitForExistence(timeout: 10))
+        moveFocus(to: along)
+        remote.press(.select)
+        XCTAssertTrue(along.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        sleep(1)
+        attach("companion-selected-focused")
+        remote.press(.down)
+        sleep(1)
+        attach("companion-selected-unfocused")
+        remote.press(.menu)
+        XCTAssertTrue(app.staticTexts["Wer schaut?"].waitForExistence(timeout: 5), "Menu returns to the first step")
+        XCTAssertTrue(chosen.wait(for: \.hasFocus, toEqual: true, timeout: 4), "focus on the chosen profile")
+
+        let add = app.buttons["Konto hinzufügen"].firstMatch
+        moveFocus(to: add)
+        remote.press(.select)
+        let phone = app.buttons["Mit Telefon anmelden"]
+        XCTAssertTrue(phone.waitForExistence(timeout: 10))
+        XCTAssertTrue(phone.wait(for: \.hasFocus, toEqual: true, timeout: 4), "starts on Sign In with Phone")
+        // Servers found in the network after the page opened leave the focus where it is.
+        sleep(6)
+        XCTAssertTrue(phone.hasFocus, "found servers do not move the focus")
+        attach("add-account-first-focus")
+    }
+
+    private func signInIfNeeded() throws {
+        let field = app.textFields["Serveradresse"]
+        guard field.waitForExistence(timeout: 10) else { return }  // already signed in
+        try testDeviceSignIn()
     }
 
     /// Search with the remote from the Movies area: the field opens the system keyboard, the hit
