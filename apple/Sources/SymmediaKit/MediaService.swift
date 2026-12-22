@@ -54,8 +54,6 @@ public protocol MediaService: Sendable {
     func signOut() async throws
 
     // Books and audiobooks (Stufe 2). The demo has none (plan decision); defaults below.
-    /// Libraries the account may see; their kinds decide the areas (D61).
-    func libraries() async throws -> [LibraryInfo]
     /// "Weiterlesen" and "Weiterhören" of the active profile.
     func continueBooks() async throws -> [ContinueBook]
     /// Films and episodes plus books and audiobooks started, in one answer: Home needs both and
@@ -156,7 +154,6 @@ public extension MediaService {
     func requestEpisode(tvmazeId: Int, season: Int, episode: Int?) async throws -> WishRequest {
         throw APIError.server(status: 403, code: "forbidden", message: "not available here")
     }
-    func libraries() async throws -> [LibraryInfo] { [] }
     func continueBooks() async throws -> [ContinueBook] { [] }
     func continuing() async throws -> Continuing {
         Continuing(watching: try await continueWatching(), books: try await continueBooks())
@@ -631,11 +628,6 @@ public struct LiveMediaService: MediaService {
 
     public func signOut() async throws {
         try await client.send("POST", "/api/v1/auth/logout")
-    }
-
-    public func libraries() async throws -> [LibraryInfo] {
-        struct Answer: Decodable { var libraries: [LibraryInfo] }
-        return try await client.get("/api/v1/libraries", as: Answer.self).libraries
     }
 
     public func continueBooks() async throws -> [ContinueBook] {

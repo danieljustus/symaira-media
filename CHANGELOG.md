@@ -39,6 +39,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Fixed
 
+- Watch Now, Keep, Remove and "Share What I Watch" work from the paired apps; the server refused
+  them for every device token. A device may still change nothing but `share_views` of its
+  account, and what stays in the web says so instead of "Ask the server owner" (#49).
 - Invitations name the server's address from outside when one is set, also when they are
   created in the home network, so a person elsewhere can open them (#41). The answer of
   `POST /api/v1/invitations` has the full link as `url`; `reachable_from_outside` is true only

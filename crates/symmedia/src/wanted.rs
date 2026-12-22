@@ -1892,6 +1892,41 @@ pub(crate) mod tests {
         let (status, markup) = page(&app, &format!("/watch-now/{id}"), Some(&owner)).await;
         assert_eq!(status, StatusCode::OK);
         assert!(markup.contains(&format!("data-watch-now=\"{id}\"")));
+
+        // The paired app of the same account does all of it too (#49).
+        let (_, paired) = send(
+            &app,
+            request(
+                "POST",
+                "/api/v1/auth/pair",
+                None,
+                json!({"device_name": "iPhone", "platform": "ios", "name": "Daniel", "password": "geheim123"}),
+            ),
+        )
+        .await;
+        let device = paired["token"].as_str().unwrap().to_owned();
+        let from_app = |method: &'static str, uri: String, body: Value| {
+            let (app, device) = (app.clone(), device.clone());
+            async move { send(&app, request(method, &uri, Some(&device), body)).await }
+        };
+        let start = |qid: &str| {
+            from_app(
+                "POST",
+                "/api/v1/watch-now".into(),
+                json!({ "wikidata_id": qid }),
+            )
+        };
+        let (status, body) = start("Q8").await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let path = format!("/api/v1/watch-now/{}", body["wanted_id"]);
+        let (status, body) = from_app("GET", path.clone(), json!(null)).await;
+        assert_eq!((status, &body["kept"]), (StatusCode::OK, &json!(false)));
+        let (status, body) = from_app("POST", format!("{path}/keep"), json!(null)).await;
+        assert_eq!((status, &body["kept"]), (StatusCode::OK, &json!(true)));
+        let (_, body) = start("Q9").await;
+        let path = format!("/api/v1/watch-now/{}", body["wanted_id"]);
+        let (status, _) = from_app("DELETE", path, json!(null)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
     }
 
     #[tokio::test]

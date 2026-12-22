@@ -577,14 +577,6 @@ public final class DemoService: MediaService, @unchecked Sendable {
 
     // MARK: Books and audiobooks
 
-    public func libraries() async throws -> [LibraryInfo] {
-        locked {
-            profile.isChild ? [LibraryInfo(id: 1, name: "Filme", kind: "movie")]
-                : [LibraryInfo(id: 1, name: "Filme", kind: "movie"), LibraryInfo(id: 2, name: "Bücher", kind: "book"),
-                   LibraryInfo(id: 3, name: "Hörbücher", kind: "audiobook")]
-        }
-    }
-
     public func continueBooks() async throws -> [ContinueBook] {
         locked {
             guard !profile.isChild else { return [] }
