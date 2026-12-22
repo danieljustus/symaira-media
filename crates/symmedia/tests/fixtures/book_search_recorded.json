@@ -1,0 +1,1687 @@
+{
+ "source": "live Wikidata answers of 2026-12-22 for metadata::tests::the_book_search_returns_books_only, reduced to the fields the search reads (German, English and multilingual names)",
+ "hits": {
+  "machine learning": [
+   "Q55922708",
+   "Q38665406",
+   "Q59623392",
+   "Q110932678",
+   "Q50558199",
+   "Q66498419",
+   "Q142874136",
+   "Q47116302",
+   "Q105611952",
+   "Q141810628",
+   "Q131472484",
+   "Q116846232",
+   "Q190192"
+  ],
+  "Dune": [
+   "Q190192",
+   "Q2903092",
+   "Q123522506"
+  ],
+  "Lectures on Quantum Mechanics": [
+   "Q24083245"
+  ],
+  "Support-vector networks": [
+   "Q55922708"
+  ]
+ },
+ "entities": {
+  "Q105611952": {
+   "id": "Q105611952",
+   "labels": {
+    "en": {
+     "value": "Machine Learning: A Probabilistic Perspective"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q47461344"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q43130294"
+        }
+       }
+      }
+     }
+    ],
+    "P577": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "time": "+2012-00-00T00:00:00Z"
+        }
+       }
+      }
+     }
+    ],
+    "P648": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": "OL16571885W"
+       }
+      }
+     }
+    ],
+    "P1476": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "text": "Machine Learning"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {}
+  },
+  "Q110932678": {
+   "id": "Q110932678",
+   "labels": {
+    "en": {
+     "value": "Machine Learning of Amino Acid Composition Models For Protein Redesign"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q1907875"
+        }
+       }
+      }
+     },
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q47461344"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q110932058"
+        }
+       }
+      }
+     }
+    ],
+    "P1476": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "text": "Machine Learning of Amino Acid Composition Models For Protein Redesign"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {}
+  },
+  "Q116846232": {
+   "id": "Q116846232",
+   "labels": {
+    "en": {
+     "value": "The Machine is Learning"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q7725634"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q116807399"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {
+    "enwiki": {},
+    "uzwiki": {}
+   }
+  },
+  "Q123522506": {
+   "id": "Q123522506",
+   "labels": {
+    "en": {
+     "value": "Bruce Meyers, Who Built the First Fiberglass Dune Buggy, Dies at 94"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q309481"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q7328884"
+        }
+       }
+      }
+     }
+    ],
+    "P577": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "time": "+2021-03-06T00:00:00Z"
+        }
+       }
+      }
+     }
+    ],
+    "P1476": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "text": "Bruce Meyers, Who Built the First Fiberglass Dune Buggy, Dies at 94"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {}
+  },
+  "Q131472484": {
+   "id": "Q131472484",
+   "labels": {
+    "en": {
+     "value": "Machine Learning"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q7725634"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q238438"
+        }
+       }
+      }
+     }
+    ],
+    "P577": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "time": "+2015-11-17T00:00:00Z"
+        }
+       }
+      }
+     }
+    ],
+    "P1476": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "text": "Machine Learning"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {}
+  },
+  "Q141810628": {
+   "id": "Q141810628",
+   "labels": {
+    "en": {
+     "value": "Probabilistic Machine Learning"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q47461344"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q43130294"
+        }
+       }
+      }
+     }
+    ],
+    "P1476": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "text": "Probabilistic Machine Learning"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {}
+  },
+  "Q142874136": {
+   "id": "Q142874136",
+   "labels": {
+    "en": {
+     "value": "Membership Inference Attacks Against Machine Learning Models"
+    },
+    "mul": {
+     "value": "Membership Inference Attacks Against Machine Learning Models"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q23927052"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q102250187"
+        }
+       }
+      }
+     }
+    ],
+    "P577": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "time": "+2017-05-01T00:00:00Z"
+        }
+       }
+      }
+     }
+    ],
+    "P1476": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "text": "Membership Inference Attacks Against Machine Learning Models"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {}
+  },
+  "Q190192": {
+   "id": "Q190192",
+   "labels": {
+    "de": {
+     "value": "Der Wüstenplanet"
+    },
+    "en": {
+     "value": "Dune"
+    }
+   },
+   "aliases": {
+    "de": [
+     {
+      "value": "Dune"
+     },
+     {
+      "value": "Dune – die erste Trilogie"
+     },
+     {
+      "value": "Die Kinder des Wüstenplaneten"
+     },
+     {
+      "value": "Der Herr des Wüstenplaneten"
+     },
+     {
+      "value": "Dune - die erste Trilogie"
+     }
+    ]
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q7725634"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q7934"
+        }
+       }
+      }
+     }
+    ],
+    "P577": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "time": "+1965-00-00T00:00:00Z"
+        }
+       }
+      }
+     }
+    ],
+    "P648": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": "OL893527W"
+       }
+      }
+     },
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": "OL893415W"
+       }
+      }
+     },
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": "OL893461W"
+       }
+      }
+     }
+    ],
+    "P1476": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "text": "Dune"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {
+    "afwiki": {},
+    "arwiki": {},
+    "azwiki": {},
+    "bewiki": {},
+    "bgwiki": {},
+    "bnwiki": {},
+    "brwiki": {},
+    "bswikiquote": {},
+    "cawiki": {},
+    "cawikiquote": {},
+    "cswiki": {},
+    "cswikiquote": {},
+    "cywiki": {},
+    "dawiki": {},
+    "dewiki": {},
+    "elwiki": {},
+    "enwiki": {},
+    "enwikiquote": {},
+    "enwiktionary": {},
+    "eowiki": {},
+    "eswiki": {},
+    "etwiki": {},
+    "euwiki": {},
+    "fawiki": {},
+    "fiwiki": {},
+    "frwiki": {},
+    "frwikiquote": {},
+    "glwiki": {},
+    "glwikiquote": {},
+    "hewiki": {},
+    "hewikiquote": {},
+    "hiwiki": {},
+    "hrwiki": {},
+    "huwiki": {},
+    "huwikiquote": {},
+    "hywiki": {},
+    "iawiki": {},
+    "idwiki": {},
+    "iewiki": {},
+    "iswiki": {},
+    "itwiki": {},
+    "jawiki": {},
+    "kowiki": {},
+    "kwwiki": {},
+    "kywiki": {},
+    "lawiki": {},
+    "ltwiki": {},
+    "mkwiki": {},
+    "mswiki": {},
+    "nlwiki": {},
+    "nowiki": {},
+    "ocwiki": {},
+    "oswiki": {},
+    "plwiki": {},
+    "plwikiquote": {},
+    "ptwiki": {},
+    "rowiki": {},
+    "ruwiki": {},
+    "ruwikinews": {},
+    "ruwikiquote": {},
+    "shwiki": {},
+    "simplewiki": {},
+    "skwiki": {},
+    "skwikiquote": {},
+    "slwiki": {},
+    "slwikiquote": {},
+    "srwiki": {},
+    "srwikiquote": {},
+    "thwiki": {},
+    "trwiki": {},
+    "trwikiquote": {},
+    "ukwiki": {},
+    "ukwikiquote": {},
+    "urwiki": {},
+    "uzwiki": {},
+    "viwiki": {},
+    "zhwiki": {}
+   }
+  },
+  "Q24083245": {
+   "id": "Q24083245",
+   "labels": {
+    "en": {
+     "value": "Lectures on Quantum Mechanics"
+    }
+   },
+   "claims": {
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q179282"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {}
+  },
+  "Q2903092": {
+   "id": "Q2903092",
+   "labels": {
+    "en": {
+     "value": "Heroes of Dune"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q1667921"
+        }
+       }
+      }
+     },
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q2621812"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q711137"
+        }
+       }
+      }
+     },
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q339577"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {
+    "hewiki": {},
+    "ruwiki": {}
+   }
+  },
+  "Q38665406": {
+   "id": "Q38665406",
+   "labels": {
+    "en": {
+     "value": "Gaussian Processes in Machine Learning"
+    },
+    "de": {
+     "value": "Gaussian Processes in Machine Learning"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q13442814"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q29381202"
+        }
+       }
+      }
+     }
+    ],
+    "P577": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "time": "+2004-00-00T00:00:00Z"
+        }
+       }
+      }
+     }
+    ],
+    "P1476": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "text": "Gaussian Processes in Machine Learning"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {}
+  },
+  "Q47116302": {
+   "id": "Q47116302",
+   "labels": {
+    "en": {
+     "value": "Practical Machine Learning with Python"
+    },
+    "mul": {
+     "value": "Practical Machine Learning with Python"
+    }
+   },
+   "aliases": {
+    "mul": [
+     {
+      "value": "Practical Machine Learning with Python: A Problem-Solver's Guide to Building Real-World Intelligent Systems"
+     }
+    ]
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q3331189"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q79087123"
+        }
+       }
+      }
+     },
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q79087132"
+        }
+       }
+      }
+     },
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q79087140"
+        }
+       }
+      }
+     }
+    ],
+    "P577": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "time": "+2018-00-00T00:00:00Z"
+        }
+       }
+      }
+     }
+    ],
+    "P648": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": "OL26834028M"
+       }
+      }
+     }
+    ],
+    "P1476": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "text": "Practical Machine Learning with Python"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {}
+  },
+  "Q50558199": {
+   "id": "Q50558199",
+   "labels": {
+    "de": {
+     "value": "How we're using machine learning to visually enrich Wikidata"
+    },
+    "en": {
+     "value": "How we're using machine learning to visually enrich Wikidata"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q17928402"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q43372605"
+        }
+       }
+      }
+     }
+    ],
+    "P577": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "time": "+2018-03-14T00:00:00Z"
+        }
+       }
+      }
+     }
+    ],
+    "P1476": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "text": "How we're using machine learning to visually enrich Wikidata"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {}
+  },
+  "Q55922708": {
+   "id": "Q55922708",
+   "labels": {
+    "en": {
+     "value": "Support-vector networks"
+    }
+   },
+   "aliases": {
+    "en": [
+     {
+      "value": "Support-Vector Networks"
+     }
+    ]
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q13442814"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q92916"
+        }
+       }
+      }
+     },
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q983367"
+        }
+       }
+      }
+     }
+    ],
+    "P577": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "time": "+1995-09-00T00:00:00Z"
+        }
+       }
+      }
+     }
+    ],
+    "P1476": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "text": "Support-Vector Networks"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {}
+  },
+  "Q59623392": {
+   "id": "Q59623392",
+   "labels": {
+    "en": {
+     "value": "Modelling decision making under uncertainty : machine learning and neural population techniques"
+    },
+    "de": {
+     "value": "Modelling decision making under uncertainty : machine learning and neural population techniques"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q187685"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q63284716"
+        }
+       }
+      }
+     }
+    ],
+    "P577": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "time": "+2015-01-01T00:00:00Z"
+        }
+       }
+      }
+     }
+    ],
+    "P1476": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "text": "Modelling decision making under uncertainty : machine learning and neural population techniques"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {}
+  },
+  "Q66498419": {
+   "id": "Q66498419",
+   "labels": {
+    "en": {
+     "value": "Machine Learning"
+    },
+    "de": {
+     "value": "Machine Learning"
+    }
+   },
+   "aliases": {
+    "en": [
+     {
+      "value": "xkcd 1838"
+     }
+    ],
+    "de": [
+     {
+      "value": "xkcd 1838"
+     }
+    ]
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q838795"
+        }
+       }
+      }
+     }
+    ],
+    "P50": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q285048"
+        }
+       }
+      }
+     }
+    ],
+    "P577": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "time": "+2017-05-17T00:00:00Z"
+        }
+       }
+      }
+     }
+    ],
+    "P1476": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "text": "Machine Learning"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "sitelinks": {}
+  },
+  "Q102250187": {
+   "id": "Q102250187",
+   "labels": {
+    "en": {
+     "value": "Vitaly Shmatikov"
+    },
+    "mul": {
+     "value": "Vitaly Shmatikov"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q110932058": {
+   "id": "Q110932058",
+   "labels": {
+    "en": {
+     "value": "Sijia Xiao"
+    },
+    "mul": {
+     "value": "Sijia Xiao"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q116807399": {
+   "id": "Q116807399",
+   "labels": {
+    "en": {
+     "value": "Tanuj Solanki"
+    },
+    "de": {
+     "value": "Tanuj Solanki"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q179282": {
+   "id": "Q179282",
+   "labels": {
+    "de": {
+     "value": "Steven Weinberg"
+    },
+    "en": {
+     "value": "Steven Weinberg"
+    },
+    "mul": {
+     "value": "Steven Weinberg"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q238438": {
+   "id": "Q238438",
+   "labels": {
+    "en": {
+     "value": "Nancy Kress"
+    },
+    "de": {
+     "value": "Nancy Kress"
+    },
+    "mul": {
+     "value": "Nancy Kress"
+    }
+   },
+   "aliases": {
+    "mul": [
+     {
+      "value": "Nancy Anne Koningisor"
+     }
+    ],
+    "en": [
+     {
+      "value": "Anna Kendall"
+     },
+     {
+      "value": "Nancy Anne Kress"
+     }
+    ],
+    "de": [
+     {
+      "value": "Anna Kendall"
+     },
+     {
+      "value": "Nancy Anne Kress"
+     }
+    ]
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q285048": {
+   "id": "Q285048",
+   "labels": {
+    "en": {
+     "value": "Randall Munroe"
+    },
+    "de": {
+     "value": "Randall Munroe"
+    },
+    "mul": {
+     "value": "Randall Munroe"
+    }
+   },
+   "aliases": {
+    "mul": [
+     {
+      "value": "Randall Patrick Munroe"
+     }
+    ]
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q29381202": {
+   "id": "Q29381202",
+   "labels": {
+    "de": {
+     "value": "Carl Edward Rasmussen"
+    },
+    "en": {
+     "value": "Carl Edward Rasmussen"
+    }
+   },
+   "aliases": {
+    "de": [
+     {
+      "value": "C.E. Rasmussen"
+     },
+     {
+      "value": "C. E. Rasmussen"
+     },
+     {
+      "value": "Carl E. Rasmussen"
+     }
+    ],
+    "en": [
+     {
+      "value": "C.E. Rasmussen"
+     },
+     {
+      "value": "C. E. Rasmussen"
+     },
+     {
+      "value": "Carl E. Rasmussen"
+     }
+    ]
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q339577": {
+   "id": "Q339577",
+   "labels": {
+    "de": {
+     "value": "Kevin J. Anderson"
+    },
+    "en": {
+     "value": "Kevin J. Anderson"
+    },
+    "mul": {
+     "value": "Kevin J. Anderson"
+    }
+   },
+   "aliases": {
+    "en": [
+     {
+      "value": "Gabriel Mesta"
+     },
+     {
+      "value": "K.J. Anderson"
+     }
+    ],
+    "de": [
+     {
+      "value": "Kevin James Anderson"
+     }
+    ],
+    "mul": [
+     {
+      "value": "Kevin James Anderson"
+     }
+    ]
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q43130294": {
+   "id": "Q43130294",
+   "labels": {
+    "en": {
+     "value": "Kevin P. Murphy"
+    },
+    "de": {
+     "value": "Kevin P. Murphy"
+    },
+    "mul": {
+     "value": "Kevin P. Murphy"
+    }
+   },
+   "aliases": {
+    "de": [
+     {
+      "value": "Kevin Murphy"
+     }
+    ],
+    "en": [
+     {
+      "value": "Kevin Murphy"
+     },
+     {
+      "value": "Kevin Patrick Murphy"
+     }
+    ]
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q43372605": {
+   "id": "Q43372605",
+   "labels": {
+    "en": {
+     "value": "Miriam Redi"
+    },
+    "de": {
+     "value": "Miriam Redi"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q63284716": {
+   "id": "Q63284716",
+   "labels": {
+    "en": {
+     "value": "Elaine Duffin"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q711137": {
+   "id": "Q711137",
+   "labels": {
+    "de": {
+     "value": "Brian Herbert"
+    },
+    "en": {
+     "value": "Brian Herbert"
+    },
+    "mul": {
+     "value": "Brian Herbert"
+    }
+   },
+   "aliases": {
+    "mul": [
+     {
+      "value": "Brian Patrick Herbert"
+     }
+    ]
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q7328884": {
+   "id": "Q7328884",
+   "labels": {
+    "mul": {
+     "value": "Richard Sandomir"
+    }
+   },
+   "aliases": {
+    "en": [
+     {
+      "value": "Richard Elliot Sandomir"
+     }
+    ]
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q79087123": {
+   "id": "Q79087123",
+   "labels": {
+    "en": {
+     "value": "Dipanjan Sarkar"
+    },
+    "mul": {
+     "value": "Dipanjan Sarkar"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q79087132": {
+   "id": "Q79087132",
+   "labels": {
+    "en": {
+     "value": "Raghav Bali"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q79087140": {
+   "id": "Q79087140",
+   "labels": {
+    "en": {
+     "value": "Tushar Sharma"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q7934": {
+   "id": "Q7934",
+   "labels": {
+    "mul": {
+     "value": "Frank Herbert"
+    },
+    "en": {
+     "value": "Frank Herbert"
+    },
+    "de": {
+     "value": "Frank Herbert"
+    }
+   },
+   "aliases": {
+    "en": [
+     {
+      "value": "Frank Patrick Herbert"
+     },
+     {
+      "value": "Franklin Patrick Herbert"
+     },
+     {
+      "value": "Franklin Herbert"
+     },
+     {
+      "value": "Franklin Patrick Herbert, Jr."
+     },
+     {
+      "value": "Jr. Frank Patrick Herbert"
+     },
+     {
+      "value": "Jr. Franklin Herbert"
+     },
+     {
+      "value": "Jr. Franklin Patrick Herbert"
+     }
+    ],
+    "de": [
+     {
+      "value": "Frank Patrick Herbert"
+     }
+    ],
+    "mul": [
+     {
+      "value": "Frank Patrick Herbert"
+     }
+    ]
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q92916": {
+   "id": "Q92916",
+   "labels": {
+    "de": {
+     "value": "Corinna Cortes"
+    },
+    "en": {
+     "value": "Corinna Cortes"
+    }
+   },
+   "aliases": {
+    "en": [
+     {
+      "value": "C. Cortes"
+     }
+    ]
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  "Q983367": {
+   "id": "Q983367",
+   "labels": {
+    "de": {
+     "value": "Wladimir Naumowitsch Wapnik"
+    },
+    "en": {
+     "value": "Vladimir Vapnik"
+    }
+   },
+   "aliases": {
+    "de": [
+     {
+      "value": "Wapnik"
+     },
+     {
+      "value": "Vladimir Vapnik"
+     },
+     {
+      "value": "Wladimir Wapnik"
+     }
+    ],
+    "en": [
+     {
+      "value": "Vladimir Naumovich Vapnik"
+     }
+    ]
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "datavalue": {
+        "value": {
+         "id": "Q5"
+        }
+       }
+      }
+     }
+    ]
+   }
+  }
+ }
+}

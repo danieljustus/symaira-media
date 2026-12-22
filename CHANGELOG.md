@@ -39,6 +39,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Fixed
 
+- The Books tab of Discover no longer lists scientific articles, theses, blog posts and other
+  things with an author that are not books, nor books whose title and authors have little to do
+  with the search. They no longer use up places in the results, cannot be requested by their
+  Wikidata id, and are left out of a person's titles and of the matching (#57).
 - Watch Now, Keep, Remove and "Share What I Watch" work from the paired apps; the server refused
   them for every device token. A device may still change nothing but `share_views` of its
   account, and what stays in the web says so instead of "Ask the server owner" (#49).

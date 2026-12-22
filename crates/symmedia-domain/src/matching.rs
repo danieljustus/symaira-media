@@ -254,6 +254,30 @@ pub fn sim<S: AsRef<str>>(query: &str, names: &[S]) -> f64 {
     best
 }
 
+/// The share of the words of `query` that occur in any of `names`; words of four letters or more
+/// forgive a typo. Tells a search hit from one the source only found in its full text. A query
+/// without words fits everything.
+pub fn word_share<S: AsRef<str>>(query: &str, names: &[S]) -> f64 {
+    let query = norm(query);
+    let words: Vec<&str> = query.split_whitespace().collect();
+    if words.is_empty() {
+        return 1.0;
+    }
+    let named: BTreeSet<String> = names
+        .iter()
+        .flat_map(|n| keys(n.as_ref()))
+        .flat_map(|n| n.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+        .collect();
+    let found = words
+        .iter()
+        .filter(|w| {
+            named.contains(**w)
+                || (w.chars().count() > 3 && named.iter().any(|n| ratio(w, n) >= 0.8))
+        })
+        .count();
+    found as f64 / words.len() as f64
+}
+
 /// `difflib.SequenceMatcher(None, a, b).ratio()` for strings shorter than difflib's autojunk limit.
 pub fn ratio(a: &str, b: &str) -> f64 {
     let a: Vec<char> = a.chars().collect();
@@ -426,6 +450,18 @@ mod tests {
             years: years.to_vec(),
             pop,
         }
+    }
+
+    #[test]
+    fn word_share_tells_named_hits_from_full_text_ones() {
+        let share = |q: &str, names: &[&str]| word_share(q, names);
+        assert_eq!(share("Harry Poter", &["Harry Potter"]), 1.0, "typo");
+        assert_eq!(share("Goethe Faust", &["Faust", "J. W. von Goethe"]), 1.0);
+        assert_eq!(share("Über Bücher", &["Ueber Buecher"]), 1.0);
+        assert_eq!(share("Sapiens Harari", &["Sapiens"]), 0.5);
+        assert_eq!(share("machine learning", &["The Alignment Problem"]), 0.0);
+        assert_eq!(share("1984", &["1985"]), 0.0, "a year is no typo");
+        assert_eq!(share("???", &["Faust"]), 1.0, "nothing to compare");
     }
 
     #[test]

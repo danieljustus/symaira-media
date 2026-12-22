@@ -266,8 +266,77 @@ pub struct BookInfo {
     pub year: Option<i32>,
 }
 
-/// Wikidata classes of editions and translations: the work is wanted, not one printing.
-const EDITION_CLASSES: &[&str] = &["Q3331189"];
+/// Wikidata classes of things with an author (P50) that nobody requests as a book (#57), taken
+/// from real answers. Everything else with an author counts, also without a class: Wikidata has
+/// too many classes of books for a list of those.
+const NOT_BOOKS: &[&str] = &[
+    "Q3331189",   // edition or translation: the work is wanted, not one printing
+    "Q57933693",  // book edition
+    "Q21112633",  // edition of a translation
+    "Q13442814",  // scholarly article
+    "Q191067",    // article
+    "Q5707594",   // news article
+    "Q30070590",  // magazine article
+    "Q13433827",  // encyclopedia article
+    "Q19389637",  // biographical article
+    "Q7318358",   // review article
+    "Q23927052",  // conference paper
+    "Q58632367",  // conference abstract
+    "Q580922",    // preprint
+    "Q21481766",  // scholarly chapter
+    "Q1980247",   // chapter
+    "Q187685",    // doctoral thesis
+    "Q1907875",   // master's thesis
+    "Q111475835", // bachelor's thesis
+    "Q1266946",   // thesis
+    "Q1385450",   // dissertation
+    "Q3099732",   // technical report
+    "Q637866",    // book review
+    "Q309481",    // obituary
+    "Q2602337",   // op-ed
+    "Q871232",    // editorial
+    "Q1348305",   // erratum
+    "Q17928402",  // blog post
+    "Q838795",    // comic strip
+    "Q604733",    // presentation
+    "Q23011722",  // TED talks
+    "Q23058950",
+    "Q23058952",
+    "Q23058953",
+    "Q11900959", // online course
+    "Q11424",    // film
+    "Q7397",     // software
+    "Q341",      // free software
+    "Q188860",   // software library
+    "Q29642950", // Python package
+    "Q3943414",  // software license
+    "Q1172284",  // data set
+    "Q8513",     // database
+    "Q35127",    // website
+    "Q36774",    // web page
+];
+
+/// Search conditions for works with an author, of `person` if given, without `NOT_BOOKS`: those
+/// would use up the hits a search returns. `wbsearchentities` cannot filter, so `is_book` still
+/// looks at every item.
+fn book_filter(person: Option<&str>) -> String {
+    let person = person.map_or(String::new(), |p| format!("={p}"));
+    let not: Vec<String> = NOT_BOOKS.iter().map(|c| format!("P31={c}")).collect();
+    format!(
+        "haswbstatement:P50{person} -haswbstatement:{}",
+        not.join("|")
+    )
+}
+
+/// Share of the query's words a book hit must name (`matching::word_share`). In recorded answers
+/// of both sources, wanted books start at 0.5 and unrelated ones end at 0.25.
+const BOOK_WORDS: f64 = 0.5;
+
+/// Whether an item is a written work somebody may want as a book: the one rule for search,
+/// wishes, a person's titles and matching (#57).
+fn is_book(e: &Value) -> bool {
+    e["claims"].get("P50").is_some() && !classes(e).iter().any(|c| NOT_BOOKS.contains(&c.as_str()))
+}
 
 /// Same person by name: one token set inside the other (`Kafka, Franz` and `Franz Kafka`),
 /// with a surname of at least three letters in common.
@@ -452,6 +521,7 @@ impl<'a> Catalog<'a> {
         Ok(())
     }
 
+    /// Items by name (German and English) and by full text narrowed with `filter`.
     fn wd_candidates(&self, titles: &[String], filter: &str) -> Result<Vec<String>, MetaError> {
         let mut ids = Vec::new();
         for title in titles {
@@ -778,7 +848,7 @@ impl<'a> Catalog<'a> {
                 }
             }
             Kind::Book => {
-                let mut ids = self.wd_candidates(&[query.to_owned()], "haswbstatement:P50")?;
+                let mut ids = self.wd_candidates(&[query.to_owned()], &book_filter(None))?;
                 // An author's name finds the author, not the works: add the works of the first
                 // few people among the hits (P50 = author).
                 let entities = self.entities(&ids)?;
@@ -788,10 +858,21 @@ impl<'a> Catalog<'a> {
                     .take(3)
                     .cloned()
                     .collect();
+                let mut by_person = Vec::new();
                 for person in &people {
-                    ids.extend(self.works_by(person)?);
+                    by_person.extend(self.works_by(person)?);
                 }
-                for (found, links) in self.works(&unique(ids))? {
+                ids.extend(by_person.iter().cloned());
+                for (found, links, mut names) in self.works(&unique(ids))? {
+                    // The person may be named differently on the work than in the query.
+                    let theirs = found
+                        .wikidata_id
+                        .as_ref()
+                        .is_some_and(|q| by_person.contains(q));
+                    names.extend(found.authors.iter().cloned());
+                    if !theirs && matching::word_share(query, &names) < BOOK_WORDS {
+                        continue;
+                    }
                     let title = matching::sim(query, std::slice::from_ref(&found.name));
                     let author = matching::sim(query, &found.authors);
                     hits.push((title.max(author), links, found));
@@ -799,7 +880,10 @@ impl<'a> Catalog<'a> {
                 // Works Wikidata has no item for (#47). Optional: when Open Library does not
                 // answer, the Wikidata hits stay.
                 for found in self.openlibrary_books(query).unwrap_or_default() {
-                    if !hits.iter().any(|(_, _, known)| same_work(known, &found)) {
+                    let names = [&found.authors[..], std::slice::from_ref(&found.name)].concat();
+                    if matching::word_share(query, &names) >= BOOK_WORDS
+                        && !hits.iter().any(|(_, _, known)| same_work(known, &found))
+                    {
                         let title = matching::sim(query, std::slice::from_ref(&found.name));
                         let author = matching::sim(query, &found.authors);
                         hits.push((title.max(author), 0, found));
@@ -839,7 +923,7 @@ impl<'a> Catalog<'a> {
         let body = self.wd(&[
             ("action", "query".into()),
             ("list", "search".into()),
-            ("srsearch", format!("haswbstatement:P50={person}")),
+            ("srsearch", book_filter(Some(person))),
             ("srlimit", "50".into()),
             ("srnamespace", "0".into()),
         ])?;
@@ -855,11 +939,15 @@ impl<'a> Catalog<'a> {
     /// credits lose their least known ones. Page with `sroffset` if that ever matters.
     pub fn person_titles(&self, person: &str) -> Result<Option<(String, Vec<Found>)>, MetaError> {
         let mut ids = Vec::new();
-        for property in ["P161", "P57", "P50"] {
+        for statement in [
+            format!("haswbstatement:P161={person}"),
+            format!("haswbstatement:P57={person}"),
+            book_filter(Some(person)),
+        ] {
             let body = self.wd(&[
                 ("action", "query".into()),
                 ("list", "search".into()),
-                ("srsearch", format!("haswbstatement:{property}={person}")),
+                ("srsearch", statement),
                 ("srlimit", "100".into()),
                 ("srnamespace", "0".into()),
             ])?;
@@ -896,12 +984,7 @@ impl<'a> Catalog<'a> {
                     continue;
                 };
                 (Kind::Series, Some(tvmaze))
-            // A written work, not an edition of one, the way the book search counts them.
-            } else if e["claims"].get("P50").is_some()
-                && !classes(e)
-                    .iter()
-                    .any(|c| EDITION_CLASSES.contains(&c.as_str()))
-            {
+            } else if is_book(e) {
                 (Kind::Book, None)
             } else {
                 continue;
@@ -1169,7 +1252,7 @@ impl<'a> Catalog<'a> {
         if title.trim().is_empty() || authors.is_empty() {
             return Ok(None);
         }
-        let ids = self.wd_candidates(&[title.to_owned()], "haswbstatement:P50")?;
+        let ids = self.wd_candidates(&[title.to_owned()], &book_filter(None))?;
         let entities = self.entities(&ids)?;
         let fitting: Vec<(&String, &Value)> = ids
             .iter()
@@ -1179,12 +1262,7 @@ impl<'a> Catalog<'a> {
                     .filter(|e| e.get("missing").is_none())
                     .map(|e| (id, e))
             })
-            .filter(|(_, e)| {
-                !classes(e)
-                    .iter()
-                    .any(|c| EDITION_CLASSES.contains(&c.as_str()))
-            })
-            .filter(|(_, e)| matching::sim(title, &names_of(e)) >= SIM_SURE)
+            .filter(|(_, e)| is_book(e) && matching::sim(title, &names_of(e)) >= SIM_SURE)
             .collect();
         let author_of = |e: &Value| -> Vec<String> {
             claim_vals(e, "P50")
@@ -1221,8 +1299,8 @@ impl<'a> Catalog<'a> {
     }
 
     /// Written works among these Wikidata ids (an author, not an edition), with their authors'
-    /// names and their sitelink count; the order of `ids` is kept.
-    fn works(&self, ids: &[String]) -> Result<Vec<(Found, u32)>, MetaError> {
+    /// names, their sitelink count and every name of the work; the order of `ids` is kept.
+    fn works(&self, ids: &[String]) -> Result<Vec<(Found, u32, Vec<String>)>, MetaError> {
         let entities = self.entities(ids)?;
         let works: Vec<(&String, &Value)> = ids
             .iter()
@@ -1232,12 +1310,7 @@ impl<'a> Catalog<'a> {
                     .filter(|e| e.get("missing").is_none())
                     .map(|e| (id, e))
             })
-            .filter(|(_, e)| {
-                e["claims"].get("P50").is_some()
-                    && !classes(e)
-                        .iter()
-                        .any(|c| EDITION_CLASSES.contains(&c.as_str()))
-            })
+            .filter(|(_, e)| is_book(e))
             .collect();
         let author_ids = |e: &Value| -> Vec<String> {
             claim_vals(e, "P50")
@@ -1268,7 +1341,7 @@ impl<'a> Catalog<'a> {
                         ..Extra::default()
                     },
                 };
-                (found, sitelinks(e))
+                (found, sitelinks(e), names_of(e))
             })
             .collect())
     }
@@ -1279,7 +1352,7 @@ impl<'a> Catalog<'a> {
             .works(&[qid.to_owned()])?
             .into_iter()
             .next()
-            .map(|(f, _)| f))
+            .map(|(found, ..)| found))
     }
 
     /// Works Open Library finds for this text (#47, ADR 0006). One without an author is left
@@ -1724,7 +1797,9 @@ mod tests {
             match param("action").as_deref() {
                 Some("wbsearchentities") => Ok(Some(json!({"search": [{"id": "Q9204"}]}))),
                 Some("query") => {
-                    let hits = if param("srsearch").as_deref() == Some("haswbstatement:P50=Q9204") {
+                    let hits = if param("srsearch")
+                        .is_some_and(|s| s.starts_with("haswbstatement:P50=Q9204 "))
+                    {
                         json!([{"title": "Q100"}])
                     } else {
                         json!([])
@@ -1820,6 +1895,85 @@ mod tests {
         assert_eq!(found.len(), 1, "the Wikidata hit stays: {found:?}");
     }
 
+    /// Real Wikidata items (#57); as in `wbsearchentities`, the search itself filters nothing.
+    struct BookSearch(serde_json::Value);
+
+    impl BookSearch {
+        fn load() -> Self {
+            Self(
+                serde_json::from_str(include_str!("../tests/fixtures/book_search_recorded.json"))
+                    .unwrap(),
+            )
+        }
+    }
+
+    impl Http for BookSearch {
+        fn get_json(
+            &self,
+            _url: &str,
+            params: &[(&str, String)],
+        ) -> Result<Option<serde_json::Value>, MetaError> {
+            use serde_json::json;
+            let param = |k: &str| params.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
+            Ok(Some(match param("action").as_deref() {
+                Some("wbsearchentities") => {
+                    let hits = self.0["hits"][param("search").unwrap()].as_array();
+                    let ids = hits.into_iter().flatten().map(|id| json!({ "id": id }));
+                    json!({ "search": ids.collect::<Vec<_>>() })
+                }
+                Some("wbgetentities") => {
+                    let ids = param("ids").unwrap();
+                    let entities = ids
+                        .split('|')
+                        .map(|id| (id.to_owned(), self.0["entities"][id].clone()));
+                    json!({ "entities": entities.collect::<serde_json::Map<_, _>>() })
+                }
+                _ => json!({ "query": { "search": [] }, "docs": [] }),
+            }))
+        }
+    }
+
+    #[test]
+    fn the_book_search_returns_books_only() {
+        let http = BookSearch::load();
+        let catalog = Catalog::new(&http, "de");
+        let names = |query: &str| -> Vec<String> {
+            let mut names: Vec<String> = catalog
+                .discover(query, super::Kind::Book)
+                .unwrap()
+                .into_iter()
+                .map(|f| f.name)
+                .collect();
+            names.sort();
+            names
+        };
+        // No articles, theses, papers, posts, comic strips or editions, and no book of another
+        // name; books of the classes "written work" and "literary work" stay.
+        assert_eq!(
+            names("machine learning"),
+            [
+                "Machine Learning",
+                "Machine Learning: A Probabilistic Perspective",
+                "Probabilistic Machine Learning",
+                "The Machine is Learning"
+            ]
+        );
+        // A novel, and one item with two classes; the obituary of a dune buggy maker goes.
+        assert_eq!(names("Dune").len(), 2);
+        assert_eq!(names("Lectures on Quantum Mechanics").len(), 1, "no class");
+        assert!(names("Support-vector networks").is_empty());
+
+        assert!(catalog.book_work("Q55922708").unwrap().is_none(), "article");
+        assert!(catalog.book_work("Q190192").unwrap().is_some(), "novel");
+    }
+
+    #[test]
+    fn a_book_filter_names_every_class_it_excludes() {
+        let filter = super::book_filter(Some("Q1"));
+        assert!(filter.starts_with("haswbstatement:P50=Q1 -haswbstatement:P31=Q"));
+        assert_eq!(filter.matches("P31=").count(), super::NOT_BOOKS.len());
+    }
+
     /// TVmaze that knows a series only by its original title, and Wikidata whose item for it
     /// carries the German title and the TVmaze id (P8600).
     struct GermanSeries;
@@ -1898,7 +2052,7 @@ mod tests {
                             json!([{"title": "Q13"}, {"title": "Q10"}])
                         }
                         // An author's works: one book and one edition of it.
-                        Some("haswbstatement:P50=Q5") => {
+                        Some(s) if s.starts_with("haswbstatement:P50=Q5 ") => {
                             json!([{"title": "Q20"}, {"title": "Q21"}])
                         }
                         _ => json!([]),

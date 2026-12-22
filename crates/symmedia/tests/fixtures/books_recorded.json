@@ -75,11 +75,11 @@
             {
               "ns": 0,
               "pageid": 38753,
-              "size": 65901,
+              "size": 67440,
               "snippet": "审判\nProzesua\nProces\nהמשפט\n심판\nLe Procès\nEl proceso\nLo Plaideg\nThe Trial\nIl processo\nProtsess\nDer Process\nദ് ട്രയൽ\n審判\nAr Prosez\nΗ Δίκη\nDer Process\nProcessen",
-              "timestamp": "2026-11-06T10:44:02Z",
+              "timestamp": "2026-12-22T14:29:36Z",
               "title": "Q36097",
-              "wordcount": 431
+              "wordcount": 434
             }
           ],
           "searchinfo": {
@@ -906,6 +906,7 @@
               "jvwiki": {},
               "kawiki": {},
               "kowiki": {},
+              "kywiki": {},
               "lldwiki": {},
               "ltwiki": {},
               "lvwiki": {},
@@ -3201,7 +3202,7 @@
               "pageid": 183226,
               "size": null,
               "snippet": "novella by Franz Kafka",
-              "timestamp": "2026-11-12T21:14:02Z",
+              "timestamp": "2026-11-23T09:26:38Z",
               "title": "Q184222",
               "wordcount": 0
             },
@@ -3225,11 +3226,11 @@
             },
             {
               "ns": 0,
-              "pageid": 22924531,
+              "pageid": 20746966,
               "size": null,
-              "snippet": "",
-              "timestamp": "2023-11-05T18:57:25Z",
-              "title": "Q15410658",
+              "snippet": "1798 poem written by Carl Gustaf von Brinkman",
+              "timestamp": "2025-12-08T19:08:23Z",
+              "title": "Q19180865",
               "wordcount": 0
             },
             {
@@ -3243,47 +3244,11 @@
             },
             {
               "ns": 0,
-              "pageid": 20746966,
-              "size": null,
-              "snippet": "1798 poem written by Carl Gustaf von Brinkman",
-              "timestamp": "2025-12-08T19:08:23Z",
-              "title": "Q19180865",
-              "wordcount": 0
-            },
-            {
-              "ns": 0,
-              "pageid": 135316273,
-              "size": null,
-              "snippet": "scholarly chapter by Andrea Behrends published in 2021",
-              "timestamp": "2026-10-23T06:43:43Z",
-              "title": "Q141739082",
-              "wordcount": 0
-            },
-            {
-              "ns": 0,
               "pageid": 95660325,
               "size": null,
               "snippet": "",
               "timestamp": "2025-11-11T13:58:41Z",
               "title": "Q97219963",
-              "wordcount": 0
-            },
-            {
-              "ns": 0,
-              "pageid": 20742599,
-              "size": null,
-              "snippet": "German article in Die Gartenlaube, 1854, no. 6, 11, 15",
-              "timestamp": "2024-06-16T21:44:13Z",
-              "title": "Q19176582",
-              "wordcount": 0
-            },
-            {
-              "ns": 0,
-              "pageid": 118504987,
-              "size": null,
-              "snippet": "Arabic translation of the novella by Franz Kafka",
-              "timestamp": "2026-08-08T06:46:04Z",
-              "title": "Q124331731",
               "wordcount": 0
             },
             {
@@ -3297,34 +3262,16 @@
             },
             {
               "ns": 0,
-              "pageid": 116335740,
-              "size": null,
-              "snippet": "book edition published in 2017",
-              "timestamp": "2023-09-25T02:22:15Z",
-              "title": "Q122003839",
-              "wordcount": 0
-            },
-            {
-              "ns": 0,
               "pageid": 7943133,
               "size": null,
               "snippet": "1798 novel by Charles Brockden Brown",
               "timestamp": "2026-10-11T06:04:08Z",
               "title": "Q7998930",
               "wordcount": 0
-            },
-            {
-              "ns": 0,
-              "pageid": 30696615,
-              "size": null,
-              "snippet": "scientific article (publication date: 1905)",
-              "timestamp": "2025-08-01T23:46:06Z",
-              "title": "Q29037366",
-              "wordcount": 0
             }
           ],
           "searchinfo": {
-            "totalhits": 14
+            "totalhits": 8
           }
         }
       },
@@ -3334,7 +3281,7 @@
         "list": "search",
         "srlimit": "50",
         "srnamespace": "0",
-        "srsearch": "Die Verwandlung haswbstatement:P50"
+        "srsearch": "Die Verwandlung haswbstatement:P50 -haswbstatement:P31=Q3331189|P31=Q57933693|P31=Q21112633|P31=Q13442814|P31=Q191067|P31=Q5707594|P31=Q30070590|P31=Q13433827|P31=Q19389637|P31=Q7318358|P31=Q23927052|P31=Q58632367|P31=Q580922|P31=Q21481766|P31=Q1980247|P31=Q187685|P31=Q1907875|P31=Q111475835|P31=Q1266946|P31=Q1385450|P31=Q3099732|P31=Q637866|P31=Q309481|P31=Q2602337|P31=Q871232|P31=Q1348305|P31=Q17928402|P31=Q838795|P31=Q604733|P31=Q23011722|P31=Q23058950|P31=Q23058952|P31=Q23058953|P31=Q11900959|P31=Q11424|P31=Q7397|P31=Q341|P31=Q188860|P31=Q29642950|P31=Q3943414|P31=Q1172284|P31=Q8513|P31=Q35127|P31=Q36774"
       },
       "url": "https://www.wikidata.org/w/api.php"
     },
@@ -4468,366 +4415,6 @@
             },
             "type": "item"
           },
-          "Q122003839": {
-            "aliases": {
-              "cs": [
-                {
-                  "language": "cs",
-                  "value": "Der deutschsprachige Universitätsroman seit 1968"
-                }
-              ]
-            },
-            "claims": {
-              "P1476": [
-                {
-                  "id": "Q122003839$A3AD03BD-42E6-4A48-ABE4-C0C0DBF8FF34",
-                  "mainsnak": {
-                    "datatype": "monolingualtext",
-                    "datavalue": {
-                      "type": "monolingualtext",
-                      "value": {
-                        "language": "de",
-                        "text": "Der deutschsprachige Universitätsroman seit 1968"
-                      }
-                    },
-                    "hash": "4fd46d215a96eb800cb2614705a3c6dfd3240f1f",
-                    "property": "P1476",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "references": [
-                    {
-                      "hash": "1e3d1b4e16affd6ad6f41424fbc533eb72363b9f",
-                      "snaks": {
-                        "P248": [
-                          {
-                            "datatype": "wikibase-item",
-                            "datavalue": {
-                              "type": "wikibase-entityid",
-                              "value": {
-                                "entity-type": "item",
-                                "id": "Q86914821",
-                                "numeric-id": 86914821
-                              }
-                            },
-                            "hash": "b4fbf9bc89b61be5bb6aca924b47b09309083ac0",
-                            "property": "P248",
-                            "snaktype": "value"
-                          }
-                        ],
-                        "P3184": [
-                          {
-                            "datatype": "external-id",
-                            "datavalue": {
-                              "type": "string",
-                              "value": "cnb002933382"
-                            },
-                            "hash": "3f510cbe03a166386f29a7444c2b7fe6a983f31c",
-                            "property": "P3184",
-                            "snaktype": "value"
-                          }
-                        ],
-                        "P813": [
-                          {
-                            "datatype": "time",
-                            "datavalue": {
-                              "type": "time",
-                              "value": {
-                                "after": 0,
-                                "before": 0,
-                                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
-                                "precision": 11,
-                                "time": "+2023-05-13T00:00:00Z",
-                                "timezone": 0
-                              }
-                            },
-                            "hash": "42205f66a4c9f5125fc912fac94c2893d641a108",
-                            "property": "P813",
-                            "snaktype": "value"
-                          }
-                        ]
-                      },
-                      "snaks-order": [
-                        "P248",
-                        "P813",
-                        "P3184"
-                      ]
-                    }
-                  ],
-                  "type": "statement"
-                }
-              ],
-              "P31": [
-                {
-                  "id": "Q122003839$9FF418CD-26A1-4A0D-AA63-53E558CEF27F",
-                  "mainsnak": {
-                    "datatype": "wikibase-item",
-                    "datavalue": {
-                      "type": "wikibase-entityid",
-                      "value": {
-                        "entity-type": "item",
-                        "id": "Q3331189",
-                        "numeric-id": 3331189
-                      }
-                    },
-                    "hash": "7d261aaf92dd9be13f2bd79d7024b98d449f1f89",
-                    "property": "P31",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "references": [
-                    {
-                      "hash": "1e3d1b4e16affd6ad6f41424fbc533eb72363b9f",
-                      "snaks": {
-                        "P248": [
-                          {
-                            "datatype": "wikibase-item",
-                            "datavalue": {
-                              "type": "wikibase-entityid",
-                              "value": {
-                                "entity-type": "item",
-                                "id": "Q86914821",
-                                "numeric-id": 86914821
-                              }
-                            },
-                            "hash": "b4fbf9bc89b61be5bb6aca924b47b09309083ac0",
-                            "property": "P248",
-                            "snaktype": "value"
-                          }
-                        ],
-                        "P3184": [
-                          {
-                            "datatype": "external-id",
-                            "datavalue": {
-                              "type": "string",
-                              "value": "cnb002933382"
-                            },
-                            "hash": "3f510cbe03a166386f29a7444c2b7fe6a983f31c",
-                            "property": "P3184",
-                            "snaktype": "value"
-                          }
-                        ],
-                        "P813": [
-                          {
-                            "datatype": "time",
-                            "datavalue": {
-                              "type": "time",
-                              "value": {
-                                "after": 0,
-                                "before": 0,
-                                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
-                                "precision": 11,
-                                "time": "+2023-05-13T00:00:00Z",
-                                "timezone": 0
-                              }
-                            },
-                            "hash": "42205f66a4c9f5125fc912fac94c2893d641a108",
-                            "property": "P813",
-                            "snaktype": "value"
-                          }
-                        ]
-                      },
-                      "snaks-order": [
-                        "P248",
-                        "P813",
-                        "P3184"
-                      ]
-                    }
-                  ],
-                  "type": "statement"
-                }
-              ],
-              "P50": [
-                {
-                  "id": "Q122003839$1D6A187C-4649-4269-82DD-DE6E9AF3CC1D",
-                  "mainsnak": {
-                    "datatype": "wikibase-item",
-                    "datavalue": {
-                      "type": "wikibase-entityid",
-                      "value": {
-                        "entity-type": "item",
-                        "id": "Q112437374",
-                        "numeric-id": 112437374
-                      }
-                    },
-                    "hash": "486bad9b7e5cf1c61e4f4102a0f5c7742caec245",
-                    "property": "P50",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "references": [
-                    {
-                      "hash": "1e3d1b4e16affd6ad6f41424fbc533eb72363b9f",
-                      "snaks": {
-                        "P248": [
-                          {
-                            "datatype": "wikibase-item",
-                            "datavalue": {
-                              "type": "wikibase-entityid",
-                              "value": {
-                                "entity-type": "item",
-                                "id": "Q86914821",
-                                "numeric-id": 86914821
-                              }
-                            },
-                            "hash": "b4fbf9bc89b61be5bb6aca924b47b09309083ac0",
-                            "property": "P248",
-                            "snaktype": "value"
-                          }
-                        ],
-                        "P3184": [
-                          {
-                            "datatype": "external-id",
-                            "datavalue": {
-                              "type": "string",
-                              "value": "cnb002933382"
-                            },
-                            "hash": "3f510cbe03a166386f29a7444c2b7fe6a983f31c",
-                            "property": "P3184",
-                            "snaktype": "value"
-                          }
-                        ],
-                        "P813": [
-                          {
-                            "datatype": "time",
-                            "datavalue": {
-                              "type": "time",
-                              "value": {
-                                "after": 0,
-                                "before": 0,
-                                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
-                                "precision": 11,
-                                "time": "+2023-05-13T00:00:00Z",
-                                "timezone": 0
-                              }
-                            },
-                            "hash": "42205f66a4c9f5125fc912fac94c2893d641a108",
-                            "property": "P813",
-                            "snaktype": "value"
-                          }
-                        ]
-                      },
-                      "snaks-order": [
-                        "P248",
-                        "P813",
-                        "P3184"
-                      ]
-                    }
-                  ],
-                  "type": "statement"
-                }
-              ],
-              "P577": [
-                {
-                  "id": "Q122003839$33A09A6F-CF36-48B2-8CC8-2615215DDF79",
-                  "mainsnak": {
-                    "datatype": "time",
-                    "datavalue": {
-                      "type": "time",
-                      "value": {
-                        "after": 0,
-                        "before": 0,
-                        "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
-                        "precision": 9,
-                        "time": "+2017-00-00T00:00:00Z",
-                        "timezone": 0
-                      }
-                    },
-                    "hash": "3d01b574c925af0f0e8ed640a0bc1e6102ca6b33",
-                    "property": "P577",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "references": [
-                    {
-                      "hash": "1e3d1b4e16affd6ad6f41424fbc533eb72363b9f",
-                      "snaks": {
-                        "P248": [
-                          {
-                            "datatype": "wikibase-item",
-                            "datavalue": {
-                              "type": "wikibase-entityid",
-                              "value": {
-                                "entity-type": "item",
-                                "id": "Q86914821",
-                                "numeric-id": 86914821
-                              }
-                            },
-                            "hash": "b4fbf9bc89b61be5bb6aca924b47b09309083ac0",
-                            "property": "P248",
-                            "snaktype": "value"
-                          }
-                        ],
-                        "P3184": [
-                          {
-                            "datatype": "external-id",
-                            "datavalue": {
-                              "type": "string",
-                              "value": "cnb002933382"
-                            },
-                            "hash": "3f510cbe03a166386f29a7444c2b7fe6a983f31c",
-                            "property": "P3184",
-                            "snaktype": "value"
-                          }
-                        ],
-                        "P813": [
-                          {
-                            "datatype": "time",
-                            "datavalue": {
-                              "type": "time",
-                              "value": {
-                                "after": 0,
-                                "before": 0,
-                                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
-                                "precision": 11,
-                                "time": "+2023-05-13T00:00:00Z",
-                                "timezone": 0
-                              }
-                            },
-                            "hash": "42205f66a4c9f5125fc912fac94c2893d641a108",
-                            "property": "P813",
-                            "snaktype": "value"
-                          }
-                        ]
-                      },
-                      "snaks-order": [
-                        "P248",
-                        "P813",
-                        "P3184"
-                      ]
-                    }
-                  ],
-                  "type": "statement"
-                }
-              ],
-              "P648": [
-                {
-                  "id": "Q122003839$5dda0f03-4431-4192-b159-2e2af522bb88",
-                  "mainsnak": {
-                    "datatype": "external-id",
-                    "datavalue": {
-                      "type": "string",
-                      "value": "OL37283364M"
-                    },
-                    "hash": "979a85996a5f3ff1060612cc0918464471749f03",
-                    "property": "P648",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "type": "statement"
-                }
-              ]
-            },
-            "id": "Q122003839",
-            "labels": {
-              "cs": {
-                "language": "cs",
-                "value": "Der deutschsprachige Universitätsroman seit 1968: die Verwandlung eines wenig geachteten Genres"
-              }
-            },
-            "sitelinks": {},
-            "type": "item"
-          },
           "Q12244584": {
             "aliases": {
               "ar": [
@@ -4955,117 +4542,6 @@
               "slwiki": {},
               "urwiki": {}
             },
-            "type": "item"
-          },
-          "Q124331731": {
-            "aliases": {
-              "en": [
-                {
-                  "language": "en",
-                  "value": "Altaaḥawuul"
-                }
-              ]
-            },
-            "claims": {
-              "P1476": [
-                {
-                  "id": "Q124331731$55a47714-4cc7-cf11-df4b-ffb6d5a2354c",
-                  "mainsnak": {
-                    "datatype": "monolingualtext",
-                    "datavalue": {
-                      "type": "monolingualtext",
-                      "value": {
-                        "language": "ar",
-                        "text": "التَّحَوُّل"
-                      }
-                    },
-                    "hash": "e102bc13e98e731f5759e7a83d76f43ea9ecd224",
-                    "property": "P1476",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "type": "statement"
-                }
-              ],
-              "P31": [
-                {
-                  "id": "Q124331731$982690c9-493a-b0d5-9ef6-b9fa648dce90",
-                  "mainsnak": {
-                    "datatype": "wikibase-item",
-                    "datavalue": {
-                      "type": "wikibase-entityid",
-                      "value": {
-                        "entity-type": "item",
-                        "id": "Q3331189",
-                        "numeric-id": 3331189
-                      }
-                    },
-                    "hash": "7d261aaf92dd9be13f2bd79d7024b98d449f1f89",
-                    "property": "P31",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "type": "statement"
-                }
-              ],
-              "P50": [
-                {
-                  "id": "Q124331731$8edea95a-4328-251e-7fa6-84e24bf9e62f",
-                  "mainsnak": {
-                    "datatype": "wikibase-item",
-                    "datavalue": {
-                      "type": "wikibase-entityid",
-                      "value": {
-                        "entity-type": "item",
-                        "id": "Q905",
-                        "numeric-id": 905
-                      }
-                    },
-                    "hash": "0843c8e37632ffa6adcd5a7b081bfeb5f74208b1",
-                    "property": "P50",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "type": "statement"
-                }
-              ],
-              "P577": [
-                {
-                  "id": "Q124331731$36dd34de-4b7a-8b17-4135-8c97082d266e",
-                  "mainsnak": {
-                    "datatype": "time",
-                    "datavalue": {
-                      "type": "time",
-                      "value": {
-                        "after": 0,
-                        "before": 0,
-                        "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
-                        "precision": 9,
-                        "time": "+2015-00-00T00:00:00Z",
-                        "timezone": 0
-                      }
-                    },
-                    "hash": "ef9b9a6daac4a31e2cdcce4da9254ff869aab999",
-                    "property": "P577",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "type": "statement"
-                }
-              ]
-            },
-            "id": "Q124331731",
-            "labels": {
-              "ar": {
-                "language": "ar",
-                "value": "التحول"
-              },
-              "en": {
-                "language": "en",
-                "value": "al-Tahawwul"
-              }
-            },
-            "sitelinks": {},
             "type": "item"
           },
           "Q124468882": {
@@ -6699,90 +6175,6 @@
               }
             },
             "sitelinks": {},
-            "type": "item"
-          },
-          "Q15410658": {
-            "aliases": {},
-            "claims": {
-              "P31": [
-                {
-                  "id": "q15410658$cfadb827-45f6-e56a-ace6-d5fecbfa1b50",
-                  "mainsnak": {
-                    "datatype": "wikibase-item",
-                    "datavalue": {
-                      "type": "wikibase-entityid",
-                      "value": {
-                        "entity-type": "item",
-                        "id": "Q3331189",
-                        "numeric-id": 3331189
-                      }
-                    },
-                    "hash": "7d261aaf92dd9be13f2bd79d7024b98d449f1f89",
-                    "property": "P31",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "type": "statement"
-                }
-              ],
-              "P50": [
-                {
-                  "id": "Q15410658$5051dae4-2c9f-4a65-957a-fe8fa973ee72",
-                  "mainsnak": {
-                    "datatype": "wikibase-item",
-                    "datavalue": {
-                      "type": "wikibase-entityid",
-                      "value": {
-                        "entity-type": "item",
-                        "id": "Q177847",
-                        "numeric-id": 177847
-                      }
-                    },
-                    "hash": "100c820ed91b1f217935ceed5a2259da6c67c06c",
-                    "property": "P50",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "references": [
-                    {
-                      "hash": "feaed3df9aed096470de45373941c5cd7e8790da",
-                      "snaks": {
-                        "P143": [
-                          {
-                            "datatype": "wikibase-item",
-                            "datavalue": {
-                              "type": "wikibase-entityid",
-                              "value": {
-                                "entity-type": "item",
-                                "id": "Q15522295",
-                                "numeric-id": 15522295
-                              }
-                            },
-                            "hash": "6831ac7a9664960f0fc42cb1693f941f74afbc9a",
-                            "property": "P143",
-                            "snaktype": "value"
-                          }
-                        ]
-                      },
-                      "snaks-order": [
-                        "P143"
-                      ]
-                    }
-                  ],
-                  "type": "statement"
-                }
-              ]
-            },
-            "id": "Q15410658",
-            "labels": {
-              "de": {
-                "language": "de",
-                "value": "Der Eisvogel oder die Verwandlung"
-              }
-            },
-            "sitelinks": {
-              "dewikisource": {}
-            },
             "type": "item"
           },
           "Q15702862": {
@@ -9102,224 +8494,6 @@
             },
             "type": "item"
           },
-          "Q19176582": {
-            "aliases": {},
-            "claims": {
-              "P1476": [
-                {
-                  "id": "Q19176582$62F0169F-CEFB-4898-AFD9-286A2CA40E05",
-                  "mainsnak": {
-                    "datatype": "monolingualtext",
-                    "datavalue": {
-                      "type": "monolingualtext",
-                      "value": {
-                        "language": "de",
-                        "text": "Die Insekten-Verwandlung"
-                      }
-                    },
-                    "hash": "0d944e9da21f203059ce35bd350e4ff5b17011a9",
-                    "property": "P1476",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "references": [
-                    {
-                      "hash": "c3e5aa64a7cfa4a560f599babd6408d92e1bd592",
-                      "snaks": {
-                        "P143": [
-                          {
-                            "datatype": "wikibase-item",
-                            "datavalue": {
-                              "type": "wikibase-entityid",
-                              "value": {
-                                "entity-type": "item",
-                                "id": "Q15522295",
-                                "numeric-id": 15522295
-                              }
-                            },
-                            "hash": "6831ac7a9664960f0fc42cb1693f941f74afbc9a",
-                            "property": "P143",
-                            "snaktype": "value"
-                          }
-                        ],
-                        "P4656": [
-                          {
-                            "datatype": "url",
-                            "datavalue": {
-                              "type": "string",
-                              "value": "https://de.wikisource.org/w/index.php?title=Die+Insekten-Verwandlung&oldid=2528483"
-                            },
-                            "hash": "184a9b0369551147e5bcbc4bc7a5717cbdea7e88",
-                            "property": "P4656",
-                            "snaktype": "value"
-                          }
-                        ]
-                      },
-                      "snaks-order": [
-                        "P143",
-                        "P4656"
-                      ]
-                    }
-                  ],
-                  "type": "statement"
-                }
-              ],
-              "P31": [
-                {
-                  "id": "Q19176582$803EF875-61F6-4BB9-A518-8027FC56F155",
-                  "mainsnak": {
-                    "datatype": "wikibase-item",
-                    "datavalue": {
-                      "type": "wikibase-entityid",
-                      "value": {
-                        "entity-type": "item",
-                        "id": "Q191067",
-                        "numeric-id": 191067
-                      }
-                    },
-                    "hash": "5cadf5121f60629e812d5ad9f0d9ca1ef516e2ce",
-                    "property": "P31",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "type": "statement"
-                }
-              ],
-              "P50": [
-                {
-                  "id": "Q19176582$9A9FD37C-2539-4F07-939D-7943DDFF1912",
-                  "mainsnak": {
-                    "datatype": "wikibase-item",
-                    "datavalue": {
-                      "type": "wikibase-entityid",
-                      "value": {
-                        "entity-type": "item",
-                        "id": "Q76238",
-                        "numeric-id": 76238
-                      }
-                    },
-                    "hash": "574ace34ecc6abc6144f2539787c8c3a581e65cf",
-                    "property": "P50",
-                    "snaktype": "value"
-                  },
-                  "qualifiers": {
-                    "P1545": [
-                      {
-                        "datatype": "string",
-                        "datavalue": {
-                          "type": "string",
-                          "value": "1"
-                        },
-                        "hash": "2a1ced1dca90648ea7e306acbadd74fc81a10722",
-                        "property": "P1545",
-                        "snaktype": "value"
-                      }
-                    ],
-                    "P1932": [
-                      {
-                        "datatype": "string",
-                        "datavalue": {
-                          "type": "string",
-                          "value": "Emil Adolf Roßmäßler"
-                        },
-                        "hash": "a7c4a18acb7a917a4d43d57b7b18fde4481d4555",
-                        "property": "P1932",
-                        "snaktype": "value"
-                      }
-                    ]
-                  },
-                  "qualifiers-order": [
-                    "P1932",
-                    "P1545"
-                  ],
-                  "rank": "normal",
-                  "references": [
-                    {
-                      "hash": "c3e5aa64a7cfa4a560f599babd6408d92e1bd592",
-                      "snaks": {
-                        "P143": [
-                          {
-                            "datatype": "wikibase-item",
-                            "datavalue": {
-                              "type": "wikibase-entityid",
-                              "value": {
-                                "entity-type": "item",
-                                "id": "Q15522295",
-                                "numeric-id": 15522295
-                              }
-                            },
-                            "hash": "6831ac7a9664960f0fc42cb1693f941f74afbc9a",
-                            "property": "P143",
-                            "snaktype": "value"
-                          }
-                        ],
-                        "P4656": [
-                          {
-                            "datatype": "url",
-                            "datavalue": {
-                              "type": "string",
-                              "value": "https://de.wikisource.org/w/index.php?title=Die+Insekten-Verwandlung&oldid=2528483"
-                            },
-                            "hash": "184a9b0369551147e5bcbc4bc7a5717cbdea7e88",
-                            "property": "P4656",
-                            "snaktype": "value"
-                          }
-                        ]
-                      },
-                      "snaks-order": [
-                        "P143",
-                        "P4656"
-                      ]
-                    }
-                  ],
-                  "type": "statement"
-                }
-              ],
-              "P577": [
-                {
-                  "id": "Q19176582$5dd984e4-4bc7-3160-1d89-abbddb229cd2",
-                  "mainsnak": {
-                    "datatype": "time",
-                    "datavalue": {
-                      "type": "time",
-                      "value": {
-                        "after": 0,
-                        "before": 0,
-                        "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
-                        "precision": 9,
-                        "time": "+1854-00-00T00:00:00Z",
-                        "timezone": 0
-                      }
-                    },
-                    "hash": "e6fa935894b485b4c27fbc261066516e950babf6",
-                    "property": "P577",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "type": "statement"
-                }
-              ]
-            },
-            "id": "Q19176582",
-            "labels": {
-              "de": {
-                "language": "de",
-                "value": "Die Insekten-Verwandlung"
-              },
-              "en": {
-                "language": "en",
-                "value": "Die Insekten-Verwandlung"
-              },
-              "nl": {
-                "language": "nl",
-                "value": "Die Insekten-Verwandlung"
-              }
-            },
-            "sitelinks": {
-              "dewikisource": {}
-            },
-            "type": "item"
-          },
           "Q19180860": {
             "aliases": {},
             "claims": {
@@ -9835,270 +9009,6 @@
             "sitelinks": {
               "dewiki": {}
             },
-            "type": "item"
-          },
-          "Q29037366": {
-            "aliases": {
-              "de": [
-                {
-                  "language": "de",
-                  "value": "Ueber einen die Erzeugung und Verwandlung des Lichtes betreffenden heuristischen Gesichtspunkt"
-                }
-              ],
-              "en": [
-                {
-                  "language": "en",
-                  "value": "On a Heuristic Point of View about the Creation and Conversion of Light"
-                },
-                {
-                  "language": "en",
-                  "value": "On a Heuristic Viewpoint Concerning the Production and Transformation of Light"
-                }
-              ]
-            },
-            "claims": {
-              "P1476": [
-                {
-                  "id": "Q29037366$750968C0-B10B-45EE-A2BF-05ED6A5CFDFF",
-                  "mainsnak": {
-                    "datatype": "monolingualtext",
-                    "datavalue": {
-                      "type": "monolingualtext",
-                      "value": {
-                        "language": "de",
-                        "text": "Über einen die Erzeugung und Verwandlung des Lichtes betreffenden heuristischen Gesichtspunkt"
-                      }
-                    },
-                    "hash": "33d698ad2d6680e592e130c707a79b148fc87874",
-                    "property": "P1476",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "references": [
-                    {
-                      "hash": "7ef27a60646e755814984a1bba11226df4620c4f",
-                      "snaks": {
-                        "P248": [
-                          {
-                            "datatype": "wikibase-item",
-                            "datavalue": {
-                              "type": "wikibase-entityid",
-                              "value": {
-                                "entity-type": "item",
-                                "id": "Q28946522",
-                                "numeric-id": 28946522
-                              }
-                            },
-                            "hash": "a26d2240975c54c56ff3b5c490822906cb7d7fcf",
-                            "property": "P248",
-                            "snaktype": "value"
-                          }
-                        ],
-                        "P813": [
-                          {
-                            "datatype": "time",
-                            "datavalue": {
-                              "type": "time",
-                              "value": {
-                                "after": 0,
-                                "before": 0,
-                                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
-                                "precision": 11,
-                                "time": "+2017-03-27T00:00:00Z",
-                                "timezone": 0
-                              }
-                            },
-                            "hash": "5be3d02eb4f50e53129cfaf8354bed89a2af8a93",
-                            "property": "P813",
-                            "snaktype": "value"
-                          }
-                        ],
-                        "P854": [
-                          {
-                            "datatype": "url",
-                            "datavalue": {
-                              "type": "string",
-                              "value": "https://doi.org/10.1002%2FANDP.19053220607"
-                            },
-                            "hash": "03800008dccd45d45cacfeea26f670b0b0a9bd48",
-                            "property": "P854",
-                            "snaktype": "value"
-                          }
-                        ]
-                      },
-                      "snaks-order": [
-                        "P248",
-                        "P854",
-                        "P813"
-                      ]
-                    }
-                  ],
-                  "type": "statement"
-                }
-              ],
-              "P31": [
-                {
-                  "id": "Q29037366$EBC156B6-C22A-4AB2-A4FB-F20A21D66A3E",
-                  "mainsnak": {
-                    "datatype": "wikibase-item",
-                    "datavalue": {
-                      "type": "wikibase-entityid",
-                      "value": {
-                        "entity-type": "item",
-                        "id": "Q13442814",
-                        "numeric-id": 13442814
-                      }
-                    },
-                    "hash": "29465f78f13add11b617f0de4ade56cd1122c19c",
-                    "property": "P31",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "type": "statement"
-                }
-              ],
-              "P50": [
-                {
-                  "id": "Q29037366$c99749ce-4df8-4041-e036-5ce25f5c2dbd",
-                  "mainsnak": {
-                    "datatype": "wikibase-item",
-                    "datavalue": {
-                      "type": "wikibase-entityid",
-                      "value": {
-                        "entity-type": "item",
-                        "id": "Q937",
-                        "numeric-id": 937
-                      }
-                    },
-                    "hash": "fb18b2cbe639025f80a6480157ebd0f5e412346a",
-                    "property": "P50",
-                    "snaktype": "value"
-                  },
-                  "qualifiers": {
-                    "P1932": [
-                      {
-                        "datatype": "string",
-                        "datavalue": {
-                          "type": "string",
-                          "value": "A. Einstein"
-                        },
-                        "hash": "47453214f7461fd0970d2d525508df83f89c4b6e",
-                        "property": "P1932",
-                        "snaktype": "value"
-                      }
-                    ]
-                  },
-                  "qualifiers-order": [
-                    "P1932"
-                  ],
-                  "rank": "normal",
-                  "type": "statement"
-                }
-              ],
-              "P577": [
-                {
-                  "id": "Q29037366$4D60A46B-E757-4318-86AA-00532DC505E0",
-                  "mainsnak": {
-                    "datatype": "time",
-                    "datavalue": {
-                      "type": "time",
-                      "value": {
-                        "after": 0,
-                        "before": 0,
-                        "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
-                        "precision": 9,
-                        "time": "+1905-00-00T00:00:00Z",
-                        "timezone": 0
-                      }
-                    },
-                    "hash": "0b42baaf1f4c13f05b5a87cda664eb94315dbb8b",
-                    "property": "P577",
-                    "snaktype": "value"
-                  },
-                  "rank": "normal",
-                  "references": [
-                    {
-                      "hash": "7ef27a60646e755814984a1bba11226df4620c4f",
-                      "snaks": {
-                        "P248": [
-                          {
-                            "datatype": "wikibase-item",
-                            "datavalue": {
-                              "type": "wikibase-entityid",
-                              "value": {
-                                "entity-type": "item",
-                                "id": "Q28946522",
-                                "numeric-id": 28946522
-                              }
-                            },
-                            "hash": "a26d2240975c54c56ff3b5c490822906cb7d7fcf",
-                            "property": "P248",
-                            "snaktype": "value"
-                          }
-                        ],
-                        "P813": [
-                          {
-                            "datatype": "time",
-                            "datavalue": {
-                              "type": "time",
-                              "value": {
-                                "after": 0,
-                                "before": 0,
-                                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
-                                "precision": 11,
-                                "time": "+2017-03-27T00:00:00Z",
-                                "timezone": 0
-                              }
-                            },
-                            "hash": "5be3d02eb4f50e53129cfaf8354bed89a2af8a93",
-                            "property": "P813",
-                            "snaktype": "value"
-                          }
-                        ],
-                        "P854": [
-                          {
-                            "datatype": "url",
-                            "datavalue": {
-                              "type": "string",
-                              "value": "https://doi.org/10.1002%2FANDP.19053220607"
-                            },
-                            "hash": "03800008dccd45d45cacfeea26f670b0b0a9bd48",
-                            "property": "P854",
-                            "snaktype": "value"
-                          }
-                        ]
-                      },
-                      "snaks-order": [
-                        "P248",
-                        "P854",
-                        "P813"
-                      ]
-                    }
-                  ],
-                  "type": "statement"
-                }
-              ]
-            },
-            "id": "Q29037366",
-            "labels": {
-              "ast": {
-                "language": "ast",
-                "value": "Über einen die Erzeugung und Verwandlung des Lichtes betreffenden heuristischen Gesichtspunkt"
-              },
-              "de": {
-                "language": "de",
-                "value": "Über einen die Erzeugung und Verwandlung des Lichtes betreffenden heuristischen Gesichtspunkt"
-              },
-              "en": {
-                "language": "en",
-                "value": "Über einen die Erzeugung und Verwandlung des Lichtes betreffenden heuristischen Gesichtspunkt"
-              },
-              "ru": {
-                "language": "ru",
-                "value": "Об одной эвристической точке зрения, касающейся возникновения и превращения света"
-              }
-            },
-            "sitelinks": {},
             "type": "item"
           },
           "Q4495086": {
@@ -10850,6 +9760,27 @@
                     "property": "P577",
                     "snaktype": "value"
                   },
+                  "qualifiers": {
+                    "P291": [
+                      {
+                        "datatype": "wikibase-item",
+                        "datavalue": {
+                          "type": "wikibase-entityid",
+                          "value": {
+                            "entity-type": "item",
+                            "id": "Q30",
+                            "numeric-id": 30
+                          }
+                        },
+                        "hash": "d030038c836f9ed0d37c69cb8c389d689ebeb05a",
+                        "property": "P291",
+                        "snaktype": "value"
+                      }
+                    ]
+                  },
+                  "qualifiers-order": [
+                    "P291"
+                  ],
                   "rank": "normal",
                   "references": [
                     {
@@ -10874,6 +9805,63 @@
                       },
                       "snaks-order": [
                         "P248"
+                      ]
+                    },
+                    {
+                      "hash": "61dd136a04a2707cf0448c714458c05834b9c795",
+                      "snaks": {
+                        "P248": [
+                          {
+                            "datatype": "wikibase-item",
+                            "datavalue": {
+                              "type": "wikibase-entityid",
+                              "value": {
+                                "entity-type": "item",
+                                "id": "Q37312",
+                                "numeric-id": 37312
+                              }
+                            },
+                            "hash": "6ff43c6ce02fc9e2012771b5595093e7f0c33162",
+                            "property": "P248",
+                            "snaktype": "value"
+                          }
+                        ],
+                        "P813": [
+                          {
+                            "datatype": "time",
+                            "datavalue": {
+                              "type": "time",
+                              "value": {
+                                "after": 0,
+                                "before": 0,
+                                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
+                                "precision": 11,
+                                "time": "+2026-12-05T00:00:00Z",
+                                "timezone": 0
+                              }
+                            },
+                            "hash": "08ace64eb7e28d18d399174b7ff2d8dd86a39203",
+                            "property": "P813",
+                            "snaktype": "value"
+                          }
+                        ],
+                        "P854": [
+                          {
+                            "datatype": "url",
+                            "datavalue": {
+                              "type": "string",
+                              "value": "https://www.imdb.com/title/tt1146440/releaseinfo/"
+                            },
+                            "hash": "857259f76e589bab15f87573889f3a03790f0db6",
+                            "property": "P854",
+                            "snaktype": "value"
+                          }
+                        ]
+                      },
+                      "snaks-order": [
+                        "P248",
+                        "P854",
+                        "P813"
                       ]
                     }
                   ],
@@ -11583,7 +10571,7 @@
       "params": {
         "action": "wbgetentities",
         "format": "json",
-        "ids": "Q107080620|Q108613421|Q108629028|Q111666113|Q114460125|Q114499337|Q114525709|Q114552378|Q11771254|Q122003839|Q12244584|Q124331731|Q124468882|Q124469005|Q124469394|Q126214611|Q126353973|Q126354713|Q127572369|Q13360285|Q134599905|Q137200179|Q139705427|Q141739082|Q142093173|Q15410658|Q15702862|Q15805840|Q16740110|Q1785912|Q184222|Q19176582|Q19180860|Q19180863|Q19180865|Q21510558|Q29037366|Q4495086|Q51154497|Q51171253|Q56256734|Q58836017|Q60405882|Q62115235|Q6980613|Q7282914|Q7769949|Q79646145|Q7998930|Q97219963",
+        "ids": "Q107080620|Q108613421|Q108629028|Q111666113|Q114460125|Q114499337|Q114525709|Q114552378|Q11771254|Q12244584|Q124468882|Q124469005|Q124469394|Q126214611|Q126353973|Q126354713|Q127572369|Q13360285|Q134599905|Q137200179|Q139705427|Q141739082|Q142093173|Q15702862|Q15805840|Q16740110|Q1785912|Q184222|Q19180860|Q19180863|Q19180865|Q21510558|Q4495086|Q51154497|Q51171253|Q56256734|Q58836017|Q60405882|Q62115235|Q6980613|Q7282914|Q7769949|Q79646145|Q7998930|Q97219963",
         "props": "labels|aliases|claims|sitelinks"
       },
       "url": "https://www.wikidata.org/w/api.php"
@@ -13306,6 +12294,10 @@
               "he": {
                 "language": "he",
                 "value": "אלפרד דבלין"
+              },
+              "hi": {
+                "language": "hi",
+                "value": "आल्फ़्रेड डिब्लिन"
               },
               "hr": {
                 "language": "hr",
@@ -15411,11 +14403,12 @@
     },
     {
       "body": {
-        "search": [],
-        "searchinfo": {
-          "search": "Ein Buch das es nicht gibt"
+        "error": {
+          "*": "See https://www.wikidata.org/w/api.php for API usage. Subscribe to the mediawiki-api-announce mailing list at &lt;https://lists.wikimedia.org/postorius/lists/mediawiki-api-announce.lists.wikimedia.org/&gt; for notice of API deprecations and breaking changes.",
+          "code": "cirrussearch-too-busy-error",
+          "info": "Search is currently too busy. Please try again later."
         },
-        "success": 1
+        "servedby": "mw-api-ext.eqiad.main-7dcd48fc59-gs4h4"
       },
       "params": {
         "action": "wbsearchentities",
@@ -15444,9 +14437,2218 @@
         "list": "search",
         "srlimit": "50",
         "srnamespace": "0",
-        "srsearch": "Ein Buch das es nicht gibt haswbstatement:P50"
+        "srsearch": "Ein Buch das es nicht gibt haswbstatement:P50 -haswbstatement:P31=Q3331189|P31=Q57933693|P31=Q21112633|P31=Q13442814|P31=Q191067|P31=Q5707594|P31=Q30070590|P31=Q13433827|P31=Q19389637|P31=Q7318358|P31=Q23927052|P31=Q58632367|P31=Q580922|P31=Q21481766|P31=Q1980247|P31=Q187685|P31=Q1907875|P31=Q111475835|P31=Q1266946|P31=Q1385450|P31=Q3099732|P31=Q637866|P31=Q309481|P31=Q2602337|P31=Q871232|P31=Q1348305|P31=Q17928402|P31=Q838795|P31=Q604733|P31=Q23011722|P31=Q23058950|P31=Q23058952|P31=Q23058953|P31=Q11900959|P31=Q11424|P31=Q7397|P31=Q341|P31=Q188860|P31=Q29642950|P31=Q3943414|P31=Q1172284|P31=Q8513|P31=Q35127|P31=Q36774"
       },
       "url": "https://www.wikidata.org/w/api.php"
+    },
+    {
+      "body": {
+        "entities": {
+          "Q184222": {
+            "aliases": {
+              "ca": [
+                {
+                  "language": "ca",
+                  "value": "La metamorfosi"
+                }
+              ],
+              "cy": [
+                {
+                  "language": "cy",
+                  "value": "Die Verwandlung"
+                }
+              ],
+              "en": [
+                {
+                  "language": "en",
+                  "value": "Metamorphosis"
+                },
+                {
+                  "language": "en",
+                  "value": "The Transformation"
+                },
+                {
+                  "language": "en",
+                  "value": "Transformation"
+                }
+              ],
+              "en-gb": [
+                {
+                  "language": "en-gb",
+                  "value": "Metamorphosis"
+                }
+              ],
+              "es": [
+                {
+                  "language": "es",
+                  "value": "La transformación"
+                },
+                {
+                  "language": "es",
+                  "value": "Die Verwandlung"
+                },
+                {
+                  "language": "es",
+                  "value": "La transformacion"
+                }
+              ],
+              "eu": [
+                {
+                  "language": "eu",
+                  "value": "Die Verwandlung"
+                }
+              ],
+              "fo": [
+                {
+                  "language": "fo",
+                  "value": "2007 - Umskapanin"
+                }
+              ],
+              "fr": [
+                {
+                  "language": "fr",
+                  "value": "Die Verwandlung"
+                },
+                {
+                  "language": "fr",
+                  "value": "La Metamorphose"
+                }
+              ],
+              "gl": [
+                {
+                  "language": "gl",
+                  "value": "Die Verwandlung"
+                }
+              ],
+              "he": [
+                {
+                  "language": "he",
+                  "value": "גרגור סמסא"
+                },
+                {
+                  "language": "he",
+                  "value": "הגילגול"
+                }
+              ],
+              "hi": [
+                {
+                  "language": "hi",
+                  "value": "मेटामॉर्फोसिस"
+                },
+                {
+                  "language": "hi",
+                  "value": "द ट्रांसफॉर्मेशन"
+                },
+                {
+                  "language": "hi",
+                  "value": "ट्रांसफॉर्मेशन"
+                }
+              ],
+              "hr": [
+                {
+                  "language": "hr",
+                  "value": "Preobražaj"
+                }
+              ],
+              "is": [
+                {
+                  "language": "is",
+                  "value": "Umskiptin"
+                }
+              ],
+              "it": [
+                {
+                  "language": "it",
+                  "value": "Gregor Samsa"
+                },
+                {
+                  "language": "it",
+                  "value": "La trasformazione"
+                }
+              ],
+              "ml": [
+                {
+                  "language": "ml",
+                  "value": "മെറ്റമോർഫോസിസ്(നോവൽ)"
+                },
+                {
+                  "language": "ml",
+                  "value": "The Metamorphosis"
+                }
+              ],
+              "nb": [
+                {
+                  "language": "nb",
+                  "value": "Die Verwandlung"
+                }
+              ],
+              "nl": [
+                {
+                  "language": "nl",
+                  "value": "Die Verwandlung"
+                }
+              ],
+              "ru": [
+                {
+                  "language": "ru",
+                  "value": "Превращение (Кафка)"
+                }
+              ],
+              "sh": [
+                {
+                  "language": "sh",
+                  "value": "Preobražaj"
+                },
+                {
+                  "language": "sh",
+                  "value": "Preobrazba"
+                }
+              ],
+              "th": [
+                {
+                  "language": "th",
+                  "value": "The Metamorphosis"
+                }
+              ],
+              "tr": [
+                {
+                  "language": "tr",
+                  "value": "Değişim"
+                },
+                {
+                  "language": "tr",
+                  "value": "Metamorfoz"
+                },
+                {
+                  "language": "tr",
+                  "value": "Die Verwandlung"
+                }
+              ],
+              "uk": [
+                {
+                  "language": "uk",
+                  "value": "Перевтілення (оповідання)"
+                }
+              ],
+              "zh": [
+                {
+                  "language": "zh",
+                  "value": "變形計"
+                }
+              ]
+            },
+            "claims": {
+              "P1476": [
+                {
+                  "id": "Q184222$112ed130-4bfc-295c-a4fe-9c674993180d",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "de",
+                        "text": "Die Verwandlung"
+                      }
+                    },
+                    "hash": "e713f17d026638f80f5acd0288d9ab6f15e2c2a6",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "preferred",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$9ce16316-481c-5476-b5a3-52de75b7f091",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "az",
+                        "text": "Čaʾūrīlma"
+                      }
+                    },
+                    "hash": "0d3245fd955fe6977e6aab6f7b717f422a6db09d",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$64ec8266-4131-21ce-2f4f-b8704b458762",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "da",
+                        "text": "Forvandlingen"
+                      }
+                    },
+                    "hash": "eaa11d90b5682c270f1ac632c23f08e0079ec5f9",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$24c17aa1-4b12-1433-a9e1-9cf31a75a184",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "fo",
+                        "text": "Umskapanin"
+                      }
+                    },
+                    "hash": "3d81cab1cdf343b6f82cd50383ef4e7072f08303",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$0f70791e-4f42-4df8-f223-0ab23655b7dd",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "ja",
+                        "text": "Henshin"
+                      }
+                    },
+                    "hash": "aca5cbba97bd742ae9823a537725336f13e0bbbb",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$7c4746a9-445b-ac81-b261-9811239fe8ff",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "nb",
+                        "text": "Forvandlinga"
+                      }
+                    },
+                    "hash": "5a65edab6e98042ba2c97a19e39b5a6d25a58b5b",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$a8ffe1e1-4a07-b39a-3a3e-273ab7852090",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "sv",
+                        "text": "Förvandlingen"
+                      }
+                    },
+                    "hash": "97d610233212047f4d30ccf1222c7444de9f4b2a",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$05ab51f8-461c-effd-5019-db1301b3f7de",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "hu",
+                        "text": "Az átváltozás"
+                      }
+                    },
+                    "hash": "6e301c7bec8226c54cfde568261fc7473834e6b9",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$c88a14e0-4250-0d0d-4b1d-8bde2bf98762",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "it",
+                        "text": "La metamorfosi"
+                      }
+                    },
+                    "hash": "e9620bf806a0f596a11e0d3d5796590409a59552",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$7a9d2c74-4aa9-ec85-bd45-678203c5585e",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "fr",
+                        "text": "La Métamorphose"
+                      }
+                    },
+                    "hash": "a12046af31b3104be6250b83aa9b4b70a7d3efbd",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$ed380d56-4beb-ecf9-3d52-29e7ca8f9c3d",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "fa",
+                        "text": "مسخ"
+                      }
+                    },
+                    "hash": "a06572cf1dfcc141a39a4155c79c583234f2f4ee",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$6dd2f032-47e0-4192-3a0e-43b04902a0ae",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "eu",
+                        "text": "Metamorfosia"
+                      }
+                    },
+                    "hash": "cd274f260cfbf4ace13eb62e412086a227e2579d",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$35b36376-495b-2d05-0819-4f89bef4142b",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "sq",
+                        "text": "Metamorfoza"
+                      }
+                    },
+                    "hash": "e8d7f307626b16193ab20d9f4bc329df35e2ba85",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$9d7984c2-4004-f39c-a6d3-42a06efa02f0",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "bg",
+                        "text": "Metamorfozata"
+                      }
+                    },
+                    "hash": "6a991493a3443c4a92c0e34c45fffce0141c3fa2",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$e2cb2e68-43d5-b110-daac-d3aa7639e730",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "fi",
+                        "text": "Muodonmuutos"
+                      }
+                    },
+                    "hash": "5be95b0c31b4992375853387cc7f85e0b5b6d0ae",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$466a75b7-4763-8986-f98c-baa6515d3fe8",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "uk",
+                        "text": "Perevtilennja"
+                      }
+                    },
+                    "hash": "d3982a2af9fc89251c5b0302111f0f616fa0ddd7",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$332e802c-4517-220c-8ae2-e3aa54d1047c",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "sr",
+                        "text": "Preobražaj"
+                      }
+                    },
+                    "hash": "d6077ab8c98ba4ad0507e5e9a7413f4998a3f469",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$e61ef27e-482d-af9b-fdd1-058c517b32b8",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "hr",
+                        "text": "Preobrazba"
+                      }
+                    },
+                    "hash": "76d9fba3a214f793cb242e2dc7a5044d932f9913",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$0a3a4389-4e4b-bad8-3ced-473c6bc55374",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "mk",
+                        "text": "Preobrazba"
+                      }
+                    },
+                    "hash": "2a5dd18611d6b61ea49a7d43a700aee22d50a0c0",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$0fb693a7-4c7a-5918-3b58-5b223f2c8e1a",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "ru",
+                        "text": "Prevraščenie"
+                      }
+                    },
+                    "hash": "69c2f61b508c07c1d37383f0f58bddb3d0f3c34f",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$21f72b87-4b66-bdae-d7c2-5ae1c27a4560",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "pt",
+                        "text": "A metamorfose"
+                      }
+                    },
+                    "hash": "c354a1a593d290035301d991997e7c92c6581cd9",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "qualifiers": {
+                    "P4970": [
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "Metamorfose"
+                        },
+                        "hash": "715c7f3725517d7ac245f2edcfb4bba72b4ffead",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      },
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "Metamorphose"
+                        },
+                        "hash": "b511bcfc327f0b786ecb74a026022dc979e704bb",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      }
+                    ]
+                  },
+                  "qualifiers-order": [
+                    "P4970"
+                  ],
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$69cbda4b-448a-0c38-5732-24aa9221f545",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "es",
+                        "text": "A metamorfosis"
+                      }
+                    },
+                    "hash": "f3122fab570750ee1b445281f877d45c88705eed",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "qualifiers": {
+                    "P4970": [
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "La metamorfosis"
+                        },
+                        "hash": "2595ec652e858673928f7439f4db44aebfbaab09",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      },
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "La tranformación"
+                        },
+                        "hash": "1b65fdadcd17d721b776930e1484fcd03ed572fa",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      }
+                    ]
+                  },
+                  "qualifiers-order": [
+                    "P4970"
+                  ],
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$e4b86836-4170-d9b3-0bbc-276c33681bd5",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "zh",
+                        "text": "Bian xing ji"
+                      }
+                    },
+                    "hash": "dbec509ab4d22d0c571fe7ee5156e9219e312322",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "qualifiers": {
+                    "P4970": [
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "Tui bian"
+                        },
+                        "hash": "4eea35b1563001f9fa39388fe6a9d9434984b7b5",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      }
+                    ]
+                  },
+                  "qualifiers-order": [
+                    "P4970"
+                  ],
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$81c159e3-4edd-9290-e25c-e60264588968",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "ko",
+                        "text": "변신"
+                      }
+                    },
+                    "hash": "cc9c458b24e3bd5f17911f8bf0ef9bb8a5d1d38d",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "qualifiers": {
+                    "P4970": [
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "Byun sin"
+                        },
+                        "hash": "cf3fb4a60a7df1db69cd66a20e271f2b1a04d342",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      }
+                    ]
+                  },
+                  "qualifiers-order": [
+                    "P4970"
+                  ],
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$899e17fc-44bd-369f-625e-e28a70d60d06",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "nl",
+                        "text": "De gedaanteverwisseling"
+                      }
+                    },
+                    "hash": "50d1b9e86176d5ce3715cc6a969c753d2f1493bb",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "qualifiers": {
+                    "P4970": [
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "De Gedaante Verwisseling"
+                        },
+                        "hash": "b56e23ade0b50a300ca06da8028eb29699789618",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      },
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "De metamorfose"
+                        },
+                        "hash": "253676ac77475a62780a0106ca1eb64759676024",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      }
+                    ]
+                  },
+                  "qualifiers-order": [
+                    "P4970"
+                  ],
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$182c548a-4d88-5b49-3680-e383fcdd0359",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "tr",
+                        "text": "Deĝişim"
+                      }
+                    },
+                    "hash": "25bc921a4e3af5f5ce034805621a7416fea8be42",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "qualifiers": {
+                    "P4970": [
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "Dönüşüm"
+                        },
+                        "hash": "92dbca40827d0e7dc9908a798bc401d7c3c1c104",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      }
+                    ]
+                  },
+                  "qualifiers-order": [
+                    "P4970"
+                  ],
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$90cda9af-462f-c346-bf2b-50cd08d235cf",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "el",
+                        "text": "Ē metamórphōsē"
+                      }
+                    },
+                    "hash": "9743f6e90c4cd52d3739474eb8fe66cf4d3cd3e6",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "qualifiers": {
+                    "P4970": [
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "He metamorphose"
+                        },
+                        "hash": "6a76370ca16379efb31cd4f78a5c9d4f2c1e4bea",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      }
+                    ]
+                  },
+                  "qualifiers-order": [
+                    "P4970"
+                  ],
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$578fceb4-4088-4963-f480-a0ed4e0c3771",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "en",
+                        "text": "The Metamorphosis"
+                      }
+                    },
+                    "hash": "1f6247826d1fd227f85a99b2a729416f26784ee5",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "qualifiers": {
+                    "P4970": [
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "Metamorphosis"
+                        },
+                        "hash": "14dffa7f546361fcb14e56e959bb0041b9667919",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      }
+                    ]
+                  },
+                  "qualifiers-order": [
+                    "P4970"
+                  ],
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$5a673a93-4180-d8e1-6496-9b38a554fc58",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "ca",
+                        "text": "La metamorfosi"
+                      }
+                    },
+                    "hash": "acc8c609fbb4c19295485d1ad5712fbdd6acbfee",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "qualifiers": {
+                    "P4970": [
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "La transformació"
+                        },
+                        "hash": "ed15e2e0b7a37f8a8ae22deb6a98ad8c6b93d11b",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      }
+                    ]
+                  },
+                  "qualifiers-order": [
+                    "P4970"
+                  ],
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$a21317a8-47b9-2a2d-c580-81eb88b8f8e6",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "ar",
+                        "text": "Risāla ilā al-wālid"
+                      }
+                    },
+                    "hash": "9ca281ed691178edf9ec846879dd014e6d1c9344",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "qualifiers": {
+                    "P4970": [
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "al- Inmasāḫ"
+                        },
+                        "hash": "f0640d54876477b88b23a29de89144e0e920145f",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      },
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "Al-inmis¯a_h"
+                        },
+                        "hash": "2b1f63165e9972909c6f407933365ee5f076a3f2",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      },
+                      {
+                        "datatype": "string",
+                        "datavalue": {
+                          "type": "string",
+                          "value": "al- Masẖ"
+                        },
+                        "hash": "b41c2429e9e18f321dff125ad9d52d1adafb9f78",
+                        "property": "P4970",
+                        "snaktype": "value"
+                      }
+                    ]
+                  },
+                  "qualifiers-order": [
+                    "P4970"
+                  ],
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$b8f79588-4a55-7564-bbd7-b08432a80771",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "is",
+                        "text": "Umskiptin"
+                      }
+                    },
+                    "hash": "ddcf6242295a9750e2420d654cbcbfc664b55b7b",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$e7a5f6b5-496d-11d6-fbb2-b7b2cc4cb225",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "cs",
+                        "text": "Proměna"
+                      }
+                    },
+                    "hash": "d77f81b761d9e767c37979d4717c1de725b09738",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$cfe0536d-4d28-c5aa-542d-af9c8f7bea4e",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "ml",
+                        "text": "Rupataraprapti"
+                      }
+                    },
+                    "hash": "f0c1e7b5222aff41163f2e70d3335726666e5f9c",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$6f5660fe-42a4-2488-0922-fa8c3aed0156",
+                  "mainsnak": {
+                    "datatype": "monolingualtext",
+                    "datavalue": {
+                      "type": "monolingualtext",
+                      "value": {
+                        "language": "ur",
+                        "text": "Kāyā kalap"
+                      }
+                    },
+                    "hash": "0bd8a29736240025739c2ff8335f988fb288216e",
+                    "property": "P1476",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                }
+              ],
+              "P31": [
+                {
+                  "id": "Q184222$801769a0-4306-d556-2ee3-12981e365ccc",
+                  "mainsnak": {
+                    "datatype": "wikibase-item",
+                    "datavalue": {
+                      "type": "wikibase-entityid",
+                      "value": {
+                        "entity-type": "item",
+                        "id": "Q7725634",
+                        "numeric-id": 7725634
+                      }
+                    },
+                    "hash": "5963e3cad5eee4ae1cffbefbac15327800b9a7e6",
+                    "property": "P31",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                }
+              ],
+              "P50": [
+                {
+                  "id": "q184222$30FC72CE-3094-4C0E-9733-4EC8B9C92A13",
+                  "mainsnak": {
+                    "datatype": "wikibase-item",
+                    "datavalue": {
+                      "type": "wikibase-entityid",
+                      "value": {
+                        "entity-type": "item",
+                        "id": "Q905",
+                        "numeric-id": 905
+                      }
+                    },
+                    "hash": "0843c8e37632ffa6adcd5a7b081bfeb5f74208b1",
+                    "property": "P50",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "references": [
+                    {
+                      "hash": "d4bd87b862b12d99d26e86472d44f26858dee639",
+                      "snaks": {
+                        "P143": [
+                          {
+                            "datatype": "wikibase-item",
+                            "datavalue": {
+                              "type": "wikibase-entityid",
+                              "value": {
+                                "entity-type": "item",
+                                "id": "Q8447",
+                                "numeric-id": 8447
+                              }
+                            },
+                            "hash": "f30cbd35620c4ea6d0633aaf0210a8916130469b",
+                            "property": "P143",
+                            "snaktype": "value"
+                          }
+                        ]
+                      },
+                      "snaks-order": [
+                        "P143"
+                      ]
+                    },
+                    {
+                      "hash": "fa278ebfc458360e5aed63d5058cca83c46134f1",
+                      "snaks": {
+                        "P143": [
+                          {
+                            "datatype": "wikibase-item",
+                            "datavalue": {
+                              "type": "wikibase-entityid",
+                              "value": {
+                                "entity-type": "item",
+                                "id": "Q328",
+                                "numeric-id": 328
+                              }
+                            },
+                            "hash": "e4f6d9441d0600513c4533c672b5ab472dc73694",
+                            "property": "P143",
+                            "snaktype": "value"
+                          }
+                        ]
+                      },
+                      "snaks-order": [
+                        "P143"
+                      ]
+                    },
+                    {
+                      "hash": "c456dc5cd2117249948c288206ff3f8b1bf574f0",
+                      "snaks": {
+                        "P143": [
+                          {
+                            "datatype": "wikibase-item",
+                            "datavalue": {
+                              "type": "wikibase-entityid",
+                              "value": {
+                                "entity-type": "item",
+                                "id": "Q8449",
+                                "numeric-id": 8449
+                              }
+                            },
+                            "hash": "e17507043402fe54ae6c4d65cc51f46cec987de9",
+                            "property": "P143",
+                            "snaktype": "value"
+                          }
+                        ]
+                      },
+                      "snaks-order": [
+                        "P143"
+                      ]
+                    }
+                  ],
+                  "type": "statement"
+                }
+              ],
+              "P577": [
+                {
+                  "id": "Q184222$22D735D5-0421-4CFE-A24A-2377FEC46569",
+                  "mainsnak": {
+                    "datatype": "time",
+                    "datavalue": {
+                      "type": "time",
+                      "value": {
+                        "after": 0,
+                        "before": 0,
+                        "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
+                        "precision": 10,
+                        "time": "+1915-10-00T00:00:00Z",
+                        "timezone": 0
+                      }
+                    },
+                    "hash": "1eb8ef5f33fdcb954d8330fa0ae9541581c68741",
+                    "property": "P577",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "references": [
+                    {
+                      "hash": "7f295228c85785aa08ac13855f6c6eab560c3cb5",
+                      "snaks": {
+                        "P248": [
+                          {
+                            "datatype": "wikibase-item",
+                            "datavalue": {
+                              "type": "wikibase-entityid",
+                              "value": {
+                                "entity-type": "item",
+                                "id": "Q1217444",
+                                "numeric-id": 1217444
+                              }
+                            },
+                            "hash": "799348769a205a9c4eef5e25a58333ce5c48fbcb",
+                            "property": "P248",
+                            "snaktype": "value"
+                          }
+                        ],
+                        "P577": [
+                          {
+                            "datatype": "time",
+                            "datavalue": {
+                              "type": "time",
+                              "value": {
+                                "after": 0,
+                                "before": 0,
+                                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
+                                "precision": 10,
+                                "time": "+1915-10-00T00:00:00Z",
+                                "timezone": 0
+                              }
+                            },
+                            "hash": "1eb8ef5f33fdcb954d8330fa0ae9541581c68741",
+                            "property": "P577",
+                            "snaktype": "value"
+                          }
+                        ],
+                        "P813": [
+                          {
+                            "datatype": "time",
+                            "datavalue": {
+                              "type": "time",
+                              "value": {
+                                "after": 0,
+                                "before": 0,
+                                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
+                                "precision": 11,
+                                "time": "+2018-06-18T00:00:00Z",
+                                "timezone": 0
+                              }
+                            },
+                            "hash": "6d88dbfc14ff05a7ccad00b164363b82240af3fd",
+                            "property": "P813",
+                            "snaktype": "value"
+                          }
+                        ],
+                        "P854": [
+                          {
+                            "datatype": "url",
+                            "datavalue": {
+                              "type": "string",
+                              "value": "http://bluemountain.princeton.edu/bluemtn/cgi-bin/bluemtn?a=d&d=bmtnabr191510-01&e=-------en-20--1--txt-txin-------"
+                            },
+                            "hash": "c1671e61c0643548ffc8ca715c2a2be9bb9e1df2",
+                            "property": "P854",
+                            "snaktype": "value"
+                          }
+                        ]
+                      },
+                      "snaks-order": [
+                        "P248",
+                        "P577",
+                        "P854",
+                        "P813"
+                      ]
+                    }
+                  ],
+                  "type": "statement"
+                },
+                {
+                  "id": "Q184222$72b2a500-9688-4d72-8544-affd8f90a8bf",
+                  "mainsnak": {
+                    "datatype": "time",
+                    "datavalue": {
+                      "type": "time",
+                      "value": {
+                        "after": 0,
+                        "before": 0,
+                        "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
+                        "precision": 9,
+                        "time": "+1915-00-00T00:00:00Z",
+                        "timezone": 0
+                      }
+                    },
+                    "hash": "426ec7fd87553e67cb2b7a5b30d864f48f0f85ac",
+                    "property": "P577",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "references": [
+                    {
+                      "hash": "3bf39867b037e8e494a8389ae8a03bad6825a7fc",
+                      "snaks": {
+                        "P143": [
+                          {
+                            "datatype": "wikibase-item",
+                            "datavalue": {
+                              "type": "wikibase-entityid",
+                              "value": {
+                                "entity-type": "item",
+                                "id": "Q191168",
+                                "numeric-id": 191168
+                              }
+                            },
+                            "hash": "5946b91c53409c48f5f1fb0319ed41fc67a764da",
+                            "property": "P143",
+                            "snaktype": "value"
+                          }
+                        ]
+                      },
+                      "snaks-order": [
+                        "P143"
+                      ]
+                    }
+                  ],
+                  "type": "statement"
+                }
+              ],
+              "P648": [
+                {
+                  "id": "Q184222$f60cb3a5-4b62-c677-9baa-38f3ae2fbfcb",
+                  "mainsnak": {
+                    "datatype": "external-id",
+                    "datavalue": {
+                      "type": "string",
+                      "value": "OL498556W"
+                    },
+                    "hash": "cb3e914f5de5402cca86ded8d5580bcf54a49f69",
+                    "property": "P648",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                }
+              ]
+            },
+            "id": "Q184222",
+            "labels": {
+              "af": {
+                "language": "af",
+                "value": "Die Metamorfose"
+              },
+              "an": {
+                "language": "an",
+                "value": "A metamorfosis"
+              },
+              "ar": {
+                "language": "ar",
+                "value": "رواية المسخ"
+              },
+              "az": {
+                "language": "az",
+                "value": "Çevrilmə"
+              },
+              "azb": {
+                "language": "azb",
+                "value": "چئوریلمه"
+              },
+              "bg": {
+                "language": "bg",
+                "value": "Метаморфозата"
+              },
+              "bn": {
+                "language": "bn",
+                "value": "দ্য মেটামরফোসিস"
+              },
+              "br": {
+                "language": "br",
+                "value": "An Treuzstummadur"
+              },
+              "ca": {
+                "language": "ca",
+                "value": "La transformació"
+              },
+              "ckb": {
+                "language": "ckb",
+                "value": "مەسخ"
+              },
+              "cs": {
+                "language": "cs",
+                "value": "Proměna"
+              },
+              "cy": {
+                "language": "cy",
+                "value": "Metamorffosis"
+              },
+              "da": {
+                "language": "da",
+                "value": "Forvandlingen"
+              },
+              "de": {
+                "language": "de",
+                "value": "Die Verwandlung"
+              },
+              "el": {
+                "language": "el",
+                "value": "Η μεταμόρφωση"
+              },
+              "en": {
+                "language": "en",
+                "value": "The Metamorphosis"
+              },
+              "en-gb": {
+                "language": "en-gb",
+                "value": "The Metamorphosis"
+              },
+              "eo": {
+                "language": "eo",
+                "value": "La metamorfozo"
+              },
+              "es": {
+                "language": "es",
+                "value": "La metamorfosis"
+              },
+              "et": {
+                "language": "et",
+                "value": "Metamorfoos"
+              },
+              "eu": {
+                "language": "eu",
+                "value": "Metamorfosia"
+              },
+              "fa": {
+                "language": "fa",
+                "value": "مسخ (رمان کوتاه)"
+              },
+              "fi": {
+                "language": "fi",
+                "value": "Muodonmuutos"
+              },
+              "fo": {
+                "language": "fo",
+                "value": "Umskapanin"
+              },
+              "fr": {
+                "language": "fr",
+                "value": "La Métamorphose"
+              },
+              "ga": {
+                "language": "ga",
+                "value": "Die Verwandlung"
+              },
+              "gd": {
+                "language": "gd",
+                "value": "Metamorphosis"
+              },
+              "gl": {
+                "language": "gl",
+                "value": "A metamorfose"
+              },
+              "gn": {
+                "language": "gn",
+                "value": "Oñemoambuéva"
+              },
+              "he": {
+                "language": "he",
+                "value": "הגלגול"
+              },
+              "hi": {
+                "language": "hi",
+                "value": "द मेटामोर्फोसिस"
+              },
+              "hr": {
+                "language": "hr",
+                "value": "Preobrazba"
+              },
+              "hu": {
+                "language": "hu",
+                "value": "Az átváltozás"
+              },
+              "hy": {
+                "language": "hy",
+                "value": "Կերպարանափոխություն"
+              },
+              "id": {
+                "language": "id",
+                "value": "Die Verwandlung"
+              },
+              "is": {
+                "language": "is",
+                "value": "Hamskiptin"
+              },
+              "it": {
+                "language": "it",
+                "value": "La metamorfosi"
+              },
+              "ja": {
+                "language": "ja",
+                "value": "変身"
+              },
+              "jv": {
+                "language": "jv",
+                "value": "Die Verwandlung"
+              },
+              "ka": {
+                "language": "ka",
+                "value": "მეტამორფოზა"
+              },
+              "kk": {
+                "language": "kk",
+                "value": "Құбылу"
+              },
+              "kk-arab": {
+                "language": "kk-arab",
+                "value": "قۇبىلۋ"
+              },
+              "kk-cn": {
+                "language": "kk-cn",
+                "value": "قۇبىلۋ"
+              },
+              "kk-cyrl": {
+                "language": "kk-cyrl",
+                "value": "Құбылу"
+              },
+              "kk-kz": {
+                "language": "kk-kz",
+                "value": "Құбылу"
+              },
+              "kk-latn": {
+                "language": "kk-latn",
+                "value": "Qubılw"
+              },
+              "kk-tr": {
+                "language": "kk-tr",
+                "value": "Qubılw"
+              },
+              "ko": {
+                "language": "ko",
+                "value": "변신"
+              },
+              "ky": {
+                "language": "ky",
+                "value": "Кубулуу"
+              },
+              "lt": {
+                "language": "lt",
+                "value": "Metamorfozės (Kafka)"
+              },
+              "lv": {
+                "language": "lv",
+                "value": "Pārvērtība"
+              },
+              "mk": {
+                "language": "mk",
+                "value": "Преобразба (расказ)"
+              },
+              "ml": {
+                "language": "ml",
+                "value": "മെറ്റമോർഫോസിസ്"
+              },
+              "mzn": {
+                "language": "mzn",
+                "value": "مسخ"
+              },
+              "nb": {
+                "language": "nb",
+                "value": "Forvandlingen"
+              },
+              "nl": {
+                "language": "nl",
+                "value": "De Gedaanteverwisseling"
+              },
+              "nn": {
+                "language": "nn",
+                "value": "Forvandlinga"
+              },
+              "oc": {
+                "language": "oc",
+                "value": "La Metamorfòsi"
+              },
+              "pa": {
+                "language": "pa",
+                "value": "ਮੈਟਾਮੋਰਫੋਸਿਸ"
+              },
+              "pl": {
+                "language": "pl",
+                "value": "Przemiana"
+              },
+              "pnb": {
+                "language": "pnb",
+                "value": "میٹامورفوسس"
+              },
+              "pt": {
+                "language": "pt",
+                "value": "A Metamorfose"
+              },
+              "ro": {
+                "language": "ro",
+                "value": "Metamorfoza"
+              },
+              "ru": {
+                "language": "ru",
+                "value": "Превращение"
+              },
+              "sh": {
+                "language": "sh",
+                "value": "Die Verwandlung"
+              },
+              "sk": {
+                "language": "sk",
+                "value": "Premena"
+              },
+              "sl": {
+                "language": "sl",
+                "value": "Preobrazba"
+              },
+              "sq": {
+                "language": "sq",
+                "value": "Metamorfoza"
+              },
+              "sr": {
+                "language": "sr",
+                "value": "Preobražaj"
+              },
+              "sv": {
+                "language": "sv",
+                "value": "Förvandlingen"
+              },
+              "th": {
+                "language": "th",
+                "value": "กลาย"
+              },
+              "tk": {
+                "language": "tk",
+                "value": "Üýtgew"
+              },
+              "tl": {
+                "language": "tl",
+                "value": "The Metamorphosis"
+              },
+              "tr": {
+                "language": "tr",
+                "value": "Dönüşüm"
+              },
+              "uk": {
+                "language": "uk",
+                "value": "Перевтілення"
+              },
+              "ur": {
+                "language": "ur",
+                "value": "دی میٹامورفوسس"
+              },
+              "uz": {
+                "language": "uz",
+                "value": "Evrilish"
+              },
+              "vi": {
+                "language": "vi",
+                "value": "Hóa thân"
+              },
+              "wuu": {
+                "language": "wuu",
+                "value": "变形记 (卡夫卡)"
+              },
+              "yo": {
+                "language": "yo",
+                "value": "The Metamorphosis"
+              },
+              "zh": {
+                "language": "zh",
+                "value": "变形记"
+              },
+              "zh-cn": {
+                "language": "zh-cn",
+                "value": "变形记"
+              },
+              "zh-hans": {
+                "language": "zh-hans",
+                "value": "变形记"
+              },
+              "zh-hant": {
+                "language": "zh-hant",
+                "value": "變形記"
+              },
+              "zh-hk": {
+                "language": "zh-hk",
+                "value": "變形記"
+              },
+              "zh-sg": {
+                "language": "zh-sg",
+                "value": "变形记"
+              },
+              "zh-tw": {
+                "language": "zh-tw",
+                "value": "變形記"
+              }
+            },
+            "sitelinks": {
+              "afwiki": {},
+              "anwiki": {},
+              "arwiki": {},
+              "azbwiki": {},
+              "azwiki": {},
+              "bgwiki": {},
+              "bnwiki": {},
+              "brwiki": {},
+              "cawiki": {},
+              "ckbwiki": {},
+              "commonswiki": {},
+              "cswiki": {},
+              "dewiki": {},
+              "dewikisource": {},
+              "elwiki": {},
+              "enwiki": {},
+              "enwikisource": {},
+              "eowiki": {},
+              "eswiki": {},
+              "eswikiquote": {},
+              "eswikisource": {},
+              "etwiki": {},
+              "etwikiquote": {},
+              "euwiki": {},
+              "euwikisource": {},
+              "fawiki": {},
+              "fawikiquote": {},
+              "fawikisource": {},
+              "fiwiki": {},
+              "fowiki": {},
+              "frwiki": {},
+              "gawiki": {},
+              "gdwiki": {},
+              "glwiki": {},
+              "gnwiki": {},
+              "hewiki": {},
+              "hewikiquote": {},
+              "hiwiki": {},
+              "hrwiki": {},
+              "huwiki": {},
+              "hywiki": {},
+              "hywikiquote": {},
+              "idwiki": {},
+              "iswiki": {},
+              "itwiki": {},
+              "jawiki": {},
+              "jvwiki": {},
+              "kawiki": {},
+              "kkwiki": {},
+              "kowiki": {},
+              "kywiki": {},
+              "lvwiki": {},
+              "mkwiki": {},
+              "mlwiki": {},
+              "mznwiki": {},
+              "nlwiki": {},
+              "nnwiki": {},
+              "nowiki": {},
+              "ocwiki": {},
+              "pawiki": {},
+              "plwiki": {},
+              "pnbwiki": {},
+              "ptwiki": {},
+              "ptwikiquote": {},
+              "rowiki": {},
+              "ruwiki": {},
+              "ruwikiquote": {},
+              "shwiki": {},
+              "simplewiki": {},
+              "skwiki": {},
+              "slwiki": {},
+              "sqwiki": {},
+              "srwiki": {},
+              "svwiki": {},
+              "thwiki": {},
+              "tkwiki": {},
+              "tlwiki": {},
+              "trwiki": {},
+              "ukwiki": {},
+              "urwiki": {},
+              "uzwiki": {},
+              "viwiki": {},
+              "wuuwiki": {},
+              "yowiki": {},
+              "zhwiki": {}
+            },
+            "type": "item"
+          }
+        },
+        "success": 1
+      },
+      "params": {
+        "action": "wbgetentities",
+        "format": "json",
+        "ids": "Q184222",
+        "props": "labels|aliases|claims|sitelinks"
+      },
+      "url": "https://www.wikidata.org/w/api.php"
+    },
+    {
+      "body": {
+        "entities": {
+          "Q102260654": {
+            "id": "Q102260654",
+            "labels": {
+              "en": {
+                "language": "en",
+                "value": "body horror literature"
+              }
+            },
+            "type": "item"
+          },
+          "Q1097273": {
+            "id": "Q1097273",
+            "labels": {
+              "de": {
+                "language": "de",
+                "value": "Epik"
+              },
+              "en": {
+                "language": "en",
+                "value": "epic literature"
+              }
+            },
+            "type": "item"
+          },
+          "Q481315": {
+            "id": "Q481315",
+            "labels": {
+              "en": {
+                "language": "en",
+                "value": "absurdist literature"
+              }
+            },
+            "type": "item"
+          },
+          "Q905": {
+            "id": "Q905",
+            "labels": {
+              "de": {
+                "language": "de",
+                "value": "Franz Kafka"
+              },
+              "en": {
+                "language": "en",
+                "value": "Franz Kafka"
+              },
+              "mul": {
+                "language": "mul",
+                "value": "Franz Kafka"
+              }
+            },
+            "type": "item"
+          }
+        },
+        "success": 1
+      },
+      "params": {
+        "action": "wbgetentities",
+        "format": "json",
+        "ids": "Q102260654|Q1097273|Q481315|Q905",
+        "languages": "de|mul|en",
+        "props": "labels"
+      },
+      "url": "https://www.wikidata.org/w/api.php"
+    },
+    {
+      "body": {
+        "entities": {
+          "Q905": {
+            "claims": {
+              "P31": [
+                {
+                  "id": "q905$18C7F8F6-DB2C-4FB2-8AF3-D2AA2C1426BD",
+                  "mainsnak": {
+                    "datatype": "wikibase-item",
+                    "datavalue": {
+                      "type": "wikibase-entityid",
+                      "value": {
+                        "entity-type": "item",
+                        "id": "Q5",
+                        "numeric-id": 5
+                      }
+                    },
+                    "hash": "ad7d38a03cdd40cdc373de0dc4e7b7fcbccb31d9",
+                    "property": "P31",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "references": [
+                    {
+                      "hash": "03162ce50c1f08c11e9275e060c8b57b49c48aff",
+                      "snaks": {
+                        "P248": [
+                          {
+                            "datatype": "wikibase-item",
+                            "datavalue": {
+                              "type": "wikibase-entityid",
+                              "value": {
+                                "entity-type": "item",
+                                "id": "Q19938912",
+                                "numeric-id": 19938912
+                              }
+                            },
+                            "hash": "def9f19d84b65167a2a17ce38364d264c16127fc",
+                            "property": "P248",
+                            "snaktype": "value"
+                          }
+                        ],
+                        "P268": [
+                          {
+                            "datatype": "external-id",
+                            "datavalue": {
+                              "type": "string",
+                              "value": "119093016"
+                            },
+                            "hash": "d3a1b8a79cfb7b31c5fa859877ad934fb989a7c6",
+                            "property": "P268",
+                            "snaktype": "value"
+                          }
+                        ],
+                        "P813": [
+                          {
+                            "datatype": "time",
+                            "datavalue": {
+                              "type": "time",
+                              "value": {
+                                "after": 0,
+                                "before": 0,
+                                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
+                                "precision": 11,
+                                "time": "+2015-10-10T00:00:00Z",
+                                "timezone": 0
+                              }
+                            },
+                            "hash": "d6162a1716489623c6e595e448b17f8dca4fb2e8",
+                            "property": "P813",
+                            "snaktype": "value"
+                          }
+                        ]
+                      },
+                      "snaks-order": [
+                        "P248",
+                        "P268",
+                        "P813"
+                      ]
+                    },
+                    {
+                      "hash": "8176e9e3bcb2349459db9b00501c593a578528b5",
+                      "snaks": {
+                        "P248": [
+                          {
+                            "datatype": "wikibase-item",
+                            "datavalue": {
+                              "type": "wikibase-entityid",
+                              "value": {
+                                "entity-type": "item",
+                                "id": "Q1798125",
+                                "numeric-id": 1798125
+                              }
+                            },
+                            "hash": "f487c993a88b7e91732ae6e2ad2910710a462ad8",
+                            "property": "P248",
+                            "snaktype": "value"
+                          }
+                        ],
+                        "P5587": [
+                          {
+                            "datatype": "external-id",
+                            "datavalue": {
+                              "type": "string",
+                              "value": "vs6890md120bwhj"
+                            },
+                            "hash": "e99af3c54bdede840cd270f8fa064cd65d4a6542",
+                            "property": "P5587",
+                            "snaktype": "value"
+                          }
+                        ],
+                        "P577": [
+                          {
+                            "datatype": "time",
+                            "datavalue": {
+                              "type": "time",
+                              "value": {
+                                "after": 0,
+                                "before": 0,
+                                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
+                                "precision": 11,
+                                "time": "+2014-01-15T00:00:00Z",
+                                "timezone": 0
+                              }
+                            },
+                            "hash": "295e744d842f346ab8b12a5eacc5df9631d8c232",
+                            "property": "P577",
+                            "snaktype": "value"
+                          }
+                        ],
+                        "P813": [
+                          {
+                            "datatype": "time",
+                            "datavalue": {
+                              "type": "time",
+                              "value": {
+                                "after": 0,
+                                "before": 0,
+                                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
+                                "precision": 11,
+                                "time": "+2018-08-24T00:00:00Z",
+                                "timezone": 0
+                              }
+                            },
+                            "hash": "a11d62bd1cf10c4155401fd7884e6013285efeaa",
+                            "property": "P813",
+                            "snaktype": "value"
+                          }
+                        ]
+                      },
+                      "snaks-order": [
+                        "P248",
+                        "P5587",
+                        "P577",
+                        "P813"
+                      ]
+                    },
+                    {
+                      "hash": "2ea7533e39c8734ee3d489b22ae51e413d03b7b5",
+                      "snaks": {
+                        "P248": [
+                          {
+                            "datatype": "wikibase-item",
+                            "datavalue": {
+                              "type": "wikibase-entityid",
+                              "value": {
+                                "entity-type": "item",
+                                "id": "Q77541206",
+                                "numeric-id": 77541206
+                              }
+                            },
+                            "hash": "d1e923075a89220a981d8c2511065b97bcf4dc5c",
+                            "property": "P248",
+                            "snaktype": "value"
+                          }
+                        ],
+                        "P7796": [
+                          {
+                            "datatype": "external-id",
+                            "datavalue": {
+                              "type": "string",
+                              "value": "200"
+                            },
+                            "hash": "918a9ae6246b2bdd83c966c987f9fdf5cd8db9de",
+                            "property": "P7796",
+                            "snaktype": "value"
+                          }
+                        ],
+                        "P813": [
+                          {
+                            "datatype": "time",
+                            "datavalue": {
+                              "type": "time",
+                              "value": {
+                                "after": 0,
+                                "before": 0,
+                                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
+                                "precision": 11,
+                                "time": "+2021-02-14T00:00:00Z",
+                                "timezone": 0
+                              }
+                            },
+                            "hash": "202a46465897eddbcd395a0a83637b919ed00f73",
+                            "property": "P813",
+                            "snaktype": "value"
+                          }
+                        ]
+                      },
+                      "snaks-order": [
+                        "P248",
+                        "P7796",
+                        "P813"
+                      ]
+                    },
+                    {
+                      "hash": "7f70256817944ae39c51bb62aadbc7356a44919a",
+                      "snaks": {
+                        "P227": [
+                          {
+                            "datatype": "external-id",
+                            "datavalue": {
+                              "type": "string",
+                              "value": "118559230"
+                            },
+                            "hash": "96f23bd9e850f2723093c255b26bbbc359f1d7bf",
+                            "property": "P227",
+                            "snaktype": "value"
+                          }
+                        ],
+                        "P248": [
+                          {
+                            "datatype": "wikibase-item",
+                            "datavalue": {
+                              "type": "wikibase-entityid",
+                              "value": {
+                                "entity-type": "item",
+                                "id": "Q23833686",
+                                "numeric-id": 23833686
+                              }
+                            },
+                            "hash": "61cfaea163998911779c4b634aba7f200ab3e0d0",
+                            "property": "P248",
+                            "snaktype": "value"
+                          }
+                        ],
+                        "P813": [
+                          {
+                            "datatype": "time",
+                            "datavalue": {
+                              "type": "time",
+                              "value": {
+                                "after": 0,
+                                "before": 0,
+                                "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
+                                "precision": 11,
+                                "time": "+2025-04-30T00:00:00Z",
+                                "timezone": 0
+                              }
+                            },
+                            "hash": "45231894be8460741e10bd82a62590411f1180dd",
+                            "property": "P813",
+                            "snaktype": "value"
+                          }
+                        ]
+                      },
+                      "snaks-order": [
+                        "P227",
+                        "P248",
+                        "P813"
+                      ]
+                    }
+                  ],
+                  "type": "statement"
+                }
+              ],
+              "P648": [
+                {
+                  "id": "Q905$E94775DB-5436-4F9E-B4A9-7080F034E67C",
+                  "mainsnak": {
+                    "datatype": "external-id",
+                    "datavalue": {
+                      "type": "string",
+                      "value": "OL33146A"
+                    },
+                    "hash": "17df69252d7f43382790b4ff09f179fb1df284e2",
+                    "property": "P648",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                },
+                {
+                  "id": "Q905$406D95B3-2FD5-43D9-916B-9E8801B15D47",
+                  "mainsnak": {
+                    "datatype": "external-id",
+                    "datavalue": {
+                      "type": "string",
+                      "value": "OL11831108A"
+                    },
+                    "hash": "6f6606bf14a2d3dd2f3f1c2f1c67b70c8a964421",
+                    "property": "P648",
+                    "snaktype": "value"
+                  },
+                  "rank": "normal",
+                  "type": "statement"
+                }
+              ]
+            },
+            "id": "Q905",
+            "labels": {
+              "de": {
+                "language": "de",
+                "value": "Franz Kafka"
+              },
+              "en": {
+                "language": "en",
+                "value": "Franz Kafka"
+              },
+              "mul": {
+                "language": "mul",
+                "value": "Franz Kafka"
+              }
+            },
+            "type": "item"
+          }
+        },
+        "success": 1
+      },
+      "params": {
+        "action": "wbgetentities",
+        "format": "json",
+        "ids": "Q905",
+        "languages": "de|mul|en",
+        "props": "labels|claims"
+      },
+      "url": "https://www.wikidata.org/w/api.php"
+    },
+    {
+      "body": {
+        "batchcomplete": true,
+        "query": {
+          "pages": [
+            {
+              "canonicalurl": "https://de.wikipedia.org/wiki/Die_Verwandlung",
+              "contentmodel": "wikitext",
+              "editurl": "https://de.wikipedia.org/w/index.php?title=Die_Verwandlung&action=edit",
+              "extract": "Die Verwandlung ist eine im Jahr 1912 entstandene Erzählung von Franz Kafka. Die Geschichte handelt von Gregor Samsa, dessen plötzliche Verwandlung in ein „Ungeziefer“ die Kommunikation seines sozialen Umfelds mit ihm immer mehr hemmt, bis er von seiner Familie für untragbar gehalten wird und schließlich zugrunde geht.\nMit einem Umfang von rund 70 Druckseiten handelt es sich um die längste der von Kafka für abgeschlossen gehaltenen und zu seinen Lebzeiten veröffentlichten Erzählungen. Der Text wurde zunächst 1915 im Oktoberheft der Zeitschrift Die weißen Blätter unter der Redaktion von René Schickele veröffentlicht. Die Erstausgabe in Buchform erschien im Dezember 1915 in der Reihe Der jüngste Tag, herausgegeben von Kurt Wolff. Von Kafkas übrigen Werken wurden nur dessen Romanfragmente in vergleichbarem Ausmaß rezipiert.\n\n\n== Inhalt ==\n\n\n=== Erster Abschnitt ===\nGregor Samsa wacht eines Morgens auf und stellt fest, dass er „zu einem ungeheueren Ungeziefer verwandelt“ wurde. Er hält diese Verwandlung anfangs nur für vorübergehend und stellt sich erst langsam den verschiedenen Konsequenzen seiner unfreiwilligen Metamorphose. Zunächst unfähig aufzustehen und das Bett zu verlassen, reflektiert Gregor über seinen Beruf als Handelsreisender und Tuchhändler: Die auszehrende Tätigkeit, von einem „nie herzlich werdenden menschlichen Verkehr“ gekennzeichnet, nimmt ihn völlig in Anspruch. Wäre er nicht alleiniger Familienernährer, der die Schulden seines bankrottgegangenen Vaters abarbeiten muss, würde er augenblicklich kündigen und dem despotischen Arbeitgeber „vom Grunde seines Herzens aus“ die Meinung sagen. So aber ist er in anscheinend unüberwindbare ökonomische Abhängigkeitsverhältnisse verstrickt. Samsa gewinnt aus seinem Einsatz für die Familie weder Selbstwert, nur an einer Stelle ist von „Stolz“ zu lesen, noch leitet er Forderungen an die Familie ab oder stellt er die Tatsache in Frage, die Schulden seines Vaters abarbeiten zu müssen.\nWeil Gregor Samsa auch an diesem Morgen an seiner Arbeitsstelle erwartet wird, jedoch wegen seiner Ungeziefergestalt das Zimmer der elterlichen Wohnung nicht verlassen kann, erscheint im Laufe des Vormittags der Prokurist, ein Vorgesetzter Gregors, bei den Samsas, um sich empört nach dem unentschuldigten Fernbleiben seines Angestellten zu erkundigen und auf dessen sofortigem Erscheinen zu insistieren. Als er den Verwandelten erblickt, der sich unter großen Mühen bis an die Tür geschleppt hat, ergreift er die Flucht. Gregor versucht, sowohl mit seiner Familie als auch mit dem Prokuristen Kontakt aufzunehmen; jedoch bleiben unverständliche Tierlaute das einzige, was sie vernehmen können. Gregors Familie reagiert entsetzt und der Vater treibt das Tier unter Drohungen und Gewaltanwendung zurück in sein Zimmer.\n\n\n=== Zweiter Abschnitt ===\nMit der unerwartet eingetretenen Arbeitsunfähigkeit Gregors ist der Familie Samsa über Nacht die finanzielle Lebensgrundlage entzogen. Erst später stellt sich heraus, dass sie noch über beträchtliche Ersparnisse verfügen, von denen Gregor nichts gewusst hat. Gezwungenermaßen drehen sich nun die Verhältnisse innerhalb der Familie um. Gregors Schwester Grete hat bis zu dessen Verwandlung ein gutes Verhältnis zu ihm. Er war sogar im Begriff, ihr das Studium an einem Konservatorium zu finanzieren, da ihn ihr Violinspiel rührte. Mit der Verwandlung wird sie diejenige, die ihn im Gegenzug mit Nahrung versorgt. Obwohl sie vor seinem Anblick zurückschreckt, nimmt sich Grete zusammen und sorgt für Gregors Ernährung. Mit anfangs liebevoller Aufmerksamkeit versucht sie herauszufinden, welche Nahrungsmittel er isst und welche er nicht mag.\nDie verbliebenen menschlichen Züge Gregors werden allmählich immer mehr durch tierische Verhaltensweisen ersetzt. Er beginnt, seine neue Identität zu akzeptieren und über Fußboden, Wände und Zimmerdecke zu kriechen. Als seine Mutter und seine Schwester sein Zimmer ausräumen – mit der Absicht, ihm als „Käfer“ mehr Bewegungsfreiheit zu verschaffen – versucht Gregor verzweifelt, ein Bildnis an der Wand (die „Dame im Pelz“) zu retten, das er besonders liebt. Als er sich daher an das Bild klammert, um es zu schützen, verliert seine Mutter bei seinem Anblick vor Schreck das Bewusstsein. Die Schwester eilt der Mutter mit Medizinflaschen zu Hilfe, die sie aus einem Nebenzimmer holt. Gregor folgt ihr und wird durch eine herunterfallende Flasche im Gesicht verletzt. Als später der von seiner Arbeit heimkehrende Vater wütend mit Äpfeln nach Gregor wirft, bleibt einer davon in dessen Rücken stecken und verwundet ihn schwer.\n\n\n=== Dritter Abschnitt ===\nIn den folgenden Wochen leidet Gregor unter seinen Verletzungen am Rücken und im Gesicht und nimmt kaum noch Nahrung zu sich. Er wird von der Familie immer mehr vernachlässigt, und sein Zimmer wird zur Abstellkammer. Um ihren Lebensunterhalt zu sichern, haben sich die übrigen Familienmitglieder eine Anstellung gesucht und nehmen drei Untermieter in ihrer Wohnung auf. Gregor aber wird immer mehr von ihrem Leben isoliert. Nur wenn die Familie einmal unter sich ist, weil die Untermieter hin und wieder auswärts essen, wird die Wohnzimmertür abends für ihn offen gelassen, damit er sich nicht ganz ausgeschlossen fühlt.\nEines Tages bleibt seine Zimmertür trotz der Anwesenheit der Untermieter offen. Diesen Umstand ausnutzend und von Gretes hingebungsvollem Violinspiel im Wohnzimmer angelockt, kriecht Gregor aus dem Zimmer und wird von den ahnungslosen Anwesenden entdeckt. Aufgebracht beschweren sich die drei Untermieter über den unhygienischen Zustand der Wohnung und kündigen ihr Mietverhältnis stehenden Fußes. Am gleichen Abend hat die Familie nun endgültig genug vom Zusammenleben mit dem riesigen Insekt. Die sich bisher fürsorglich um Gregor kümmernde Schwester, die bisher Obligatorisches (wie die Reinigung des Zimmers oder die Fütterung) übernahm, äußert als erste den ausdrücklichen Wunsch, das Ungeziefer loszuwerden. Sie kann darin nicht länger ihren Bruder erkennen und bezeichnet ihn als „es“. Gregor beginnt daraufhin zu erkennen, dass er nicht länger erwünscht ist, und stirbt, völlig ausgemergelt, noch vor dem nächsten Sonnenaufgang. Am selben Tag weist der Vater, als Reaktion auf Gregors Tod, die Untermieter entschlossen aus der Wohnung.\nDie Erzählung endet mit einem gemeinsamen Familienausflug mit der Straßenbahn ins „sonnige Freie vor der Stadt“. In entspannter Aufbruchsstimmung spricht man von einem Neuanfang und baldigem Wohnungswechsel, und die Eltern erkennen in ihrer reif gewordenen Tochter eine aufblühende, junge Frau, auf der nun alle ihre zukünftigen Hoffnungen ruhen, und denken daran, „dass es nun Zeit werde, auch einen braven Mann für sie zu suchen.“\n\n\n== Figuren ==\n\n\n=== Gregor Samsa ===\nGregor Samsa, die Hauptperson der Verwandlung, ist ein Tuchhändler und Geschäftsreisender. Obwohl ihm sein Beruf verhasst ist, arbeitet er seit fünf Jahren, nämlich seit der Pleite seines Vaters, ohne Krankheit. So hofft er die Schulden der Familie abbezahlen zu können und Anerkennung innerhalb der Familie zu erlangen. Anfangs gelingt ihm dies auch, nach einiger Zeit stellte sich jedoch eine Gewohnheit ein und das Geld wird einfach hingenommen. Seine Schwester bleibt ihm jedoch im Vergleich zu seinen anderen Familienmitgliedern recht nahe und er möchte ihr ein Konservatorium bezahlen. Seine wenige Freizeit nutzt er für das Studieren von Fahrplänen, Laubsägearbeiten und das Lesen der Zeitung. Er beschreibt seine Mutter als fürsorglich und sanft, allerdings kann diese sich kaum in ihren Sohn einfühlen. Sie denkt, Gregor liebe seinen Beruf und lerne deshalb keine Partnerin kennen bzw. schränke deshalb seine Freizeit ein. Dabei verkennt sie jedoch seine wahren Motive. Als Gregor Samsa eines Morgens als Ungeziefer erwacht (wobei es sich innerhalb der Handlung um eine Tatsache handelt), verkehrt sich seine Rolle: Er wird vom Versorger zum Hilfsbedürftigen. Seine Andersartigkeit war jedoch vorher schon vorhanden, durch die Verwandlung wird sie nur offensichtlich. Während er zu Beginn noch mit seinen Mitmenschen kommunizieren kann und sich auch sonst, ausgenommen von seinem Körper, nur wenig verändert hat, schreitet die Verwandlung im Verlauf der Handlung voran. Der körperlichen Metamorphose folgt die psychische. Er beginnt seinen Körper zu beherrschen und empfindet Freude beim Klettern an den Wänden und an der Decke. Daneben ist der Blick aus dem Fenster ein wichtiger Zeitvertreib; da er in seiner Verfassung jedoch nicht mehr viel erkennen kann, erinnert ihn die Aussicht hauptsächlich an früher. In einer naiv-optimistischen Manier hofft Gregor lange Zeit auf eine Besserung, bis er diese Hoffnung schließlich aufgibt. Das unmenschliche Verhalten seiner Familie ihm gegenüber beschönigt Gregor zumeist. Zum Ende der Erzählung verwahrlost Gregor zusehends, er gibt die Körperpflege auf und nimmt keine Nahrung mehr zu sich. Nach einem Angriff des Vaters steckt ein verfaulter Apfel in seinem Rücken, der sich darauf entzündet und ihn in seiner Bewegungsfreiheit stark einschränkt. Als sein Zimmer jedoch zum Abstellraum verkommt und auch seine sonstige Pflege weiter nachlässt, regt sich Widerstand in Gregor. Am Ende stirbt Gregor Samsa abgemagert und verwahrlost.\n\n\n=== Vater ===\nDer Vater Gregor Samsas befindet sich nach einem wirtschaftlichen Misserfolg in Frührente, während Gregor dessen Schulden begleicht. Trotz seines vermutlich relativ jungen Alters bemüht er sich nicht darum, Arbeit zu finden. Direkt nach Gregors Verwandlung, jedoch bevor er davon erfährt, zeigt sich der Vater pragmatisch, um diesen aus seinem Zimmer zu „befreien“. Der Vater präsentiert sich Gregor bereits kurz nach der Verwandlung mit feindselig geballter Faust und tritt auch im weiteren Verlauf der Handlung immer wieder aggressiv und unterdrückerisch gegenüber Gregor auf. Dies ist auch der Grund für die häufige psychoanalytische und biographische Interpretation der Verwandlung. Ähnlich wie in anderen Werken Kafkas, beispielsweise Das Urteil, ist auch hier ein zentraler Vater-Sohn-Konflikt auszumachen, in dem der Vater dominant-aggressiv auftritt. So bombardiert der Vater Gregor beispielsweise mit Äpfeln und verwundet ihn schwer. Zwischenzeitlich besinnt er sich darauf, dass es sich bei Gregor um seinen Sohn handelt, und akzeptiert, einer „Familienpflicht“ folgend, die Anwesenheit des Ungeziefers. Nach der Aussage seiner Tochter, Gregor müsse beseitigt werden, stimmt er dieser jedoch zu und bekräftigt sie in ihrer Meinung. Nach Gregors Verwandlung nimmt er eine Arbeit bei einer Bank an, erhält eine Uniform und trägt wieder zur Versorgung der Familie bei.\n\n\n=== Mutter ===\nDie Mutter steht Gregor recht nahe und wird von ihm als fürsorglich und sanft beschrieben. Ihre Kenntnisse von Gregors Gefühlsleben und seiner Einstellung zu seiner Arbeit sind jedoch stark begrenzt: Sie vermutet, dass Gregor seine Arbeit sehr gemocht und er seine Freizeit deshalb stark beschränkt habe. Nach der Verwandlung ist sie besorgt und schwer erschüttert, traut sich jedoch nicht, Gregor anzusehen oder sich um ihn zu kümmern. Später, als sie sich etwas gefasst hat, möchte sie für Gregor sorgen, wird jedoch zunächst vom Vater und später vehement von der Schwester davon abgehalten. In der Familie nimmt sie insgesamt eine sehr untergeordnete abhängige Rolle ein. Die Mutter leidet unter Asthma, beginnt jedoch für ein Modegeschäft zu nähen und die Wäsche anderer Leute zu machen.\n\n\n=== Schwester – Grete Samsa ===\nDie jüngere Schwester Gregors, Grete Samsa, nahm bis zu Gregors Verwandlung keine bedeutende Rolle in der Familie ein, sie hatte jedoch ein gutes Verhältnis zu Gregor. Vor der Verwandlung galt sie bei den Eltern als nutzloses Mädchen und reifte im Verlauf der Erzählung dann zu einer selbstbewussten, heiratsfähigen Frau heran. Nach Gregors Verwandlung sieht sie die Möglichkeit, sich in der Familie unentbehrlich zu machen, und weiß diese geschickt zu nutzen. So beginnt sie die anfallenden Aufgaben rund um Gregor zu übernehmen und ihre Mutter von deren Erledigung abzuhalten. Insgesamt gibt es folgende Erklärungsansätze für ihr Verhalten:\n\nSie hofft auf eine Genesung Gregors, sodass er die Familie wieder versorgen kann.\nSie positioniert sich in der Familie.\nTeilweise könnte echte Nähe eine Rolle spielen, die dann aber abnimmt.\nSie formuliert als Erste, dass Gregor nicht mehr ihr Bruder und eine zu große Belastung für die Familie sei. Deshalb müsse er als ein Problem gesehen und beseitigt werden. Häufig wird eine biographische Parallele zu Franz Kafkas Schwester Ottla Kafka gedeutet, die ihm als Verbündete gegen den Vater gegolten habe, bis sie sich später gegen Kafka wandte.\n\n\n== Interpretationen ==\nWie die meisten Werke Kafkas, so weckt auch diese Erzählung die Neigung vieler Interpreten nach religiöser (Max Brod) oder psychologischer Auslegung. Besonders beliebt ist es, Die Verwandlung als Ausdruck von Kafkas Vater-Komplex zu deuten, so erstmals durch Charles Neider in The Frozen Sea (1948). Neben der psychologischen Deutung erfreuen sich auch soziologische Interpretationen einer großen Anhängerschaft, die in der Familie Samsa ein Abbild allgemeiner gesellschaftlicher Verhältnisse sehen.\nVladimir Nabokov weist derartige Interpretationen mit dem Argument zurück, sie würden der Kunst Kafkas nicht gerecht. Im Gegensatz dazu unternimmt er eine Interpretation, die sich am künstlerischen Detail orientiert, dabei jedoch sämtliche symbolischen und allegorischen Bedeutungsebenen kategorisch ausschließt. Gegen die populäre Vaterkomplextheorie führt er seine Beobachtung an, dass nicht so sehr der Vater, sondern vielmehr die Schwester als grausamste Figur der Erzählung zu gelten habe. Sie sei diejenige, die Gregor verrate. Als Thema der Erzählung bestimmt er den Existenzkampf des Künstlers in einer Gesellschaft von Spießern, die ihn schrittweise vernichtet. Zum Stil Kafkas schreibt Nabokov abschließend: „Die Durchsichtigkeit seines Stils betont den dunklen Reichtum seiner Phantasiewelt. Gegensatz und Einheitlichkeit, Stil und Dargestelltes, Darstellung und Fabel sind in vollkommener Weise ineinander verwoben.“\nGerhard Rieck (1999) wies darauf hin, dass Gregor und seine Schwester Grete ein für viele Texte Kafkas typisches Paar bilden, welches aus einer passiven, eher asketischen und einer aktiven, eher triebhaften Figur besteht. Solche eigentlich miteinander schwer vereinbare oder gar unversöhnliche, aber dennoch paarbildende Figuren prägen das Werk von Beschreibung eines Kampfes an (z. B. Ich und Bekannter, Beter und Dicker) und erscheinen auch in Das Urteil (Georg und sein Petersburger Freund), in allen drei Romanen (z. B. im Verschollenen: Robinson und Delamarche) sowie u. a. in den Erzählungen Ein Landarzt (Landarzt und Pferdeknecht) und Ein Hungerkünstler (Hungerkünstler und Panther). Rieck deutet diese Paare als Anteile einer einzigen Person (daher auch die Fast-Identität der Namen Gregor und Grete), in letzter Konsequenz als die zwei bestimmenden Anteile der Autorpersönlichkeit, und er sieht sowohl im Leben Kafkas als auch in seinem Werk die Beschreibung des Kampfes zwischen diesen Anteilen.\nReiner Stach argumentierte 2004, Die Verwandlung bedürfe keiner stützenden Kommentare, sie wirke und überzeuge ganz aus sich selbst, scheine in sich geschlossen, ja vollkommen. In den Kanon der Weltliteratur wäre sie zweifellos auch dann aufgenommen worden, wenn wir über den Autor überhaupt nichts wüssten.\nLaut Peter-André Alt (2005) wird die Gestalt des Ungeziefers zum drastischen Ausdruck der von Deprivation geprägten Existenz Gregor Samsas. Reduziert auf die Erfüllung seiner beruflichen Pflichten, ängstlich um sein Fortkommen bemüht, gepeinigt von der Angst vor geschäftlichen Fehlern, sei er die Kreatur eines funktionalistischen Erwerbslebens.\nFür Oliver Jahraus (2006) ist Die Verwandlung „vor allem eine komplexe Metapher für das gestörte Verhältnis des Individuums im Machtapparat der Familie“. Die gesellschaftlich wirksamen Machtstrukturen seien in der Familie institutionalisiert und produzierten Ausgrenzung und pathologische Begehrensstrukturen bei Individuen wie Gregor, dessen sexuelles Begehren im familiären Rahmen steckenbliebe. Dabei sei er nicht nur Opfer, sondern auch Agent, so dass Gregors Tod für die Schwester eine Befreiung aus der „inzestuös wirkenden Macht des Bruders“ bedeute.\nRalf Sudau vertrat 2007 die Auffassung, dass die Motive der Selbstverleugnung und Realitätsverdrängung besondere Beachtung verdienen. Früher habe Gregor Selbstverzicht geübt und sei stolz gewesen, der Familie ein gesichertes, ja müßiggängerisches Dasein zu ermöglichen. Als er nach seiner Verwandlung in die Lage geraten sei, nun selbst Aufmerksamkeit und Fürsorge in Anspruch nehmen und zum Schmarotzer werden zu müssen, wolle er diese neue Rolle vor sich selbst nicht zugeben und sich nicht von der Behandlung durch seine Familie enttäuschen lassen, die nach und nach achtlos und sogar feindselig werde. Selbstverleugnend verberge Gregor seine ekelerregende Gestalt unter dem Kanapee, und selbstverneinend hungere er sich aus dieser Welt, dem mehr oder weniger unverhohlenen Wunsch der Familie gehorchend. Denn seine allmähliche Auszehrung und Selbstreduktion habe durchaus den Charakter eines (von Seiten Gregors unbewussten und erfolglosen, von Seiten der Familie unverstandenen oder ignorierten) tödlichen Hungerstreiks. Sudau (S. 163 ff.) gibt außerdem eine Auswahl von Interpretatoren der Verwandlung (u. a. Beicken, Sokel, Sautermeister und Schwarz). Danach erscheint die Erzählung als Bild für eine krankheitsbedingte Aussätzigkeit, für eine Flucht in die Krankheit oder den Ausbruch eines neurotischen Symptoms, als Abbild einer vom Beruf entstellten Existenz oder als entlarvende Inszenierung, welche die fassadenhafte Oberflächlichkeit alltäglicher Lebensverhältnisse aufbricht und ihren inhumanen Kern bloßstellt. Er führt weiter aus, dass Kafkas Darstellungsstil einerseits von einem eigentümlichen Ineinander von Realismus und Phantastik, von Weltsinn, Vernunft und Beobachtungsschärfe geprägt sei, andererseits von Aberwitz, Absonderlichkeit, Abwegigkeit. Er weist auch auf die grotesken und tragikomischen, stummfilmartigen Elemente hin.\nDie Erzählung werde auch in der Forschung häufig als unschlüssig angesehen, und das zu Unrecht, legte Fernando Bermejo-Rubio (2012) dar und leitet seinen Interpretationsansatz daraus her, dass in Die Verwandlung die Beschreibungen von Gregor und seinem familiären Umfeld einander widersprechen. Diametral entgegengesetzte Versionen gibt es von Gregors Rücken, von seiner Stimme, davon, ob er krank ist oder in Verwandlung begriffen, ob er träumt oder nicht, welche Behandlung er verdient, von seinem moralischen Standpunkt (falsche Vorwürfe durch Grete) und davon, ob die Familie unbescholten ist oder nicht. Bermejo-Rubio hebt hervor, dass Kafka 1915 verfügt hat, es solle keine Abbildung von Gregor geben. Er argumentiert, dass für Kafkas Projekt gerade die Abwesenheit eines visuellen Eindrucks wesentlich sei, denn wer Gregor abbilde, mache sich damit zum allwissenden Erzähler. Kafka habe es auch deshalb nicht gewollt, weil der Leser durch eine Abbildung voreingenommen werde, bevor der eigene Leseprozess in Gang gekommen sei. Dass die Beschreibungen nicht miteinander vereinbar sind, weise darauf hin, dass der Aussage im Eröffnungssatz nicht getraut werden könne. Schlüssig werde die Erzählung, wenn man diesem ersten Satz nicht auf den Leim gehe, sondern Gregor weiterhin als einen Menschen sehe, und zwar als ein Opfer in einem Prozess starker Herabsetzung.\nFür Volker Drüke (2013) ist die „entscheidende Verwandlung in dieser Erzählung […] die der Grete“. Sie sei die Figur, welcher der Titel gelte. Gregors Verwandlung folgten „ein Dahinsiechen und schließlich der Tod“ – Grete hingegen sei durch die neuen familiären Umstände gereift und habe Verantwortung übernommen. Am Ende – nach dem Tod des Bruders – bemerken auch die Eltern, dass ihre „immer lebhafter“ werdende Tochter „zu einem schönen und üppigen Mädchen aufgeblüht war“, für das die Eltern nun auch einen Partner suchen wollen. Gretes Übergang, ihre Verwandlung vom Mädchen zur Frau ist aus dieser Sicht das subtextuelle Thema dieser Erzählung.\nChristian Neumann (2023) betrachtet Gregor Samsas Verwandlung als vielfach determinierte Metapher. Sie stehe für sein in Routine erstarrtes fremdbestimmtes Leben, für Entfremdung von sich selbst und von seiner Familie, für Isolation und gestörte Kommunikation, für Körperekel und Nichtigkeit sowie für tabuisierte, als schmutzig empfundene sexuelle Begierden und sei zugleich ein Befreiungsversuch aus dieser Verstrickung, der allerdings, da er autonom vom Körper gegen Gregors bewussten Willen in Szene gesetzt wird, in die Selbstzerstörung führe. Die mit der Verinnerlichung familiärer Machtstrukturen verbundenen psychischen Prozesse hätten zur Ausprägung eines erdrückenden Schuldgefühls geführt, dessen körperlicher Ausdruck das überdimensionierte Ungeziefer sei. Letztlich sei Die Verwandlung die Geschichte einer sukzessiven Verdinglichung, in deren Verlauf aus einem entfremdeten Menschen zunächst ein Tier und dann ein wertloses Ding werde, das am Ende einfach auf den Müll gekehrt wird.\n\n\n== Rezeption ==\nLaut Hermann Wiegmann 2005 ist Die Verwandlung „wohl die bekannteste und auch wohl am meisten zitierte Erzählung Kafkas“. Auch in der Popkultur gibt es zahlreiche Verweise auf die Erzählung. So findet sich der Protagonist im Namen der Bands Gregor Samsa und Samsas Traum wieder. Der Komponist Philip Glass nimmt Bezug mit seinen Klavierwerken Metamorphosis. Auch Filme und Zeichentrickserien verweisen auf Die Verwandlung, etwa mehrere Episoden der Simpsons. Der erste Satz der Erzählung gewann 2007 den zweiten Platz im Wettbewerb „Der schönste erste Satz“. Die Kurzgeschichte Samsa in Love (in der Erzählsammlung Von Männern, die keine Frauen haben) von Haruki Murakami spielt mit Gregors Rückverwandlung von einem Käfer in einen Menschen.\n\n\n== Analyse ==\n\n\n=== Struktur der Erzählung ===\nEs lässt sich folgende Dreiteilung erkennen:\n\nErwachen und Erkenntnis der Verwandlung: Es ist das Ende von Gregors menschlicher und beruflicher Existenz (Auseinandersetzung mit Gregors Lebensweise; Verhältnis zu seinem Beruf als Handlungsreisender/Vertreter; Verbindung zwischen Eltern und Beruf; Reaktion der Familie auf die Verwandlung).\nZusammenleben mit dem „Ungeziefer“: Phase, in der das „Ungeziefer“ in der Familie eingeschlossen ist (Beziehung zu den einzelnen Familienangehörigen, insbesondere zur Schwester).\nAllmähliches Sterben und Tod Gregors: Interesse der Familie an Gregor schwindet (Unabhängigkeit der Familie); körperlicher Niedergang und Tod.\nDie Zahl „drei“ tritt neben der Dreiteilung noch mehrfach auf: So gibt es drei Zimmerherren, drei Zimmertüren, drei Diener, und bevor Gregor stirbt, schlägt die Turmuhr die dritte Morgenstunde. Nach seinem Tod gibt es drei Familienmitglieder und diese schreiben drei Briefe.\n\n\n=== Stil und Form ===\nDas Ungeheuerliche wird detailliert und sachlich, fast im Stile eines nüchternen Tatsachenberichts beschrieben. Die emotionslose Erzählweise und der Inhalt des Erzählten bilden einen scharfen Kontrast, der dem Unmöglichen die Qualität des Selbstverständlichen und Alltäglichen verleiht. Gerade diese Kombination von bizarrem Geschehen und scheinbar trockenem Realismus der sprachlichen Darstellung machen die besondere Wirkung der Erzählung aus.\nDie Novelle wird von der Perspektive des Protagonisten bestimmt, das heißt, die fiktionale Wirklichkeit wird durch Gregor reflektiert dargestellt. Die Person des Erzählers selbst tritt erst nach dem Tode Gregors zu Tage.\nIn jedem der drei Kapitel bricht Gregor einmal aus seinem Zimmer aus. Jedes Kapitel endet mit einer neuen Verwundung bzw. seelischen Kränkung bis hin zu seinem Tod. Diese Struktur unterstreicht den Prozess seiner allmählichen Isolierung. Dabei geht Gregors Niedergang mit dem Aufstieg der restlichen Familie einher. Beides verläuft parallel und bedingt sich gegenseitig. Sukzessiv wird dargestellt, wie eine fragwürdige, fragile Existenz untergeht, während eine vitale Physis überlebt, ähnlich wie in  Das Urteil und in Ein Hungerkünstler.\n\n\n=== Das Motiv der Verwandlung ===\nDie Unbedingtheit des Käfermotivs in seiner phantastischen Irrealität wird von allen als Gefährdung der Alltagswirklichkeit empfunden. Die Transformation in ein Ungeziefer geschieht übergangslos als „absoluter Anfang“: Die Sphäre der Alltagsrealität wird unmittelbar mit jener des Surrealen konfrontiert. Trotz seiner Verwandlung behält Gregor ein intaktes Identitätsgefühl, auch wenn sich seine äußere Lebensweise ins Tierische verändert. Die übliche radikale Trennung zwischen Mensch und Tier ist damit teilweise aufgehoben.\nNicht nur Gregors Verwandlung an sich ist ungewöhnlich, auch seine Reaktion darauf und die seiner Umgebung sind es. Daraus resultiert, dass das Käfermotiv zum alles bestimmenden Element der Erzählung und die gesamte Welt der Verwandlung eine Ungezieferwelt wird. Durch die Selbstdefinition über die Fremdwahrnehmung der „Anderen“, der Familie, wird Gregors Selbst zum absolut Fremden. Tatsächlich besteht die so genannte Verwandlung nur in einer radikalen Verschärfung der vorher bestehenden Umstände, deren Umkehrung nur scheinbar ist. Gregor und allen anderen fehlt die Einsicht in das, was ihm widerfahren ist: nichts Neues. Das heißt, die Verwandlung macht nur sichtbar, was ohnehin vorhanden war. Ekel und Abscheu sind die Verschärfung der Demütigung und Erniedrigung, die Gregor immer schon erleiden musste, bisher aber unausgesprochen blieb: Die Eltern ignorieren Gregors inneren Konflikt und seine Entmenschlichung durch die Arbeit im Dienst der Familie, und Gregor selbst hält seine Bereitschaft zur Selbstverleugnung für eine moralische Notwendigkeit. Betrug und Selbstbetrug gehen sogar noch weiter, da die Eltern tatsächlich gar nicht mehr auf Gregors Unterstützung angewiesen sind, weil sie inzwischen über genügend Ersparnisse verfügen – die sie ihrem Sohn bis dahin allerdings verheimlicht haben. Erst in Gregors entstellender Metamorphose zum Ungeziefer wird er als Opfer sichtbar. Und auch seine angestrebte Befreiung, die eine Revolte gegen Chef und Vater zugleich hätte sein müssen, gelingt erst, als sie gar keine mehr ist: im Moment der Verwandlung.\nDie Schriftstellerin Katja Lange-Müller bezweifelte in einem Artikel der Süddeutschen Zeitung, dass es sinnvoll sei, bei dem „Ungeziefer“, in das sich Gregor Samsa verwandelt hatte, von einem Käfer zu sprechen. Stattdessen führt sie eine Reihe von Argumenten dafür auf, dass Kafka eher an eine Kakerlake gedacht habe.\n\n\n=== Symbole ===\nFenster in Gregors Zimmer\nVerbindung zur Außenwelt\nBild der Dame mit Pelz\nErotisches Erlebnis für Gregor als Reisender (nur wenig Kontakt zu Frauen), möglicherweise auch Anspielung auf Sacher-Masochs Novelle Venus im Pelz\nZimmer in der Wohnung der Familie Samsa\nAm Anfang ist jeder Person eine Tür zugeordnet (drei Türen – drei Personen).\nGregors Zimmer\nKreuzung für die Familie, da alle Zimmer der Personen in sein Zimmer führen\nGregors Zimmertür\nBarriere zwischen Gregor und seiner Familie; Schutz vor dem angreifenden Vater\nSchlüssel\nKontrolle über die Tür und damit den Kontakt Gregors zum Rest der Familie; wechselt von innen nach außen.\nGregors Zimmer ist der Mittelpunkt.\nJedes Zimmer hat eine Tür zu seinem Zimmer; er ist der Versorger der Familie.\nGregors Zimmer als Festung und Gefängnis\nIm ersten Abschnitt sind die Familie und der Prokurist aus dem Zimmer ausgesperrt, ab dem zweiten Abschnitt ist Gregor immer wieder in seinem Zimmer eingesperrt.\nWaffen des Vaters (Stock, Zeitung, Äpfel)\nGewalt gegen Gregor. Einer der geworfenen Äpfel verletzt Gregor, nicht zuletzt führt auch die durch den Apfel verursachte Wunde zum Tod. Im  Apfel kann eine Reminiszenz an den biblischen „Paradiesapfel“ und damit an die Vorstellung von Erbsünde, wie sie zu Zeiten Kafkas üblich war, gesehen werden. Dafür spricht: Die Äpfel werden vom Vater geworfen, einer dringt tief in ihn ein, Gregor kann nichts gegen ihn tun. Was er mit ihm „ererbt“ hat, lässt ihn verderben.\nNahrung\nDer Käfer Gregor mag keine menschliche Nahrung zu sich nehmen und lehnt mehr und mehr auch seine Tiernahrung ab, was zu völliger Abmagerung und schließlich zum Tode führt.\nGestörte Kommunikation\nGregor wird aufgrund seiner Käferstimme von der Familie nicht verstanden, kann aber deren Worte verstehen.\nStraußenfeder am Hut der Bedienerin\nDie Straußenfeder ist ein ägyptisches Symbol für Gerechtigkeit/Wahrheit; die ungeschönte Beschreibung/Bezeichnung Gregors durch die Bedienerin (zum Ärger des Vaters, der erst versucht, diese Sicht zu gewinnen).\nSonne am Ende der Erzählung\nNeubeginn der Familie\nVokale Assoziation\nDie Worte Samsa und Kafka klingen ähnlich, obwohl Kafka selbst behauptete, dass hier keine gewollte Konsonanz vorliege.\nKanapee\nDer Käfer Gregor versteckt sich immer wieder unter dem Kanapee und nutzt dieses als eine Art Rückzugsort vor seiner Familie. Es symbolisiert Gregors völlige und endgültige Isolation von seinem Vater (der Familie) und der Gesellschaft.\n\n\n=== Die Wohnung als Ort der Handlung ===\nDie Wohnung der Samsas ähnelt auffällig der Wohnung der Familie Kafka in der damaligen Prager Niklasstraße 36 (im Zweiten Weltkrieg zerstört). Hartmut Binder hat hierzu eine Abbildung mit dem aufbereiteten Grundriss der Kafka’schen Wohnung erstellt, woraus sich ergibt, dass zwar die Nutzung der einzelnen Zimmer variiert, deren Anordnung aber genau übernommen wurde.\n\n\n== Bezug zu anderen Kafka-Schriften ==\nAuch Die Verwandlung kann im Zusammenhang der Themen von Kafkas Gesamtschaffen interpretiert werden. Der Vergleich eines Menschen mit Ungeziefer stammt aus der Schmährede seines Vaters Hermann Kafka gegenüber dem Freund seines Sohnes, dem jüdischen Schauspieler Jizchak Löwy, was Kafka in seinem Brief an den Vater thematisiert hat. Die tatsächliche Verwandlung in ein Insekt wird bereits in dem Frühwerk Hochzeitsvorbereitungen auf dem Lande als Wunschgedanke des lustlosen Bräutigams Raban aufgegriffen, der so seinen ungeliebten gesellschaftlichen Pflichten entgehen möchte.\nDie Verwandlung selbst markiert den Beginn einer ganzen Serie von denkenden, sprechenden und leidenden Tieren. Siehe unter anderem Ein Bericht für eine Akademie, Der Bau und Eine Kreuzung.\nEin enger Bezug besteht zur Kafka-Novelle Das Urteil. Beide Werke entstanden im Herbst 1912. Schon die Namensähnlichkeit Gregor und Georg ist auffällig. Im Mittelpunkt steht jeweils ein Sohn, der sich voller Pflichterfüllung bemüht, für das Wohl der Familie bzw. des Vaters zu arbeiten. Im Fall der Verwandlung erträgt der Protagonist dieses Los irgendwann nicht mehr und entzieht sich ihm unbewusst. Im Urteil agiert der Sohn zwar erfolgreich, aber nicht im Sinne des Vaters. Beide Söhne werden von Familienmitgliedern offen oder indirekt zum Selbstmord aufgefordert und sterben.\n\n\n== Adaptionen ==\n\n\n=== Verfilmungen (Auswahl) ===\n1975 – Die Verwandlung, 55 Minuten, Regie Jan Němec\n1978 – The Metamorphosis of Mr. Samsa, 10 Minuten, Regie: Caroline Leaf (Animationsfilm)\n1993 – The Metamorphosis of Franz Kafka, 30 Minuten, Regie: Carlos Atanes (Kurzfilm)\n2002 – Prevraschenje, 84 Minuten, Regie: Valeri Fokin\n2015 – Die Verwandlung, 20 Minuten, Regie: Igor Plischke\n\n\n=== Oper ===\n1986 – Paul-Heinz Dittrich: Die Verwandlung\n\n\n=== Comics ===\n2003 – Peter Kuper: The metamorphosis\n2007 – Robert Crumb und David Zaine Mairowitz: Kafka\n2010 – Eric Corbeyran und Richard Horne: Die Verwandlung\n\n\n=== Bildhauerei ===\n2015 – Kafka-Gedenkstein von Urs Lüthi (Bronze, 36 × 15 × 15 cm)\n\n\n=== Lieder ===\n2018 – Danger Dan: Die Verwandlung in Reflexionen aus dem beschönigten Leben\n\n\n== Literatur ==\n\n\n=== Wichtige Ausgaben ===\nErstdruck: Die Verwandlung. In: Die Weißen Blätter. Eine Monatsschrift. Hrsg. von René Schickele. Jg. 2 (1915), H. 10 (Oktober), S. 1177–1230.\nReihe: Der Jüngste Tag, Verlag Kurt Wolff, Leipzig 1916, Schutzumschlagillustration von Ottomar Starke.\nSämtliche Erzählungen. Herausgegeben von Paul Raabe. Fischer-Taschenbuch-Verlag, Frankfurt am Main und Hamburg 1970, ISBN 3-596-21078-X.\nDrucke zu Lebzeiten. Herausgegeben von Wolf Kittler, Hans-Gerd Koch und Gerhard Neumann, Fischer Verlag, Frankfurt am Main 1996, S. 113–200.\nDie Erzählungen. Originalfassung. Herausgegeben von Roger Hermes. Fischer Verlag, 1997, ISBN 3-596-13270-3.\nDie Verwandlung. Mit einem Kommentar von Heribert Kuhn. Suhrkamp Verlag, Frankfurt am Main 1999, ISBN 978-3-518-18813-2 (= Suhrkamp BasisBibliothek Nr. 13: Text und Kommentar).\n\n\n=== Künstlerische Ausgaben ===\nDie Verwandlung. Mit den Zeichnungen von Fritz Huhnen. Herausgegeben vom Krefelder Kunstverein. Druckerei Düsselberg, Krefeld 1980. Einmalige Auflage von 1000 nummerierten Exemplaren.\nDie Verwandlung. Herausgegeben und mit einem Nachwort versehen von Kurt Drawert. C.H.Beck, München 2014, ISBN 978-3-406-65992-8.\n\n\n=== Sekundärliteratur ===\nUlf Abraham: Franz Kafka: Die Verwandlung. Diesterweg, Frankfurt am Main 1992, ISBN 3-425-06172-0.\nPeter-André Alt: Franz Kafka: Der ewige Sohn. Eine Biographie. C.H. Beck, München 2005, ISBN 3-406-53441-4.\nPeter Beicken: Franz Kafka: Die Verwandlung. Erläuterungen und Dokumente. Reclam, Stuttgart 1983, ISBN 3-15-008155-6.\nHartmut Binder: Kafkas „Verwandlung“ : Entstehung, Deutung, Wirkung. Stroemfeld: Frankfurt am Main, Basel 2004, ISBN 3-87877-855-4.\nWilhelm Große: Franz Kafka: Die Verwandlung. Lektüreschlüssel. Reclam, Stuttgart 2004, ISBN 3-15-015342-5.\nOliver Jahraus: Kafka. Lesen, Schreiben, Machtapparate. Reclam Verlag, Stuttgart 2006, ISBN 978-3150106167.\nVolker Krischel: Franz Kafka: Die Verwandlung. Textanalyse und Interpretation: Königs Erläuterungen. Band 432, C. Bange, Hollfeld 2011, ISBN 978-3-8044-1941-4.\nChristian Neumann: Agonie des Lebendigen: „Die Verwandlung“. In: ders.: Das Opfer der Lebendigkeit. Devitalisierung und Melancholie im Erzählwerk Theodor Storms, Thomas Manns und Franz Kafkas. Königshausen und Neumann, Würzburg 2023, ISBN 978-3-8260-7790-6, S. 280–302.\nJoachim Pfeiffer: Franz Kafka: Die Verwandlung/Brief an den Vater. Oldenbourg, München 1998, ISBN 978-3-637-88691-9.\nSandra Poppe: Die Verwandlung. In: Manfred Engel, Bernd Auerochs (Hrsg.): Kafka-Handbuch. Leben – Werk – Wirkung. Metzler, Stuttgart, Weimar 2010, ISBN 978-3-476-02167-0, S. 164–174.\nGerhard Rieck: Kafka konkret – das Trauma ein Leben. Wiederholungsmotive im Werk als Grundlage einer psychologischen Deutung. Königshausen&Neumann, Würzburg 1999, ISBN 978-3-8260-1623-3.\nEwald Rösch (Hrsg.): Franz Kafka: Die Verwandlung. (Nachwort, Kommentare, Stellenerklärungen, Zeittafel und Bibliographie), 2. Auflage, Goldmann Taschenbuch 7665, München 1999, ISBN 978-3-442-07665-9.\nReiner Stach: Kafka. Die Jahre der Entscheidungen. S. Fischer, Frankfurt am Main 2004, ISBN 3-596-16187-8.\nReiner Stach: Ist das Kafka? 99 Fundstücke. S. Fischer Verlag, Frankfurt am Main 2012, ISBN 978-3-10-075135-5.\nCerstin Urban: Franz Kafka: Erzählungen I. In: Königs Erläuterungen und Materialien. Band 279, Bange, Hollfeld 2005, ISBN 978-3-8044-1726-7.\n\n\n== Weblinks ==\n\nDie Verwandlung bei Zeno.org.\nDie Verwandlung im Project Gutenberg\nDigitalisat.  Projekt Gutenberg (deutsch).\nDie Verwandlung als kostenloses Hörbuch (Aufnahme des Internetprojekts Librivox)\nDie Verwandlung: Inhalt und Charakterisierungen\n\n\n== Einzelnachweise ==",
+              "fullurl": "https://de.wikipedia.org/wiki/Die_Verwandlung",
+              "lastrevid": 273285814,
+              "length": 42324,
+              "ns": 0,
+              "pageid": 4919467,
+              "pagelanguage": "de",
+              "pagelanguagedir": "ltr",
+              "pagelanguagehtmlcode": "de",
+              "title": "Die Verwandlung",
+              "touched": "2026-12-22T13:55:34Z"
+            }
+          ]
+        }
+      },
+      "params": {
+        "action": "query",
+        "explaintext": "1",
+        "exsectionformat": "wiki",
+        "format": "json",
+        "formatversion": "2",
+        "inprop": "url",
+        "prop": "extracts|info",
+        "redirects": "1",
+        "titles": "Die Verwandlung"
+      },
+      "url": "https://de.wikipedia.org/w/api.php"
     }
   ],
   "source": "live Wikidata and Open Library answers for book_works::tests, recorded by record_books_fixture"
