@@ -172,10 +172,16 @@ struct ClientTests {
             let fixture = try! Fixture(name)
             return (fixture.status, fixture.body)
         }
+        let pairAnswer = try #require(try JSONSerialization.jsonObject(with: Fixture("pair").body) as? [String: Any])
+        var me = try #require(pairAnswer["me"] as? [String: Any])
+        me["remote_url"] = "https://media.example.org"
+        let named = json(me)
         let polls = Counter()
         let session = StubProtocol.session("device-login") { request in
             switch request.url?.path {
             case "/api/v1/discovery": return raw("discovery")
+            // The approval names no address from outside, so it is asked for (#37).
+            case "/api/v1/me": return (200, named)
             case "/api/v1/auth/device-requests": return raw("device_request")
             default:
                 return raw(["device_request_pending", "device_request_approved", "device_request_gone"][min(polls.next(), 2)])
@@ -191,6 +197,7 @@ struct ClientTests {
             Issue.record("expected approval"); return
         }
         #expect(stored.token.hasPrefix("smd_") && stored.accountName == "Daniel" && stored.serverId == info.serverId)
+        #expect(stored.remoteURL == URL(string: "https://media.example.org"))
         #expect(try await DeviceLogin.poll(server: server, info: info, request: request, session: session) == .expired)
         let seen = StubProtocol.requests("device-login")
         let ask = try #require(seen.first { $0.httpMethod == "POST" })
@@ -245,7 +252,7 @@ struct ClientTests {
         #expect(stored.serverId == info.serverId)
         #expect(stored.token == "smd_<device-token>")
         #expect(stored.accountName == "Daniel")
-        let body = try #require(StubProtocol.requests("pair").last?.httpBody)
+        let body = try #require(StubProtocol.requests("pair").last { $0.httpMethod == "POST" }?.httpBody)
         let sent = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
         #expect(sent["code"] as? String == "abcd-efgh")
         #expect(sent["device_name"] as? String == "MacBook")
@@ -255,6 +262,56 @@ struct ClientTests {
             _ = try await Pairing.pair(server: server, method: .code("x"), deviceName: "M", platform: "macos",
                                        expectedServerId: "other", session: session)
         }
+    }
+
+    /// #37: a device paired from outside knows the address from the first start.
+    @Test func pairingKeepsTheAddressFromOutside() async throws {
+        let discovery = try Fixture("discovery").body
+        let paired = try Fixture("pair").body
+        let answer = try #require(try JSONSerialization.jsonObject(with: paired) as? [String: Any])
+        var me = try #require(answer["me"] as? [String: Any])
+        me["remote_url"] = "https://media.example.org"
+        let named = json(me)
+        let session = StubProtocol.session("pair-remote") { request in
+            switch request.url?.path {
+            case "/api/v1/discovery": (200, discovery)
+            case "/api/v1/me": (200, named)
+            default: (201, paired)
+            }
+        }
+        let stored = try await Pairing.pair(
+            server: server, method: .code("x"), deviceName: "M", platform: "ios", session: session
+        )
+        #expect(stored.remoteURL == URL(string: "https://media.example.org"))
+        let asked = try #require(StubProtocol.requests("pair-remote").last)
+        #expect(asked.url?.path == "/api/v1/me")
+        #expect(asked.value(forHTTPHeaderField: "Authorization") == "Bearer \(stored.token)")
+
+        // The pairing answer names it already: no second question.
+        var complete = answer
+        complete["me"] = me
+        let both = json(complete)
+        let short = StubProtocol.session("pair-remote-named") { request in
+            request.url?.path == "/api/v1/discovery" ? (200, discovery) : (201, both)
+        }
+        let direct = try await Pairing.pair(
+            server: server, method: .code("x"), deviceName: "M", platform: "ios", session: short
+        )
+        #expect(direct.remoteURL == stored.remoteURL)
+        #expect(StubProtocol.requests("pair-remote-named").count == 2)
+
+        // A failing `/me` does not fail the pairing.
+        let broken = StubProtocol.session("pair-remote-broken") { request in
+            switch request.url?.path {
+            case "/api/v1/discovery": (200, discovery)
+            case "/api/v1/me": (500, Data())
+            default: (201, paired)
+            }
+        }
+        let plain = try await Pairing.pair(
+            server: server, method: .code("x"), deviceName: "M", platform: "ios", session: broken
+        )
+        #expect(plain.remoteURL == nil && plain.token == stored.token)
     }
 
     @Test func linksFromTheWeb() throws {
@@ -305,6 +362,17 @@ struct ClientTests {
         #expect(try store.load() == server)
         try store.clear()
         #expect(try store.load() == nil)
+    }
+
+    /// #43: the search says so when nothing shows up, without ending. No browsing here.
+    @Test @MainActor func aSearchWithoutAFindSaysSoAfterAWhile() async throws {
+        let browser = ServerBrowser()
+        #expect(!browser.nothingFound)
+        browser.wait(.milliseconds(1))
+        for _ in 0..<500 where !browser.nothingFound { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(browser.nothingFound)
+        browser.stop()
+        #expect(!browser.nothingFound)
     }
 
     @Test func bonjourEndpointsBecomeHTTPURLs() {

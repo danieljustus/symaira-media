@@ -3,6 +3,10 @@ services:
   symmedia:
     image: symmedia:latest
     restart: unless-stopped
+    # Bonjour: in Docker's bridge network (the default below) the apps do not find the server by
+    # themselves; you type its address once. On Linux, host networking makes it show up: remove
+    # the `ports:` block and uncomment the next line. Docker on a Mac cannot announce either way.
+    # network_mode: host
     ports:
       - "8484:8484"
       # Built-in torrent engine (M2b): port for peers, as set under Erwerb (default 6881).
@@ -10,6 +14,10 @@ services:
     environment:
       # Optional: video transcodes at the same time (default 1 on Linux, see spike S2).
       # SYMMEDIA_MAX_VIDEO_TRANSCODES: "2"
+      # Bonjour: "off" switches it off; the IP names the address to announce when the server has
+      # several networks.
+      # SYMMEDIA_ANNOUNCE: "off"
+      # SYMMEDIA_ANNOUNCE_IP: "192.0.2.10"
       TZ: Europe/Berlin
     volumes:
       - symmedia-data:/data        # database and backups

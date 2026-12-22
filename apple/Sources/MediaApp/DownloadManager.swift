@@ -324,6 +324,7 @@ public final class DownloadManager {
         switch error as? APIError {
         case let .server(_, code, _)?: message = AppModel.text(forCode: code)
         case .transport?: message = L("The server cannot be reached.")
+        case .loginWall?: message = AppModel.text(forCode: "login_wall")
         default: message = L("The download failed.")
         }
         fail(id, message: message)

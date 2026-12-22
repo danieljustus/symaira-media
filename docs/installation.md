@@ -96,9 +96,24 @@ E-Books (EPUB, PDF) gehören in `Bücher`, Hörbücher (M4B, M4A, MP3, AAC, Ogg,
 
 Der Server meldet sich im lokalen Netz als `_symmedia._tcp` an, damit die Apps ihn ohne Adresse finden. Den Namen, unter dem er erscheint, legst du unter Server fest; die Bonjour-Anzeige übernimmt ihn nach dem nächsten Start. Bonjour reicht nur so weit wie das lokale Netz:
 
-- **Docker unter Linux:** Im üblichen Bridge-Netz sehen die Apps die Anzeige nicht. Mit `network_mode: host` in der Compose-Datei (dann ohne `ports:`) sind sie sichtbar. Sonst gibst du in der App die Adresse ein, etwa `http://192.168.1.10:8484`.
+- **Docker unter Linux:** Im üblichen Bridge-Netz (so ist `deploy/compose.yaml` voreingestellt) bleibt die Anzeige im Netz des Containers, die Apps finden den Server nicht. Mit `network_mode: host` sind sie sichtbar: in der Compose-Datei die Zeile einkommentieren und den Block `ports:` entfernen. Der Server lauscht dann direkt auf Port 8484 des Rechners; eine Firewall muss 8484/TCP und 5353/UDP (mDNS) im Heimnetz durchlassen.
+- **Docker auf dem Mac** (Docker Desktop, OrbStack, Colima) kann sich nicht anmelden, auch nicht mit `network_mode: host`, weil Docker dort in einer virtuellen Maschine läuft. Der unterstützte Weg ist die [Mac-App](#mac-symaira-media-server); sonst gibst du in den Apps die Adresse ein.
+- Läuft der Server in einem Container-Netz, steht beim Start einmal im Protokoll: `bonjour: running in a container network, apps in the LAN will not find this server; use host networking or enter the address`. Die Erkennung schätzt nach den Netzschnittstellen und den üblichen Docker-Adressen; bei eigenen Docker-Netzen kann der Hinweis fehlen.
+- **Ohne Anzeige** gibst du in der App die Adresse ein, etwa `http://192.0.2.10:8484` mit der Adresse deines Rechners. Findet die App nach ein paar Sekunden nichts, sagt sie das und sucht weiter.
+- **Anzeige vom Host aus,** wenn das Bridge-Netz bleiben soll: Der Rechner, auf dem Docker läuft, kann den veröffentlichten Port selbst anmelden. Auf dem Mac, solange der Befehl läuft: `dns-sd -R "Symaira Media" _symmedia._tcp local 8484`. Unter Linux mit Avahi als Datei `/etc/avahi/services/symmedia.service`:
+
+  ```xml
+  <?xml version="1.0" standalone="no"?>
+  <!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+  <service-group>
+    <name>Symaira Media</name>
+    <service><type>_symmedia._tcp</type><port>8484</port></service>
+  </service-group>
+  ```
+
+- **Mehrere Netze:** `SYMMEDIA_ANNOUNCE_IP=192.0.2.10` (oder `--announce-ip`) meldet genau diese Adresse. Sie muss zum Netz einer Schnittstelle gehören, die der Server sieht; in Docker also nur mit `network_mode: host`. Eine ungültige Angabe steht einmal im Protokoll, der Server meldet dann seine Schnittstellen-Adressen.
 - **Lauscht der Server nur auf `127.0.0.1`,** meldet er sich nicht an, weil ihn ohnehin kein anderes Gerät erreicht.
-- **Ausschalten:** `SYMMEDIA_NO_MDNS=true` (oder `--no-mdns`).
+- **Ausschalten:** `SYMMEDIA_ANNOUNCE=off` (oder `SYMMEDIA_NO_MDNS=true`, `--no-mdns`).
 
 ## Apps koppeln
 
@@ -119,14 +134,24 @@ Ohne Server zeigt „Demo starten“ auf dem Verbinden-Bildschirm Bibliothek, Wi
 
 ## Zugriff von unterwegs
 
-Fernzugriff schaltest du unter Server ein. Vorher brauchen alle Konten mit Verwaltungsrechten einen zweiten Faktor (Einstellungen, Erweiterte Ansicht, Sicherheit). Zwei Wege:
+Fernzugriff schaltest du unter Server ein. Vorher brauchen alle Konten mit Verwaltungsrechten einen zweiten Faktor (Einstellungen, Erweiterte Ansicht, Sicherheit). Dann brauchst du einen Weg von draußen zum Server:
+
+| Weg | Wofür | Web | Apps | Zu beachten |
+|---|---|---|---|---|
+| **Tailscale** | der einfachste Weg: kein Router-Umbau, keine Domain | ja | ja | Die Tailscale-App läuft auf dem Server-Rechner und auf jedem Gerät, das von unterwegs zugreift. |
+| **Eigene Domain** mit HTTPS-Reverse-Proxy und Portweiterleitung im Router | Geräte ohne Zusatz-App, auch für Gäste | ja | ja | Nur HTTPS (Port 443) zum Proxy weiterleiten, **nie** den Port 8484 ins Internet. |
+| **Cloudflare Tunnel** | ohne Portweiterleitung, für die Weboberfläche | ja | nicht hinter Cloudflare Access | Die Apps kommen an der Anmeldeseite von Access nicht vorbei und sagen das auch. Im Gratis-Tarif erlauben die Bedingungen von Cloudflare keine Videos über das CDN (D15). |
+
+Zum Proxy und zu Tailscale:
 
 - **Reverse-Proxy** mit HTTPS vor Port 8484, zum Beispiel Caddy: `media.example.org { reverse_proxy 127.0.0.1:8484 }`. Der Proxy muss `X-Forwarded-For` mit der echten Adresse setzen (Caddy macht das selbst). Kommt ein Proxy-Header ohne verwertbare Adresse an, zählt der Zugriff als fern. Der Proxy muss die echte Adresse auch selbst sehen: Docker Desktop, OrbStack und ähnliche Engines auf dem Mac ersetzen sie bei Portweiterleitungen durch eine interne Adresse. Dort den Proxy direkt auf dem Mac starten, nicht im Container, und Port 8484 nie direkt ins Internet weiterleiten.
 - **Tailscale**: Zugriffe aus dem Tailnet (100.x) gelten als fern.
 
+Unter Server prüft **Prüfen** neben „Adresse von unterwegs“ (nur für den Eigentümer) die gespeicherte Adresse: ob dort dieser Server antwortet, ein anderer, ein Anmeldeportal oder niemand. Der Server ruft die Adresse selbst auf, ohne Anmeldung und ohne Weiterleitungen zu folgen. Kommt keine Antwort, kann es auch am Weg vom Server aus liegen: Manche Router erreichen die eigene Domain nicht von innen, und ein Container ohne Tailscale erreicht keine Tailnet-Adresse. Dann prüfst du mit dem Handy im Mobilfunk.
+
 Von außen kommen nur Konten mit dem Recht „von unterwegs schauen“ herein, und nur solange Fernzugriff an ist; alle anderen bekommen `remote_not_allowed`. Alle Vorlagen bringen das Recht mit; wer nur zu Hause schauen soll, dem nimmst du es unter Personen ab.
 
-Trag die Adresse danach unter Server bei „Adresse von unterwegs“ ein. Einladungen nennen dann diese Adresse, auch wenn du sie im Heimnetz erstellst; so kann eine Person aus einem anderen Haushalt den Link direkt öffnen. Ohne eingetragene Adresse steht im Link die Adresse, unter der du die Weboberfläche gerade geöffnet hast. Die Adresse ist: die HTTPS-Adresse des Proxys oder die Tailscale-Adresse des Servers (`http://100.x.y.z:8484` oder `http://<name>.<tailnet>.ts.net:8484`; einfaches HTTP nur im Tailnet, dessen Tunnel schon verschlüsselt). Angemeldete Apps lernen die Adresse beim nächsten Start im Heimnetz. Antwortet die Heimadresse nicht, etwa im Mobilfunk, wechseln sie von selbst dorthin und zurück, sobald sie wieder zu Hause sind. Neu koppeln musst du dafür nichts. Mit Tailscale braucht jedes Gerät die Tailscale-App und dasselbe Tailnet; das Apple TV kann Tailscale ebenfalls.
+Trag die Adresse danach unter Server bei „Adresse von unterwegs“ ein. Einladungen nennen dann diese Adresse, auch wenn du sie im Heimnetz erstellst; so kann eine Person aus einem anderen Haushalt den Link direkt öffnen. Ohne eingetragene Adresse steht im Link die Adresse, unter der du die Weboberfläche gerade geöffnet hast. Die Adresse ist: die HTTPS-Adresse des Proxys oder die Tailscale-Adresse des Servers (`http://100.x.y.z:8484` oder `http://<name>.<tailnet>.ts.net:8484`; einfaches HTTP nur im Tailnet, dessen Tunnel schon verschlüsselt). Beim Koppeln merkt sich die App die Adresse sofort, auch wenn du von unterwegs koppelst; schon gekoppelte Apps lernen eine neu eingetragene Adresse, sobald sie den Server das nächste Mal erreichen. Als Heimadresse gilt die, über die gekoppelt wurde: Ein von unterwegs gekoppeltes Gerät nutzt sie auch zu Hause. Antwortet die Heimadresse nicht, etwa im Mobilfunk, wechseln sie von selbst dorthin und zurück, sobald sie wieder zu Hause sind. Neu koppeln musst du dafür nichts. Mit Tailscale braucht jedes Gerät die Tailscale-App und dasselbe Tailnet; das Apple TV kann Tailscale ebenfalls.
 
 ## Transcoding
 

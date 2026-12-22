@@ -426,7 +426,8 @@ public final class AppModel {
     private let makeService: @Sendable (StoredServer) -> MediaService
     private let makeDemo: @Sendable () -> MediaService
     /// Whether the paired server answers at an address (a quick look, a few seconds).
-    private let answers: @Sendable (URL, String) async -> Bool
+    /// Throws `APIError.loginWall` when a login portal answers there.
+    private let answers: @Sendable (URL, String) async throws -> Bool
     /// The service talks to the server's address from outside instead of the home address.
     public private(set) var outside = false
     /// Counts address switches, so calls that failed together switch only once.
@@ -436,7 +437,7 @@ public final class AppModel {
         store: CredentialStore,
         makeService: @escaping @Sendable (StoredServer) -> MediaService = { LiveMediaService(server: $0) },
         makeDemo: @escaping @Sendable () -> MediaService = { DemoService() },
-        answers: @escaping @Sendable (URL, String) async -> Bool = { await Pairing.answers(at: $0, serverId: $1) },
+        answers: @escaping @Sendable (URL, String) async throws -> Bool = { try await Pairing.answers(at: $0, serverId: $1) },
         offlineFolder: URL? = nil
     ) {
         #if !os(tvOS)
@@ -596,17 +597,18 @@ public final class AppModel {
         guard let server, server.remoteURL != nil else { return }
         let revision = addressRevision
         let current = outside ? server.remoteURL ?? server.url : server.url
-        if await answers(current, server.serverId) { return }
-        _ = await switchAddress(after: revision)
+        if (try? await answers(current, server.serverId)) == true { return }
+        _ = try? await switchAddress(after: revision)
     }
 
     /// Moves the service to the other address when the server answers there. True when calls
     /// should try again: switched now, or already switched by a call that failed alongside.
-    private func switchAddress(after revision: Int) async -> Bool {
+    /// Throws when a login portal answers at the other address, so the person learns why.
+    private func switchAddress(after revision: Int) async throws -> Bool {
         if revision != addressRevision { return true }
         guard !isDemo, let server, let remote = server.remoteURL else { return false }
         let target = outside ? server.url : remote
-        guard await answers(target, server.serverId) else { return false }
+        guard try await answers(target, server.serverId) else { return false }
         if revision != addressRevision { return true }
         outside.toggle()
         addressRevision += 1
@@ -828,7 +830,7 @@ public final class AppModel {
             return try await attempt(operation, on: service)
         } catch let error as APIError {
             // Left home or came back: once more at the server's other address.
-            guard case .transport = error, await switchAddress(after: revision), let moved = self.service else { throw error }
+            guard error.isUnreachable, try await switchAddress(after: revision), let moved = self.service else { throw error }
             return try await attempt(operation, on: moved)
         }
     }
@@ -843,7 +845,7 @@ public final class AppModel {
             if error.isSignedOut {
                 forget()
                 notice = L("This device was signed out on the server. Connect again to keep watching.")
-            } else if case .transport = error {
+            } else if error.isUnreachable {
                 reachable = false
             } else {
                 reachable = true
@@ -981,6 +983,8 @@ public final class AppModel {
             return forDevice(mac: L("The server cannot be reached. Check that it is running and that this Mac is in the same network."), other: L("The server cannot be reached. Check that it is running and that this device is in the same network."))
         case let .server(_, code, _):
             return Self.text(forCode: code)
+        case .loginWall:
+            return Self.text(forCode: "login_wall")
         case .decoding, .invalidURL:
             return L("The server sent an answer this app does not understand. Update the app or the server.")
         }
@@ -989,6 +993,7 @@ public final class AppModel {
     public static func text(forCode code: String) -> String {
         switch code {
         case "unauthenticated": L("This device is no longer signed in.")
+        case "login_wall": L("A login portal answers in front of the server. The app needs a way without the portal, for example your own HTTPS proxy or Tailscale.")
         case "forbidden": L("Your account is not allowed to do this. Ask the server owner.")
         case "device_not_allowed": L("This is managed in the web interface, not in the app.")
         case "remote_not_allowed": L("Your account may only use this server at home. Ask the server owner.")

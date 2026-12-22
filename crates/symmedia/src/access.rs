@@ -363,6 +363,9 @@ pub const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/manage/libraries", LIBRARY_EDIT),
     ("GET", "/manage/accounts", USERS_MANAGE),
     ("GET", "/manage/server", SERVER_MANAGE),
+    // Asks the saved address from outside who answers there (#36); the handler does so for the
+    // owner only.
+    ("POST", "/manage/server", SERVER_MANAGE),
     ("GET", "/manage/services", SERVER_MANAGE),
     ("GET", "/discover", Access::Requires(Permission::Discover)),
     ("GET", "/watch-now/{key}", WATCH_NOW),

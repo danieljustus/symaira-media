@@ -50,6 +50,13 @@ enum Command {
         /// Do not announce the server via Bonjour (`_symmedia._tcp`) in the local network.
         #[arg(long, env = "SYMMEDIA_NO_MDNS")]
         no_mdns: bool,
+        /// `off` switches the Bonjour announcement off, like --no-mdns.
+        #[arg(long, env = "SYMMEDIA_ANNOUNCE")]
+        announce: Option<String>,
+        /// Address to announce instead of the interfaces' own, for a server with several
+        /// networks; it must belong to the subnet of an interface the server sees.
+        #[arg(long, env = "SYMMEDIA_ANNOUNCE_IP")]
+        announce_ip: Option<String>,
         /// Shut down when the process that started the server ends, also after a crash or a
         /// force quit (the macOS server app sets this, ADR 0008).
         #[arg(long)]
@@ -206,6 +213,8 @@ fn main() -> ExitCode {
             max_video_transcodes,
             secret_key_file,
             no_mdns,
+            announce,
+            announce_ip,
             exit_with_parent,
             media_root,
         } => serve(
@@ -215,7 +224,11 @@ fn main() -> ExitCode {
             ffmpeg,
             max_video_transcodes,
             secret_key_file,
-            no_mdns,
+            symmedia::discovery::AnnounceSettings::new(
+                no_mdns,
+                announce.as_deref(),
+                announce_ip.as_deref(),
+            ),
             exit_with_parent,
             media_root,
         ),
@@ -318,7 +331,7 @@ fn serve(
     ffmpeg: PathBuf,
     max_video_transcodes: Option<usize>,
     secret_key_file: Option<PathBuf>,
-    no_mdns: bool,
+    announcing: symmedia::discovery::AnnounceSettings,
     exit_with_parent: bool,
     media_root: Option<PathBuf>,
 ) -> Result<(), String> {
@@ -370,7 +383,7 @@ fn serve(
             .map_err(|e| format!("bind {bind}: {e}"))?;
         let _ = symaira_core_log::default_logger().info(format!("listening on http://{bind}"));
         // Kept until the server stops; dropping it sends the Bonjour goodbye.
-        let _announcement = announce(&store, bind, no_mdns);
+        let _announcement = announce(&store, bind, &announcing);
         server::serve(
             listener,
             AppState::new(store)
@@ -392,19 +405,24 @@ fn serve(
 fn announce(
     store: &Store,
     bind: SocketAddr,
-    no_mdns: bool,
+    settings: &symmedia::discovery::AnnounceSettings,
 ) -> Option<symmedia::discovery::Announcement> {
     let log = symaira_core_log::default_logger();
-    if no_mdns {
-        let _ = log.info("bonjour: off (--no-mdns)");
+    if settings.off {
+        let _ = log.info("bonjour: off (--no-mdns or SYMMEDIA_ANNOUNCE=off)");
         return None;
+    }
+    if let Some(rejected) = &settings.rejected_ip {
+        let _ = log.warn(format!(
+            "bonjour: SYMMEDIA_ANNOUNCE_IP {rejected:?} is not an address apps can reach; announcing the interface addresses"
+        ));
     }
     let identity = store
         .server_name()
         .and_then(|name| Ok((name, store.server_id()?)));
-    let result = identity
-        .map_err(|e| e.to_string())
-        .and_then(|(name, id)| symmedia::discovery::Announcement::start(&name, &id, bind));
+    let result = identity.map_err(|e| e.to_string()).and_then(|(name, id)| {
+        symmedia::discovery::Announcement::start(&name, &id, bind, settings.ip)
+    });
     match result {
         Ok(Some(announcement)) => {
             let _ = log.info(format!(
@@ -412,6 +430,11 @@ fn announce(
                 symmedia::discovery::SERVICE_TYPE,
                 bind.port()
             ));
+            if symmedia::discovery::Surroundings::read().hidden_from_lan() {
+                let _ = log.warn(
+                    "bonjour: running in a container network, apps in the LAN will not find this server; use host networking or enter the address",
+                );
+            }
             Some(announcement)
         }
         Ok(None) => {

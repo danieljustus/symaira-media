@@ -7,10 +7,23 @@ public enum APIError: Error, Equatable, Sendable {
     case transport(String)
     case decoding(String)
     case invalidURL(String)
+    /// A login portal answers in front of the server: a web page, or a redirect to another host.
+    case loginWall
 
     public var code: String? {
-        if case let .server(_, code, _) = self { return code }
-        return nil
+        switch self {
+        case let .server(_, code, _): code
+        case .loginWall: "login_wall"
+        case .transport, .decoding, .invalidURL: nil
+        }
+    }
+
+    /// The server itself was not reached; its other address is worth a try (D106).
+    public var isUnreachable: Bool {
+        switch self {
+        case .transport, .loginWall: true
+        case .server, .decoding, .invalidURL: false
+        }
     }
 
     /// The device token is no longer valid (revoked, account deleted or disabled).
@@ -98,7 +111,7 @@ public struct APIClient: Sendable {
         } catch {
             throw APIError.transport(error.localizedDescription)
         }
-        return try decode(try check(data, response))
+        return try decode(try check(data, response, asked: request.url))
     }
 
     public struct Empty: Codable, Sendable {}
@@ -144,7 +157,7 @@ public struct APIClient: Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await session.data(for: request, delegate: RedirectGuard())
         } catch let error as URLError where error.code == .cancelled {
             // A superseded request (typing, leaving a page) says nothing about the server.
             throw CancellationError()
@@ -153,11 +166,26 @@ public struct APIClient: Sendable {
         } catch {
             throw APIError.transport(error.localizedDescription)
         }
-        return try check(data, response)
+        return try check(data, response, asked: request.url)
     }
 
-    private func check(_ data: Data, _ response: URLResponse) throws -> Data {
+    /// Whether this answer comes from a login portal instead of the server: it came from or
+    /// points to another host, or it is a web page. The API never answers with one (#35).
+    static func isLoginWall(_ response: HTTPURLResponse, asked: URL?) -> Bool {
+        let host = asked?.host()?.lowercased()
+        if let answered = response.url?.host()?.lowercased(), answered != host { return true }
+        if (300..<400).contains(response.statusCode) {
+            let target = response.value(forHTTPHeaderField: "Location").flatMap { URL(string: $0, relativeTo: asked) }
+            return target.map { $0.host()?.lowercased() != host } ?? false
+        }
+        // A 5xx page is a proxy whose server is down, not a portal.
+        guard (200..<300).contains(response.statusCode) || [401, 403].contains(response.statusCode) else { return false }
+        return response.value(forHTTPHeaderField: "Content-Type")?.lowercased().hasPrefix("text/html") == true
+    }
+
+    private func check(_ data: Data, _ response: URLResponse, asked: URL?) throws -> Data {
         guard let http = response as? HTTPURLResponse else { throw APIError.transport("no HTTP response") }
+        if Self.isLoginWall(http, asked: asked) { throw APIError.loginWall }
         guard (200..<300).contains(http.statusCode) else {
             if let envelope = try? Self.decoder.decode(ErrorEnvelope.self, from: data) {
                 throw APIError.server(status: http.statusCode, code: envelope.error.code, message: envelope.error.message)
@@ -165,6 +193,20 @@ public struct APIClient: Sendable {
             throw APIError.server(status: http.statusCode, code: "http_\(http.statusCode)", message: "")
         }
         return data
+    }
+}
+
+/// Follows a redirect only within the same host and never from https down to http, so a token or
+/// a password never reaches another host (#35). A refused redirect is the answer.
+final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+    static func allows(from: URL?, to: URL?) -> Bool {
+        guard let from, let to, let host = from.host()?.lowercased(), host == to.host()?.lowercased() else { return false }
+        return from.scheme?.lowercased() != "https" || to.scheme?.lowercased() == "https"
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        Self.allows(from: response.url, to: request.url) ? request : nil
     }
 }
 
@@ -179,5 +221,10 @@ private final class UploadProgress: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
         guard totalBytesExpectedToSend > 0 else { return }
         report(min(Double(totalBytesSent) / Double(totalBytesExpectedToSend), 1))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        RedirectGuard.allows(from: response.url, to: request.url) ? request : nil
     }
 }

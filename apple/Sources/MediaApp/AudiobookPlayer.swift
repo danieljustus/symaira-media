@@ -265,7 +265,7 @@ public final class AudiobookPlayer {
     }
 
     private static func message(_ error: APIError) -> String {
-        if case let .server(_, code, _) = error { return AppModel.text(forCode: code) }
+        if let code = error.code { return AppModel.text(forCode: code) }
         return L("The audiobook could not be loaded.")
     }
 

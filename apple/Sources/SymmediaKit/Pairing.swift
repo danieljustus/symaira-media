@@ -56,10 +56,11 @@ public enum Pairing {
     }
 
     /// Whether this very server answers at `address` within a few seconds: a quick look before
-    /// switching between the home address and the one from outside.
+    /// switching between the home address and the one from outside. Throws `APIError.loginWall`
+    /// when a login portal answers there.
     public static func answers(at address: URL, serverId: String, timeout: TimeInterval = 4,
-                               session: URLSession = .shared) async -> Bool {
-        await quickDiscovery(at: address, timeout: timeout, session: session)?.serverId == serverId
+                               session: URLSession = .shared) async throws -> Bool {
+        try await quickDiscovery(at: address, timeout: timeout, session: session)?.serverId == serverId
     }
 
     /// The first of `candidates` (from `AppLink.typedServerURLs`) where a server answers, else the
@@ -68,18 +69,20 @@ public enum Pairing {
                                       session: URLSession = .shared) async -> URL? {
         guard candidates.count > 1 else { return candidates.first }
         for candidate in candidates {
-            if await quickDiscovery(at: candidate, timeout: timeout, session: session) != nil { return candidate }
+            if (try? await quickDiscovery(at: candidate, timeout: timeout, session: session)) != nil { return candidate }
         }
         return candidates.first
     }
 
-    private static func quickDiscovery(at address: URL, timeout: TimeInterval, session: URLSession) async -> Discovery? {
+    private static func quickDiscovery(at address: URL, timeout: TimeInterval, session: URLSession) async throws -> Discovery? {
         guard let url = try? APIClient(base: address).url(path: "/api/v1/discovery") else { return nil }
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (data, response) = try? await session.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        guard let (data, response) = try? await session.data(for: request, delegate: RedirectGuard()),
+              let http = response as? HTTPURLResponse else { return nil }
+        if APIClient.isLoginWall(http, asked: url) { throw APIError.loginWall }
+        guard http.statusCode == 200 else { return nil }
         return try? APIClient.decoder.decode(Discovery.self, from: data)
     }
 
@@ -112,8 +115,17 @@ public enum Pairing {
             name: info.name,
             token: result.token,
             deviceId: result.device.id,
-            accountName: result.me.account.name
+            accountName: result.me.account.name,
+            remoteURL: await remoteURL(named: result.me, at: server, token: result.token, session: session)
         )
+    }
+
+    /// The server's address from outside, for a new pairing (#37): from the pairing answer, else
+    /// asked right away with `GET /me`. A failing question costs the address, not the pairing.
+    static func remoteURL(named me: Me, at server: URL, token: String, session: URLSession) async -> URL? {
+        if let url = me.remoteUrl { return url }
+        let client = APIClient(base: server, token: token, session: session)
+        return (try? await client.get("/api/v1/me", as: Me.self))?.remoteUrl
     }
 
     /// Invitation details before accepting (R55).

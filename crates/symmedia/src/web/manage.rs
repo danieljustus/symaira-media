@@ -1,14 +1,16 @@
 //! Management pages: media folders and matching, accounts and invitations, server settings.
 
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use maud::{Html, html};
 use serde::Deserialize;
 use symmedia_domain::permissions::{PermissionSet, Template};
 
 use super::pages::{api_form, field, library_card, library_form};
-use super::{Ctx, Head, Nav, PageError, icon, shell, time};
+use super::{Ctx, Head, Nav, PageError, icon, redirect, shell, time};
 use crate::accounts::{AccountKind, AccountSummary};
 use crate::admin::INVITATION_DEFAULT_DAYS;
+use crate::discovery::{CHECK_TIMEOUT, Reached};
 use crate::invitations::InvitationState;
 
 /// Shown per unmatched file; the rest is reachable through the API.
@@ -395,8 +397,64 @@ pub(crate) async fn accounts(ctx: Ctx) -> Result<Response, PageError> {
     ))
 }
 
+/// Outcome of "Check" next to the address from outside; `None` inside means none is saved.
+type Checked = Option<Option<Reached>>;
+
 pub(crate) async fn server(ctx: Ctx) -> Result<Response, PageError> {
+    server_page(ctx, None)
+}
+
+fn is_owner(ctx: &Ctx) -> Result<bool, PageError> {
+    Ok(ctx.caller()?.account.kind == AccountKind::Owner)
+}
+
+/// "Check" (#36): a plain form, so it works without JavaScript. The session cookie is
+/// `SameSite=Strict`; a browser that names another origin is turned away too. Only the owner
+/// makes the server call out, and only to the saved address: the request's body is not read.
+pub(crate) async fn check_address(ctx: Ctx, headers: HeaderMap) -> Result<Response, PageError> {
+    if headers
+        .get("sec-fetch-site")
+        .is_some_and(|site| site != "same-origin" && site != "none")
+    {
+        return Err(ctx.err(StatusCode::FORBIDDEN, "forbidden"));
+    }
+    if !is_owner(&ctx)? {
+        return Ok(redirect("/manage/server"));
+    }
+    let (address, server_id) = ctx.store(|s| Ok((s.remote_url()?, s.server_id()?)))?;
+    let reached = match address {
+        Some(address) => Some(
+            tokio::task::spawn_blocking(move || {
+                crate::discovery::reach(&address, &server_id, CHECK_TIMEOUT)
+            })
+            .await
+            .map_err(|_| ctx.err(StatusCode::INTERNAL_SERVER_ERROR, "internal"))?,
+        ),
+        None => None,
+    };
+    server_page(ctx, Some(reached))
+}
+
+fn check_result(ctx: &Ctx, reached: Option<Reached>) -> Html {
     let t = ctx.t;
+    let (name, text) = match reached {
+        None => ("unset", t.remote_check_unset),
+        Some(Reached::ThisServer) => ("this", t.remote_check_this),
+        Some(Reached::OtherServer) => ("other", t.remote_check_other),
+        Some(Reached::LoginPortal) => ("portal", t.remote_check_portal),
+        Some(Reached::Silent) => ("silent", t.remote_check_silent),
+    };
+    let good = reached == Some(Reached::ThisServer);
+    html! {
+        p.notice role="status" data-check=(name) {
+            (icon(if good { "success" } else { "warning" })) (text)
+        }
+    }
+}
+
+fn server_page(ctx: Ctx, checked: Checked) -> Result<Response, PageError> {
+    let t = ctx.t;
+    let owner = is_owner(&ctx)?;
     let (remote, remote_url, language, country, server_name, tmdb_set, posters_missing) = ctx
         .store(|s| {
             Ok((
@@ -428,12 +486,24 @@ pub(crate) async fn server(ctx: Ctx) -> Result<Response, PageError> {
                 }))
                 label.check { input type="checkbox" name="remote_access_enabled" checked[remote]; span { (t.remote_access) } }
                 p.caption { (t.remote_access_footer) }
+                @if remote && remote_url.is_none() {
+                    p.notice data-remote="missing" { (icon("warning")) (t.remote_missing) }
+                }
                 (field(t.remote_url, Some(t.remote_url_hint), html! {
-                    input type="url" name="remote_url" value=(remote_url.unwrap_or_default())
+                    input type="url" name="remote_url" value=(remote_url.as_deref().unwrap_or_default())
                         placeholder="https://media.example.org" data-type="clearable";
                 }))
+                // Belongs to the form below the settings; forms cannot nest.
+                @if owner {
+                    div.actions {
+                        button.btn.secondary type="submit" form="check-address" { (icon("refresh")) (t.remote_check) }
+                    }
+                    p.caption { (t.remote_check_hint) }
+                    @if let Some(reached) = checked { (check_result(&ctx, reached)) }
+                }
                 div.actions { button.btn.primary type="submit" { (t.save_settings) } }
             }))
+            @if owner { form #check-address method="post" action="/manage/server" {} }
         }
         section.card {
             h2.card-heading { (t.transcoding) }
