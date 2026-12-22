@@ -65,6 +65,8 @@ pub struct AppState {
     services: Arc<crate::services::Recorder>,
     /// Cached EAPI sessions and alternative domains per direct source (#56).
     eapi: Arc<crate::eapi::Runtime>,
+    /// Refused calls in a row per indexer (#48); empty again after a restart.
+    indexer_refusals: Arc<Mutex<std::collections::HashMap<i64, u32>>>,
 }
 
 impl AppState {
@@ -93,7 +95,12 @@ impl AppState {
             facts_flight: Arc::default(),
             services,
             eapi: Arc::default(),
+            indexer_refusals: Arc::default(),
         }
+    }
+
+    pub(crate) fn indexer_refusals(&self) -> &Mutex<std::collections::HashMap<i64, u32>> {
+        &self.indexer_refusals
     }
 
     pub(crate) fn eapi(&self) -> &crate::eapi::Runtime {
