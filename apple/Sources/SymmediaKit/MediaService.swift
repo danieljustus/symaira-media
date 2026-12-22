@@ -21,6 +21,11 @@ public protocol MediaService: Sendable {
     func stopPlayback(_ playback: String) async throws
     /// Titles not here yet; `kind` `book` finds works, `nil` films (the server's default).
     func discover(query: String, kind: TitleKind?) async throws -> [DiscoverHit]
+    /// `titles` and `discover` sorted and filtered (#61); only for servers that say so in `Me`.
+    func titles(query: String?, kind: TitleKind?, options: SearchOptions) async throws -> [TitleSummary]
+    func discover(query: String, kind: TitleKind?, options: SearchOptions) async throws -> Discovered
+    /// A wish for a book no source has an id for: title and authors instead (#47).
+    func requestBook(name: String, authors: [String], format: BookFormat) async throws -> WishRequest
     /// A wish; books name the format.
     func request(kind: TitleKind, wikidataId: String?, tvmazeId: Int?, format: BookFormat?, note: String) async throws -> WishRequest
     func requests() async throws -> [WishRequest]
@@ -179,6 +184,15 @@ public extension MediaService {
     /// The demo shows nothing it cannot back.
     func discoverFacts(kind: TitleKind, wikidataId: String) async throws -> TitleFacts? { nil }
     func trailer(kind: TitleKind, wikidataId: String) async throws -> Trailer? { nil }
+    func titles(query: String?, kind: TitleKind?, options: SearchOptions) async throws -> [TitleSummary] {
+        try await titles(query: query, kind: kind)
+    }
+    func discover(query: String, kind: TitleKind?, options: SearchOptions) async throws -> Discovered {
+        Discovered(hits: try await discover(query: query, kind: kind))
+    }
+    func requestBook(name: String, authors: [String], format: BookFormat) async throws -> WishRequest {
+        throw APIError.server(status: 403, code: "forbidden", message: "not available here")
+    }
     /// Only a server can fetch a film to watch now.
     func watchNow(wikidataId: String) async throws -> WatchNowStatus {
         throw APIError.server(status: 403, code: "forbidden", message: "not available here")
@@ -275,10 +289,15 @@ public struct LiveMediaService: MediaService {
     }
 
     public func titles(query: String?, kind: TitleKind?) async throws -> [TitleSummary] {
+        try await titles(query: query, kind: kind, options: SearchOptions())
+    }
+
+    public func titles(query: String?, kind: TitleKind?, options: SearchOptions) async throws -> [TitleSummary] {
         struct Answer: Decodable { var titles: [TitleSummary] }
         var items: [URLQueryItem] = []
         if let query, !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
         if let kind { items.append(URLQueryItem(name: "kind", value: kind.rawValue)) }
+        items += options.libraryQuery
         return try await client.get("/api/v1/titles", query: items, as: Answer.self).titles
     }
 
@@ -431,10 +450,28 @@ public struct LiveMediaService: MediaService {
     }
 
     public func discover(query: String, kind: TitleKind?) async throws -> [DiscoverHit] {
-        struct Answer: Decodable { var results: [DiscoverHit] }
+        try await discover(query: query, kind: kind, options: SearchOptions()).hits
+    }
+
+    public func discover(query: String, kind: TitleKind?, options: SearchOptions) async throws -> Discovered {
+        struct Answer: Decodable { var results: [DiscoverHit]; var leftOutUnknown: Int? }
         var items = [URLQueryItem(name: "q", value: query)]
         if let kind { items.append(URLQueryItem(name: "kind", value: kind.rawValue)) }
-        return try await client.get("/api/v1/discover", query: items, as: Answer.self).results
+        items += options.discoverQuery(kind: kind)
+        let answer = try await client.get("/api/v1/discover", query: items, as: Answer.self)
+        return Discovered(hits: answer.results, leftOutUnknown: answer.leftOutUnknown ?? 0)
+    }
+
+    public func requestBook(name: String, authors: [String], format: BookFormat) async throws -> WishRequest {
+        struct Body: Encodable, Sendable {
+            var kind = TitleKind.book
+            var name: String
+            var authors: [String]
+            var format: BookFormat
+        }
+        struct Answer: Decodable { var request: WishRequest }
+        let answer: Answer = try await client.send("POST", "/api/v1/wanted", body: Body(name: name, authors: authors, format: format))
+        return answer.request
     }
 
     public func request(kind: TitleKind, wikidataId: String?, tvmazeId: Int?, format: BookFormat?, note: String) async throws -> WishRequest {

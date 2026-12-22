@@ -1,0 +1,48 @@
+import Foundation
+@testable import MediaApp
+@testable import SymmediaKit
+import Testing
+
+/// The search page's own rules (#61, #51, #47).
+@MainActor @Suite struct SearchTests {
+    @Test func fromHomeAnOrderAppliesWithinEachKind() {
+        func title(_ id: Int, _ kind: TitleKind) -> TitleSummary {
+            TitleSummary(id: id, kind: kind, name: "\(id)", originalName: nil, year: nil, fileCount: 1)
+        }
+        let found = [title(1, .book), title(2, .movie), title(3, .series), title(4, .movie)]
+        let areas: [HomeShelf] = [.movies, .series, .books]
+        #expect(MediaSearchPage.byKind(found, sorted: .newest, areas: areas).map(\.id) == [2, 4, 3, 1])
+        #expect(MediaSearchPage.byKind(found, sorted: .relevance, areas: areas).map(\.id) == [1, 2, 3, 4])
+    }
+
+    @Test func theMenuNamesWhatIsChosen() {
+        var options = SearchOptions()
+        #expect(SearchOptionsMenu.summary(options) == L("Sort and Filter"))
+        options.sort = .oldest
+        options.yearFrom = 1990
+        options.yearTo = 1999
+        options.onlyNew = true
+        #expect(SearchOptionsMenu.summary(options) == "\(L("Oldest First")) · 1990 – 1999 · \(L("Only New"))")
+        #expect(Set(SearchOptionsMenu.YearSpan.offered.map(\.label)).count == SearchOptionsMenu.YearSpan.offered.count)
+        #expect(SearchOptionsMenu.languages.allSatisfy { $0.name != $0.code })
+    }
+
+    /// A film requested before stays: no hint that it goes, no button that would fail (#51).
+    @Test func aKeptWishOffersNoActions() {
+        for state in ["not_found", "failed"] {
+            let kept = WatchNowStatus(wantedId: 1, state: state, kept: true)
+            let new = WatchNowStatus(wantedId: 1, state: state, kept: false)
+            #expect(!WatchNowSection.offersActions(kept) && WatchNowSection.offersActions(new))
+            #expect(WatchNowSection.hint(kept) != WatchNowSection.hint(new))
+        }
+        #expect(!WatchNowSection.offersActions(WatchNowStatus(wantedId: 1, state: "searching", kept: false)))
+    }
+
+    @Test func aBookWithoutAnIdIsWishedByName() {
+        var hit = DiscoverHit(kind: .book, name: "Übungsbuch", year: 2017, wikidataId: "Q1", tvmazeId: nil, status: nil, titleId: nil)
+        hit.authors = ["Erika Muster"]
+        #expect(FormatWishButton.Book(hit) == .wikidata("Q1"))
+        hit.wikidataId = nil
+        #expect(FormatWishButton.Book(hit) == .named("Übungsbuch", authors: ["Erika Muster"]))
+    }
+}

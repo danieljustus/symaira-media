@@ -536,6 +536,9 @@ public final class AppModel {
     public private(set) var appStoreBuild = true
     public var canWatchNow: Bool { !isDemo && !appStoreBuild && me?.watchNow == true }
 
+    /// The server sorts and filters searches (#58, #60); older ones ignore the parameters.
+    public var hasSearchFilters: Bool { me?.searchFilters == true }
+
     /// Installed from the App Store itself, not TestFlight, Xcode or a self-built copy.
     static func isAppStoreBuild() async -> Bool {
         #if DEBUG

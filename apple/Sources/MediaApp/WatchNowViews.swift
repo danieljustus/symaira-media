@@ -35,10 +35,10 @@ struct WatchNowSection: View {
                 Text(Self.line(status)).symairaText(.bodyEmphasized)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(L("The film stays only if you keep it on its page afterwards."))
+            Text(Self.hint(status))
                 .symairaText(.caption).foregroundStyle(SymairaTokens.ink2)
                 .fixedSize(horizontal: false, vertical: true)
-            if status.state == "failed" || status.state == "not_found" {
+            if Self.offersActions(status) {
                 HStack(spacing: SymairaSpacing.small) {
                     Button(L("Request Instead")) { Task { await keep(status) } }
                         .symairaButtonStyle(.primary)
@@ -55,8 +55,19 @@ struct WatchNowSection: View {
         .tvFocusStop()
     }
 
+    /// A film that was requested before stays anyway (#51).
+    static func hint(_ status: WatchNowStatus) -> String {
+        status.kept ? L("The film is requested and stays.") : L("The film stays only if you keep it on its page afterwards.")
+    }
+
+    /// Requesting or cancelling only makes sense for a wish made just to watch the film.
+    static func offersActions(_ status: WatchNowStatus) -> Bool {
+        !status.kept && (status.state == "failed" || status.state == "not_found")
+    }
+
     static func line(_ status: WatchNowStatus) -> String {
         switch status.state {
+        case "not_found" where status.kept: L("No release found yet that plays right away. The server keeps looking.")
         case "loading", "ready": L("Starting shortly…")
         case "not_found": L("No release found that plays right away.")
         case "failed": L("This release can only be played later.")

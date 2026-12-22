@@ -903,7 +903,7 @@ struct TitlePage: View {
                     VStack(alignment: .leading, spacing: SymairaSpacing.small) {
                         Text(L("MORE FORMATS")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
                         HStack(spacing: SymairaSpacing.small) {
-                            ForEach(wish, id: \.format) { format in FormatWishButton(wikidataId: qid, format: format) }
+                            ForEach(wish, id: \.format) { format in FormatWishButton(book: .wikidata(qid), format: format) }
                         }
                     }
                 }

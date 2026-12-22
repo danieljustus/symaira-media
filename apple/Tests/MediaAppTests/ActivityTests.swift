@@ -32,6 +32,12 @@ import Testing
         request.wantedState = "monitored"
         #expect(Format.requestStage(request).text == L("Searching"), "accepted, searching")
         #expect(Format.requestExplanation(request) != nil, "says the download follows")
+        // Made only to watch the film now (#52); kept, it reads like any other wish.
+        let lasting = Format.requestExplanation(request)
+        request.watchNow = true
+        #expect(Format.requestExplanation(request) == L("Only to watch: the film is removed after a day unless you keep it."))
+        request.watchNow = false
+        #expect(Format.requestExplanation(request) == lasting)
         // TestFlight feedback AOkjUBttLV6l1Jr8KGlAmLI: shadow mode is named and explained.
         request.downloadState = "shadow"
         #expect(Format.inShadowMode(request))

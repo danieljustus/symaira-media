@@ -651,12 +651,32 @@
         }
       }
     },
+    "All Languages": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Sprachen"
+          }
+        }
+      }
+    },
     "All Titles": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Alle Titel"
+          }
+        }
+      }
+    },
+    "All Years": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Jahre"
           }
         }
       }
@@ -841,6 +861,16 @@
         }
       }
     },
+    "Author": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autor"
+          }
+        }
+      }
+    },
     "Authors": {
       "localizations": {
         "de": {
@@ -897,6 +927,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Weil du %@ gesehen hast"
+          }
+        }
+      }
+    },
+    "Best Match": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beste Treffer"
           }
         }
       }
@@ -2091,6 +2131,16 @@
         }
       }
     },
+    "From the year %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ab %@"
+          }
+        }
+      }
+    },
     "Genre %@, %d titles": {
       "localizations": {
         "de": {
@@ -2197,6 +2247,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vorhanden"
+          }
+        }
+      }
+    },
+    "Hide What Is Here or Requested": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vorhandenes und Angefragtes ausblenden"
           }
         }
       }
@@ -3041,6 +3101,16 @@
         }
       }
     },
+    "Newest First": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neueste zuerst"
+          }
+        }
+      }
+    },
     "Newly Added": {
       "localizations": {
         "de": {
@@ -3201,6 +3271,16 @@
         }
       }
     },
+    "No release found yet that plays right away. The server keeps looking.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch keine Version gefunden, die sich sofort abspielen lässt. Der Server sucht weiter."
+          }
+        }
+      }
+    },
     "No server found. If it runs in Docker, type its address.": {
       "localizations": {
         "de": {
@@ -3311,6 +3391,16 @@
         }
       }
     },
+    "Not shown because the year or language is unknown: %d": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht gezeigt, weil Jahr oder Sprache unbekannt ist: %d"
+          }
+        }
+      }
+    },
     "Note": {
       "localizations": {
         "de": {
@@ -3381,6 +3471,16 @@
         }
       }
     },
+    "Nothing else found with these filters.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mit diesen Filtern nichts weiter gefunden."
+          }
+        }
+      }
+    },
     "Nothing else found. Try the original title or the year.": {
       "localizations": {
         "de": {
@@ -3391,12 +3491,22 @@
         }
       }
     },
-    "Nothing found by title or author. Books Wikidata does not list cannot be requested.": {
+    "Nothing found by title or author. In the web, you can request a book by title and author.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nichts zu Titel oder Autor gefunden. Bücher, die Wikidata nicht kennt, lassen sich nicht anfragen."
+            "value": "Nichts mit diesem Titel oder Autor gefunden. Im Web kannst du ein Buch mit Titel und Autor anfragen."
+          }
+        }
+      }
+    },
+    "Nothing in the library matches the search and the filters.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In der Bibliothek passt nichts zur Suche und zu den Filtern."
           }
         }
       }
@@ -3491,6 +3601,16 @@
         }
       }
     },
+    "Oldest First": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Älteste zuerst"
+          }
+        }
+      }
+    },
     "On a server this deletes your profiles, history, requests and devices. In the demo it ends the demo.": {
       "localizations": {
         "de": {
@@ -3531,12 +3651,32 @@
         }
       }
     },
+    "Only New": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Neues"
+          }
+        }
+      }
+    },
     "Only needed when the server is not listed.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Nur nötig, wenn der Server nicht erscheint."
+          }
+        }
+      }
+    },
+    "Only to watch: the film is removed after a day unless you keep it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur zum Schauen: Der Film wird nach einem Tag entfernt, wenn du ihn nicht behältst."
           }
         }
       }
@@ -3751,6 +3891,16 @@
         }
       }
     },
+    "Original Language": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Originalsprache"
+          }
+        }
+      }
+    },
     "Others on this server see what this profile watched and rated on the title page. Guests see none of it.": {
       "localizations": {
         "de": {
@@ -3927,6 +4077,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bei euch beliebt"
+          }
+        }
+      }
+    },
+    "Popularity": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekanntheit"
           }
         }
       }
@@ -4431,6 +4591,16 @@
         }
       }
     },
+    "Reset Filters": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter zurücksetzen"
+          }
+        }
+      }
+    },
     "Resume": {
       "localizations": {
         "de": {
@@ -4607,6 +4777,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Suchen und anfragen"
+          }
+        }
+      }
+    },
+    "Search in": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suchen in"
           }
         }
       }
@@ -5171,6 +5351,26 @@
         }
       }
     },
+    "Sort and Filter": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sortieren und filtern"
+          }
+        }
+      }
+    },
+    "Sort by": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sortieren nach"
+          }
+        }
+      }
+    },
     "Sort: %@": {
       "localizations": {
         "de": {
@@ -5567,6 +5767,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Die Dateien kommen in den Papierkorb des Servers. Verlauf, Bewertung, Fortschritt und Merkliste dieses Profils werden gelöscht; andere Profile behalten ihre."
+          }
+        }
+      }
+    },
+    "The film is requested and stays.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Film ist angefragt und bleibt."
           }
         }
       }
@@ -6171,6 +6381,26 @@
         }
       }
     },
+    "Title": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel"
+          }
+        }
+      }
+    },
+    "Title and Author": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel und Autor"
+          }
+        }
+      }
+    },
     "Title in your library": {
       "localizations": {
         "de": {
@@ -6452,6 +6682,16 @@
       }
     },
     "Until %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bis %@"
+          }
+        }
+      }
+    },
+    "Up to %@": {
       "localizations": {
         "de": {
           "stringUnit": {
@@ -6927,6 +7167,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "DEINE ANFRAGEN"
+          }
+        }
+      }
+    },
+    "Years": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jahre"
           }
         }
       }

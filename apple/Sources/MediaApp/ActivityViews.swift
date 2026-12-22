@@ -399,6 +399,8 @@ extension Format {
         if request.state == "proposed" { return L("Waits until someone with the right approves it.") }
         guard request.state == "executed" else { return nil }
         if inShadowMode(request) { return L("The server searches but downloads nothing: shadow mode is on.") }
+        // Ends on its own (D108), so neither "searching" nor "downloading" says enough (#52).
+        if request.watchNow == true { return L("Only to watch: the film is removed after a day unless you keep it.") }
         if request.wantedState == "downloading", request.downloadState == "queued" {
             return L("Found and handed to the download; it starts once the downloads ahead of it are done.")
         }

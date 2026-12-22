@@ -91,6 +91,9 @@ public struct Me: Codable, Sendable, Hashable {
     /// The server can play a film right away for this account ("Watch Now", D108); older
     /// servers never send it.
     public var watchNow: Bool? = nil
+    /// The searches take sort orders and filters (#58, #60); older servers never send it and
+    /// would ignore them.
+    public var searchFilters: Bool? = nil
 
     /// The owner cannot delete the own account (R54).
     public var canDeleteAccount: Bool { account.kind != "owner" }

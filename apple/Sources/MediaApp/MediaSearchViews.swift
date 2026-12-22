@@ -19,7 +19,9 @@ struct MediaSearchPage: View {
     @State private var query = ""
     @State private var scope: Scope = .library
     @State private var library: SymairaPageLoadState<[TitleSummary]> = .idle
-    @State private var hits: SymairaPageLoadState<[DiscoverHit]> = .idle
+    @State private var hits: SymairaPageLoadState<Discovered> = .idle
+    /// Chosen by the person; `options` is what the current scope makes of it.
+    @State private var chosen = SearchOptions()
     @FocusState private var focused: Bool
 
     private var canSearchNew: Bool { model.canRequest(shelf: shelf) }
@@ -27,6 +29,13 @@ struct MediaSearchPage: View {
     private var effectiveScope: Scope { canSearchNew ? scope : .library }
 
     private var booksOnly: Bool { shelf == .books }
+
+    private var optionScope: SearchOptions.Scope { effectiveScope == .alsoNew ? .alsoNew : .library }
+
+    /// Older servers ignore sort orders and filters, so the search then has none (#61).
+    private var options: SearchOptions {
+        model.hasSearchFilters ? chosen.adapted(to: optionScope, books: booksOnly) : SearchOptions()
+    }
 
     var body: some View {
         SymairaPage(
@@ -54,6 +63,13 @@ struct MediaSearchPage: View {
                     .frame(maxWidth: 360 * SymairaMetrics.platformScale)
                 }
 
+                if model.hasSearchFilters {
+                    SearchOptionsMenu(
+                        options: Binding(get: { options }, set: { chosen = $0 }),
+                        scope: optionScope, books: booksOnly
+                    )
+                }
+
                 if query.trimmingCharacters(in: .whitespaces).count < 2 {
                     SymairaPageEmpty(
                         icon: .search,
@@ -67,7 +83,7 @@ struct MediaSearchPage: View {
                 }
             }
         }
-        .task(id: "\(query)|\(effectiveScope)|\(shelf?.rawValue ?? "all")") { await search() }
+        .task(id: SearchRequest(query: query, scope: effectiveScope, shelf: shelf, options: options)) { await search() }
         .onAppear {
             if model.discoverSeed == nil { focused = true }
         }
@@ -86,7 +102,10 @@ struct MediaSearchPage: View {
         VStack(alignment: .leading, spacing: SymairaSpacing.large) {
             Text(L("IN YOUR LIBRARY")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
             SymairaPageState(state: library, loading: L("Searching…"), retry: { Task { await search() } }) { titles in
-                if titles.isEmpty {
+                if titles.isEmpty, options.filters {
+                    Text(L("Nothing in the library matches the search and the filters."))
+                        .symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+                } else if titles.isEmpty {
                     Text(L("Nothing in the library matches.")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
                 } else {
                     TitleGrid(titles: titles)
@@ -95,10 +114,21 @@ struct MediaSearchPage: View {
             if effectiveScope == .alsoNew {
                 Text(L("NOT HERE YET")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
                 SymairaPageState(state: hits, loading: L("Searching…"), retry: { Task { await search() } }) { found in
-                    let rows = found.filter { DiscoverRow.hasAction($0, shelf: shelf, visibleShelves: model.mediaShelves) }
-                    if rows.isEmpty {
+                    let rows = found.hits.filter { DiscoverRow.hasAction($0, shelf: shelf, visibleShelves: model.mediaShelves) }
+                    if found.leftOutUnknown > 0 {
+                        Text(String(format: L("Not shown because the year or language is unknown: %d"), found.leftOutUnknown))
+                            .symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+                    }
+                    if rows.isEmpty, options.filters {
+                        VStack(alignment: .leading, spacing: SymairaSpacing.small) {
+                            Text(L("Nothing else found with these filters."))
+                                .symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+                            Button(L("Reset Filters")) { chosen = SearchOptions() }
+                                .symairaButtonStyle(.secondary)
+                        }
+                    } else if rows.isEmpty {
                         Text(booksOnly
-                             ? L("Nothing found by title or author. Books Wikidata does not list cannot be requested.")
+                             ? L("Nothing found by title or author. In the web, you can request a book by title and author.")
                              : L("Nothing else found. Try the original title or the year."))
                             .symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
                             .tvFocusStop()
@@ -120,14 +150,15 @@ struct MediaSearchPage: View {
         library = .loading
         let targetShelf = shelf
         let visible = model.mediaShelves
+        let options = options
         do {
-            let found = try await model.call { try await $0.titles(query: text, kind: targetShelf?.titleKind) }
+            let found = try await model.call { try await $0.titles(query: text, kind: targetShelf?.titleKind, options: options) }
             guard !Task.isCancelled else { return }
             let filtered = found.filter { title in
                 if let targetShelf { return targetShelf.contains(title) }
                 return visible.contains { $0.contains(title) }
             }
-            library = .loaded(filtered)
+            library = .loaded(targetShelf == nil ? Self.byKind(filtered, sorted: options.sort, areas: visible) : filtered)
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             library = .failed(model.message(for: error))
@@ -139,32 +170,52 @@ struct MediaSearchPage: View {
         // once per requestable kind (TestFlight feedback AJRkXoywzZeRuF_bdzd8weU).
         let kinds = Self.discoverKinds(shelf: targetShelf, visible: visible) { model.canRequest(shelf: $0) }
         let model = model
-        let results = await withTaskGroup(of: (Int, Result<[DiscoverHit], Error>).self) { group in
+        let results = await withTaskGroup(of: (Int, Result<Discovered, Error>).self) { group in
             for (index, kind) in kinds.enumerated() {
                 group.addTask {
-                    do { return (index, .success(try await model.call { try await $0.discover(query: text, kind: kind) })) }
+                    do { return (index, .success(try await model.call { try await $0.discover(query: text, kind: kind, options: options) })) }
                     catch { return (index, .failure(error)) }
                 }
             }
-            var all: [(Int, Result<[DiscoverHit], Error>)] = []
+            var all: [(Int, Result<Discovered, Error>)] = []
             for await result in group { all.append(result) }
             return all.sorted { $0.0 < $1.0 }.map(\.1)
         }
         guard !Task.isCancelled else { return }
-        var found: [DiscoverHit] = []
+        var found = Discovered(hits: [])
         var failure: Error?
         for result in results {
             switch result {
-            case let .success(more): found += more.filter { hit in !found.contains { $0.id == hit.id } }
+            case let .success(more):
+                found.hits += more.hits.filter { hit in !found.hits.contains { $0.id == hit.id } }
+                found.leftOutUnknown += more.leftOutUnknown
             case let .failure(error): failure = failure ?? error
             }
         }
-        if let failure, found.isEmpty {
+        if let failure, found.hits.isEmpty {
             guard !(failure is CancellationError) else { return }
             hits = .failed(model.message(for: failure))
         } else {
             hits = .loaded(found)
         }
+    }
+
+    /// What one search depends on: a change cancels the running search and starts over, so a
+    /// late answer never replaces a newer one.
+    private struct SearchRequest: Equatable {
+        var query: String
+        var scope: Scope
+        var shelf: HomeShelf?
+        var options: SearchOptions
+    }
+
+    /// From Home a chosen order applies within each kind, in the areas' order, as "Also New"
+    /// asks once per kind; the best matches stay on top across all kinds.
+    static func byKind(_ titles: [TitleSummary], sorted: SearchOptions.Sort, areas: [HomeShelf]) -> [TitleSummary] {
+        guard sorted != .relevance else { return titles }
+        var kinds: [TitleKind] = []
+        for area in areas where !kinds.contains(area.titleKind) { kinds.append(area.titleKind) }
+        return kinds.flatMap { kind in titles.filter { $0.kind == kind } }
     }
 
     /// The kinds "Also New" asks the server for: the area's kind, or from Home every visible kind
@@ -274,7 +325,7 @@ struct DiscoverRow: View {
     }
 
     private var actionCount: Int {
-        if hit.kind == .book { return (hit.titleId == nil ? 0 : 1) + (hit.wikidataId == nil ? 0 : formats.count) }
+        if hit.kind == .book { return (hit.titleId == nil ? 0 : 1) + formats.count }
         return 1 + (hit.titleId == nil && !model.isDemo ? 1 : 0)
     }
 
@@ -283,10 +334,8 @@ struct DiscoverRow: View {
             if let titleId = hit.titleId {
                 Button(L("Open Title")) { model.openTitle = titleId }.symairaButtonStyle(.secondary).fixedSize()
             }
-            if let qid = hit.wikidataId {
-                ForEach(formats, id: \.format) { format in
-                    FormatWishButton(wikidataId: qid, format: format, onRequested: onRequested)
-                }
+            ForEach(formats, id: \.format) { format in
+                FormatWishButton(book: .init(hit), format: format, onRequested: onRequested)
             }
         } else if let titleId = hit.titleId {
             Button(L("Open Title")) { model.openTitle = titleId }.symairaButtonStyle(.secondary).fixedSize()
@@ -460,13 +509,13 @@ struct DiscoverPreview: View {
     }
 
     @ViewBuilder private var actions: some View {
-        if hit.kind == .book, let qid = hit.wikidataId {
+        if hit.kind == .book {
             HStack(spacing: SymairaSpacing.small) {
                 ForEach((hit.formats ?? []).filter { status in
                     if let shelf { return shelf.contains(status.format) }
                     return model.mediaShelves.contains { $0.contains(status.format) }
                 }, id: \.format) { format in
-                    FormatWishButton(wikidataId: qid, format: format) { Task { await loadRequest() } }
+                    FormatWishButton(book: .init(hit), format: format) { Task { await loadRequest() } }
                 }
             }
         } else if hit.kind != .book {
@@ -599,7 +648,17 @@ struct SeriesWishOptions: View {
 
 /// Requests one format of a work (D64), or says why it cannot be requested.
 struct FormatWishButton: View {
-    let wikidataId: String
+    /// What the wish names: the source's id, or title and authors of a book without one (#47).
+    enum Book: Equatable {
+        case wikidata(String)
+        case named(String, authors: [String])
+
+        init(_ hit: DiscoverHit) {
+            self = hit.wikidataId.map(Book.wikidata) ?? .named(hit.name, authors: hit.authors ?? [])
+        }
+    }
+
+    let book: Book
     let format: FormatStatus
     var onRequested: () -> Void = {}
     @Environment(AppModel.self) private var model
@@ -627,8 +686,13 @@ struct FormatWishButton: View {
         working = true
         defer { working = false }
         do {
-            _ = try await model.call { [wikidataId, format] in
-                try await $0.request(kind: .book, wikidataId: wikidataId, tvmazeId: nil, format: format.format, note: "")
+            _ = try await model.call { [book, format] in
+                switch book {
+                case let .wikidata(qid):
+                    try await $0.request(kind: .book, wikidataId: qid, tvmazeId: nil, format: format.format, note: "")
+                case let .named(name, authors):
+                    try await $0.requestBook(name: name, authors: authors, format: format.format)
+                }
             }
             done = true
             onRequested()

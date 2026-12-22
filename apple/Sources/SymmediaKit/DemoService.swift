@@ -197,7 +197,8 @@ public final class DemoService: MediaService, @unchecked Sendable {
                 account: AccountInfo(id: 1, name: "Demo", kind: "household"), profileId: activeProfileId,
                 permissions: Permissions(rights: rights, maxAge: profile.maxAge, streamsMax: 2,
                                          quotas: child ? [] : [Quota(kind: "movie", count: 5, periodDays: 30)]),
-                mediaKinds: child ? ["movie"] : ["movie", "book", "audiobook"]
+                mediaKinds: child ? ["movie"] : ["movie", "book", "audiobook"],
+                searchFilters: true
             )
         }
     }
@@ -235,6 +236,17 @@ public final class DemoService: MediaService, @unchecked Sendable {
             let book = !profile.isChild && (kind == nil || kind == .book) ? [bookSummary] : []
             return (films + book).filter { needle.isEmpty || $0.name.lowercased().contains(needle) }
         }
+    }
+
+    public func titles(query: String?, kind: TitleKind?, options: SearchOptions) async throws -> [TitleSummary] {
+        options.demo(try await titles(query: query, kind: kind), name: \.name, year: \.year)
+    }
+
+    /// The demo knows no original languages, so that filter leaves every film out and says so.
+    public func discover(query: String, kind: TitleKind?, options: SearchOptions) async throws -> Discovered {
+        let hits = try await discover(query: query, kind: kind).filter { !options.onlyNew || $0.status == nil }
+        let found = options.demo(hits, name: \.name, year: \.year)
+        return options.language == nil ? Discovered(hits: found) : Discovered(hits: [], leftOutUnknown: found.count)
     }
 
     public func title(id: Int) async throws -> TitleDetail {
