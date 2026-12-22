@@ -690,6 +690,27 @@ impl Store {
             ),
             [now],
         )?;
+        // Books wished by title and authors (#47) have no id to join on.
+        let manual: Vec<(i64, String, String, Option<String>)> = {
+            let mut stmt = self.conn().prepare(
+                "SELECT id, name, authors, format FROM wanted
+                 WHERE state = 'monitored' AND kind = 'book' AND wikidata_id IS NULL
+                   AND replacement IS NULL",
+            )?;
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        for (id, name, authors, format) in manual {
+            let authors: Vec<String> = serde_json::from_str(&authors).unwrap_or_default();
+            let format = format.as_deref().and_then(BookFormat::parse);
+            if let Some(title) = self.held_book(&name, &authors, format)? {
+                settled += self.conn().execute(
+                    "UPDATE wanted SET state = 'available', updated_at = ?2, title_id = ?3
+                     WHERE id = ?1",
+                    params![id, now, title],
+                )?;
+            }
+        }
         let scoped: Vec<Wish> = {
             let mut stmt = self.conn().prepare(&format!(
                 "SELECT {WISH_COLUMNS} FROM wanted

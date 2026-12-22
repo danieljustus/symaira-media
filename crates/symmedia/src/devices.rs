@@ -39,6 +39,8 @@ const CODE_LEN: usize = 8;
 /// signing out and deleting the own account (R54). Everything else answers 403 (D34).
 pub const DEVICE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/v1/me"),
+    // Only `share_views` (D101); `selfservice::update_me` refuses the web's settings (#49).
+    ("PATCH", "/api/v1/me"),
     ("DELETE", "/api/v1/me"),
     ("POST", "/api/v1/auth/logout"),
     ("GET", "/api/v1/profiles"),
@@ -101,6 +103,11 @@ pub const DEVICE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/v1/series/{key}/episodes"),
     ("GET", "/api/v1/wanted"),
     ("POST", "/api/v1/wanted"),
+    // Watch now (D108): wishing without approval plus "keep" and "remove" for the own wish.
+    ("POST", "/api/v1/watch-now"),
+    ("GET", "/api/v1/watch-now/{key}"),
+    ("POST", "/api/v1/watch-now/{key}/keep"),
+    ("DELETE", "/api/v1/watch-now/{key}"),
     ("GET", "/api/v1/requests"),
     ("GET", "/api/v1/activity"),
     // The owner's apps name a service that needs a look; keys stay in the web (D103, D34).
@@ -524,6 +531,128 @@ mod tests {
         let (status, body) = send(app, req).await;
         assert_eq!(status, StatusCode::CREATED);
         body
+    }
+
+    /// Every `/api/v1` call in the app's package as (methods, path); a path that is not written
+    /// next to its method has none.
+    fn app_calls() -> Vec<(Vec<&'static str>, String)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../apple/Sources/SymmediaKit");
+        let mut calls = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            // The demo answers from the app itself.
+            if path.extension().is_none_or(|e| e != "swift")
+                || path.file_name().is_some_and(|n| n == "DemoService.swift")
+            {
+                continue;
+            }
+            let text = std::fs::read_to_string(path).unwrap();
+            for (at, _) in text.match_indices("\"/api/v1/") {
+                let literal = text[at + 1..].split('"').next().unwrap();
+                let line = text[..at].trim_end();
+                let line = &line[line.len().saturating_sub(40)..];
+                let methods = if line.ends_with(".get(") {
+                    vec!["GET"]
+                } else if line.ends_with(".put(") {
+                    vec!["PUT"]
+                } else if line.ends_with(".upload(") {
+                    vec!["POST"]
+                } else {
+                    // `send("POST", ` or `send(listed ? "PUT" : "DELETE", `.
+                    let arguments = line.rsplit("send(").next().unwrap();
+                    ["GET", "POST", "PUT", "PATCH", "DELETE"]
+                        .into_iter()
+                        .filter(|m| line.contains("send(") && arguments.contains(m))
+                        .collect()
+                };
+                calls.push((methods, literal.to_owned()));
+            }
+        }
+        calls
+    }
+
+    /// The app cannot call a route its device token is refused for (#49).
+    #[test]
+    fn the_app_calls_only_routes_a_device_may_use() {
+        let fits = |route: &str, path: &str| {
+            let (route, path): (Vec<_>, Vec<_>) =
+                (route.split('/').collect(), path.split('/').collect());
+            route.len() == path.len()
+                && route
+                    .iter()
+                    .zip(&path)
+                    .all(|(r, p)| r == p || (r.starts_with('{') && p.starts_with("\\(")))
+        };
+        let open = |method: Option<&str>, path: &str| {
+            crate::access::ROUTES.iter().any(|(m, route, access)| {
+                method.is_none_or(|method| method == *m)
+                    && fits(route, path)
+                    && (*access == crate::access::Access::Public || device_may_use(m, route))
+            })
+        };
+        let calls = app_calls();
+        assert!(calls.len() > 50, "found only {} calls", calls.len());
+        let methods = calls.iter().filter(|(m, _)| !m.is_empty()).count();
+        assert!(methods + 5 > calls.len(), "too many calls without a method");
+        for (methods, path) in calls {
+            if methods.is_empty() {
+                assert!(open(None, &path), "{path} is not open to devices");
+            }
+            for method in methods {
+                assert!(
+                    open(Some(method), &path),
+                    "{method} {path} is not open to devices"
+                );
+            }
+        }
+    }
+
+    /// The sharing switch works from the app (D101); the web's settings stay in the web (#49).
+    #[tokio::test]
+    async fn a_device_changes_only_share_views_of_its_account() {
+        let (_dir, state) = state();
+        let app = crate::server::router(state);
+        let owner = owner_token(&app).await;
+        let (_, paired) = pair_with(&app, by_password()).await;
+        let device = paired["token"].as_str().unwrap();
+        let patch = |token: &str, body: Value| {
+            let (app, req) = (
+                app.clone(),
+                request("PATCH", "/api/v1/me", Some(token), body),
+            );
+            async move { send(&app, req).await }
+        };
+        for on in [true, false, true] {
+            let (status, body) = patch(device, json!({ "share_views": on })).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+            let (_, list) = send(
+                &app,
+                request("GET", "/api/v1/profiles", Some(device), json!(null)),
+            )
+            .await;
+            assert_eq!(list["profiles"][0]["share_views"], on, "{list}");
+        }
+        for body in [
+            json!({"advanced_ui": true}),
+            json!({"history_visible_to_admin": true}),
+            json!({"share_views": false, "advanced_ui": true}),
+        ] {
+            let (status, answer) = patch(device, body).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert_eq!(answer["error"]["code"], "device_not_allowed");
+        }
+        let (_, list) = send(
+            &app,
+            request("GET", "/api/v1/profiles", Some(device), json!(null)),
+        )
+        .await;
+        assert_eq!(
+            list["profiles"][0]["share_views"], true,
+            "a refused call changes nothing"
+        );
+        let (status, _) = patch(&owner, json!({"advanced_ui": true})).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "the web still may");
     }
 
     #[test]

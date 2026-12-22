@@ -426,6 +426,8 @@ struct AppModelTests {
     @Test func errorCodesBecomeSentences() {
         #expect(AppModel.text(forCode: "stream_limit_reached").contains("stream"))
         #expect(AppModel.text(forCode: "pairing_code_invalid").contains("code"))
+        // The account has the right; only the app does not offer it (#49).
+        #expect(AppModel.text(forCode: "device_not_allowed") != AppModel.text(forCode: "forbidden"))
         #expect(AppModel.text(forCode: "something_new") == AppModel.text(forCode: "other"))
     }
 

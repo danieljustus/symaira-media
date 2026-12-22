@@ -87,8 +87,9 @@ function state(name) {
   }
 }
 
-// Collects named fields as JSON. data-type: int, float, list, set, upper, json, ref (Wikidata
-// Q-id or TVmaze number), clearable (sent even when empty, so the server can clear it).
+// Collects named fields as JSON. data-type: int, float, list, names (people, separated by
+// semicolons), set, upper, json, ref (Wikidata Q-id or TVmaze number), clearable (sent even when
+// empty, so the server can clear it).
 // data-option puts the field into the nested `options` object.
 function payload(form) {
   // Path map: two visible fields become one JSON entry.
@@ -128,6 +129,7 @@ function payload(form) {
     if (type === "bool") target[el.name] = value === "true";
     else if (type === "int") target[el.name] = Number.parseInt(value, 10);
     else if (type === "float") target[el.name] = Number.parseFloat(value.replace(",", "."));
+    else if (type === "names") target[el.name] = value.split(";").map((v) => v.trim()).filter(Boolean);
     else if (type === "json") target[el.name] = JSON.parse(value);
     else if (type === "upper") target[el.name] = value.toUpperCase();
     else if (type === "ref") {

@@ -6021,6 +6021,16 @@
         }
       }
     },
+    "This is managed in the web interface, not in the app.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das verwaltest du in der Weboberfläche, nicht in der App."
+          }
+        }
+      }
+    },
     "This link cannot be opened. Ask for a new one in the web interface.": {
       "localizations": {
         "de": {
