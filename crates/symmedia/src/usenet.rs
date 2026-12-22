@@ -190,6 +190,10 @@ impl Store {
         self.usenet_outcome(id, Some(error))
     }
 
+    pub(crate) fn usenet_server_ok(&self, id: i64) -> Result<(), StoreError> {
+        self.usenet_outcome(id, None)
+    }
+
     fn usenet_outcome(&self, id: i64, error: Option<&str>) -> Result<(), StoreError> {
         match error {
             Some(e) => self.conn().execute(
@@ -212,6 +216,15 @@ pub fn open_session(s: &UsenetServer, password: &str) -> Result<Conn, NntpError>
         conn.login(user, password)?;
     }
     Ok(conn)
+}
+
+/// Stores what a manual test found. A failed one lets the engine's next good article clear it.
+fn record_test(state: &AppState, id: i64, result: &Result<String, String>) {
+    let error = result.as_ref().err().map(String::as_str);
+    let _ = state.with_store(|s| s.usenet_outcome(id, error));
+    if error.is_some() {
+        crate::usenet_engine::recheck_server(state, id);
+    }
 }
 
 pub fn test_server(s: &UsenetServer, password: &str) -> Result<String, String> {
@@ -256,8 +269,7 @@ pub fn client_test(state: &AppState, c: &Client) -> Result<String, String> {
             .and_then(Result::ok)
             .unwrap_or_default();
         let r = test_server(s, &password);
-        let _ =
-            state.with_store(|st| st.usenet_outcome(s.id, r.as_ref().err().map(String::as_str)));
+        record_test(state, s.id, &r);
         match r {
             Ok(_) => ok.push(s.name.clone()),
             Err(e) => return Err(format!("{}: {e}", s.name)),
@@ -385,8 +397,7 @@ pub(crate) async fn test(
             .and_then(Result::ok)
             .unwrap_or_default();
         let r = test_server(&server, &password);
-        let _ = worker
-            .with_store(|s| s.usenet_outcome(server.id, r.as_ref().err().map(String::as_str)));
+        record_test(&worker, server.id, &r);
         r
     })
     .await

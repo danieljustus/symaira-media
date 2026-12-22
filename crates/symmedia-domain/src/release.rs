@@ -164,6 +164,9 @@ pub struct Release {
     pub poor_dub: Option<PoorDub>,
     /// DVD or Blu-ray image, VCD or SVCD: not a playable file.
     pub disc_image: bool,
+    /// A 3D tag after the title: both eyes share one frame (side by side or over under).
+    #[serde(default)]
+    pub stereo_3d: bool,
     /// PROPER, REPACK or RERIP: a fixed release.
     pub fixed: bool,
     pub group: Option<String>,
@@ -184,6 +187,23 @@ impl Release {
 
     pub fn is_season_pack(&self) -> bool {
         self.season.is_some() && self.episodes.is_empty()
+    }
+
+    /// Whether this is a 3D release of a title known by `names`: a 3D tag, or a title ending
+    /// in "3D" or "HOU" that none of the names carries ("Film.3D.German" without a year).
+    pub fn is_3d(&self, names: &[String]) -> bool {
+        let unnamed = |tag: &str| {
+            !names.iter().any(|n| {
+                n.split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w.eq_ignore_ascii_case(tag))
+            })
+        };
+        self.stereo_3d
+            || self.title.rsplit_once(' ').is_some_and(|(_, last)| {
+                ["3d", "hou"]
+                    .iter()
+                    .any(|tag| last.eq_ignore_ascii_case(tag) && unnamed(tag))
+            })
     }
 }
 
@@ -312,6 +332,26 @@ fn absolute_episode(token: &str) -> Option<u32> {
         .flatten()
 }
 
+/// The 3D layouts that are also ordinary words or names; they count only in context.
+fn short_3d(token: &str) -> bool {
+    matches!(token, "ou" | "sbs" | "tab")
+}
+
+/// Whether a 3D layout starts at `i`: "HSBS", or "H-OU" and "Half-SBS", which the separators
+/// split in two. "HOU" is also a name, so like "3D" it never ends a title on its own.
+fn layout_3d(tokens: &[&str], i: usize) -> bool {
+    match tokens.get(i) {
+        Some(&("hsbs" | "halfsbs" | "halfou")) => true,
+        Some(&("h" | "half")) => matches!(tokens.get(i + 1), Some(&("ou" | "sbs"))),
+        _ => false,
+    }
+}
+
+/// Whether the token at `i` is a 3D tag that needs no context.
+fn tag_3d(tokens: &[&str], i: usize) -> bool {
+    matches!(tokens.get(i), Some(&("3d" | "hou"))) || layout_3d(tokens, i)
+}
+
 /// A token that only appears among release tags, never as a title word in practice.
 fn is_tag(token: &str) -> bool {
     language(token).is_some()
@@ -420,7 +460,18 @@ pub fn parse(name: &str) -> Release {
     } else if let Some(i) = base.rfind('-') {
         let tail = &base[i + 1..];
         let lower = tail.to_lowercase();
+        // \"H-OU\" or \"3D-SBS\" at the end is a tag, not a group.
+        let split_3d = short_3d(&lower)
+            && base[..i]
+                .rsplit(['.', ' ', '_', '-', '[', '('])
+                .next()
+                .is_some_and(|w| {
+                    ["h", "half", "3d"]
+                        .iter()
+                        .any(|t| w.eq_ignore_ascii_case(t))
+                });
         if !tail.is_empty()
+            && !split_3d
             && tail.len() <= 32
             && !tail.contains(['.', ' ', '_'])
             && !matches!(lower.as_str(), "dl" | "hd" | "rip" | "ma")
@@ -442,7 +493,11 @@ pub fn parse(name: &str) -> Release {
             .collect()
     };
 
-    let next_is_tag = |i: usize| tokens.get(i + 1).is_none_or(|next| is_tag(next));
+    let next_is_tag = |i: usize| {
+        tokens
+            .get(i + 1)
+            .is_none_or(|next| is_tag(next) || tag_3d(&tokens, i + 1))
+    };
     // In a fansub name the first bare number after the title is the absolute episode.
     let bare_episode = |i: usize| {
         let t = tokens[i];
@@ -465,7 +520,13 @@ pub fn parse(name: &str) -> Release {
                 || absolute_episode(t).is_some()
                 || bare_episode(i)
                 || height(t).is_some()
-                || codec(t).is_some())
+                || codec(t).is_some()
+                || layout_3d(&tokens, i)
+                // \"3D\" alone may belong to the title; next to a layout it is a tag.
+                || (t == "3d"
+                    && (layout_3d(&tokens, i + 1)
+                        || tokens.get(i + 1).is_some_and(|n| short_3d(n) || *n == "hou")))
+                || (short_3d(t) && tokens.get(i + 1) == Some(&"3d")))
     };
     // Weak markers are tag words that are also ordinary words ("Web", "Complete", "Dubbed");
     // they end the title only when another tag follows ("Dark.Web.Exposed" stays a title).
@@ -515,6 +576,7 @@ pub fn parse(name: &str) -> Release {
         subtitles: Vec::new(),
         poor_dub: None,
         disc_image: false,
+        stereo_3d: false,
         fixed: false,
         group,
         episode_title: Vec::new(),
@@ -562,6 +624,17 @@ pub fn parse(name: &str) -> Release {
             .and_then(|d| d.parse::<u32>().ok())
         {
             release.episodes.push(ep);
+        }
+        // \"OU\", \"SBS\" and \"TAB\" count next to a 3D tag or after the year or resolution.
+        if i > 0
+            && (tag_3d(&tokens, i)
+                || short_3d(t)
+                    && (tag_3d(&tokens, i - 1)
+                        || tag_3d(&tokens, i + 1)
+                        || (title_end.max(1)..i)
+                            .any(|j| year(tokens[j]).is_some() || height(tokens[j]).is_some())))
+        {
+            release.stereo_3d = true;
         }
         // "UHD" next to an explicit height adds nothing.
         if let Some(h) = height(t)
@@ -830,6 +903,83 @@ mod tests {
         }
         for c in VideoCodec::ALL {
             assert_eq!(serde_json::to_value(c).unwrap(), c.as_str());
+        }
+    }
+
+    #[test]
+    fn three_d_tags() {
+        for tag in [
+            "3D", "H-OU", "HOU", "Half-OU", "H-SBS", "HSBS", "Half-SBS", "3D.SBS", "OU.3D",
+        ] {
+            for name in [
+                format!("Harbor.Lights.2019.German.DL.{tag}.1080p.BluRay.x264-GRP"),
+                format!("Harbor.Lights.2019.German.DL.1080p.BluRay.x264.{tag}"),
+            ] {
+                let r = parse(&name);
+                assert!(r.stereo_3d, "{name}");
+                assert_eq!(r.title, "Harbor Lights", "{name}");
+                assert_eq!(r.year, Some(2019), "{name}");
+            }
+        }
+        // The short layouts count after the year or the resolution.
+        for name in [
+            "Harbor.Lights.2019.OU.German.x264-GRP",
+            "Harbor.Lights.German.1080p.SBS.x264-GRP",
+            "Harbor Lights (2019) [1080p] TAB",
+        ] {
+            assert!(parse(name).stereo_3d, "{name}");
+        }
+        // Without a year, a 3D tag still ends the title when a layout follows or precedes it.
+        for name in [
+            "Harbor.Lights.3D.H-OU.German.1080p.BluRay.x264-GRP",
+            "Harbor.Lights.H-SBS.German.1080p.BluRay.x264-GRP",
+            "Harbor.Lights.German.3D.1080p.BluRay.x264-GRP",
+        ] {
+            let r = parse(name);
+            assert_eq!(
+                (r.title.as_str(), r.stereo_3d),
+                ("Harbor Lights", true),
+                "{name}"
+            );
+            assert_eq!(r.languages, ["ger"], "{name}");
+        }
+        assert_eq!(parse("Harbor.Lights.2019.1080p.Half-OU").group, None);
+    }
+
+    #[test]
+    fn title_words_are_no_3d_tags() {
+        for (name, title) in [
+            (
+                "Step.Forward.3D.2010.German.1080p.BluRay.x264-GRP",
+                "Step Forward 3D",
+            ),
+            (
+                "Ou.est.la.Maison.2010.1080p.WEB.h264-GRP",
+                "Ou est la Maison",
+            ),
+            ("The.Tab.2017.German.720p.WEB.h264-GRP", "The Tab"),
+            (
+                "SBS.and.the.City.2019.1080p.WEB.h264-GRP",
+                "SBS and the City",
+            ),
+            ("Hou.Yi.2015.1080p.BluRay.x264-GRP", "Hou Yi"),
+            (
+                "A.Thousand.Tables.German.1080p.WEB.h264-GRP",
+                "A Thousand Tables",
+            ),
+            // No 3D tag, year or resolution before it: "OU" alone says nothing.
+            ("Harbor.Lights.German.DL.OU.x264-GRP", "Harbor Lights"),
+        ] {
+            let r = parse(name);
+            assert_eq!((r.title.as_str(), r.stereo_3d), (title, false), "{name}");
+        }
+        let episode = parse("Show.S01E02.The.Tab.German.720p.WEB.h264-GRP");
+        assert!(!episode.stereo_3d);
+        // A title ending in "3D" counts only for a wish that does not name it.
+        for tag in ["3D", "HOU"] {
+            let r = parse(&format!("Harbor.Lights.{tag}.German.1080p.BluRay.x264-GRP"));
+            assert!(r.is_3d(&["Harbor Lights".into()]), "{tag}");
+            assert!(!r.is_3d(&[format!("Harbor Lights {tag}")]), "{tag}");
         }
     }
 

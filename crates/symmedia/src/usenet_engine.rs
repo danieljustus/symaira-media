@@ -17,7 +17,7 @@
 //! Plain threads, not tokio: NNTP is blocking and the engine also runs in contract tests
 //! without a runtime.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
@@ -225,6 +225,9 @@ pub struct Engine {
     /// Signalled after every article, for readers waiting in [`wait_span`].
     progress: Condvar,
     stop: AtomicBool,
+    /// Servers whose stored error is cleared (#34). Empty after a start, so the first good
+    /// article of each server clears what the last run left; a refusal drops the server.
+    cleared: Mutex<HashSet<i64>>,
 }
 
 impl Engine {
@@ -245,6 +248,7 @@ pub fn engine(state: &AppState) -> Arc<Engine> {
                 work: Condvar::new(),
                 progress: Condvar::new(),
                 stop: AtomicBool::new(false),
+                cleared: Mutex::default(),
             });
             let jobs = state
                 .with_store(|s| s.unfinished_usenet_jobs())
@@ -641,6 +645,37 @@ fn write_part(
     handle.write_all_at(&part.data, part.begin - 1)
 }
 
+/// Keeps the server row in step with the engine: every refusal is stored, the success only
+/// once after it, not per article (#34).
+fn note_server(state: &AppState, engine: &Engine, id: i64, outcome: &Fetched) {
+    // Held across the write, so a parallel refusal and success cannot end up swapped.
+    let mut cleared = engine.cleared.lock().unwrap_or_else(|p| p.into_inner());
+    match outcome {
+        Fetched::Refused(e) => {
+            cleared.remove(&id);
+            let _ = state.with_store(|s| s.usenet_server_error(id, e));
+        }
+        Fetched::Written(..) if !cleared.contains(&id) => {
+            if matches!(state.with_store(|s| s.usenet_server_ok(id)), Ok(Ok(()))) {
+                cleared.insert(id);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// An error was stored outside the engine (a failed manual test): the next good article of
+/// this server clears it again.
+pub(crate) fn recheck_server(state: &AppState, id: i64) {
+    if let Some(engine) = state.usenet_engine().get() {
+        engine
+            .cleared
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&id);
+    }
+}
+
 fn record(
     state: &AppState,
     engine: &Arc<Engine>,
@@ -651,9 +686,7 @@ fn record(
 ) {
     let mut persist_done = None;
     let mut downloaded = false;
-    if let Fetched::Refused(e) = &outcome {
-        let _ = state.with_store(|s| s.usenet_server_error(server.id, e));
-    }
+    note_server(state, engine, server.id, &outcome);
     {
         let mut inner = engine.lock();
         if let Fetched::Refused(_) = &outcome {
@@ -1860,6 +1893,67 @@ mod tests {
             wait_span(&state, job, 0, 210_000, Duration::from_secs(1)).unwrap(),
             Span::End
         );
+    }
+
+    /// #34: one connection refused with 502, the rest served. The download finishes and the
+    /// server no longer counts as failing; an error left by an earlier run goes the same way.
+    #[test]
+    fn a_good_article_clears_the_error_of_a_refused_connection() {
+        let original = data(50_000);
+        let (articles, nzb) = post("c", "Film.mkv", &original, 7_000);
+        let port = crate::nntp::testing::serve_refusing(
+            "u",
+            "p",
+            articles,
+            vec!["502 Too many connections"],
+        );
+        let (dir, state) = state();
+        add_server(&state, "Haupt", port, 0, 1);
+        let row = || {
+            state
+                .with_store(|s| s.usenet_servers())
+                .unwrap()
+                .unwrap()
+                .remove(0)
+        };
+        let set_row = |sql: &'static str| {
+            state
+                .with_store(|s| s.conn().execute_batch(sql))
+                .unwrap()
+                .unwrap();
+        };
+        set_row("UPDATE usenet_server SET last_ok_at = 1");
+        let downloads = tempfile::tempdir().unwrap();
+        let id = add(&state, &client(downloads.path()), "Film.2026", &nzb).unwrap();
+        let start = Instant::now();
+        while row().last_error.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10), "no refusal");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            row().last_error.as_deref(),
+            Some("server refuses the connection (502 Too many connections)")
+        );
+        // Do not wait out the rest the refusal earned.
+        let running = engine(&state);
+        running.lock().resting.clear();
+        running.work.notify_all();
+
+        assert_eq!(wait_final(&state, &id).state, ItemState::Completed);
+        let server = row();
+        assert_eq!(server.last_error, None);
+        assert!(server.last_ok_at.is_some_and(|at| auth::now() - at < 60));
+        shutdown(&state);
+
+        // A restart: the stored error goes with the first good article.
+        set_row("UPDATE usenet_server SET last_error = 'left over', last_ok_at = 1");
+        let restarted = AppState::new(Store::open(dir.path()).unwrap());
+        let (_, again) = post("c", "Again.mkv", &original, 7_000);
+        let id = add(&restarted, &client(downloads.path()), "Again.2026", &again).unwrap();
+        assert_eq!(wait_final(&restarted, &id).state, ItemState::Completed);
+        assert_eq!(row().last_error, None);
+        assert!(row().last_ok_at.is_some_and(|at| at > 1));
+        shutdown(&restarted);
     }
 
     #[test]

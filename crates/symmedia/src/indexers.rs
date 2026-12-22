@@ -1,7 +1,7 @@
 //! Indexers (M2a phase 4; R02, R21, R22). Newznab and Torznab behind one client: capabilities,
 //! search by id and by text, RSS, grabs. Every query and grab passes a gate first: disabled,
-//! paused (HTTP 429, a limit answer, rejected credentials) and the daily query and grab limits
-//! close it with a reason and an end. The API key comes from the secret store per request and is
+//! paused (HTTP 429, a limit answer, a refused request, rejected credentials) and the daily query
+//! and grab limits close it with a reason and an end. The API key comes from the secret store per request and is
 //! replaced by `{apikey}` in every stored link and by `***` in every message (R22).
 
 use std::collections::HashMap;
@@ -29,6 +29,11 @@ pub const DAY: i64 = 86_400;
 const CAPS_MAX_AGE: i64 = 7 * DAY;
 /// Pause after a 429 without `Retry-After`.
 const DEFAULT_PAUSE: i64 = 3600;
+/// Pause after an HTTP 401 or 403 that nothing else confirms (#48).
+const REFUSAL_PAUSE: i64 = 15 * 60;
+/// Refused calls in a row, without a successful search or grab between, that count as rejected
+/// credentials although `t=caps` answers (#48).
+const MAX_REFUSALS: u32 = 3;
 const KEY_PLACEHOLDER: &str = "{apikey}";
 /// Minutes between RSS runs.
 pub const RSS_INTERVAL: i64 = 15 * 60;
@@ -464,6 +469,8 @@ fn call<T>(
     let (ix, key) = gated?;
     let request = build(&ix, key.as_deref());
     let key = key.as_deref();
+    // Many indexers answer caps without checking the key, so it never clears a refusal.
+    let caps_call = request.param("t") == Some("caps");
     let pause = |until: i64, reason: String| -> CallError {
         let reason = redact(&reason, key, "***");
         let _ = state.with_store(|s| s.pause_indexer(id, until, &reason));
@@ -483,24 +490,37 @@ fn call<T>(
     };
     let reply = state.net().send(request).map_err(|e| fail(e.to_string()))?;
     match reply.status {
-        429 => {
-            let wait = reply
-                .retry_after()
-                .unwrap_or(DEFAULT_PAUSE)
-                .clamp(60, 7 * DAY);
-            return Err(pause(now + wait, "HTTP 429".into()));
-        }
-        401 | 403 => {
-            return Err(pause(
-                now + DAY,
-                format!("credentials rejected (HTTP {})", reply.status),
-            ));
+        429 => return Err(pause(now + retry_after(&reply), "HTTP 429".into())),
+        status @ (401 | 403) => {
+            let refusals = count_refusal(state, id);
+            // A Newznab error in the refusal says what is wrong; otherwise a repeat or a
+            // refused `t=caps` does. One refusal alone may be a passing filter or proxy rule.
+            let (until, reason) = explicit_pause(&reply, now)
+                .or_else(|| {
+                    (refusals >= MAX_REFUSALS).then(|| {
+                        (
+                            now + DAY,
+                            format!("credentials rejected (HTTP {status}, {refusals} times)"),
+                        )
+                    })
+                })
+                .or_else(|| probe_caps(state, id, key))
+                .unwrap_or_else(|| {
+                    (
+                        now + REFUSAL_PAUSE,
+                        format!("request refused (HTTP {status})"),
+                    )
+                });
+            return Err(pause(until, reason));
         }
         200..=399 => {}
         status => return Err(fail(format!("HTTP {status}"))),
     }
     match parse(&reply) {
         Ok(Answer::Ok(value)) => {
+            if !caps_call {
+                forget_refusals(state, id);
+            }
             let _ = state.with_store(|s| s.indexer_outcome(id, None, now));
             Ok(value)
         }
@@ -519,6 +539,76 @@ fn call<T>(
         }
         Err(e) => Err(fail(e)),
     }
+}
+
+fn retry_after(reply: &Reply) -> i64 {
+    reply
+        .retry_after()
+        .unwrap_or(DEFAULT_PAUSE)
+        .clamp(60, 7 * DAY)
+}
+
+/// The pause a Newznab limit or credentials error demands, whatever the HTTP status.
+fn explicit_pause(reply: &Reply, now: i64) -> Option<(i64, String)> {
+    let Ok(Answer::Error { code, description }) = newznab::parse_items(&reply.body) else {
+        return None;
+    };
+    if newznab::is_limit_error(code) {
+        Some((
+            next_day(now),
+            format!("limit reached ({code}: {description})"),
+        ))
+    } else if newznab::is_credentials_error(code) {
+        Some((
+            now + DAY,
+            format!("credentials rejected ({code}: {description})"),
+        ))
+    } else {
+        None
+    }
+}
+
+/// Asks `t=caps` after a refused call (#48) and returns the pause its answer demands. A good
+/// answer proves nothing about the key. Counts as a query and keeps to the daily limit.
+fn probe_caps(state: &AppState, id: i64, key: Option<&str>) -> Option<(i64, String)> {
+    let now = auth::now();
+    let ix = state
+        .with_store(|s| -> Result<Option<Indexer>, StoreError> {
+            let Some(ix) = s.indexer(id)?.filter(|ix| gate(ix, now, false).is_ok()) else {
+                return Ok(None);
+            };
+            s.count_usage(id, "queries", now)?;
+            Ok(Some(ix))
+        })
+        .ok()?
+        .ok()??;
+    let reply = state.net().send(api_request(&ix, key, "caps")).ok()?;
+    match reply.status {
+        401 | 403 => Some((
+            now + DAY,
+            format!("credentials rejected (HTTP {})", reply.status),
+        )),
+        429 => Some((now + retry_after(&reply), "HTTP 429".into())),
+        _ => explicit_pause(&reply, now),
+    }
+}
+
+fn count_refusal(state: &AppState, id: i64) -> u32 {
+    let mut refusals = state
+        .indexer_refusals()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let count = refusals.entry(id).or_insert(0);
+    *count = count.saturating_add(1);
+    *count
+}
+
+fn forget_refusals(state: &AppState, id: i64) {
+    state
+        .indexer_refusals()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&id);
 }
 
 fn api_request(ix: &Indexer, key: Option<&str>, t: &str) -> Request {
@@ -1658,6 +1748,8 @@ pub(crate) async fn update(
     JsonBody(body): JsonBody<IndexerInput>,
 ) -> Result<Json<Value>, ApiError> {
     let id = existing(&state, &key)?;
+    // A corrected key or address starts over.
+    forget_refusals(&state, id);
     let ix = save(state, Some(id), body).await?;
     Ok(api::ok(json!({ "indexer": ix })))
 }
@@ -1678,6 +1770,7 @@ pub(crate) async fn resume(
     Path(key): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let id = existing(&state, &key)?;
+    forget_refusals(&state, id);
     state
         .with_store(|s| s.resume_indexer(id))?
         .map_err(ApiError::internal)?;
@@ -2055,6 +2148,143 @@ mod tests {
             Some("limit reached (500: Request limit reached)")
         );
         assert_eq!(r.indexers[0].until, Some(next_day(auth::now())));
+    }
+
+    /// Answers searches with HTTP 403 while `refuse` is above zero and `t=caps` with
+    /// `caps_status`; counts both.
+    struct Refusing {
+        refuse: AtomicUsize,
+        caps_status: u16,
+        error_body: &'static str,
+        caps_calls: AtomicUsize,
+        searches: AtomicUsize,
+    }
+
+    impl Refusing {
+        fn new(refuse: usize, caps_status: u16, error_body: &'static str) -> Arc<Self> {
+            Arc::new(Self {
+                refuse: AtomicUsize::new(refuse),
+                caps_status,
+                error_body,
+                caps_calls: AtomicUsize::new(0),
+                searches: AtomicUsize::new(0),
+            })
+        }
+    }
+
+    impl Net for Refusing {
+        fn send(&self, r: Request) -> Result<Reply, NetError> {
+            if r.param("t") == Some("caps") {
+                // The first call fills the cache; `caps_status` is for the confirmation.
+                let first = self.caps_calls.fetch_add(1, Ordering::SeqCst) == 0;
+                return Ok(reply(if first { 200 } else { self.caps_status }, CAPS));
+            }
+            self.searches.fetch_add(1, Ordering::SeqCst);
+            let refused = self.refuse.load(Ordering::SeqCst) > 0;
+            if refused {
+                self.refuse.fetch_sub(1, Ordering::SeqCst);
+            }
+            Ok(if refused {
+                reply(403, self.error_body)
+            } else {
+                reply(200, "<rss><channel></channel></rss>")
+            })
+        }
+    }
+
+    fn refusing_setup(net: Arc<Refusing>) -> (tempfile::TempDir, AppState, i64) {
+        let (dir, state) = setup(net);
+        let id = state
+            .with_store(|s| s.save_indexer(None, &input("F", "http://idx.test", None, None)))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        (dir, state, id)
+    }
+
+    /// Searches once and returns the outcome and how long the indexer is paused from now.
+    fn search_once(state: &AppState) -> (&'static str, Option<String>, i64) {
+        let run = search_wanted(state, 1).unwrap().indexers.remove(0);
+        let pause = run.until.map_or(0, |until| until - auth::now());
+        (run.outcome, run.reason, pause)
+    }
+
+    fn end_pause(state: &AppState) {
+        state
+            .with_store(|s| {
+                s.conn()
+                    .execute_batch("UPDATE indexer SET paused_until = 0")
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    fn about(pause: i64, expected: i64) -> bool {
+        (pause - expected).abs() <= 2
+    }
+
+    #[test]
+    fn a_single_refused_search_pauses_only_briefly() {
+        let fake = Refusing::new(1, 200, "blocked");
+        let (_dir, state, id) = refusing_setup(fake.clone());
+
+        let (outcome, reason, pause) = search_once(&state);
+        assert_eq!(outcome, "paused");
+        assert_eq!(reason.as_deref(), Some("request refused (HTTP 403)"));
+        assert!(about(pause, REFUSAL_PAUSE), "{pause}");
+        assert_eq!(fake.caps_calls.load(Ordering::SeqCst), 2, "confirmed");
+        let used = state
+            .with_store(|s| s.indexer(id).unwrap().unwrap().queries_today)
+            .unwrap();
+        assert_eq!(used, 3, "caps, search and confirmation all count");
+
+        end_pause(&state);
+        assert_eq!(search_once(&state).0, "ok");
+    }
+
+    #[test]
+    fn the_third_refusal_in_a_row_pauses_for_a_day() {
+        let fake = Refusing::new(2, 200, "blocked");
+        let (_dir, state, _) = refusing_setup(fake.clone());
+        for _ in 0..2 {
+            assert!(about(search_once(&state).2, REFUSAL_PAUSE));
+            end_pause(&state);
+        }
+        // A success between starts the count over.
+        assert_eq!(search_once(&state).0, "ok");
+        fake.refuse.store(3, Ordering::SeqCst);
+        for _ in 0..2 {
+            assert!(about(search_once(&state).2, REFUSAL_PAUSE));
+            end_pause(&state);
+        }
+        let (_, reason, pause) = search_once(&state);
+        assert_eq!(
+            reason.as_deref(),
+            Some("credentials rejected (HTTP 403, 3 times)")
+        );
+        assert!(about(pause, DAY), "{pause}");
+    }
+
+    #[test]
+    fn a_refused_caps_confirmation_pauses_for_a_day() {
+        let (_dir, state, _) = refusing_setup(Refusing::new(1, 403, "blocked"));
+        let (_, reason, pause) = search_once(&state);
+        assert_eq!(reason.as_deref(), Some("credentials rejected (HTTP 403)"));
+        assert!(about(pause, DAY), "{pause}");
+    }
+
+    #[test]
+    fn a_refusal_with_a_newznab_error_pauses_at_once() {
+        let body = r#"<error code="100" description="Incorrect user credentials"/>"#;
+        let fake = Refusing::new(1, 200, body);
+        let (_dir, state, _) = refusing_setup(fake.clone());
+        let (_, reason, pause) = search_once(&state);
+        assert_eq!(
+            reason.as_deref(),
+            Some("credentials rejected (100: Incorrect user credentials)")
+        );
+        assert!(about(pause, DAY), "{pause}");
+        assert_eq!(fake.caps_calls.load(Ordering::SeqCst), 1, "no confirmation");
     }
 
     #[test]

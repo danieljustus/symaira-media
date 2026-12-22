@@ -297,6 +297,11 @@ fn evaluate_release(
     if release.disc_image {
         no.push(Finding::new("disc_image", &[]));
     }
+    // A flat film is wanted; a 3D file plays as one eye at half resolution (#45). A person
+    // may still choose it.
+    if !target.series && release.is_3d(&target.names) {
+        no.push(Finding::new("stereo_3d", &[]));
+    }
     match release.video {
         Some(c) if EXCLUDED_CODECS.contains(&c) => no.push(Finding::new(
             "codec_excluded",
@@ -609,6 +614,53 @@ mod tests {
                 "resolution_too_low"
             ]
         );
+    }
+
+    #[test]
+    fn a_3d_release_is_rejected_for_a_film_wish() {
+        let target = movie("Harbor Lights", 2019);
+        let flat = "Harbor.Lights.2019.German.DL.1080p.BluRay.x264-GRP";
+        let verdicts = choose(
+            &rules(),
+            &target,
+            None,
+            vec![
+                cand("Harbor.Lights.2019.German.DL.3D.H-SBS.1080p.BluRay.x264-GRP"),
+                cand(flat),
+            ],
+            |_| None,
+        );
+        assert_eq!(verdicts[0].candidate.name, flat);
+        assert!(verdicts[0].accepted());
+        assert_eq!(rejected_by(&verdicts[1]), vec!["stereo_3d"]);
+        // Found by id, the title is not compared; the "3D" after it still counts.
+        let mut yearless = cand("Harbor.Lights.3D.German.DL.1080p.BluRay.x264-GRP");
+        yearless.id_match = true;
+        let v = evaluate(&rules(), &target, None, None, yearless);
+        assert_eq!(rejected_by(&v), vec!["stereo_3d"]);
+        // A film with 3D in its title is no 3D release.
+        let v = evaluate(
+            &rules(),
+            &movie("Step Forward 3D", 2010),
+            None,
+            None,
+            cand("Step.Forward.3D.2010.German.DL.1080p.BluRay.x264-GRP"),
+        );
+        assert!(v.accepted(), "{v:?}");
+        // Series are not covered.
+        let series = Target {
+            names: vec!["Harbor Lights".into()],
+            series: true,
+            ..Target::default()
+        };
+        let v = evaluate(
+            &rules(),
+            &series,
+            None,
+            None,
+            cand("Harbor.Lights.S01E01.German.1080p.H-SBS.WEB.h264-GRP"),
+        );
+        assert!(v.accepted(), "{v:?}");
     }
 
     #[test]
