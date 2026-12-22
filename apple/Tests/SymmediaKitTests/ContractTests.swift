@@ -40,7 +40,7 @@ struct ContractTests {
             case "profiles": "ProfileList"
             case "libraries": "LibrariesAnswer"
             case "titles", "titles_search": "TitlesAnswer"
-            case "discover": "DiscoverAnswer"
+            case "discover", "discover_unfiltered": "DiscoverAnswer"
             case "title_detail": "TitleDetail"
             case "continue": "ContinueAnswer"
             case "history": "HistoryAnswer"
@@ -70,7 +70,7 @@ struct ContractTests {
             case "profiles": _ = try decode(ProfileList.self)
             case "libraries": _ = try decode(LibrariesAnswer.self)
             case "titles", "titles_search": _ = try decode(TitlesAnswer.self)
-            case "discover": _ = try decode(DiscoverAnswer.self)
+            case "discover", "discover_unfiltered": _ = try decode(DiscoverAnswer.self)
             case "title_detail": _ = try decode(TitleDetail.self)
             case "continue": _ = try decode(ContinueAnswer.self)
             case "history": _ = try decode(HistoryAnswer.self)

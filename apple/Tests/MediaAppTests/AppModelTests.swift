@@ -276,6 +276,24 @@ struct AppModelTests {
         #expect(!model.outside && !model.reachable)
         #expect(model.message(for: APIError.loginWall) == AppModel.text(forCode: "login_wall"))
         #expect(model.message(for: APIError.loginWall) != AppModel.text(forCode: "anything_else"))
+        #expect(model.notice == nil)
+        await model.refreshAccount()
+        #expect(model.notice == AppModel.text(forCode: "login_wall"))
+    }
+
+    /// #35: a device paired before the portal existed says so at the start, until it is gone.
+    @Test func aPortalInFrontOfAPairedServerIsNamedAtTheStart() async {
+        let service = FakeService(rights: ["play"])
+        service.failure = .loginWall
+        let (model, _) = model(service)
+        await model.start()
+        #expect(model.notice == AppModel.text(forCode: "login_wall"))
+        service.failure = nil
+        await model.refreshAccount()
+        #expect(model.notice == nil && model.me != nil)
+        service.failure = .transport("offline")
+        await model.refreshAccount()
+        #expect(model.notice == nil)
     }
 
     /// D103: the owner learns with the account which outside service needs a look; nobody else

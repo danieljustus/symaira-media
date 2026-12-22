@@ -25,10 +25,15 @@ GEOMETRY = """() => {
 }"""
 
 
+# Open filters; without a search text Discover asks no outside source.
+FILTERED = ['/discover?kind=book&sort=newest&year_from=1990&year_to=1999&language=en&match=author&status=new',
+            '/?q=e&sort=newest&year_from=1990&year_to=2030']
+
+
 def measure(page, base, mode, baseline):
     for w, h in [(320, 640), (390, 844), (1440, 900)]:
         page.set_viewport_size(dict(width=w, height=h))
-        for path in ['/', '/discover', '/manage/server', '/manage/libraries', '/manage/acquisition']:
+        for path in ['/', '/discover', *FILTERED, '/manage/server', '/manage/libraries', '/manage/acquisition']:
             response = page.goto(base + path)
             assert response.ok, (path, response.status)
             if path == '/manage/server':
@@ -38,6 +43,9 @@ def measure(page, base, mode, baseline):
             if baseline:
                 continue
             assert info['width'] <= w, (path, w, info['width'])
+            if path in FILTERED:
+                assert page.locator('.search-options select[name=sort]').is_visible(), path
+                assert page.locator('.search-options input[name=year_from]').is_visible(), path
             if path == '/':
                 assert len(set(info['links'])) == 5
                 assert info['cards'][0][1] <= h

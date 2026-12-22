@@ -170,13 +170,16 @@ public struct APIClient: Sendable {
     }
 
     /// Whether this answer comes from a login portal instead of the server: it came from or
-    /// points to another host, or it is a web page. The API never answers with one (#35).
+    /// points to another host or port, or it is a web page. The API never answers with one (#35).
     static func isLoginWall(_ response: HTTPURLResponse, asked: URL?) -> Bool {
         let host = asked?.host()?.lowercased()
         if let answered = response.url?.host()?.lowercased(), answered != host { return true }
         if (300..<400).contains(response.statusCode) {
-            let target = response.value(forHTTPHeaderField: "Location").flatMap { URL(string: $0, relativeTo: asked) }
-            return target.map { $0.host()?.lowercased() != host } ?? false
+            guard let target = response.value(forHTTPHeaderField: "Location").flatMap({ URL(string: $0, relativeTo: asked)?.absoluteURL })
+            else { return false }
+            // Another port on the same host is another service, e.g. the portal itself.
+            return target.host()?.lowercased() != host
+                || (target.scheme?.lowercased() == asked?.scheme?.lowercased() && RedirectGuard.port(target) != RedirectGuard.port(asked))
         }
         // A 5xx page is a proxy whose server is down, not a portal.
         guard (200..<300).contains(response.statusCode) || [401, 403].contains(response.statusCode) else { return false }
@@ -196,12 +199,24 @@ public struct APIClient: Sendable {
     }
 }
 
-/// Follows a redirect only within the same host and never from https down to http, so a token or
-/// a password never reaches another host (#35). A refused redirect is the answer.
+/// Follows a redirect only to the same scheme, host and port, or from plain http to https on the
+/// default ports, so a token or a password never reaches another service (#35). A refused redirect
+/// is the answer.
 final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
     static func allows(from: URL?, to: URL?) -> Bool {
-        guard let from, let to, let host = from.host()?.lowercased(), host == to.host()?.lowercased() else { return false }
-        return from.scheme?.lowercased() != "https" || to.scheme?.lowercased() == "https"
+        guard let from, let to, let host = from.host()?.lowercased(), host == to.host()?.lowercased(),
+              let old = port(from), let new = port(to) else { return false }
+        if from.scheme?.lowercased() == to.scheme?.lowercased() { return old == new }
+        return to.scheme?.lowercased() == "https" && old == 80 && new == 443
+    }
+
+    /// The port a request to `url` really uses.
+    static func port(_ url: URL?) -> Int? {
+        switch url?.scheme?.lowercased() {
+        case "https": url?.port ?? 443
+        case "http": url?.port ?? 80
+        default: nil
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,

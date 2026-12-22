@@ -152,7 +152,7 @@ const QUERY_PARAMETERS: &[(&str, &[QueryParameter])] = &[
     (
         "/api/v1/discover",
         &[
-            ("q", &[], "Search text, 2 to 200 characters. Required."),
+            ("q", &[], "Search text, 2 to 200 characters."),
             ("kind", &["movie", "series", "book"], "Default `movie`."),
             (
                 "sort",
@@ -211,7 +211,8 @@ fn query_parameters(method: &str, route: &str) -> Vec<Value> {
                 (_, true) => json!({ "type": "string" }),
                 (_, false) => json!({ "type": "string", "enum": values }),
             };
-            json!({ "name": name, "in": "query", "required": false,
+            let required = (route, *name) == ("/api/v1/discover", "q");
+            json!({ "name": name, "in": "query", "required": required,
                 "schema": schema, "description": description })
         })
         .collect()
@@ -315,7 +316,7 @@ fn responses(method: &str, route: &str, access: Access, golden: Option<&Golden>)
 /// The JSON schema of one recorded answer, inferred from its values.
 ///
 /// A single sample cannot tell optional from required, so every key that is present is listed as
-/// required and arrays are merged over their items. That is enough to pin field names and types,
+/// required; several samples of a route and the items of an array are merged. That is enough to pin field names and types,
 /// which is what the app decodes; the golden fixtures themselves carry the exact answer.
 fn infer(value: &Value) -> Value {
     match value {
@@ -426,9 +427,12 @@ pub fn document(golden: &[Golden]) -> Value {
         .iter()
         .filter(|(_, route, _)| route.starts_with("/api/v1/"))
     {
-        let golden = golden
-            .iter()
-            .find(|g| g.method == *method && g.route == *route);
+        let samples = || {
+            golden
+                .iter()
+                .filter(|g| g.method == *method && g.route == *route)
+        };
+        let golden = samples().next();
         let mut operation = Map::new();
         operation.insert("operationId".to_owned(), json!(operation_id(method, route)));
         operation.insert("tags".to_owned(), json!([tag(route)]));
@@ -452,7 +456,9 @@ pub fn document(golden: &[Golden]) -> Value {
             && !golden.body.is_null()
         {
             let name = golden.schema_name();
-            schemas.entry(name).or_insert_with(|| infer(&golden.body));
+            // A key missing in one of the recorded answers is optional.
+            let schema = samples().fold(Value::Null, |all, g| merge(&all, &infer(&g.body)));
+            schemas.insert(name, schema);
         }
         paths
             .entry((*route).to_owned())
@@ -769,6 +775,14 @@ mod tests {
                 "discover",
                 "/api/v1/discover",
                 "/api/v1/discover?q=Harbor&kind=movie&sort=newest&year_from=2010&language=en",
+            )
+            .await;
+        // Without a year or language filter the answer has no `left_out_unknown`.
+        recorder
+            .get(
+                "discover_unfiltered",
+                "/api/v1/discover",
+                "/api/v1/discover?q=Harbor",
             )
             .await;
         recorder

@@ -1,0 +1,20 @@
+{
+  "body": {
+    "results": [
+      {
+        "kind": "movie",
+        "name": "Harbor Lights",
+        "status": "wanted",
+        "title_id": null,
+        "tvmaze_id": null,
+        "wikidata_id": "Q900001",
+        "year": 2019
+      }
+    ],
+    "schema_version": 1
+  },
+  "method": "GET",
+  "path": "/api/v1/discover?q=Harbor",
+  "route": "/api/v1/discover",
+  "status": 200
+}

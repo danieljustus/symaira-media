@@ -387,7 +387,6 @@
           }
         },
         "required": [
-          "left_out_unknown",
           "results",
           "schema_version"
         ],
@@ -3155,10 +3154,10 @@
         "operationId": "getDiscover",
         "parameters": [
           {
-            "description": "Search text, 2 to 200 characters. Required.",
+            "description": "Search text, 2 to 200 characters.",
             "in": "query",
             "name": "q",
-            "required": false,
+            "required": true,
             "schema": {
               "type": "string"
             }

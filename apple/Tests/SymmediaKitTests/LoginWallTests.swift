@@ -97,6 +97,26 @@ struct LoginWallTests {
         #expect(await Pairing.firstAnswering([server.url(), server.url("localhost")], session: session) == server.url("localhost"))
     }
 
+    /// 307 repeats the request with its body, so the password would go along.
+    @Test func aRedirectToAnotherPortIsNotFollowedSoNoPasswordLeaves() async throws {
+        let portal = try await LocalServer { _, _ in ("200 OK", [json], "{}") }
+        let target = portal.url().absoluteString
+        let server = try await LocalServer { head, _ in
+            head.hasPrefix("GET /api/v1/discovery ")
+                ? ("200 OK", [json], discovery)
+                : ("307 Temporary Redirect", ["Location: \(target)/login"], "")
+        }
+        await #expect(throws: APIError.loginWall) {
+            try await Pairing.pair(server: server.url(), method: .password(name: "a", password: "b", totp: nil),
+                                   deviceName: "Mac", platform: "macos", session: session)
+        }
+        await #expect(throws: APIError.loginWall) {
+            try await APIClient(base: server.url(), token: "smd_secret", session: session).get("/api/v1/me", as: Me.self)
+        }
+        #expect(server.requests.count == 3)
+        #expect(portal.requests.isEmpty, "the other port saw nothing")
+    }
+
     @Test func aRedirectOnTheSameHostStillWorks() async throws {
         let server = try await LocalServer { head, _ in
             head.hasPrefix("GET /api/v1/discovery ")
@@ -111,7 +131,12 @@ struct LoginWallTests {
         func allows(_ from: String, _ to: String) -> Bool { RedirectGuard.allows(from: URL(string: from), to: URL(string: to)) }
         #expect(allows("http://media.example.org/a", "https://media.example.org/a"))
         #expect(allows("https://Media.example.org/a", "https://media.example.org/b"))
+        #expect(allows("https://media.example.org/a", "https://media.example.org:443/b"))
+        #expect(allows("http://media.example.org:8484/a", "http://media.example.org:8484/b"))
         #expect(!allows("https://media.example.org/a", "http://media.example.org/a"))
+        #expect(!allows("https://media.example.org/a", "https://media.example.org:9091/a"))
+        #expect(!allows("http://media.example.org:8484/a", "http://media.example.org/a"))
+        #expect(!allows("http://media.example.org:8484/a", "https://media.example.org:9443/a"))
         #expect(!allows("https://media.example.org/a", "https://login.example.org/a"))
         #expect(!allows("http://media.example.org/a", "https://example.com/a"))
     }

@@ -724,7 +724,12 @@ public final class AppModel {
     }
 
     public func refreshAccount() async {
-        guard let me = try? await call({ try await $0.me() }) else {
+        let me: Me
+        do {
+            me = try await call { try await $0.me() }
+        } catch {
+            // Says why nothing loads; every other error shows where it happens (#35).
+            if case APIError.loginWall = error { notice = message(for: error) }
             #if os(macOS)
             // No server, e.g. on a plane: the downloads still work, so they come first.
             if !reachable, !isDemo, destination == .home, openTitle == nil, !downloads.items.isEmpty {
@@ -738,6 +743,7 @@ public final class AppModel {
             #endif
             return
         }
+        if notice == Self.text(forCode: "login_wall") { notice = nil }
         let firstLoad = self.me == nil
         self.me = me
         learnAddress(from: me)
