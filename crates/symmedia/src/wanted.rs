@@ -286,6 +286,16 @@ impl Store {
         )? {
             return Ok(Some(Conflict::Wanted));
         }
+        // Before the open requests: approving one ignores that it is itself requested, but not a
+        // book that arrived or was wished by name meanwhile.
+        let named = if title.kind == RequestKind::Book {
+            self.named_book_conflict(title)?
+        } else {
+            None
+        };
+        if matches!(named, Some(Conflict::Present | Conflict::Wanted)) {
+            return Ok(named);
+        }
         if hit("SELECT EXISTS (SELECT 1 FROM command WHERE kind = 'wanted'
              AND state IN ('proposed', 'running')
              AND (json_extract(payload, '$.wikidata_id') = ?1
@@ -299,10 +309,7 @@ impl Store {
         {
             return Ok(Some(Conflict::Requested));
         }
-        if title.kind == RequestKind::Book {
-            return self.named_book_conflict(title);
-        }
-        Ok(None)
+        Ok(named)
     }
 
     /// `wish_conflict` by title, one common author and format (#47). A book without a source id is
@@ -2140,6 +2147,42 @@ pub(crate) mod tests {
             !listed.to_string().contains(r#""available""#),
             "a book of unknown authors settles nothing: {listed}"
         );
+
+        // A request with an id waits while the same book arrives without one: approving it must
+        // not fetch it again.
+        let waiting = WishTitle {
+            kind: RequestKind::Book,
+            name: "Wartebuch".into(),
+            year: None,
+            wikidata_id: Some("Q2".into()),
+            tvmaze_id: None,
+            imdb_id: None,
+            format: Some(BookFormat::Ebook),
+            authors: vec!["Erika Muster".into()],
+            quality_height: None,
+            scope: None,
+            replacement: None,
+        };
+        let approved = state
+            .with_store(|s| {
+                let payload = serde_json::to_string(&waiting).unwrap();
+                s.conn().execute(
+                    "INSERT INTO command (id, kind, payload, reason, account_id, created_at)
+                     VALUES (900, 'wanted', ?1, '', 1, 0)",
+                    [payload],
+                )?;
+                assert_eq!(s.wish_conflict(&waiting)?, Some(Conflict::Requested));
+                s.conn().execute_batch(
+                    r#"INSERT INTO title (id, kind, name, authors, created_at, updated_at)
+                         VALUES (92, 'book', 'WARTEBUCH', '["Muster, Erika"]', 0, 0);
+                     INSERT INTO media_file (library_id, rel_path, size, mtime, scanned_at, title_id, book)
+                         VALUES (91, 'w.epub', 1, 0, 0, 92, '{"format":"ebook"}');"#,
+                )?;
+                s.approve_wish(900, 1)
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(approved, Some(Err(Conflict::Present)));
 
         // A copy that reaches the library ends the wish and blocks the next one.
         state
