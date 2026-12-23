@@ -4,8 +4,10 @@ import XCTest
 final class FeedbackPlayerTests: FeedbackTestCase {
     func testPlayerHasOneCloseButtonAndItCloses() {
         shelf("Filme")
-        let film = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sintel,'")).firstMatch
-        XCTAssertTrue(film.waitForExistence(timeout: 10))
+        // The library card; the tile under Continue plays at once and has no title page.
+        let film = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sintel,' AND NOT (label CONTAINS 'Fortsetzen')")).firstMatch
+        for _ in 0..<8 where !film.waitForExistence(timeout: 1) || !film.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(film.isHittable)
         film.tap()
         let play = app.buttons["Abspielen"].firstMatch
         XCTAssertTrue(play.waitForExistence(timeout: 10))

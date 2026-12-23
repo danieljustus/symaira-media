@@ -31,7 +31,7 @@ public enum DemoCatalog {
     static let ccBy25 = URL(string: "https://creativecommons.org/licenses/by/2.5/")!
     static let clipLength: Double = 20
 
-    static let films: [Film] = [
+    static let films: [Film] = lengthened([
         Film(id: 1, name: "Big Buck Bunny", year: 2008, wikidataId: "Q282456", clip: "big-buck-bunny", height: 720,
              credit: DemoCredit(titleId: 1, work: "Big Buck Bunny", author: "Blender Foundation", license: "CC BY 3.0", licenseURL: ccBy3)),
         Film(id: 2, name: "Elephants Dream", year: 2006, wikidataId: "Q825197", clip: "elephants-dream", height: 360,
@@ -40,7 +40,32 @@ public enum DemoCatalog {
              credit: DemoCredit(titleId: 3, work: "Sintel", author: "Blender Foundation", license: "CC BY 3.0", licenseURL: ccBy3)),
         Film(id: 4, name: "Tears of Steel", year: 2012, wikidataId: "Q1173161", clip: "tears-of-steel", height: 534,
              credit: DemoCredit(titleId: 4, work: "Tears of Steel", author: "Blender Foundation", license: "CC BY 3.0", licenseURL: ccBy3)),
-    ]
+    ])
+
+    /// UI tests only (#64): long names, every badge and score, so the pages prove that they wrap.
+    /// A release build has no such mode.
+    static let longTexts: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("--ui-test-long-texts")
+        #else
+        false
+        #endif
+    }()
+
+    static let longName = "Sintel und die außergewöhnlich lange Reise zur Weltraumforschungsgesellschaft"
+
+    private static func lengthened(_ films: [Film]) -> [Film] {
+        guard longTexts else { return films }
+        return films.map { film in
+            var copy = film
+            if film.id == 3 { copy.name = longName }
+            return copy
+        }
+    }
+
+    static let longScores: [Score]? = longTexts
+        ? [Score(source: "imdb", value: "7.5/10"), Score(source: "rotten_tomatoes", value: "100%"), Score(source: "metacritic", value: "88/100")]
+        : nil
 
     /// Facts of the films as Wikidata names them (genre, director, studio, country); no cast and no
     /// trailer: the demo shows nothing it cannot back, and plays offline.
@@ -75,7 +100,7 @@ public enum DemoCatalog {
         static let id = 10
         static let ebookFile = 101
         static let audiobookFile = 102
-        static let name = "Die Verwandlung"
+        static let name = longTexts ? "Die Verwandlung und andere außergewöhnlich lange Erzählungen" : "Die Verwandlung"
         static let authors = ["Franz Kafka"]
         static let year = 1915
         static let cover = "demo:book/cover.jpg"
@@ -165,6 +190,18 @@ public final class DemoService: MediaService, @unchecked Sendable {
         // Something to continue reading too.
         books = [.ebook: BookProgress(format: .ebook, fileId: DemoCatalog.Book.ebookFile, locator: ReadingLocator(spine: 0, fraction: 0.4),
                                       chapter: 0, fraction: 0.13, finished: false, updatedAt: started - 600)]
+        if DemoCatalog.longTexts {
+            seen[Self.adult.id]?[3] = (started, 2)
+            manual[Self.adult.id] = [2, 3]
+            stars[Self.adult.id]?[3] = 4.5
+            listed[Self.adult.id]?[3] = started
+            wishes = [WishRequest(
+                id: 1, state: "executed",
+                title: WishTitle(kind: .movie, name: DemoCatalog.longName, year: 2010, wikidataId: "Q925587", tvmazeId: nil, imdbId: nil),
+                note: "", requestedBy: Self.adult.name, viaAgent: false, createdAt: started, decidedBy: nil, decidedAt: nil,
+                wantedState: "monitored"
+            )]
+        }
     }
 
     private func locked<T>(_ body: () throws -> T) rethrows -> T {
@@ -181,6 +218,12 @@ public final class DemoService: MediaService, @unchecked Sendable {
     private func entry(_ id: Int) -> (name: String, kind: TitleKind, year: Int)? {
         if id == DemoCatalog.Book.id { return profile.isChild ? nil : (DemoCatalog.Book.name, .book, DemoCatalog.Book.year) }
         return DemoCatalog.films.first { $0.id == id && visible($0) }.map { ($0.name, .movie, $0.year) }
+    }
+
+    private func filmSummary(_ film: DemoCatalog.Film) -> TitleSummary {
+        var summary = TitleSummary(id: film.id, kind: .movie, name: film.name, originalName: nil, year: film.year, fileCount: 1)
+        summary.scores = DemoCatalog.longScores
+        return summary
     }
 
     private var bookSummary: TitleSummary {
@@ -232,7 +275,7 @@ public final class DemoService: MediaService, @unchecked Sendable {
             let needle = query?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
             let films = DemoCatalog.films
                 .filter { visible($0) && (kind == nil || kind == .movie) }
-                .map { TitleSummary(id: $0.id, kind: .movie, name: $0.name, originalName: nil, year: $0.year, fileCount: 1) }
+                .map(filmSummary)
             let book = !profile.isChild && (kind == nil || kind == .book) ? [bookSummary] : []
             return (films + book).filter { needle.isEmpty || $0.name.lowercased().contains(needle) }
         }
@@ -255,21 +298,27 @@ public final class DemoService: MediaService, @unchecked Sendable {
             guard let film = DemoCatalog.films.first(where: { $0.id == id }), visible(film) else {
                 throw APIError.server(status: 404, code: "not_found", message: "no such title")
             }
-            let file = MediaFile(
+            var file = MediaFile(
                 id: film.id, episodeId: nil, container: "mp4", duration: DemoCatalog.clipLength, relPath: nil,
                 streams: [
                     MediaStream(index: 0, kind: "video", codec: "h264", language: nil, channels: nil, width: 1280, height: film.height, default: true),
                     MediaStream(index: 1, kind: "audio", codec: "aac", language: "eng", channels: 2, width: nil, height: nil, default: true),
                 ]
             )
+            var facts = DemoCatalog.facts(for: film.id)
+            if let scores = DemoCatalog.longScores {
+                facts?.scores = scores
+                file.streams[0].height = 2160
+                file.streams.append(MediaStream(index: 2, kind: "subtitle", codec: "subrip", language: "ger", channels: nil, width: nil, height: nil, default: false))
+            }
             let title = Title(id: film.id, kind: .movie, name: film.name, originalName: nil, year: film.year,
                               wikidataId: film.wikidataId, imdbId: nil, tvmazeId: nil, fileCount: 1)
-            return TitleDetail(title: title, episodes: [], files: [file], progress: progress[film.id].map { [$0] } ?? [], age: nil,
+            return TitleDetail(title: title, episodes: [], files: [file], progress: progress[film.id].map { [$0] } ?? [], age: DemoCatalog.longTexts ? 12 : nil,
                                stars: whole(stars[activeProfileId]?[film.id]), rating: stars[activeProfileId]?[film.id], starStep: 0.5,
                                onWatchlist: listed[activeProfileId]?[film.id] != nil,
                                seenElsewhere: manual[activeProfileId]?.contains(film.id) == true,
                                lastWatchedAt: lastSeen(film.id)?.at, watchedSources: lastSeen(film.id)?.sources,
-                               facts: DemoCatalog.facts(for: film.id), household: householdViews(film.id))
+                               facts: facts, household: householdViews(film.id))
         }
     }
 
@@ -457,7 +506,7 @@ public final class DemoService: MediaService, @unchecked Sendable {
                     : [HistorySource.local]
                 return HistoryItem(titleId: id, name: item.name, kind: item.kind, year: item.year, lastWatchedAt: entry.at,
                                    views: max(entry.views, 1), sources: sources, stars: whole(stars[activeProfileId]?[id]), rating: stars[activeProfileId]?[id],
-                                   onWatchlist: listed[activeProfileId]?[id] != nil, inLibrary: true)
+                                   onWatchlist: listed[activeProfileId]?[id] != nil, inLibrary: !(DemoCatalog.longTexts && id == 2))
             }
             .sorted { ($0.lastWatchedAt, $0.titleId) > ($1.lastWatchedAt, $1.titleId) }
         }
@@ -664,7 +713,7 @@ public final class DemoService: MediaService, @unchecked Sendable {
             case "movies":
                 allTitles = DemoCatalog.films
                     .filter { visible($0) && (!kidsOnly || DemoCatalog.allowedForChildren.contains($0.id)) }
-                    .map { TitleSummary(id: $0.id, kind: .movie, name: $0.name, originalName: nil, year: $0.year, fileCount: 1) }
+                    .map(filmSummary)
             case "books":
                 // The demo work has both formats, so every format filter keeps it.
                 allTitles = (!profile.isChild && !kidsOnly) ? [bookSummary] : []

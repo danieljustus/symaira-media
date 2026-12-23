@@ -264,7 +264,7 @@ struct Workspace: View {
                                 if destination == .home, !model.isDemo {
                                     ToolbarItem(placement: .topBarTrailing) {
                                         Button { model.showingJoinWatch = true } label: {
-                                            Image(symairaIcon: .sync).accessibilityLabel(L("Join Watch Session"))
+                                            Image(symairaIcon: .team).accessibilityLabel(L("Join Watch Session"))
                                         }
                                     }
                                 }
@@ -409,9 +409,9 @@ struct HomePage: View {
                 Spacer()
                 if !model.isDemo {
                     Button { model.showingJoinWatch = true } label: {
-                        Label { Text(L("Join Watch Session")) } icon: { Image(symairaIcon: .sync) }
+                        Label { Text(L("Join Watch Session")) } icon: { Image(symairaIcon: .team) }
                     }
-                    .symairaButtonStyle(.secondary)
+                    .quietButtonStyle()
                     .topoProtected()
                 }
                 // Search across all media from Home, as on iPhone and the Mac (TestFlight
@@ -419,7 +419,7 @@ struct HomePage: View {
                 Button { model.searching = true } label: {
                     Label { Text(L("Search")) } icon: { Image(symairaIcon: .search) }
                 }
-                .symairaButtonStyle(.secondary)
+                .quietButtonStyle()
                 .topoProtected()
             }
             .focusSection()
@@ -578,6 +578,7 @@ struct TileButtonStyle: ButtonStyle {
 struct TitleGrid: View {
     let titles: [TitleSummary]
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #if os(tvOS)
     @FocusState private var focus: Int?
     @State private var opened: Int?
@@ -598,6 +599,8 @@ struct TitleGrid: View {
         }
         .restoresFocus(to: $focus, opened: opened)
         #else
+        // Names in full at accessibility sizes, two even lines otherwise (#18).
+        let large = dynamicTypeSize.isAccessibilitySize
         // Two columns on an iPhone, more on iPad and Mac (Apple Books, TV app).
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150 * SymairaMetrics.platformScale), spacing: SymairaSpacing.medium, alignment: .top)], spacing: SymairaSpacing.medium) {
             ForEach(titles) { title in
@@ -606,7 +609,7 @@ struct TitleGrid: View {
                         CoverArt(path: title.poster, aspect: Format.coverAspect(title), icon: Format.icon(title))
                             .overlay(alignment: .bottomLeading) { CoverScores(scores: title.scores ?? []) }
                             .padding(.bottom, SymairaSpacing.xSmall)
-                        Text(title.name).symairaText(.heading).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+                        Text(title.name).symairaText(.heading).lineLimit(large ? 12 : 2, reservesSpace: !large).multilineTextAlignment(.leading)
                         if let authors = title.authors, !authors.isEmpty {
                             Text(authors.joined(separator: ", ")).symairaText(.secondary).foregroundStyle(SymairaTokens.ink2).lineLimit(1)
                         }
@@ -756,7 +759,11 @@ struct TitlePage: View {
         let title = detail.title
         let formats = Set((detail.formats ?? []).map(\.format))
         let square = title.kind == .book && formats.contains(.audiobook) && !formats.contains(.ebook)
-        HStack(alignment: .top, spacing: SymairaSpacing.large) {
+        // Beside the cover the largest text sizes leave no room for a word (#64).
+        let headerLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: SymairaSpacing.large))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: SymairaSpacing.large))
+        headerLayout {
             if title.backdrop == nil, title.poster != nil || title.kind == .book {
                 CoverArt(path: title.poster, aspect: title.posterAspect.map { min(max($0, 0.5), 1.5) } ?? (square ? 1 : 2 / 3),
                          icon: title.kind == .book ? (square ? .audio : .bookmark) : title.kind == .series ? .stack : .video, slot: nil)
@@ -815,13 +822,16 @@ struct TitlePage: View {
                       (file?.streams.contains { $0.kind == "subtitle" } ?? false) ? L("Subtitles") : nil].compactMap { $0 }
         if !texts.isEmpty || !scores.isEmpty || !badges.isEmpty {
             let text = Text(texts.joined(separator: " · ")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
-            let badgeRow = HStack(spacing: SymairaSpacing.small) { ForEach(badges, id: \.self) { SymairaBadge($0, tone: .neutral) } }
+            // Wraps in the last variant, which is taken when nothing fits (#64); the others keep
+            // their ideal size, which is one row.
+            let badgeRow = WrappingRow(spacing: SymairaSpacing.small) { ForEach(badges, id: \.self) { StateBadge($0, tone: .neutral) } }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: SymairaSpacing.small) {
                     if !texts.isEmpty { text }
                     if !scores.isEmpty { ScoreMarks(scores: scores) }
                     badgeRow
                 }
+                .fixedSize()
                 VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
                     HStack(spacing: SymairaSpacing.small) {
                         if !texts.isEmpty { text }
@@ -829,6 +839,7 @@ struct TitlePage: View {
                     }
                     badgeRow
                 }
+                .fixedSize()
                 VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
                     if !texts.isEmpty { text }
                     if !scores.isEmpty { ScoreMarks(scores: scores) }
@@ -902,7 +913,7 @@ struct TitlePage: View {
                    !wish.isEmpty {
                     VStack(alignment: .leading, spacing: SymairaSpacing.small) {
                         Text(L("MORE FORMATS")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
-                        HStack(spacing: SymairaSpacing.small) {
+                        WrappingRow(spacing: SymairaSpacing.small) {
                             ForEach(wish, id: \.format) { format in FormatWishButton(book: .wikidata(qid), format: format) }
                         }
                     }
@@ -1203,7 +1214,7 @@ struct FileRow: View {
             }
             // gui-review: allow ICON-2 the Label's title is the accessibility label
             .labelStyle(.iconOnly)
-            .symairaButtonStyle(.secondary)
+            .quietButtonStyle()
         }
         .padding(SymairaSpacing.medium)
         .symairaCard()
@@ -1254,7 +1265,7 @@ struct MissingEpisodeRow: View {
                 }
                 // gui-review: allow ICON-2 the Label's title is the accessibility label
                 .labelStyle(.iconOnly)
-                .symairaButtonStyle(.secondary)
+                .quietButtonStyle()
                 #if !os(tvOS)
                 .disabled(working || requested)
                 #endif

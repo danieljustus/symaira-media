@@ -51,12 +51,12 @@ struct SearchOptionsMenu: View {
             Label { Text(Self.summary(options)) } icon: { Image(symairaIcon: .filter) }
                 .multilineTextAlignment(.leading)
         }
-        .symairaButtonStyle(options.isActive ? .primary : .secondary)
+        .quietButtonStyle(primary: options.isActive)
         .accessibilityLabel(L("Sort and Filter"))
         .accessibilityValue(Self.summary(options))
         if options.isActive {
             Button(L("Reset Filters")) { options = SearchOptions() }
-                .symairaButtonStyle(.secondary)
+                .quietButtonStyle()
         }
     }
 

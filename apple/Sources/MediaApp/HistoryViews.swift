@@ -67,7 +67,7 @@ struct MarksRow: View {
         Button { Task { await toggleList() } } label: {
             Label { Text(listed ? L("On the Watchlist") : L("Add to Watchlist")) } icon: { Image(symairaIcon: .bookmark) }
         }
-        .symairaButtonStyle(.secondary)
+        .quietButtonStyle()
         .accessibilityAddTraits(listed ? .isSelected : [])
     }
 
@@ -84,7 +84,7 @@ struct MarksRow: View {
                                    : L("Mark as Seen Elsewhere"))
                 } icon: { Image(symairaIcon: .confirm) }
             }
-            .symairaButtonStyle(.secondary)
+            .quietButtonStyle()
             .accessibilityAddTraits(elsewhere ? .isSelected : [])
             .accessibilityHint(L("For services without a fetchable history, such as Disney+ or the cinema."))
             .help(L("For services without a fetchable history, such as Disney+ or the cinema."))
@@ -323,7 +323,7 @@ struct RatingSheet: View {
                 SymairaStatusLabel(L("Removed from the server"), tone: .positive)
             } else {
                 Button(working ? L("Removing…") : L("Remove from Server")) { Task { await remove() } }
-                    .symairaButtonStyle(.secondary)
+                    .quietButtonStyle()
                     .disabled(working)
             }
             Text(L("The files go to the server's trash. The title stays in your history with your rating."))
@@ -509,10 +509,8 @@ struct MarkedTitleRow: View {
             .accessibilityLabel("\(name), \(meta)")
             .contextMenu { TitleMenuItems(titleId: titleId, name: name) }
         } else {
-            HStack(spacing: SymairaSpacing.medium) {
-                text
-                Spacer(minLength: 0)
-                if let remove { Button(L("Remove"), action: remove).symairaButtonStyle(.secondary) }
+            TextActionRow(minimumGap: 0) { text } actions: {
+                if let remove { Button(L("Remove"), action: remove).quietButtonStyle() }
             }
             .padding(SymairaSpacing.medium)
             .symairaCard()
@@ -536,7 +534,7 @@ struct MarkedTitleRow: View {
             Text(meta).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
             if !badges.isEmpty {
                 WrappingRow {
-                    ForEach(badges.indices, id: \.self) { i in SymairaBadge(badges[i].0, tone: badges[i].1) }
+                    ForEach(badges.indices, id: \.self) { i in StateBadge(badges[i].0, tone: badges[i].1) }
                 }
             }
         }
@@ -558,7 +556,7 @@ struct OpenGroupRow: View {
             }
             VStack(alignment: .leading, spacing: SymairaSpacing.small) {
                 label
-                HStack(spacing: SymairaSpacing.small) { buttons }
+                WrappingRow(spacing: SymairaSpacing.small) { buttons }
             }
         }
         .padding(SymairaSpacing.medium)
@@ -571,14 +569,14 @@ struct OpenGroupRow: View {
             Text(group.label).symairaText(.bodyEmphasized)
             Text(meta).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
             if group.state == "pending" {
-                SymairaBadge(L("Looking it up"), tone: .informative)
+                StateBadge(L("Looking it up"), tone: .informative)
             }
         }
     }
 
     @ViewBuilder private var buttons: some View {
-        Button(L("Match"), action: assign).symairaButtonStyle(.secondary)
-        Button(L("Ignore"), action: ignore).symairaButtonStyle(.secondary)
+        Button(L("Match"), action: assign).quietButtonStyle()
+        Button(L("Ignore"), action: ignore).quietButtonStyle()
     }
 
     private var meta: String {
@@ -635,7 +633,7 @@ struct AssignSheet: View {
             }
             HStack {
                 Spacer()
-                Button(L("Cancel"), action: done).symairaButtonStyle(.secondary).shortcut(.cancelAction)
+                Button(L("Cancel"), action: done).quietButtonStyle().shortcut(.cancelAction)
             }
         }
         .padding(SymairaSpacing.xLarge)
@@ -695,7 +693,7 @@ struct TonightSection: View {
                         ForEach(profiles) { profile in
                             let on = selection.contains(profile.id)
                             Button(profile.name) { toggle(profile.id) }
-                                .chipStyle(selected: on)
+                                .quietButtonStyle(primary: on)
                                 .accessibilityAddTraits(on ? .isSelected : [])
                         }
                     }
@@ -766,42 +764,6 @@ struct TonightSection: View {
         }
     }
 }
-
-private extension View {
-    /// A "Who is watching?" chip: primary while selected, else secondary. On iPhone and iPad the
-    /// secondary glass is drawn still: with interactive glass under it, the tapped entry of a long
-    /// press menu above the chips never ran (#28).
-    @ViewBuilder func chipStyle(selected: Bool) -> some View {
-        #if os(iOS)
-        if selected { symairaButtonStyle(.primary) } else { buttonStyle(StillGlassButtonStyle()) }
-        #else
-        symairaButtonStyle(selected ? .primary : .secondary)
-        #endif
-    }
-}
-
-#if os(iOS)
-/// The Symaira secondary button without the glass reacting to touches.
-private struct StillGlassButtonStyle: ButtonStyle {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func makeBody(configuration: Configuration) -> some View {
-        let label = configuration.label
-            .font(SymairaTypography.bodyEmphasized)
-            .foregroundStyle(SymairaTheme.foregroundPrimary(for: colorScheme))
-            .padding(.horizontal, SymairaMetrics.contentActionHorizontalPadding)
-            .frame(minHeight: SymairaMetrics.contentActionHeight)
-            .contentShape(Capsule())
-            .opacity(configuration.isPressed ? 0.7 : 1)
-        if #available(iOS 26, *) {
-            label.glassEffect(.regular, in: Capsule())
-        } else {
-            label.background(SymairaTheme.surfaceRaised(for: colorScheme), in: Capsule())
-                .overlay(Capsule().stroke(SymairaTheme.raisedOutline(for: colorScheme), lineWidth: 1))
-        }
-    }
-}
-#endif
 
 extension Format {
     /// "4 von 5 Sternen", "3,5 von 5 Sternen".

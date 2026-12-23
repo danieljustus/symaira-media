@@ -349,15 +349,21 @@ struct RatingStars: View {
 /// feedback APJBQ8xoiUg4pinZ3N1G4-s), on a dark plate so they read on any poster.
 struct CoverScores: View {
     let scores: [Score]
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         if !scores.isEmpty {
-            HStack(spacing: SymairaSpacing.xSmall) {
+            // A corner of a cover has no room for the accessibility sizes: the marks stop growing
+            // and wrap inside the cover (#64). The title page shows them in full size, and the
+            // card's label names them.
+            WrappingRow {
                 ForEach(scores, id: \.self) { ScoreMark(score: $0, compact: true) }
             }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .padding(.horizontal, SymairaSpacing.xSmall)
             .padding(.vertical, 3 * SymairaMetrics.platformScale)
-            .background(SymairaTokens.canvas.opacity(0.85), in: Capsule())
+            .background(SymairaTokens.canvas.opacity(0.85),
+                        in: dynamicTypeSize.isAccessibilitySize ? AnyShape(RoundedRectangle(cornerRadius: SymairaRadius.control, style: .continuous)) : AnyShape(Capsule()))
             .padding(SymairaSpacing.xSmall)
         }
     }
@@ -460,7 +466,7 @@ struct ScoreMarks: View {
     let scores: [Score]
 
     var body: some View {
-        HStack(spacing: SymairaSpacing.small) {
+        WrappingRow(spacing: SymairaSpacing.small) {
             ForEach(scores, id: \.self) { ScoreMark(score: $0) }
         }
     }
@@ -648,7 +654,7 @@ struct TrailerButton: View {
             Button { open(url) } label: {
                 Label { Text(L("Trailer")) } icon: { Image(symairaIcon: .play) }
             }
-            .symairaButtonStyle(.secondary)
+            .quietButtonStyle()
             .fixedSize()
             .accessibilityHint(L("Opens YouTube"))
         } else if kind != .book, known == nil, !asked {

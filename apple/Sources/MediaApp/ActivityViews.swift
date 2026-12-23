@@ -106,9 +106,9 @@ struct ActivityPage: View {
             ForEach(Format.volumes(spaces), id: \.names) { volume in
                 let space = volume.space
                 VStack(alignment: .leading, spacing: SymairaSpacing.small) {
-                    HStack(alignment: .firstTextBaseline) {
+                    TextActionRow(alignment: .firstTextBaseline, spacing: nil) {
                         Text(volume.names).symairaText(.bodyEmphasized)
-                        Spacer()
+                    } actions: {
                         Text(Format.spaceLine(space)).symairaText(.caption).foregroundStyle(SymairaTokens.ink2)
                     }
                     if let free = space.freeBytes, let total = space.totalBytes, total > 0 {
@@ -187,7 +187,7 @@ struct RequestRow: View {
                     }
                 }
             } actions: {
-                if model.isDemo { SymairaBadge(L("Demo"), tone: .neutral) }
+                if model.isDemo { StateBadge(L("Demo"), tone: .neutral) }
                 let stage = Format.requestStage(request)
                 StateBadge(stage.text, tone: stage.tone)
                 Image(symairaIcon: .forward).foregroundStyle(SymairaTokens.ink3).accessibilityHidden(true)
@@ -291,11 +291,11 @@ struct ForeignViewsSection: View {
                 Text(item.name).symairaText(.heading).foregroundStyle(SymairaTokens.ink).multilineTextAlignment(.leading)
                 Text(caption(item)).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
                 WrappingRow {
-                    SymairaBadge(String(format: L("At %@"), item.hostLabel), tone: .informative)
+                    StateBadge(String(format: L("At %@"), item.hostLabel), tone: .informative)
                     if !item.inLibrary {
-                        SymairaBadge(L("Not in the Library"), tone: .warning)
+                        StateBadge(L("Not in the Library"), tone: .warning)
                     } else if item.versionMismatch {
-                        SymairaBadge(L("Different Cut"), tone: .warning)
+                        StateBadge(L("Different Cut"), tone: .warning)
                     }
                 }
             }
@@ -354,7 +354,7 @@ struct ShadowModeNotice: View {
                           tone: .warning)
             if let url = model.webURL(.acquisition) {
                 WebPageButton(title: forDevice(tv: L("Show Address…"), other: L("Open Acquisition…")), url: url)
-                    .symairaButtonStyle(.secondary)
+                    .quietButtonStyle()
             }
         }
     }

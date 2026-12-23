@@ -49,7 +49,7 @@ struct DownloadControl: View {
                 .help(message)
             }
         }
-        .symairaButtonStyle(.secondary)
+        .quietButtonStyle()
     }
 }
 
@@ -148,7 +148,7 @@ struct DownloadsPage: View {
                             .symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
                         Spacer()
                         Button(L("Remove All Downloads")) { confirmsRemoveAll = true }
-                            .symairaButtonStyle(.secondary)
+                            .quietButtonStyle()
                             .confirmationDialog(L("Remove all downloads from this device?"), isPresented: $confirmsRemoveAll) {
                                 Button(L("Remove All Downloads"), role: .destructive) {
                                     for item in items { model.downloads.remove(item.id) }
@@ -230,13 +230,13 @@ private struct DownloadRow: View {
             }
             Spacer()
             if item.isDone {
-                Button(action: open) { Text(actionLabel) }.symairaButtonStyle(.secondary)
+                Button(action: open) { Text(actionLabel) }.quietButtonStyle()
             }
             Button { confirmsRemoval = true } label: {
                 Image(symairaIcon: item.isDone ? .delete : .close)
                     .accessibilityLabel(item.isDone ? L("Remove Download") : L("Cancel Download"))
             }
-            .symairaButtonStyle(.secondary)
+            .quietButtonStyle()
             .confirmationDialog(L("Remove the download from this device?"), isPresented: $confirmsRemoval) {
                 Button(L("Remove Download"), role: .destructive) { model.downloads.remove(item.id) }
             }

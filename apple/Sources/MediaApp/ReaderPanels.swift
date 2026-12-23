@@ -322,9 +322,9 @@ struct AnnotationActions: View {
                 Text(note).symairaText(.body).foregroundStyle(SymairaTokens.ink2).lineLimit(4).frame(maxWidth: 300, alignment: .leading)
             }
             HStack(spacing: SymairaSpacing.small) {
-                Button(annotation.hasNote ? L("Edit Note") : L("Add Note"), action: editNote).symairaButtonStyle(.secondary).fixedSize()
-                Button(L("Copy"), action: copy).symairaButtonStyle(.secondary).fixedSize()
-                Button(L("Remove"), role: .destructive, action: remove).symairaButtonStyle(.secondary).fixedSize()
+                Button(annotation.hasNote ? L("Edit Note") : L("Add Note"), action: editNote).quietButtonStyle().fixedSize()
+                Button(L("Copy"), action: copy).quietButtonStyle().fixedSize()
+                Button(L("Remove"), role: .destructive, action: remove).quietButtonStyle().fixedSize()
             }
         }
         .padding(SymairaSpacing.medium)
@@ -363,7 +363,7 @@ struct NoteEditor: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L("Cancel")) { dismiss() }.symairaButtonStyle(.secondary)
+                    Button(L("Cancel")) { dismiss() }.quietButtonStyle()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L("Save Note")) {

@@ -164,15 +164,15 @@ struct HomeFeed: View {
                     #if os(macOS)
                     if !model.isDemo {
                         Button { model.showingJoinWatch = true } label: {
-                            Label { Text(L("Join")) } icon: { Image(symairaIcon: .sync) }
+                            Label { Text(L("Join")) } icon: { Image(symairaIcon: .team) }
                         }
-                        .symairaButtonStyle(.secondary)
+                        .quietButtonStyle()
                         .help(L("Join Watch Session"))
                     }
                     Button { model.searching = true } label: {
                         Label { Text(L("Search")) } icon: { Image(symairaIcon: .search) }
                     }
-                    .symairaButtonStyle(.secondary)
+                    .quietButtonStyle()
                     .keyboardShortcut("f")
                     #endif
                 }
@@ -286,6 +286,7 @@ struct HomeFeed: View {
 struct ContinueTile: View {
     let entry: ContinueEntry
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private static let height = ShelfTile.wide * 9 / 16
 
@@ -304,11 +305,14 @@ struct ContinueTile: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: SymairaRadius.control, style: .continuous))
-                Text(name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink).lineLimit(2)
+                Text(name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                 Text(caption).symairaText(.caption).foregroundStyle(SymairaTokens.ink3).lineLimit(nil)
             }
             .multilineTextAlignment(.leading)
-            .frame(width: max(width, ShelfTile.cover), alignment: .leading)
+            // At accessibility sizes the text gets a still's width under a narrow cover too, so
+            // names and authors break between words (#18).
+            .frame(width: max(width, dynamicTypeSize.isAccessibilitySize ? ShelfTile.wide : ShelfTile.cover), alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
         }
         .buttonStyle(TileButtonStyle())
@@ -361,17 +365,23 @@ struct PosterTile: View {
     let icon: SymairaIcon
     var kind: TitleKind? = nil
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        // The whole text in a wider column at accessibility sizes, like the Continue tiles (#18).
+        let large = dynamicTypeSize.isAccessibilitySize
         Button { model.open(titleId: titleId) } label: {
             VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
                 // Square audiobook covers stand on the bottom of the 2:3 slot, so names line up.
                 CoverArt(path: poster, aspect: aspect, icon: icon, slot: 2 / 3)
+                    .frame(width: ShelfTile.cover)
                     .padding(.bottom, SymairaSpacing.xSmall)
-                Text(name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink).lineLimit(1)
-                Text(caption).symairaText(.caption).foregroundStyle(SymairaTokens.ink3).lineLimit(1)
+                Text(name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink).lineLimit(large ? nil : 1)
+                Text(caption).symairaText(.caption).foregroundStyle(SymairaTokens.ink3).lineLimit(large ? nil : 1)
             }
-            .frame(width: ShelfTile.cover, alignment: .leading)
+            .multilineTextAlignment(.leading)
+            .frame(width: large ? ShelfTile.wide : ShelfTile.cover, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .buttonStyle(TileButtonStyle())
         .accessibilityElement(children: .ignore)
@@ -469,7 +479,7 @@ struct ServerAttentionNotice: View {
                 #if !os(tvOS)
                 if let url = model.webURL(.services) {
                     Button(L("Open Services in the Browser")) { openURL(url) }
-                        .symairaButtonStyle(.secondary)
+                        .quietButtonStyle()
                 }
                 #endif
             }

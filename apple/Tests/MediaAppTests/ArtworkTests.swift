@@ -17,9 +17,16 @@ struct ArtworkTests {
             let renderer = ImageRenderer(content: ArtworkPlaceholder(icon: .video, name: name).frame(width: 200, height: 300))
             return try #require(renderer.cgImage?.dataProvider?.data) as Data
         }
-        #expect(try pixels("Sintel") != pixels("Tears of Steel"))
-        #expect(try pixels("Sintel") != pixels(nil))
-        #expect(try pixels(nil) == pixels(nil))
+        // Two renderings of the same view differ by one step of 255 in a few bytes (rounding), so
+        // only a visible difference counts.
+        func differ(_ a: Data, _ b: Data) -> Bool {
+            a.count != b.count || zip(a, b).contains { abs(Int($0) - Int($1)) > 8 }
+        }
+        #expect(try differ(pixels("Sintel"), pixels("Tears of Steel")))
+        #expect(try differ(pixels("Sintel"), pixels(nil)))
+        // The rounding shows up after a few renderings only.
+        let plain = try pixels(nil)
+        for _ in 0..<10 { #expect(try !differ(plain, pixels(nil))) }
     }
 
     @Test func everyKindAsksForAServerStep() {

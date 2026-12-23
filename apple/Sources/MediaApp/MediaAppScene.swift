@@ -303,7 +303,7 @@ struct PlayerWindow: View {
         if !model.isDemo, model.me?.account.kind != "guest" {
             let names = watchSync.companionNames(excluding: model.profiles?.activeProfileId)
             let title = names.isEmpty ? L("Watch Together") : String(format: L("Together with %@"), names.joined(separator: ", "))
-            actions.append(PlayerAction(title: title, icon: .sync) { showsWatchSession = true })
+            actions.append(PlayerAction(title: title, icon: .team) { showsWatchSession = true })
         }
         #if os(macOS)
         for profile in otherProfiles {
@@ -385,7 +385,7 @@ struct PlayerWindow: View {
             Spacer(minLength: 0)
             if !model.isDemo && model.me?.account.kind != "guest", session != nil {
                 Button { showsWatchSession = true } label: {
-                    Label { Text(L("Watch Together")) } icon: { Image(symairaIcon: .sync) }
+                    Label { Text(L("Watch Together")) } icon: { Image(symairaIcon: .team) }
                 }
                 .symairaButtonStyle(.secondary)
             }

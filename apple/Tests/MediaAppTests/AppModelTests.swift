@@ -315,6 +315,32 @@ struct AppModelTests {
         #expect(guest.webURL(.services) == nil)
     }
 
+    /// #65: back in front, the notice follows the server without pulling down; accounts without
+    /// the right to manage the server ask nothing, and a server that does not answer keeps it.
+    @Test func comingBackReadsTheServicesAgain() async {
+        let service = FakeService(rights: ["play", "server.manage"])
+        let broken = ServiceStatus(id: "usenet", name: "Usenet", state: "error", attention: true)
+        service.serviceStates = [broken]
+        let (owner, _) = model(service)
+        await owner.start()
+        #expect(owner.serviceProblems.map(\.id) == ["usenet"])
+        service.failure = .transport("offline")
+        await owner.becameActive()
+        #expect(owner.serviceProblems.map(\.id) == ["usenet"], "unknown is not solved")
+        service.failure = nil
+        service.serviceStates = [ServiceStatus(id: "usenet", name: "Usenet", state: "ok", attention: false)]
+        await owner.becameActive()
+        #expect(owner.serviceProblems.isEmpty)
+        service.serviceStates = [broken]
+        await owner.becameActive()
+        #expect(owner.serviceProblems.map(\.id) == ["usenet"])
+        let guestService = FakeService(rights: ["play"])
+        let (guest, _) = model(guestService)
+        await guest.start()
+        await guest.becameActive()
+        #expect(!guestService.calls.contains("services"))
+    }
+
     /// TestFlight feedback ABuvXg2LO2gxm1MbIdKkQBM: a film watched to the end asks for stars, only
     /// with the switch in Settings on and not when it was seen before.
     @Test func aFinishedFilmAsksForStarsWhenSwitchedOn() async throws {

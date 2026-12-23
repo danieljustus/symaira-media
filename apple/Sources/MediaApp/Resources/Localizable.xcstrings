@@ -6851,6 +6851,16 @@
         }
       }
     },
+    "Watch Along": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mitschauen"
+          }
+        }
+      }
+    },
     "Watch Credits": {
       "localizations": {
         "de": {

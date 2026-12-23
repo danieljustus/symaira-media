@@ -552,8 +552,6 @@ struct JoinWatchSessionSheet: View {
                         .monospaced()
                     Toggle(L("Join as Guest"), isOn: $asGuest)
                         .tint(SymairaTokens.selected)
-                } header: {
-                    Text(L("Watch Together"))
                 } footer: {
                     Text(L("Type the 6-character code shown on the other device. Your watch history stays on this server."))
                 }
@@ -564,7 +562,8 @@ struct JoinWatchSessionSheet: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle(L("Join Watch Session"))
+            // Short enough between Cancel and Join on an iPhone (#67).
+            .navigationTitle(L("Watch Along"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

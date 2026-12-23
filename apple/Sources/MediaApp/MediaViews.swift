@@ -85,7 +85,7 @@ struct MediaPage: View {
             Button { model.searching = true } label: {
                 Label { Text(L("Search")) } icon: { Image(symairaIcon: .search) }
             }
-            .symairaButtonStyle(.secondary)
+            .quietButtonStyle()
             .keyboardShortcut("f")
             #endif
         }
@@ -108,7 +108,7 @@ struct MediaPage: View {
                 Button { model.searching = true } label: {
                     Label { Text(L("Search")) } icon: { Image(symairaIcon: .search) }
                 }
-                .symairaButtonStyle(.secondary)
+                .quietButtonStyle()
             }
             .focusSection()
             #endif
@@ -172,7 +172,7 @@ struct MediaPage: View {
                     audience = nil
                     if let formatChoice { formatChoice.wrappedValue = nil }
                 }
-                .symairaButtonStyle(.secondary)
+                .quietButtonStyle()
             }
         } else {
             SymairaPageEmpty(
@@ -291,7 +291,7 @@ struct MediaFilterBar: View {
                 Button { onSearch() } label: {
                     Label { Text(L("Search")) } icon: { Image(symairaIcon: .search) }
                 }
-                .symairaButtonStyle(.secondary)
+                .quietButtonStyle()
                 audienceChips
             }
             .focusSection()
@@ -372,7 +372,7 @@ struct MediaFilterBar: View {
 
     private func chip(_ label: String, selected: Bool, accessibility: String, action: @escaping () -> Void) -> some View {
         Button(label, action: action)
-            .symairaButtonStyle(selected ? .primary : .secondary)
+            .quietButtonStyle(primary: selected)
             .fixedSize()
             .accessibilityLabel(accessibility)
             .accessibilityAddTraits(selected ? .isSelected : [])

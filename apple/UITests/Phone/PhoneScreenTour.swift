@@ -87,6 +87,29 @@ final class PhoneScreenTour: XCTestCase {
         }
     }
 
+    /// The Watch Together button on Home and its sheet, whose title fits between the two buttons
+    /// in both languages (#67). The demo has neither.
+    func testWatchTogetherSheet() throws {
+        try signInIfNeeded()
+        for (code, region, button, title) in [("de", "de_DE", "Gemeinsam schauen beitreten", "Mitschauen"),
+                                              ("en", "en_US", "Join Watch Session", "Watch Along")] {
+            app.terminate()
+            app.launchArguments = ["-AppleLanguages", "(\(code))", "-AppleLocale", region, "-NoServerBrowse", "YES"]
+            app.launch()
+            let open = app.navigationBars.buttons[button].firstMatch
+            guard open.waitForExistence(timeout: 20) else { return XCTFail("no \(button)") }
+            attach("together-\(code)-home")
+            open.tap()
+            sleep(2)
+            attach("together-\(code)-sheet")
+            // The label stays whole when the bar cuts the text, so the width counts as well.
+            let shown = app.navigationBars.staticTexts[title].firstMatch
+            XCTAssertTrue(shown.waitForExistence(timeout: 5), title)
+            let needed = (title as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 17, weight: .semibold)]).width
+            XCTAssertGreaterThanOrEqual(shown.frame.width, needed - 1, "\(title) is cut")
+        }
+    }
+
     private func signInIfNeeded() throws {
         let env = ProcessInfo.processInfo.environment
         let address = app.textFields["Serveradresse"]

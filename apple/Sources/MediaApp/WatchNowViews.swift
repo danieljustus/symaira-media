@@ -44,7 +44,7 @@ struct WatchNowSection: View {
                         .symairaButtonStyle(.primary)
                         .disabled(working)
                     Button(L("Cancel")) { Task { await remove(status) } }
-                        .symairaButtonStyle(.secondary)
+                        .quietButtonStyle()
                         .disabled(working)
                 }
             }
@@ -160,7 +160,7 @@ struct WatchNowKeepCard: View {
                     .symairaButtonStyle(.primary)
                     .disabled(working)
                 Button(L("Remove")) { Task { await remove() } }
-                    .symairaButtonStyle(.secondary)
+                    .quietButtonStyle()
                     .disabled(working)
             }
             if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }

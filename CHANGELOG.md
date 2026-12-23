@@ -7,6 +7,23 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+### Changed
+
+- On iPhone, iPad, Mac and Apple TV the Watch Together button shows people instead of two arrows
+  that read as "reload"; the sheet on the iPhone has a title that fits (#67).
+
+### Fixed
+
+- At the largest text sizes Activity, the title page and the audiobook player no longer reach
+  beyond the iPhone screen: badges, scores and buttons wrap, and the scores on a cover stay on
+  it (#64).
+- At the largest text sizes tiles under Continue and library cards show the whole name; the text
+  under narrow covers gets a wider column (#18).
+- Home reads the state of the server's outside services again when the app comes back to the
+  front, so a solved problem no longer stays until the page is pulled down (#65).
+- Entries of a long-press menu run on iPhone and iPad when they lie over a filter chip or
+  another button (#66).
+
 ## [0.10.0] - 2026-12-22
 
 ### Added

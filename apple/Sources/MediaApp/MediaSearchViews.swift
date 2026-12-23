@@ -124,7 +124,7 @@ struct MediaSearchPage: View {
                             Text(L("Nothing else found with these filters."))
                                 .symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
                             Button(L("Reset Filters")) { chosen = SearchOptions() }
-                                .symairaButtonStyle(.secondary)
+                                .quietButtonStyle()
                         }
                     } else if rows.isEmpty {
                         Text(booksOnly
@@ -332,27 +332,27 @@ struct DiscoverRow: View {
     @ViewBuilder private var actions: some View {
         if hit.kind == .book {
             if let titleId = hit.titleId {
-                Button(L("Open Title")) { model.openTitle = titleId }.symairaButtonStyle(.secondary).fixedSize()
+                Button(L("Open Title")) { model.openTitle = titleId }.quietButtonStyle().fixedSize()
             }
             ForEach(formats, id: \.format) { format in
                 FormatWishButton(book: .init(hit), format: format, onRequested: onRequested)
             }
         } else if let titleId = hit.titleId {
-            Button(L("Open Title")) { model.openTitle = titleId }.symairaButtonStyle(.secondary).fixedSize()
+            Button(L("Open Title")) { model.openTitle = titleId }.quietButtonStyle().fixedSize()
         } else if done || hit.status == "requested" || hit.status == "wanted" {
-            SymairaBadge(L("Requested"), tone: .informative)
+            StateBadge(L("Requested"), tone: .informative)
         } else {
             Button(working ? L("Requesting…") : L("Request")) { Task { await request() } }
-                .symairaButtonStyle(.secondary)
+                .quietButtonStyle()
                 .fixedSize()
                 .disabled(working)
         }
         if hit.titleId == nil && !model.isDemo && hit.kind != .book {
             if seen {
-                SymairaBadge(L("Seen Elsewhere"), tone: .positive)
+                StateBadge(L("Seen Elsewhere"), tone: .positive)
             } else {
                 Button(L("Seen")) { Task { await markSeen() } }
-                    .symairaButtonStyle(.secondary)
+                    .quietButtonStyle()
                     .fixedSize()
                     .disabled(working)
                     .accessibilityLabel(L("Mark as Seen Elsewhere"))
@@ -468,7 +468,7 @@ struct DiscoverPreview: View {
             }
             if !(hit.scores ?? []).isEmpty || hit.age != nil {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: SymairaSpacing.small) { marks }
+                    HStack(spacing: SymairaSpacing.small) { marks }.fixedSize()
                     VStack(alignment: .leading, spacing: SymairaSpacing.small) { marks }
                 }
             }
@@ -478,7 +478,7 @@ struct DiscoverPreview: View {
     @ViewBuilder private var marks: some View {
         ScoreMarks(scores: hit.scores ?? [])
         if let age = hit.age {
-            SymairaBadge(String(format: L("from age %d"), age), tone: .neutral)
+            StateBadge(String(format: L("from age %d"), age), tone: .neutral)
         }
     }
 
@@ -504,7 +504,7 @@ struct DiscoverPreview: View {
             }
             if Format.inShadowMode(request), let url = model.webURL(.acquisition) {
                 WebPageButton(title: forDevice(tv: L("Show Address…"), other: L("Open Acquisition…")), url: url)
-                    .symairaButtonStyle(.secondary)
+                    .quietButtonStyle()
             }
         }
         .padding(SymairaSpacing.medium)
@@ -515,7 +515,7 @@ struct DiscoverPreview: View {
 
     @ViewBuilder private var actions: some View {
         if hit.kind == .book {
-            HStack(spacing: SymairaSpacing.small) {
+            WrappingRow(spacing: SymairaSpacing.small) {
                 ForEach((hit.formats ?? []).filter { status in
                     if let shelf { return shelf.contains(status.format) }
                     return model.mediaShelves.contains { $0.contains(status.format) }
@@ -531,10 +531,10 @@ struct DiscoverPreview: View {
                 }
                 HStack(spacing: SymairaSpacing.medium) {
                     if hit.status == "requested" || hit.status == "wanted" {
-                        SymairaBadge(L("Requested"), tone: .informative)
+                        StateBadge(L("Requested"), tone: .informative)
                     } else if (hit.kind == .movie && model.canRequest) || (hit.kind == .series && model.me?.permissions.has(.requestSeries) == true) {
                         Button(working ? L("Requesting…") : L("Request")) { Task { await requestTitle() } }
-                            .symairaButtonStyle(watchNowId == nil ? .primary : .secondary)
+                            .quietButtonStyle(primary: watchNowId == nil)
                             .disabled(working)
                     }
                     // Next to Request, as next to Play on a title page (D105); waits for the
@@ -600,7 +600,7 @@ struct SeriesWishOptions: View {
 
     var body: some View {
         Button(L("Request Seasons and Episodes")) { shown = true }
-            .symairaButtonStyle(.secondary)
+            .quietButtonStyle()
             .sheet(isPresented: $shown) {
                 NavigationStack {
                     List {
@@ -667,6 +667,7 @@ struct FormatWishButton: View {
     let format: FormatStatus
     var onRequested: () -> Void = {}
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var working = false
     @State private var done = false
     @State private var failure: String?
@@ -674,13 +675,13 @@ struct FormatWishButton: View {
     var body: some View {
         VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
             if let status = done ? "requested" : format.status {
-                SymairaBadge("\(Format.bookFormat(format.format)): \(Format.wishStatus(status))", tone: status == "present" ? .positive : .informative)
+                StateBadge("\(Format.bookFormat(format.format)): \(Format.wishStatus(status))", tone: status == "present" ? .positive : .informative)
             } else {
                 Button(working ? L("Requesting…") : (format.format == .ebook ? L("Request E-Book") : L("Request Audiobook"))) {
                     Task { await request() }
                 }
-                .symairaButtonStyle(.secondary)
-                .fixedSize()
+                .quietButtonStyle()
+                .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: true)
                 .disabled(working)
             }
             if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }

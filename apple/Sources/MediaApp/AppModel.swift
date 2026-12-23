@@ -588,8 +588,16 @@ public final class AppModel {
     public func becameActive() async {
         guard phase == .connected, !isDemo else { return }
         await checkAddress()
+        // The server may have solved or found a problem in the meantime (#65).
+        if me?.permissions.has(.serverManage) == true { await loadServiceProblems() }
         guard let onActive else { return }
         await onActive()
+    }
+
+    /// Outside services that need a look (D103). Without an answer the last known state stays.
+    private func loadServiceProblems() async {
+        guard let states = try? await call({ try await $0.services() }) else { return }
+        serviceProblems = states.filter(\.attention)
     }
 
     // MARK: Home and outside

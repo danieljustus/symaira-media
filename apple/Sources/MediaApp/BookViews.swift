@@ -33,6 +33,7 @@ struct BookFormatCard: View {
     let format: WorkFormat
     let reading: Reading?
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showsChapters = false
 
     private var progress: BookProgress? {
@@ -61,13 +62,15 @@ struct BookFormatCard: View {
                     .accessibilityLabel(String(format: L("%d percent done"), Int(fraction * 100)))
             }
             if format.isProtected {
-                SymairaBadge(L("Copy Protected"), tone: .warning)
+                StateBadge(L("Copy Protected"), tone: .warning)
                     .help(L("This file is copy protected and cannot be opened here."))
             } else {
-                HStack(spacing: SymairaSpacing.small) {
-                    Button(primaryLabel) { open(chapter: nil) }.symairaButtonStyle(.primary).fixedSize()
+                // Buttons keep one line; at accessibility sizes one that is too wide wraps (#64).
+                let large = dynamicTypeSize.isAccessibilitySize
+                WrappingRow(spacing: SymairaSpacing.small) {
+                    Button(primaryLabel) { open(chapter: nil) }.symairaButtonStyle(.primary).fixedSize(horizontal: !large, vertical: true)
                     #if !os(tvOS)
-                    BookDownloadButton(detail: detail, format: format).fixedSize()
+                    BookDownloadButton(detail: detail, format: format).fixedSize(horizontal: !large, vertical: true)
                     #endif
                 }
                 .padding(.top, SymairaSpacing.xSmall)
@@ -77,7 +80,7 @@ struct BookFormatCard: View {
                     Button { open(chapter: offer.chapter) } label: {
                         Label { Text(String(format: L("Continue from “%@”"), offer.title)) } icon: { Image(symairaIcon: .forward) }
                     }
-                    .symairaButtonStyle(.secondary)
+                    .quietButtonStyle()
                     .accessibilityHint(offer.from == .ebook ? L("Where you stopped reading") : L("Where you stopped listening"))
                 }
                 if !format.chapters.isEmpty {
@@ -198,10 +201,17 @@ extension AppModel {
 /// The full player: chapter, position, ±30 s, speed, sleep timer and the chapter list.
 struct AudiobookPlayerView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var scrub: Double?
 
     var body: some View {
         let player = model.audiobook
+        // At accessibility sizes the two control rows are wider than an iPhone: the seconds shrink
+        // to their arrow's column, speed and sleep timer stand below each other (#64).
+        let large = dynamicTypeSize.isAccessibilitySize
+        let options = large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: SymairaSpacing.small))
+            : AnyLayout(HStackLayout(spacing: SymairaSpacing.medium))
         ScrollView {
             VStack(alignment: .leading, spacing: SymairaSpacing.large) {
                 if let item = player.item {
@@ -239,12 +249,12 @@ struct AudiobookPlayerView: View {
                         }
                         .symairaText(.caption).foregroundStyle(SymairaTokens.ink3).monospacedDigit()
                     }
-                    HStack(spacing: SymairaSpacing.xLarge) {
-                        Spacer()
+                    HStack(spacing: large ? SymairaSpacing.small : SymairaSpacing.xLarge) {
+                        Spacer(minLength: 0)
                         Button { Task { await player.skip(by: -AudiobookPlayer.step) } } label: {
                             VStack(spacing: 2) {
                                 SymairaIconView(.back, size: 28 * SymairaMetrics.platformScale)
-                                Text(String(format: L("%d s"), 30)).symairaText(.caption).lineLimit(1).fixedSize()
+                                Text(String(format: L("%d s"), 30)).symairaText(.caption).lineLimit(1).minimumScaleFactor(0.4).fixedSize(horizontal: !large, vertical: true)
                             }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(L("Back 30 Seconds"))
@@ -260,24 +270,24 @@ struct AudiobookPlayerView: View {
                         Button { Task { await player.skip(by: AudiobookPlayer.step) } } label: {
                             VStack(spacing: 2) {
                                 SymairaIconView(.forward, size: 28 * SymairaMetrics.platformScale)
-                                Text(String(format: L("%d s"), 30)).symairaText(.caption).lineLimit(1).fixedSize()
+                                Text(String(format: L("%d s"), 30)).symairaText(.caption).lineLimit(1).minimumScaleFactor(0.4).fixedSize(horizontal: !large, vertical: true)
                             }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(L("Forward 30 Seconds"))
                         }
-                        Spacer()
+                        Spacer(minLength: 0)
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(SymairaTokens.ink)
                     .disabled(player.isLoading)
-                    HStack(spacing: SymairaSpacing.medium) {
+                    options {
                         Picker(L("Speed"), selection: Binding(get: { player.rate }, set: { player.rate = $0 })) {
                             ForEach(AudiobookPlayer.rates, id: \.self) { Text(Self.rateLabel($0)).tag($0) }
                         }
                         .pickerStyle(.menu)
                         .fixedSize()
                         .accessibilityLabel(L("Speed"))
-                        Spacer()
+                        if !large { Spacer() }
                         sleepMenu(player)
                     }
                     VStack(alignment: .leading, spacing: 2) {
