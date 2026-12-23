@@ -215,7 +215,7 @@ struct MediaPage: View {
                 #if os(tvOS)
                 TVContinueShelf(entries: items)
                 #else
-                Shelf {
+                Shelf(uneven: true) {
                     ForEach(items) { entry in ContinueTile(entry: entry) }
                 }
                 #endif

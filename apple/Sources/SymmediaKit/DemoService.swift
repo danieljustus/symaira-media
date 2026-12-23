@@ -191,6 +191,8 @@ public final class DemoService: MediaService, @unchecked Sendable {
         books = [.ebook: BookProgress(format: .ebook, fileId: DemoCatalog.Book.ebookFile, locator: ReadingLocator(spine: 0, fraction: 0.4),
                                       chapter: 0, fraction: 0.13, finished: false, updatedAt: started - 600)]
         if DemoCatalog.longTexts {
+            // The tallest Continue tile is not the first one: the shelf has to grow with it (#18).
+            progress[3]?.updatedAt = started - 1200
             seen[Self.adult.id]?[3] = (started, 2)
             manual[Self.adult.id] = [2, 3]
             stars[Self.adult.id]?[3] = 4.5

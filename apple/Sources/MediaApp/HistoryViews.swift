@@ -674,6 +674,7 @@ struct AssignSheet: View {
 
 struct TonightSection: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var chosen: Set<Int> = []
     @State private var state: SymairaPageLoadState<Tonight> = .idle
 
@@ -713,18 +714,23 @@ struct TonightSection: View {
                     })
                     #else
                     // Posters in a row with the first reason under the name (TV app).
+                    // Name and reason in full in a wider column at accessibility sizes (#18).
+                    let large = dynamicTypeSize.isAccessibilitySize
                     Shelf {
                         ForEach(tonight.candidates.prefix(12)) { c in
                             let caption = c.reasons.first.map(Format.reason) ?? Format.kindAndYear(c.kind, c.year)
                             Button { model.openTitle = c.titleId } label: {
                                 VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
                                     CoverArt(path: c.poster, aspect: 2 / 3, icon: c.kind == .series ? .stack : .video, slot: nil)
+                                        .frame(width: ShelfTile.cover)
                                         .padding(.bottom, SymairaSpacing.xSmall)
-                                    Text(c.name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink).lineLimit(1)
+                                    Text(c.name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink).lineLimit(large ? nil : 1)
                                     Text(caption).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
-                                        .lineLimit(2, reservesSpace: true)
+                                        .lineLimit(large ? 20 : 2, reservesSpace: !large)
                                 }
-                                .frame(width: ShelfTile.cover, alignment: .leading)
+                                .multilineTextAlignment(.leading)
+                                .frame(width: large ? ShelfTile.wide : ShelfTile.cover, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: large)
                             }
                             .buttonStyle(TileButtonStyle())
                             .accessibilityElement(children: .ignore)

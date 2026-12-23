@@ -105,7 +105,29 @@ final class FeedbackLongTextTests: FeedbackTestCase {
         attach("continue-long-name-rest")
         // Two lines of the name and two of the time end below 450 pt; the whole name needs more.
         XCTAssertGreaterThan(height, 500)
+        XCTAssertLessThan(book.frame.minX, tile.frame.minX, "the shorter tile comes first")
+        let shelf = app.scrollViews.containing(NSPredicate(format: "label BEGINSWITH 'Sintel' AND label CONTAINS '0:07'"))
+            .allElementsBoundByIndex.map(\.frame).min { $0.height < $1.height }
+        print("continue shelf \(shelf ?? .zero) tile \(tile.frame)")
+        XCTAssertLessThanOrEqual(tile.frame.maxY, (shelf?.maxY ?? 0) + 1, "the shelf cuts the taller tile")
         XCTAssertGreaterThanOrEqual(book.frame.width, 250, "text column wider than the cover")
+    }
+
+    /// The name on a library card is whole at the largest text size, next to a shorter card (#18).
+    func testLibraryCardShowsTheWholeName() {
+        open(german, largest: true)
+        app.tabBars.buttons[german.movies].tap()
+        let card = card("Sintel", not: german.resume)
+        for _ in 0..<12 where !card.waitForExistence(timeout: 1) || !card.isHittable { app.swipeUp(velocity: .slow) }
+        attach("library-card")
+        let size = card.frame.size
+        print("library card \(size)")
+        // Down to the end of the card, above the tab bar.
+        let bar = app.tabBars.firstMatch.frame.minY
+        for _ in 0..<6 where card.exists && card.frame.maxY > bar { app.swipeUp(velocity: .slow) }
+        attach("library-card-rest")
+        // On a 402 pt wide iPhone the card that cut the name was 1003 pt high, one line less.
+        XCTAssertGreaterThan(size.height, 1030, "the card cuts the name")
     }
 
     /// A menu entry over the filter chips runs its action (#66).

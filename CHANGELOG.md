@@ -18,7 +18,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   beyond the iPhone screen: badges, scores and buttons wrap, and the scores on a cover stay on
   it (#64).
 - At the largest text sizes tiles under Continue and library cards show the whole name; the text
-  under narrow covers gets a wider column (#18).
+  under narrow covers gets a wider column. A row on Home is as tall as its tallest tile, so the
+  resume time under a longer name is no longer cut, at any text size (#18).
 - Home reads the state of the server's outside services again when the app comes back to the
   front, so a solved problem no longer stays until the page is pulled down (#65).
 - Entries of a long-press menu run on iPhone and iPad when they lie over a filter chip or

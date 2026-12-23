@@ -529,12 +529,24 @@ struct HomePage: View {
 /// A row of tiles that scrolls sideways: the shelves of the TV and Books apps on iPhone, iPad
 /// and Mac, instead of one card per line that leaves a wide window empty.
 struct Shelf<Content: View>: View {
+    /// Tiles of different heights at every text size (names with one or two lines).
+    var uneven = false
     @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: SymairaSpacing.medium) { content }
-                .padding(.vertical, SymairaSpacing.xSmall)
+            // A lazy row is as tall as its first tile and cuts a taller one after it (#18), so
+            // tiles that differ are all laid out.
+            // ponytail: loads every cover of the row; cap the watchlist shelf if it gets long.
+            Group {
+                if uneven || dynamicTypeSize.isAccessibilitySize {
+                    HStack(alignment: .top, spacing: SymairaSpacing.medium) { content }
+                } else {
+                    LazyHStack(alignment: .top, spacing: SymairaSpacing.medium) { content }
+                }
+            }
+            .padding(.vertical, SymairaSpacing.xSmall)
         }
         // The row runs into the page margin, so a cut tile at the edge shows there is more;
         // the first tile still lines up with the heading.
@@ -609,13 +621,15 @@ struct TitleGrid: View {
                         CoverArt(path: title.poster, aspect: Format.coverAspect(title), icon: Format.icon(title))
                             .overlay(alignment: .bottomLeading) { CoverScores(scores: title.scores ?? []) }
                             .padding(.bottom, SymairaSpacing.xSmall)
-                        Text(title.name).symairaText(.heading).lineLimit(large ? 12 : 2, reservesSpace: !large).multilineTextAlignment(.leading)
+                        Text(title.name).symairaText(.heading).lineLimit(large ? 20 : 2, reservesSpace: !large).multilineTextAlignment(.leading)
                         if let authors = title.authors, !authors.isEmpty {
-                            Text(authors.joined(separator: ", ")).symairaText(.secondary).foregroundStyle(SymairaTokens.ink2).lineLimit(1)
+                            Text(authors.joined(separator: ", ")).symairaText(.secondary).foregroundStyle(SymairaTokens.ink2).lineLimit(large ? nil : 1)
                         }
                         Text(Format.summary(title)).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
+                    // As tall as its text, whatever height the row offers (#18).
+                    .fixedSize(horizontal: false, vertical: large)
                     .padding(SymairaSpacing.small)
                     .contentShape(Rectangle())
                 }

@@ -229,7 +229,7 @@ struct HomeFeed: View {
         if !entries.isEmpty {
             VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
                 Text(L("CONTINUE")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
-                Shelf {
+                Shelf(uneven: true) {
                     ForEach(entries) { entry in ContinueTile(entry: entry) }
                 }
             }
