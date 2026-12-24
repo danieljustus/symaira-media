@@ -280,7 +280,7 @@ dialog p { margin: 0 0 var(--sym-space-lg); }
   .sidebar { overflow-y: auto; }
 }
 @media (max-width: 820px) {
-  .shell { grid-template-columns: minmax(0, 1fr); }
+  .shell { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; }
   .sidebar nav { display: flex; flex-wrap: wrap; gap: var(--sym-space-xs); }
   .navigation[open] { flex-basis: 100%; }

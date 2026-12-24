@@ -233,9 +233,11 @@ pub(crate) async fn library(
             } @else if q.is_some() || kind.is_some() {
                 (empty("search", t.empty_no_results_title, t.empty_no_results_text, Some(("/", t.filter_all))))
             } @else if ctx.has(Permission::LibraryEdit) && unmatched > 0 {
-                (empty("time", t.empty_no_titles_title, t.empty_no_titles_text, Some(("/manage/libraries#unmatched", t.open_unmatched))))
+                div data-await-titles {
+                    (empty("time", t.empty_no_titles_title, t.empty_no_titles_text, Some(("/manage/libraries#unmatched", t.open_unmatched))))
+                }
             } @else if ctx.has(Permission::LibraryEdit) {
-                div.card.empty {
+                div.card.empty data-await-titles {
                     (icon("folder-add"))
                     h2 { (t.empty_media_title) }
                     p { (t.empty_media_text) }
@@ -246,7 +248,9 @@ pub(crate) async fn library(
                     }
                 }
             } @else {
-                (empty("time", t.empty_no_titles_title, t.empty_no_titles_text, None))
+                div data-await-titles {
+                    (empty("time", t.empty_no_titles_title, t.empty_no_titles_text, None))
+                }
             }
         } @else {
             @if ctx.has(Permission::LibraryEdit) && unmatched > 0 && plain {

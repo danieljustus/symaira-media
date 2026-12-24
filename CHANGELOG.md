@@ -14,6 +14,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Fixed
 
+- The empty library page in the web shows the first title by itself, as it says; before, it
+  stayed empty until it was loaded again.
+- On phones the header of short web pages, such as the player, no longer takes a third of the
+  screen.
 - At the largest text sizes Activity, the title page and the audiobook player no longer reach
   beyond the iPhone screen: badges, scores and buttons wrap, and the scores on a cover stay on
   it (#64).

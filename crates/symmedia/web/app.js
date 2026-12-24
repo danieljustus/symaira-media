@@ -218,6 +218,23 @@ async function followWatchNow(card) {
 const watchNowCard = document.querySelector("[data-watch-now]");
 if (watchNowCard) followWatchNow(watchNowCard);
 
+// The empty library (D76) says that copied files appear by themselves: it looks for them and
+// loads again once it has something else to say.
+const waiting = document.querySelector("[data-await-titles]");
+async function awaitTitles() {
+  if (!document.hidden) {
+    try {
+      const page = await (await fetch(location.href, { credentials: "same-origin" })).text();
+      const now = new DOMParser().parseFromString(page, "text/html").querySelector("[data-await-titles]");
+      if (now?.textContent !== waiting.textContent) return location.reload();
+    } catch {
+      /* the server is away; the next look tries again */
+    }
+  }
+  setTimeout(awaitTitles, 4000);
+}
+if (waiting) setTimeout(awaitTitles, 4000);
+
 document.addEventListener("submit", async (event) => {
   const form = event.target.closest("form[data-api]");
   if (!form) return;
