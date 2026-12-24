@@ -94,6 +94,9 @@ public struct Me: Codable, Sendable, Hashable {
     /// The searches take sort orders and filters (#58, #60); older servers never send it and
     /// would ignore them.
     public var searchFilters: Bool? = nil
+    /// Episodes and films can be marked as watched or unwatched and entries leave Continue;
+    /// older servers never send it.
+    public var watchedMarks: Bool? = nil
 
     /// The owner cannot delete the own account (R54).
     public var canDeleteAccount: Bool { account.kind != "owner" }
@@ -312,6 +315,9 @@ public struct TitleDetail: Codable, Sendable, Hashable {
     public var household: [HouseholdView]? = nil
     /// The film was fetched only to watch it (D108): the wish to keep or remove it.
     public var watchNowId: Int? = nil
+    /// Series: the file "Play" starts, where the active profile is in it. None when everything
+    /// is watched and from older servers.
+    public var upNext: Int? = nil
 
     public func progress(for file: MediaFile) -> WatchProgress? {
         progress.first { $0.fileId == file.id }
@@ -355,11 +361,13 @@ public struct ContinueItem: Codable, Sendable, Hashable, Identifiable {
     public var backdrop: String? = nil
     /// The episode, so a long press can open the series at it; older servers send none.
     public var episodeId: Int? = nil
+    /// The episode after a finished one: it starts from the beginning. Older servers send none.
+    public var upNext: Bool? = nil
 
     public var id: Int { fileId }
-    /// 0...1 when the duration is known.
+    /// 0...1 when the duration is known; none for an episode not started yet.
     public var fraction: Double? {
-        guard let duration, duration > 0 else { return nil }
+        guard upNext != true, let duration, duration > 0 else { return nil }
         return min(max(position / duration, 0), 1)
     }
 }

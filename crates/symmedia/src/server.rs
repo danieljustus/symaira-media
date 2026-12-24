@@ -342,6 +342,11 @@ fn api_routes() -> Router<AppState> {
             axum::routing::put(playback::save_progress),
         )
         .route("/api/v1/continue", get(playback::continue_watching))
+        .route("/api/v1/continue/{key}", delete(playback::hide_continue))
+        .route(
+            "/api/v1/files/{key}/watched",
+            put(playback::mark_watched).delete(playback::unmark_watched),
+        )
         // Watching together across profiles of the same account (issue #77).
         .route("/api/v1/together", post(crate::together::start_together))
         .route(
@@ -1071,6 +1076,8 @@ async fn me(
     // The searches know the sort orders and filters (#58, #60); older servers ignore them, so the
     // apps offer them only then.
     payload["search_filters"] = json!(true);
+    // Marks by hand and entries leaving "Continue" (`playback`); older servers know no such route.
+    payload["watched_marks"] = json!(true);
     Ok(api::ok(payload))
 }
 

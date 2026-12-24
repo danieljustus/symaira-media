@@ -188,6 +188,21 @@ struct DemoServiceTests {
         #expect(try await demo.continueWatching().isEmpty)
         #expect(try await demo.title(id: 3).progress.first?.watched == true)
     }
+
+    /// Marks by hand and an entry taken out of Continue, as on a server.
+    @Test func watchedMarksAndContinueFollowTheServerRules() async throws {
+        let demo = DemoService()
+        #expect(try await demo.me().watchedMarks == true)
+        try await demo.hideContinue(fileId: 3)
+        #expect(try await demo.continueWatching().isEmpty)
+        try await demo.setWatched(fileId: 4, true)
+        #expect(try await demo.title(id: 4).progress.first?.watched == true)
+        try await demo.hideContinue(fileId: 4)
+        #expect(try await demo.title(id: 4).progress.first?.watched == true, "only started films leave Continue")
+        try await demo.setWatched(fileId: 4, false)
+        #expect(try await demo.title(id: 4).progress.isEmpty)
+        await #expect(throws: APIError.self) { try await demo.setWatched(fileId: 99, true) }
+    }
     /// M4 phase 5: the demo follows the server's rules for history, stars, watchlist and tonight.
     @Test func historyStarsWatchlistAndTonightFollowTheServerRules() async throws {
         let demo = DemoService()

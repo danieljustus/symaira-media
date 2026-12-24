@@ -165,6 +165,9 @@ pub struct Progress {
 pub struct ContinueItem {
     #[serde(flatten)]
     pub progress: Progress,
+    /// The next episode after a finished one: it starts from the beginning.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub up_next: bool,
     pub title_id: i64,
     pub title: String,
     pub kind: String,
@@ -180,6 +183,39 @@ pub struct ContinueItem {
     pub backdrop: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
+}
+
+/// Seconds from which a file counts as started: closing it earlier leaves nothing to resume.
+const STARTED: f64 = 10.0;
+const CONTINUE_LIMIT: usize = 20;
+/// An episode counts as watched when one of its versions is; `?2` is the profile.
+const UNWATCHED: &str =
+    " AND NOT EXISTS (SELECT 1 FROM progress w JOIN media_file wf ON wf.id = w.file_id
+                  WHERE w.profile_id = ?2 AND w.watched = 1 AND wf.episode_id = f.episode_id)";
+
+/// A file to go on with and the second to start at.
+struct Spot {
+    file_id: i64,
+    position: f64,
+    duration: Option<f64>,
+    updated_at: i64,
+}
+
+impl Spot {
+    fn new(file_id: i64, position: f64, duration: Option<f64>, updated_at: i64) -> Self {
+        Self {
+            file_id,
+            position: if position >= STARTED { position } else { 0.0 },
+            duration,
+            updated_at,
+        }
+    }
+}
+
+impl From<Progress> for Spot {
+    fn from(p: Progress) -> Self {
+        Self::new(p.file_id, p.position, p.duration, p.updated_at)
+    }
 }
 
 struct NewPlay<'a> {
@@ -438,62 +474,234 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Started, unfinished files of a profile, newest first, inside the caller's libraries (R11).
+    /// What a profile goes on with, latest first, inside the caller's libraries (R11): films and
+    /// episodes left in the middle, and the next episode of a series whose latest one is
+    /// finished. A series shows once, at the place the profile last was.
     pub fn continue_watching(
         &self,
         profile_id: i64,
         rights: &PermissionSet,
     ) -> Result<Vec<ContinueItem>, StoreError> {
+        let spots = self.continue_spots(profile_id, rights)?;
+        if spots.is_empty() {
+            return Ok(Vec::new());
+        }
+        let list: Vec<String> = spots.iter().map(|s| s.file_id.to_string()).collect();
         let sql = format!(
-            "SELECT p.file_id, p.position, p.duration, p.watched, p.updated_at,
-                    t.id, t.name, t.kind, e.season, e.number, e.name,
+            "SELECT f.id, f.duration, t.id, t.name, t.kind, e.season, e.number, e.name,
                     (SELECT version FROM artwork a WHERE a.title_id = t.id AND a.kind = 'poster'),
                     (SELECT version FROM artwork a WHERE a.title_id = t.id AND a.kind = 'backdrop'),
                     (SELECT version FROM artwork a WHERE a.title_id = t.id AND a.kind = 'logo'),
                     e.nfo_name, f.episode_id
-             FROM progress p
-             JOIN media_file f ON f.id = p.file_id
+             FROM media_file f
              JOIN title t ON t.id = f.title_id
              LEFT JOIN episode e ON e.id = f.episode_id
-             WHERE p.profile_id = ?1 AND p.watched = 0 AND p.position >= 10{}{}
-             ORDER BY p.updated_at DESC LIMIT 20",
-            library_scope(&rights.libraries, "f.library_id"),
-            crate::ratings::age_scope(rights.max_age, "t.id")
+             WHERE f.id IN ({})",
+            list.join(", ")
         );
         let language = self.language()?;
         let mut stmt = self.conn().prepare(&sql)?;
-        let rows = stmt.query_map([profile_id], |row| {
+        let rows = stmt.query_map([], |row| {
+            let title_id: i64 = row.get(2)?;
+            let art = |kind, version| crate::artwork::art_url(title_id, kind, version);
             Ok(ContinueItem {
-                progress: progress_from_row(row)?,
-                title_id: row.get(5)?,
-                title: row.get(6)?,
-                kind: row.get(7)?,
-                season: row.get(8)?,
-                episode: row.get(9)?,
-                episode_id: row.get(15)?,
+                progress: Progress {
+                    file_id: row.get(0)?,
+                    position: 0.0,
+                    duration: row.get(1)?,
+                    watched: false,
+                    updated_at: 0,
+                },
+                up_next: false,
+                title_id,
+                title: row.get(3)?,
+                kind: row.get(4)?,
+                season: row.get(5)?,
+                episode: row.get(6)?,
+                episode_id: row.get(12)?,
                 episode_name: crate::catalog::shown_episode_name(
-                    row.get(14)?,
-                    row.get(10)?,
+                    row.get(11)?,
+                    row.get(7)?,
                     &language,
                 ),
-                poster: crate::artwork::art_url(
-                    row.get(5)?,
-                    crate::artwork::ArtKind::Poster,
-                    row.get(11)?,
-                ),
-                backdrop: crate::artwork::art_url(
-                    row.get(5)?,
-                    crate::artwork::ArtKind::Backdrop,
-                    row.get(12)?,
-                ),
-                logo: crate::artwork::art_url(
-                    row.get(5)?,
-                    crate::artwork::ArtKind::Logo,
-                    row.get(13)?,
-                ),
+                poster: art(crate::artwork::ArtKind::Poster, row.get(8)?),
+                backdrop: art(crate::artwork::ArtKind::Backdrop, row.get(9)?),
+                logo: art(crate::artwork::ArtKind::Logo, row.get(10)?),
             })
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut items: std::collections::HashMap<i64, ContinueItem> = rows
+            .map(|r| r.map(|i| (i.progress.file_id, i)))
+            .collect::<Result<_, _>>()?;
+        Ok(spots
+            .into_iter()
+            .filter_map(|spot| {
+                let mut item = items.remove(&spot.file_id)?;
+                item.up_next = spot.position == 0.0;
+                item.progress.position = spot.position;
+                item.progress.updated_at = spot.updated_at;
+                item.progress.duration = spot.duration.or(item.progress.duration);
+                Some(item)
+            })
+            .collect())
+    }
+
+    fn continue_spots(
+        &self,
+        profile_id: i64,
+        rights: &PermissionSet,
+    ) -> Result<Vec<Spot>, StoreError> {
+        let sql = format!(
+            "SELECT p.file_id, p.position, p.duration, p.watched, p.updated_at, t.id, t.kind = 'series'
+             FROM progress p
+             JOIN media_file f ON f.id = p.file_id
+             JOIN title t ON t.id = f.title_id
+             WHERE p.profile_id = ?1{}{}
+             ORDER BY p.updated_at DESC, p.rowid DESC",
+            library_scope(&rights.libraries, "f.library_id"),
+            crate::ratings::age_scope(rights.max_age, "t.id")
+        );
+        let mut stmt = self.conn().prepare(&sql)?;
+        let mut rows = stmt.query([profile_id])?;
+        let (mut spots, mut series) = (Vec::new(), std::collections::HashSet::new());
+        while let Some(row) = rows.next()? {
+            let latest = progress_from_row(row)?;
+            let spot = if row.get(6)? {
+                // Only the latest episode says where the profile is in a series.
+                if !series.insert(row.get::<_, i64>(5)?) {
+                    continue;
+                }
+                // `hide_continue` leaves position 0; opened and closed right away is above it.
+                if !latest.watched && latest.position <= 0.0 {
+                    continue;
+                }
+                self.series_spot(profile_id, latest, rights)?
+            } else {
+                (!latest.watched && latest.position >= STARTED).then(|| latest.into())
+            };
+            spots.extend(spot);
+            if spots.len() == CONTINUE_LIMIT {
+                break;
+            }
+        }
+        Ok(spots)
+    }
+
+    /// Where a series goes on after its latest episode: in it, or with the next one the profile
+    /// has not watched. `None` at the end of the series.
+    fn series_spot(
+        &self,
+        profile_id: i64,
+        latest: Progress,
+        rights: &PermissionSet,
+    ) -> Result<Option<Spot>, StoreError> {
+        if !latest.watched {
+            return Ok(Some(latest.into()));
+        }
+        let sql = format!(
+            "SELECT f.id, COALESCE(p.position, 0), p.duration
+             FROM media_file cf
+             JOIN episode ce ON ce.id = cf.episode_id
+             JOIN media_file f ON f.title_id = cf.title_id
+             JOIN episode e ON e.id = f.episode_id
+             JOIN library l ON l.id = f.library_id
+             LEFT JOIN progress p ON p.file_id = f.id AND p.profile_id = ?2
+             WHERE cf.id = ?1 AND f.probe_error IS NULL AND l.kind = 'series'
+               AND (e.season, e.number) > (ce.season, ce.number)
+               AND (e.season > 0 OR ce.season = 0){UNWATCHED}{}{}
+             ORDER BY e.season, e.number, 2 DESC, f.id LIMIT 1",
+            library_scope(&rights.libraries, "f.library_id"),
+            crate::ratings::age_scope(rights.max_age, "f.title_id")
+        );
+        let next = self
+            .conn()
+            .query_row(&sql, params![latest.file_id, profile_id], |row| {
+                Ok(Spot::new(
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    latest.updated_at,
+                ))
+            })
+            .optional()?;
+        Ok(next)
+    }
+
+    /// The file "Play" on the page of a series starts: where the profile is in it, else its
+    /// first episode not watched yet. `None` when everything is watched.
+    pub fn up_next(
+        &self,
+        profile_id: i64,
+        title_id: i64,
+        rights: &PermissionSet,
+    ) -> Result<Option<i64>, StoreError> {
+        let scope = format!(
+            "{}{}",
+            library_scope(&rights.libraries, "f.library_id"),
+            crate::ratings::age_scope(rights.max_age, "f.title_id")
+        );
+        let sql = format!(
+            "SELECT p.file_id, p.position, p.duration, p.watched, p.updated_at
+             FROM progress p JOIN media_file f ON f.id = p.file_id
+             WHERE p.profile_id = ?1 AND f.title_id = ?2{scope}
+             ORDER BY p.updated_at DESC, p.rowid DESC LIMIT 1"
+        );
+        let latest = self
+            .conn()
+            .query_row(&sql, [profile_id, title_id], progress_from_row)
+            .optional()?;
+        if let Some(latest) = latest
+            && let Some(spot) = self.series_spot(profile_id, latest, rights)?
+        {
+            return Ok(Some(spot.file_id));
+        }
+        let sql = format!(
+            "SELECT f.id FROM media_file f
+             JOIN episode e ON e.id = f.episode_id
+             WHERE f.title_id = ?1 AND f.probe_error IS NULL{UNWATCHED}{scope}
+             ORDER BY e.season = 0, e.season, e.number, f.id LIMIT 1"
+        );
+        Ok(self
+            .conn()
+            .query_row(&sql, [title_id, profile_id], |row| row.get(0))
+            .optional()?)
+    }
+
+    /// Marks a file as watched without playing it, for what was seen elsewhere. The history
+    /// lists what was played and stays as it is.
+    fn mark_watched(&self, profile_id: i64, file: &PlayableFile) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT INTO progress (profile_id, file_id, position, duration, watched, updated_at)
+             VALUES (?1, ?2, ?3, ?3, 1, ?4)
+             ON CONFLICT (profile_id, file_id) DO UPDATE SET position = excluded.position,
+                duration = excluded.duration, watched = 1, updated_at = excluded.updated_at",
+            params![profile_id, file.id, file.duration, auth::now()],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets that a file was started or watched; other versions of the same episode too, or
+    /// the episode would still count as watched.
+    fn unmark_watched(&self, profile_id: i64, file_id: i64) -> Result<(), StoreError> {
+        self.conn().execute(
+            "DELETE FROM progress WHERE profile_id = ?1 AND file_id IN (
+                 SELECT f.id FROM media_file f JOIN media_file m ON m.id = ?2
+                 WHERE f.id = m.id OR f.episode_id = m.episode_id)",
+            [profile_id, file_id],
+        )?;
+        Ok(())
+    }
+
+    /// Takes a film or a series out of "Continue" until something of it plays again: the file
+    /// starts from its beginning (see `continue_spots`).
+    fn hide_continue(&self, profile_id: i64, file_id: i64) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT INTO progress (profile_id, file_id, position, watched, updated_at)
+             VALUES (?1, ?2, 0, 0, ?3)
+             ON CONFLICT (profile_id, file_id) DO UPDATE SET position = 0,
+                updated_at = excluded.updated_at WHERE watched = 0",
+            params![profile_id, file_id, auth::now()],
+        )?;
+        Ok(())
     }
 
     fn profile_languages(&self, profile_id: i64) -> Result<Vec<String>, StoreError> {
@@ -874,6 +1082,11 @@ pub(crate) async fn save_progress(
     let profile = caller
         .profile
         .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    // A player that never got to play closes at 0; that is no progress, and it must not take the
+    // place someone was at or the next episode out of "Continue".
+    if body.position < 1.0 {
+        return Ok(StatusCode::NO_CONTENT);
+    }
     state.with_store(|s| -> Result<(), ApiError> {
         match body.profile_ids.as_deref() {
             Some(ids) if !ids.is_empty() => {
@@ -899,6 +1112,58 @@ pub(crate) async fn save_progress(
                     .map_err(ApiError::internal)
             }
         }
+    })??;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Marks a file as watched by hand, without a view in the history.
+pub(crate) async fn mark_watched(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    UrlPath(key): UrlPath<String>,
+) -> Result<StatusCode, ApiError> {
+    own_file(&state, &caller, &key, |s, p, file| s.mark_watched(p, file))
+}
+
+/// The opposite: the profile has not watched the file, and it starts from the beginning.
+pub(crate) async fn unmark_watched(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    UrlPath(key): UrlPath<String>,
+) -> Result<StatusCode, ApiError> {
+    own_file(&state, &caller, &key, |s, p, file| {
+        s.unmark_watched(p, file.id)
+    })
+}
+
+/// Takes an entry out of "Continue"; no file is deleted.
+pub(crate) async fn hide_continue(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    UrlPath(key): UrlPath<String>,
+) -> Result<StatusCode, ApiError> {
+    own_file(&state, &caller, &key, |s, p, file| {
+        s.hide_continue(p, file.id)
+    })
+}
+
+/// Runs `change` for the active profile on a file the caller may play.
+fn own_file(
+    state: &AppState,
+    caller: &Caller,
+    key: &str,
+    change: impl FnOnce(&Store, i64, &PlayableFile) -> Result<(), StoreError>,
+) -> Result<StatusCode, ApiError> {
+    let id = api::parse_id(key)?;
+    let profile = caller
+        .profile
+        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    state.with_store(|s| -> Result<(), ApiError> {
+        let file = s
+            .playable_file(id, &caller.effective)
+            .map_err(ApiError::internal)?
+            .ok_or_else(ApiError::not_found)?;
+        change(s, profile, &file).map_err(ApiError::internal)
     })??;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2349,6 +2614,140 @@ mod flow {
         let (status, items) = call(&app, "GET", "/api/v1/continue", &owner, json!(null)).await;
         assert_eq!(status, StatusCode::OK);
         assert!(items["items"].as_array().unwrap().is_empty());
+    }
+
+    /// "Continue" and "Play" follow a series (R11): on to the next episode after a finished one,
+    /// one entry per series, marks by hand, and an entry removed without deleting anything.
+    #[tokio::test]
+    async fn a_series_goes_on_after_a_finished_episode() {
+        let (dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let sql = |sql: &str| {
+            state
+                .with_store(|s| s.conn().execute_batch(sql))
+                .unwrap()
+                .unwrap();
+        };
+        sql(&format!(
+            "INSERT INTO library (id, name, kind, path, created_at) VALUES
+                (1, 'Serien', 'series', '{base}', 1), (2, 'Filme', 'movie', '{base}/f', 1);
+             INSERT INTO title (id, kind, name, created_at, updated_at, authors) VALUES
+                (1, 'series', 'Serie', 1, 1, '[]'), (2, 'movie', 'Film', 1, 1, '[]');
+             INSERT INTO episode (id, title_id, season, number) VALUES
+                (1, 1, 0, 1), (2, 1, 1, 1), (3, 1, 1, 2), (4, 1, 2, 1);
+             INSERT INTO media_file (id, library_id, rel_path, size, mtime, container, duration,
+                streams, scanned_at, title_id, episode_id, match_state) VALUES
+                (10, 1, 's0e1.mkv', 1, 1, 'matroska,webm', 600, '[]', 1, 1, 1, 'matched'),
+                (11, 1, 's1e1.mkv', 1, 1, 'matroska,webm', 600, '[]', 1, 1, 2, 'matched'),
+                (12, 1, 's1e2.mkv', 1, 1, 'matroska,webm', 600, '[]', 1, 1, 3, 'matched'),
+                (15, 1, 's1e2.mp4', 1, 1, 'mov,mp4', 600, '[]', 1, 1, 3, 'matched'),
+                (13, 1, 's2e1.mkv', 1, 1, 'matroska,webm', 600, '[]', 1, 1, 4, 'matched'),
+                (21, 2, 'film.mkv', 1, 1, 'matroska,webm', 600, '[]', 1, 2, NULL, 'matched');",
+            base = dir.path().display()
+        ));
+        let to = async |method: &str, uri: &str, body: Value| {
+            // Seconds are the finest the order knows; everything before happened earlier.
+            sql("UPDATE progress SET updated_at = updated_at - 10");
+            let (status, answer) = call(&app, method, uri, &owner, body).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{method} {uri}: {answer}");
+        };
+        let watch = async |file: i64, position: f64| {
+            let body = json!({"file_id": file, "position": position, "duration": 600.0});
+            to("PUT", "/api/v1/progress", body).await;
+        };
+        // (file, position, next episode) of every entry, and the file "Play" starts.
+        let now = async || {
+            let (_, list) = call(&app, "GET", "/api/v1/continue", &owner, json!(null)).await;
+            let list: Vec<(i64, f64, bool)> = list["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| {
+                    let next = i["up_next"].as_bool().unwrap_or(false);
+                    (
+                        i["file_id"].as_i64().unwrap(),
+                        i["position"].as_f64().unwrap(),
+                        next,
+                    )
+                })
+                .collect();
+            let (_, title) = call(&app, "GET", "/api/v1/titles/1", &owner, json!(null)).await;
+            (list, title["up_next"].as_i64())
+        };
+
+        assert_eq!(now().await, (vec![], Some(11)), "not the special");
+        watch(11, 595.0).await;
+        assert_eq!(now().await, (vec![(12, 0.0, true)], Some(12)));
+        watch(12, 0.0).await;
+        assert_eq!(
+            now().await,
+            (vec![(12, 0.0, true)], Some(12)),
+            "a player that never got to play changes nothing"
+        );
+        watch(15, 120.0).await;
+        assert_eq!(
+            now().await,
+            (vec![(15, 120.0, false)], Some(15)),
+            "the version that was started"
+        );
+        watch(21, 60.0).await;
+        assert_eq!(
+            now().await.0,
+            vec![(21, 60.0, false), (15, 120.0, false)],
+            "the latest first"
+        );
+        watch(15, 600.0).await;
+        assert_eq!(
+            now().await,
+            (vec![(13, 0.0, true), (21, 60.0, false)], Some(13)),
+            "on to the next season; the other version of the episode is watched too"
+        );
+
+        // Removed from the list: nothing is deleted, and it comes back with the next minute.
+        to("DELETE", "/api/v1/continue/13", json!(null)).await;
+        to("DELETE", "/api/v1/continue/21", json!(null)).await;
+        assert_eq!(now().await, (vec![], Some(13)));
+        watch(13, 300.0).await;
+        assert_eq!(now().await, (vec![(13, 300.0, false)], Some(13)));
+
+        // Marked by hand: the last episode ends the series, without a view in the history.
+        to("PUT", "/api/v1/files/13/watched", json!(null)).await;
+        assert_eq!(now().await, (vec![], Some(10)), "only the special is left");
+        to("PUT", "/api/v1/files/10/watched", json!(null)).await;
+        assert_eq!(now().await, (vec![], None), "everything is watched");
+        let views: i64 = state
+            .with_store(|s| {
+                s.conn()
+                    .query_row("SELECT COUNT(*) FROM view_event", [], |r| r.get(0))
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(views, 2, "the two played to the end");
+        // Unmarking one version unmarks the episode.
+        to("DELETE", "/api/v1/files/12/watched", json!(null)).await;
+        assert_eq!(now().await.1, Some(12));
+
+        // Another account keeps its own state and cannot touch files it may not see.
+        let mut set = Template::WatchOnly.permission_set();
+        set.libraries = symmedia_domain::permissions::Libraries::Only([2].into());
+        let guest = state
+            .with_store(|s| s.create_account("Gast", AccountKind::Guest, "x", &set))
+            .unwrap()
+            .unwrap();
+        let guest = login(&state, guest);
+        for (method, uri) in [
+            ("PUT", "/api/v1/files/11/watched"),
+            ("DELETE", "/api/v1/files/11/watched"),
+            ("DELETE", "/api/v1/continue/11"),
+        ] {
+            let (status, _) = call(&app, method, uri, &guest, json!(null)).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}");
+        }
+        let (status, _) = call(&app, "PUT", "/api/v1/files/21/watched", &guest, json!(null)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, film) = call(&app, "GET", "/api/v1/titles/2", &owner, json!(null)).await;
+        assert_eq!(film["progress"][0]["watched"], false);
     }
 }
 

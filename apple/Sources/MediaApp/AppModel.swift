@@ -539,6 +539,27 @@ public final class AppModel {
     /// The server sorts and filters searches (#58, #60); older ones ignore the parameters.
     public var hasSearchFilters: Bool { me?.searchFilters == true }
 
+    /// The server marks episodes and films as watched and takes entries out of Continue.
+    public var canMarkWatched: Bool { me?.watchedMarks == true }
+
+    /// Marks for the active profile from a long press; the pages load again to show them.
+    public func setWatched(fileId: Int, _ watched: Bool) async {
+        await change { try await $0.setWatched(fileId: fileId, watched) }
+    }
+
+    public func hideContinue(fileId: Int) async {
+        await change { try await $0.hideContinue(fileId: fileId) }
+    }
+
+    private func change(_ operation: @Sendable (MediaService) async throws -> Void) async {
+        do {
+            try await call(operation)
+            reload()
+        } catch {
+            notice = message(for: error)
+        }
+    }
+
     /// Installed from the App Store itself, not TestFlight, Xcode or a self-built copy.
     static func isAppStoreBuild() async -> Bool {
         #if DEBUG

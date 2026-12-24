@@ -2881,6 +2881,26 @@
         }
       }
     },
+    "Mark as Unwatched": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Als ungesehen markieren"
+          }
+        }
+      }
+    },
+    "Mark as Watched": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Als gesehen markieren"
+          }
+        }
+      }
+    },
     "Match": {
       "localizations": {
         "de": {
@@ -4051,6 +4071,16 @@
         }
       }
     },
+    "Play %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ abspielen"
+          }
+        }
+      }
+    },
     "Play Again": {
       "localizations": {
         "de": {
@@ -4411,6 +4441,16 @@
         }
       }
     },
+    "Remove from Continue": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aus „Weiter“ entfernen"
+          }
+        }
+      }
+    },
     "Remove from Server": {
       "localizations": {
         "de": {
@@ -4607,6 +4647,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fortsetzen"
+          }
+        }
+      }
+    },
+    "Resume %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ fortsetzen"
           }
         }
       }

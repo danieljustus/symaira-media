@@ -197,15 +197,21 @@ pub(crate) async fn library(
             h2.section-label { (t.continue_watching) }
             div.grid {
                 @for item in &items {
-                    a.card.continue href=(format!("/watch/{}", item.progress.file_id)) {
-                        span.card-title { (item.title) }
+                    div.card.continue {
+                        a.card-title href=(format!("/watch/{}", item.progress.file_id)) { (item.title) }
                         span.card-meta {
                             @if let Some(label) = episode_label(&ctx, item.season, item.episode) { (label) }
                             @if let Some(name) = &item.episode_name { " · " (name) }
                         }
-                        @if let Some(d) = item.progress.duration.filter(|d| *d > 0.0) {
+                        @if item.up_next {
+                            span.card-kind { (t.up_next) }
+                        } @else if let Some(d) = item.progress.duration.filter(|d| *d > 0.0) {
                             progress value=(item.progress.position) max=(d) {}
                         }
+                        (api_form(&format!("/api/v1/continue/{}", item.progress.file_id), "DELETE", "reload", html! {
+                            button.btn.secondary.small.icon-only type="submit" title=(t.continue_remove)
+                                aria-label=(format!("{}: {}", t.continue_remove, item.title)) { (icon("close")) }
+                        }))
                     }
                 }
             }
@@ -404,7 +410,9 @@ fn file_row(
 ) -> Html {
     let t = ctx.t;
     let resume = progress.filter(|p| !p.watched && p.position > 0.0);
+    let watched = progress.is_some_and(|p| p.watched);
     let subtitles = subtitle_languages(ctx, file);
+    let has_profile = ctx.caller.as_ref().is_some_and(|c| c.profile.is_some());
     html! {
         div.file-row {
             div.file-info {
@@ -419,7 +427,7 @@ fn file_row(
                     }
                     (t.audio) ": " (audio_languages(ctx, file))
                     @if !subtitles.is_empty() { " · " (t.subtitles) ": " (subtitles) }
-                    @if progress.is_some_and(|p| p.watched) { " · " (icon("confirm")) (t.watched) }
+                    @if watched { " · " (icon("confirm")) (t.watched) }
                 }
                 @if let (Some(p), Some(d)) = (resume, file.duration.filter(|d| *d > 0.0)) {
                     progress value=(p.position) max=(d) {}
@@ -427,6 +435,14 @@ fn file_row(
             }
             a.btn.(if primary { "primary" } else { "secondary" }) href=(format!("/watch/{}", file.id)) {
                 (icon("play")) (if resume.is_some() { t.resume } else { t.play })
+            }
+            @if has_profile {
+                @let (method, label) = if watched { ("DELETE", t.mark_unwatched) } else { ("PUT", t.mark_watched) };
+                (api_form(&format!("/api/v1/files/{}/watched", file.id), method, "reload", html! {
+                    button.btn.secondary.small.icon-only.is-on[watched] type="submit" title=(label) aria-label=(label) {
+                        (icon("confirm"))
+                    }
+                }))
             }
             @if let Some(title) = replace { (super::wishes::quality_replacement(ctx, title, file.id)) }
         }
@@ -441,7 +457,7 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
     let with_paths = caller.effective.has(Permission::LibraryEdit);
     let profile = caller.profile;
     let parent = caller.effective.has(Permission::ProfilesManage);
-    let (title, episodes, files, progress, ratings, country) = ctx.store(|s| {
+    let (title, episodes, files, progress, ratings, country, up_next) = ctx.store(|s| {
         let Some(title) = s.title(id, &caller.effective)? else {
             return Ok((
                 None,
@@ -450,6 +466,7 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
                 Vec::new(),
                 Vec::new(),
                 String::new(),
+                None,
             ));
         };
         let files = s.title_files(id, scope, with_paths)?;
@@ -458,6 +475,10 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
             Some(p) => s.progress_for_files(p, &ids)?,
             None => Vec::new(),
         };
+        let up_next = match profile {
+            Some(p) if title.summary.kind == "series" => s.up_next(p, id, &caller.effective)?,
+            _ => None,
+        };
         Ok((
             Some(title),
             s.episodes(id)?,
@@ -465,6 +486,7 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
             progress,
             s.title_ratings(id)?,
             s.country()?,
+            up_next,
         ))
     })?;
     // Stars and watchlist mark of the active profile (M4 phase 5, R16).
@@ -495,17 +517,25 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
             by_episode.entry(e).or_default().push(file);
         }
     }
-    // Next up: the first file in episode order that is not watched yet.
+    // Next up: where the profile is in a series, else the first file that is not watched yet.
     let ordered: Vec<&TitleFile> = episodes
         .iter()
         .flat_map(|e| by_episode.get(&e.id).into_iter().flatten().copied())
         .chain(files.iter().filter(|f| f.episode_id.is_none()))
         .collect();
-    let next = ordered
+    let next = up_next.or_else(|| {
+        ordered
+            .iter()
+            .find(|f| !progress.get(&f.id).is_some_and(|p| p.watched))
+            .or(ordered.first())
+            .map(|f| f.id)
+    });
+    // A series starts it at the top: its row may be far down the page.
+    let next_episode = files
         .iter()
-        .find(|f| !progress.get(&f.id).is_some_and(|p| p.watched))
-        .or(ordered.first())
-        .map(|f| f.id);
+        .find(|f| Some(f.id) == next)
+        .and_then(|f| f.episode_id)
+        .and_then(|e| episodes.iter().find(|x| x.id == e));
     let sources: Vec<&str> = {
         let mut list: Vec<&str> = title
             .sources
@@ -626,14 +656,24 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
             (empty("video", t.no_files_title, t.not_found_text, Some(("/", t.back_to_library))))
         }
         @if let Some(text) = &title.overview { p.overview { (text) } }
+        @if let (Some(episode), Some(file)) = (next_episode, next) {
+            div.toolbar {
+                a.btn.primary href=(format!("/watch/{file}")) {
+                    (icon("play"))
+                    (if progress.get(&file).is_some_and(|p| !p.watched && p.position > 0.0) { t.resume } else { t.play })
+                    ": " (episode_label(&ctx, Some(episode.season), Some(episode.number)).unwrap_or_default())
+                }
+            }
+        }
         @if let Some(book) = &book { (book) }
         @if title.summary.kind == "series" && ctx.has(Permission::RequestSeries) && let Some(tvmaze) = title.tvmaze_id {
             (super::wishes::series_options(&ctx, tvmaze, episodes.iter().filter(|e| !by_episode.contains_key(&e.id))
                 .map(|e| (e.season, e.number, e.name.as_deref()))))
         }
         @for (season, list) in &seasons {
-            section.card {
-                h2.card-heading { (t.season) " " (season) }
+            // Open where the profile is; one season alone needs no choice.
+            details.card open[seasons.len() == 1 || next_episode.is_none_or(|e| e.season == *season)] {
+                summary { h2 { (t.season) " " (season) } }
                 @for episode in list {
                     div.episode {
                         p.episode-name {
@@ -647,7 +687,7 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
                             }
                         }
                         @for file in by_episode.get(&episode.id).into_iter().flatten() {
-                            (file_row(&ctx, file, progress.get(&file.id), Some(file.id) == next, may_replace.then_some(id)))
+                            (file_row(&ctx, file, progress.get(&file.id), false, may_replace.then_some(id)))
                         }
                     }
                 }

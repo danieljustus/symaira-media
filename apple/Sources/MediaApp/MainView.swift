@@ -976,23 +976,35 @@ struct TitlePage: View {
         return parts.joined(separator: " · ")
     }
 
-    /// Movies: the first file; series: the episode to continue or the first one.
-    private var mainFile: MediaFile? {
-        guard let detail, !detail.files.isEmpty, detail.title.kind != .book else { return nil }
+    /// Movies: the first file; series: the episode the server says is next, from older servers
+    /// the one to continue, else the first one.
+    private var mainFile: MediaFile? { detail.flatMap(Self.mainFile) }
+
+    static func mainFile(_ detail: TitleDetail) -> MediaFile? {
+        guard !detail.files.isEmpty, detail.title.kind != .book else { return nil }
         if detail.title.kind == .movie { return detail.files.first }
+        if let next = detail.files.first(where: { $0.id == detail.upNext }) { return next }
         let started = detail.files.first { file in
             detail.progress(for: file).map { !$0.watched && $0.position > 0 } ?? false
         }
         return started ?? EpisodeList.ordered(detail).first?.file
     }
 
-    private func playLabel(_ file: MediaFile) -> String {
-        let progress = detail?.progress(for: file)
-        if let progress, !progress.watched, progress.position >= 10 {
+    private func playLabel(_ file: MediaFile) -> String { detail.map { Self.playLabel($0, file) } ?? L("Play") }
+
+    static func playLabel(_ detail: TitleDetail, _ file: MediaFile) -> String {
+        let progress = detail.progress(for: file)
+        let started = progress.map { !$0.watched && $0.position >= 10 } ?? false
+        // A series names the episode: which one is next is what people come for.
+        if let episode = detail.episodes.first(where: { $0.id == file.episodeId }), progress?.watched != true,
+           let name = Format.episode(season: episode.season, number: episode.number, name: nil) {
+            return String(format: started ? L("Resume %@") : L("Play %@"), name)
+        }
+        if let progress, started {
             return String(format: L("Resume at %@"), Format.time(progress.position))
         }
         // Seen here before: play it again (TestFlight feedback AO_exM8RmSwZXl3K7kuTlt0).
-        let seenHere = detail?.title.kind == .movie && detail?.watchedSources?.contains(HistorySource.local) == true
+        let seenHere = detail.title.kind == .movie && detail.watchedSources?.contains(HistorySource.local) == true
         return progress?.watched == true || seenHere ? L("Play Again") : L("Play")
     }
 
@@ -1194,6 +1206,7 @@ struct FileRow: View {
     var download: (detail: TitleDetail, file: MediaFile)?
     /// The episode's TVmaze score, shown with the same mark as the title's.
     var score: Double?
+    @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -1236,7 +1249,12 @@ struct FileRow: View {
             RoundedRectangle(cornerRadius: SymairaRadius.card, style: .continuous)
                 .stroke(SymairaTokens.selected, lineWidth: highlighted ? 2 : 0)
         }
-        .contextMenu { Button(L("Play"), action: play) }
+        .contextMenu {
+            Button(L("Play"), action: play)
+            if let file = download?.file, model.canMarkWatched {
+                WatchedMenuItem(fileId: file.id, watched: progress?.watched == true)
+            }
+        }
     }
 }
 

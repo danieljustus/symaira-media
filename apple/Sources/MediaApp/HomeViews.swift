@@ -85,7 +85,7 @@ enum ContinueEntry: Identifiable {
     var caption: String {
         switch self {
         case let .video(item):
-            let resume = String(format: L("Resume at %@"), Format.time(item.position))
+            let resume = item.upNext == true ? L("Next Episode") : String(format: L("Resume at %@"), Format.time(item.position))
             return Format.episode(season: item.season, number: item.episode, name: item.episodeName).map { "\($0) · \(resume)" } ?? resume
         case let .book(book):
             return book.authors.isEmpty ? String(format: L("%d percent done"), Int(book.fraction * 100)) : book.authors.joined(separator: ", ")
@@ -94,7 +94,7 @@ enum ContinueEntry: Identifiable {
 
     var actionLabel: String {
         switch self {
-        case .video: L("Resume")
+        case let .video(item): item.upNext == true ? L("Play") : L("Resume")
         case let .book(book): book.format == .audiobook ? L("Continue Listening") : L("Continue Reading")
         }
     }
@@ -124,9 +124,27 @@ struct ContinueMenuItems: View {
         Button(entry.actionLabel) { entry.resume(model) }
         switch entry {
         case let .video(item):
+            if model.canMarkWatched {
+                WatchedMenuItem(fileId: item.fileId, watched: false)
+                Button(L("Remove from Continue")) { Task { await model.hideContinue(fileId: item.fileId) } }
+            }
             TitleMenuItems(titleId: item.titleId, kind: item.kind, episodeId: item.episodeId, name: item.title)
         case let .book(book):
             TitleMenuItems(titleId: book.titleId, kind: .book, name: book.title)
+        }
+    }
+}
+
+/// "Mark as Watched" or its opposite in a long-press menu, for what was seen elsewhere or needs
+/// to be seen again; other profiles keep their state.
+struct WatchedMenuItem: View {
+    let fileId: Int
+    let watched: Bool
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button(watched ? L("Mark as Unwatched") : L("Mark as Watched")) {
+            Task { await model.setWatched(fileId: fileId, !watched) }
         }
     }
 }
@@ -345,7 +363,7 @@ struct ContinueTile: View {
     private var fraction: Double? { entry.fraction }
     private var caption: String { entry.caption }
     private var accessibleName: String {
-        // Video captions already say “Resume at …”.
+        // Video captions already say “Resume at …” or “Next Episode”.
         if case .video = entry { return "\(name), \(caption)" }
         return "\(name), \(caption), \(entry.actionLabel)"
     }

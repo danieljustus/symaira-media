@@ -243,7 +243,7 @@ public final class DemoService: MediaService, @unchecked Sendable {
                 permissions: Permissions(rights: rights, maxAge: profile.maxAge, streamsMax: 2,
                                          quotas: child ? [] : [Quota(kind: "movie", count: 5, periodDays: 30)]),
                 mediaKinds: child ? ["movie"] : ["movie", "book", "audiobook"],
-                searchFilters: true
+                searchFilters: true, watchedMarks: true
             )
         }
     }
@@ -417,6 +417,20 @@ public final class DemoService: MediaService, @unchecked Sendable {
                 }
             }
         }
+    }
+
+    public func setWatched(fileId: Int, _ watched: Bool) async throws {
+        try locked {
+            try known(fileId)
+            progress[fileId] = watched
+                ? WatchProgress(fileId: fileId, position: DemoCatalog.clipLength, duration: DemoCatalog.clipLength, watched: true,
+                                updatedAt: Int(Date().timeIntervalSince1970))
+                : nil
+        }
+    }
+
+    public func hideContinue(fileId: Int) async throws {
+        locked { if progress[fileId]?.watched == false { progress[fileId] = nil } }
     }
 
     public func startTogether(fileId: Int, profileIds: [Int]) async throws -> TogetherView {

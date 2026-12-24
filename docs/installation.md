@@ -87,6 +87,10 @@ docker compose -f deploy/compose.yaml up -d
 
 Der Player bietet jede Textspur einer Datei an, dazu jede `.srt`- oder `.vtt`-Datei, die neben dem Video liegt und dessen Namen trägt: `Film (2010).de.srt`, mit Zusatz `Film (2010).de.forced.srt` (nur fremdsprachige Stellen und Schilder) oder `Film (2010).en.sdh.srt` (für Hörgeschädigte). Ohne Sprachkürzel heißt die Spur „Untertitel“. Versteht das Profil die Sprache des Tons, erscheinen nur die erzwungenen von selbst, sonst die in seiner ersten Sprache, die es gibt. Untertitel aus Bildern (Blu-ray, DVD) zeigt der Player nicht; eine passende `.srt` daneben hilft.
 
+## Weiterschauen
+
+Ist eine Folge zu Ende, steht unter „Weiter“ (im Web „Weiterschauen“) die nächste, je Serie ein Eintrag; „Abspielen“ auf der Serienseite startet dieselbe Folge. Schon woanders gesehen? In den Apps lange auf die Folge drücken und „Als gesehen markieren“ wählen, im Web der Haken neben „Abspielen“; derselbe Weg nimmt es zurück. „Aus ‚Weiter‘ entfernen“ (Langdruck auf die Kachel, im Web das ×) löscht keine Datei. Alles gilt nur für das eigene Profil.
+
 ## Bücher und Hörbücher
 
 E-Books (EPUB, PDF) gehören in `Bücher`, Hörbücher (M4B, M4A, MP3, AAC, Ogg, Opus, FLAC) in `Hörbücher`, am besten als `Autor/Titel/Datei`. Ein Hörbuch aus mehreren Dateien liegt in einem Ordner und gilt als ein Format. Der Server liest Titel, Autoren, Sprache, ISBN und Kapitel aus den Dateien und führt E-Book und Hörbuch desselben Buchs zu einem Werk mit zwei Formaten zusammen; offene Quellen (Wikidata, Open Library) ergänzen Jahr und Kennungen nur, wenn sie sicher passen. Kopiergeschützte EPUBs (DRM) zeigt die Bibliothek mit Hinweis, öffnet sie aber nicht. Bücher ohne Altersfreigabe bleiben für Kinderprofile verborgen, bis du auf der Werkseite ein Alter setzt.

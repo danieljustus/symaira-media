@@ -19,9 +19,19 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   `capabilities.subtitles` in `POST /api/v1/playback` (`all`, `own` for the profile's languages,
   `apart` for a page that loads the text itself); the answer names them in `subtitles` and
   `subtitle`, the HLS playlist carries them as WebVTT. Older apps do not ask and get the same playlists as before.
+- Mark episodes and films as watched or unwatched, and take an entry out of Continue without
+  deleting its file (D119): long press in the apps, buttons in the web. New:
+  `PUT` and `DELETE /api/v1/files/{id}/watched`, `DELETE /api/v1/continue/{id}`, `watched_marks`
+  in `GET /api/v1/me`.
 
 ### Changed
 
+- Continue follows a series (D119): when an episode is finished, the next one takes its place,
+  and a series has one entry instead of one per started episode. The big button of a series
+  names and plays that episode; before, it started the first episode again. `GET /api/v1/continue`
+  marks such entries with `up_next`, `GET /api/v1/titles/{id}` names the file in `up_next`.
+- The page of a series in the web opens only the season the profile is in and starts the next
+  episode from the top.
 - On iPhone, iPad, Mac and Apple TV the Watch Together button shows people instead of two arrows
   that read as "reload"; the sheet on the iPhone has a title that fits (#67).
 
@@ -29,6 +39,7 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 - The empty library page in the web shows the first title by itself, as it says; before, it
   stayed empty until it was loaded again.
+- A player that is closed before it plays no longer loses the place where a film was left.
 - On phones the header of short web pages, such as the player, no longer takes a third of the
   screen.
 - At the largest text sizes Activity, the title page and the audiobook player no longer reach

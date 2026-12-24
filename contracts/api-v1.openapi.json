@@ -679,6 +679,9 @@
           },
           "watch_now": {
             "type": "boolean"
+          },
+          "watched_marks": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -689,7 +692,8 @@
           "remote_url",
           "schema_version",
           "search_filters",
-          "watch_now"
+          "watch_now",
+          "watched_marks"
         ],
         "type": "object"
       },
@@ -2882,6 +2886,45 @@
         "x-symmedia-access": "play"
       }
     },
+    "/api/v1/continue/{key}": {
+      "delete": {
+        "operationId": "deleteContinueByKey",
+        "parameters": [
+          {
+            "description": "`key` of the route pattern `/api/v1/continue/{key}`",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Success. No sample answer is recorded yet: add a golden case in `crates/symmedia/src/api_contract.rs`."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "continue"
+        ],
+        "x-symmedia-access": "play"
+      }
+    },
     "/api/v1/decisions": {
       "get": {
         "operationId": "getDecisions",
@@ -3878,6 +3921,85 @@
         "parameters": [
           {
             "description": "`key` of the route pattern `/api/v1/files/{key}/open`",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Success. No sample answer is recorded yet: add a golden case in `crates/symmedia/src/api_contract.rs`."
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "files"
+        ],
+        "x-symmedia-access": "play"
+      }
+    },
+    "/api/v1/files/{key}/watched": {
+      "delete": {
+        "operationId": "deleteFilesByKeyWatched",
+        "parameters": [
+          {
+            "description": "`key` of the route pattern `/api/v1/files/{key}/watched`",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Success. No sample answer is recorded yet: add a golden case in `crates/symmedia/src/api_contract.rs`."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "files"
+        ],
+        "x-symmedia-access": "play"
+      },
+      "put": {
+        "operationId": "putFilesByKeyWatched",
+        "parameters": [
+          {
+            "description": "`key` of the route pattern `/api/v1/files/{key}/watched`",
             "in": "path",
             "name": "key",
             "required": true,

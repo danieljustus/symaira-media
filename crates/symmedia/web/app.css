@@ -116,6 +116,14 @@ dl.facts dd { margin: 0; font-variant-numeric: tabular-nums; }
 /* A card without a title page (history, watchlist) keeps the same stacked layout as a link card. */
 a.card, div.card.title-card { display: flex; flex-direction: column; gap: var(--sym-space-xs); min-height: 112px; text-decoration: none; }
 a.card:hover { border-color: var(--sym-ink-3); }
+/* Continue watching: the title's link covers the card, the button above it stays apart. */
+div.card.continue { position: relative; display: flex; flex-direction: column; gap: var(--sym-space-xs); min-height: 112px; }
+div.card.continue:hover { border-color: var(--sym-ink-3); }
+div.card.continue > a { padding-right: 36px; text-decoration: none; }
+div.card.continue > a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+div.card.continue > form { position: absolute; top: var(--sym-space-sm); right: var(--sym-space-sm); margin: 0; }
+div.card.continue > form .btn:not(:hover, :focus-visible) { border-color: transparent; background: none; color: var(--sym-ink-3); }
+div.card.continue .card-kind { margin-top: auto; }
 /* Cover art in its real ratio: the width and height attributes reserve the slot while the image
    loads (poster_aspect); only a cover without a known ratio keeps the 2:3 crop. No image, no slot. */
 .card-poster { display: block; width: 100%; height: auto; border-radius: var(--sym-radius-md); background: var(--sym-raised); margin-bottom: var(--sym-space-xs); }
@@ -213,6 +221,9 @@ form .form-status:empty { margin: 0; min-height: 0; }
 .btn.danger { background: var(--sym-critical); color: var(--sym-on-critical); border-color: transparent; }
 .btn.small { min-height: 32px; padding: 0 12px; font-size: 12.5px; }
 .btn.full { width: 100%; }
+.btn.icon-only { width: 32px; padding: 0; }
+.btn.icon-only.is-on { background: var(--sym-selected); color: var(--sym-on-selected); border-color: transparent; }
+.file-row form { margin: 0; }
 .btn:disabled { cursor: not-allowed; }
 .btn[aria-busy="true"] { cursor: progress; }
 
@@ -290,7 +301,9 @@ dialog p { margin: 0 0 var(--sym-space-lg); }
   .content { padding: var(--sym-space-lg); }
   .nav-link { min-height: 44px; }
   .btn.small, .segmented a, .segmented label > span { min-height: 40px; }
+  .btn.icon-only { width: 40px; }
   .chip { min-height: 40px; }
+  details.card > summary { padding-block: 10px; }
   table.list { display: block; overflow-x: auto; max-width: 100%; }
   table.list th { white-space: nowrap; }
   /* Paths and sizes wrap instead: a region that scrolls sideways needs a pointer (#54). */

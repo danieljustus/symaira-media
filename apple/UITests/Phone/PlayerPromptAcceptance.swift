@@ -23,7 +23,8 @@ final class PlayerPromptAcceptance: XCTestCase {
         let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'The Last of Us'")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 15), "the series")
         card.tap()
-        let play = app.buttons.matching(NSPredicate(format: "label == 'Abspielen' OR label BEGINSWITH 'Fortsetzen bei'")).firstMatch
+        // The button of the page names the episode; those of the rows only say "Abspielen" (D119).
+        let play = app.buttons.matching(NSPredicate(format: "label IN {'S1E1 abspielen', 'S1E1 fortsetzen'}")).firstMatch
         XCTAssertTrue(play.waitForExistence(timeout: 15))
         play.tap()
 

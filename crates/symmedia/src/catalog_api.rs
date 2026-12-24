@@ -71,68 +71,85 @@ pub(crate) async fn get_title(
     let id = api::parse_id(&key)?;
     let scope = &caller.effective.libraries;
     let with_paths = caller.effective.has(Permission::LibraryEdit);
-    let (title, episodes, files, progress, ratings, country, marks, wish_formats, household) =
-        state.with_store(|s| -> Result<_, ApiError> {
-            let title = s
-                .title(id, &caller.effective)
-                .map_err(ApiError::internal)?
-                .ok_or_else(ApiError::not_found)?;
-            let ratings = s.title_ratings(id).map_err(ApiError::internal)?;
-            let country = s.country().map_err(ApiError::internal)?;
-            let episodes = s.episodes(id).map_err(ApiError::internal)?;
-            let files = s
-                .title_files(id, scope, with_paths)
-                .map_err(ApiError::internal)?;
-            let ids: Vec<i64> = files.iter().map(|f| f.id).collect();
-            let progress = match caller.profile {
-                Some(p) => s.progress_for_files(p, &ids).map_err(ApiError::internal)?,
-                None => Vec::new(),
-            };
-            let marks = match caller.profile {
-                Some(p) => {
-                    let (stars, listed) = s.title_marks(p, id).map_err(ApiError::internal)?;
-                    let manual = s.has_manual_view(p, id).map_err(ApiError::internal)?;
-                    let seen = s.last_view(p, id).map_err(ApiError::internal)?;
-                    (stars, listed, manual, seen)
-                }
-                None => (None, false, false, None),
-            };
-            // What the household saw and how it rated (#1, D101): not for guests or agents.
-            let household = match caller.profile {
-                Some(p)
-                    if caller.agent_key.is_none()
-                        && caller.account.kind != crate::accounts::AccountKind::Guest =>
-                {
-                    s.household_views(p, id).map_err(ApiError::internal)?
-                }
-                _ => Vec::new(),
-            };
-            // Books: formats still missing that this account may wish (D64).
-            let wish_formats = match title.wikidata_id.as_deref() {
-                Some(qid)
-                    if title.summary.kind == "book"
-                        && caller.effective.has(Permission::RequestBook) =>
-                {
-                    s.book_formats(qid, &title.summary.name, &title.summary.authors)
-                        .map_err(ApiError::internal)?
-                        .into_iter()
-                        .filter(|f| !title.summary.formats.iter().any(|p| p == f.format.as_str()))
-                        .collect()
-                }
-                _ => Vec::new(),
-            };
-            Ok((
-                title,
-                episodes,
-                files,
-                progress,
-                ratings,
-                country,
-                marks,
-                wish_formats,
-                household,
-            ))
-        })??;
+    let (
+        title,
+        episodes,
+        files,
+        progress,
+        ratings,
+        country,
+        marks,
+        wish_formats,
+        household,
+        up_next,
+    ) = state.with_store(|s| -> Result<_, ApiError> {
+        let title = s
+            .title(id, &caller.effective)
+            .map_err(ApiError::internal)?
+            .ok_or_else(ApiError::not_found)?;
+        let ratings = s.title_ratings(id).map_err(ApiError::internal)?;
+        let country = s.country().map_err(ApiError::internal)?;
+        let episodes = s.episodes(id).map_err(ApiError::internal)?;
+        let files = s
+            .title_files(id, scope, with_paths)
+            .map_err(ApiError::internal)?;
+        let ids: Vec<i64> = files.iter().map(|f| f.id).collect();
+        let progress = match caller.profile {
+            Some(p) => s.progress_for_files(p, &ids).map_err(ApiError::internal)?,
+            None => Vec::new(),
+        };
+        let up_next = match caller.profile {
+            Some(p) if title.summary.kind == "series" => s
+                .up_next(p, id, &caller.effective)
+                .map_err(ApiError::internal)?,
+            _ => None,
+        };
+        let marks = match caller.profile {
+            Some(p) => {
+                let (stars, listed) = s.title_marks(p, id).map_err(ApiError::internal)?;
+                let manual = s.has_manual_view(p, id).map_err(ApiError::internal)?;
+                let seen = s.last_view(p, id).map_err(ApiError::internal)?;
+                (stars, listed, manual, seen)
+            }
+            None => (None, false, false, None),
+        };
+        // What the household saw and how it rated (#1, D101): not for guests or agents.
+        let household = match caller.profile {
+            Some(p)
+                if caller.agent_key.is_none()
+                    && caller.account.kind != crate::accounts::AccountKind::Guest =>
+            {
+                s.household_views(p, id).map_err(ApiError::internal)?
+            }
+            _ => Vec::new(),
+        };
+        // Books: formats still missing that this account may wish (D64).
+        let wish_formats = match title.wikidata_id.as_deref() {
+            Some(qid)
+                if title.summary.kind == "book"
+                    && caller.effective.has(Permission::RequestBook) =>
+            {
+                s.book_formats(qid, &title.summary.name, &title.summary.authors)
+                    .map_err(ApiError::internal)?
+                    .into_iter()
+                    .filter(|f| !title.summary.formats.iter().any(|p| p == f.format.as_str()))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        Ok((
+            title,
+            episodes,
+            files,
+            progress,
+            ratings,
+            country,
+            marks,
+            wish_formats,
+            household,
+            up_next,
+        ))
+    })??;
     let mut title = title;
     if caller.agent_key.is_some() {
         title.for_agent();
@@ -158,6 +175,10 @@ pub(crate) async fn get_title(
     if let Some((at, sources)) = marks.3 {
         body["last_watched_at"] = json!(at);
         body["watched_sources"] = json!(sources);
+    }
+    // The episode "Play" starts, so web and apps agree on it.
+    if let Some(file) = up_next {
+        body["up_next"] = json!(file);
     }
     if !wish_formats.is_empty() {
         body["wish_formats"] = json!(wish_formats);

@@ -19,6 +19,11 @@ public protocol MediaService: Sendable {
     func streamURL(for decision: PlaybackDecision) throws -> URL
     func saveProgress(fileId: Int, position: Double, duration: Double?) async throws
     func stopPlayback(_ playback: String) async throws
+    /// Marks a file as watched for the active profile, or as not watched; only for servers that
+    /// say so in `Me`.
+    func setWatched(fileId: Int, _ watched: Bool) async throws
+    /// Takes a film or series out of Continue until something of it plays again.
+    func hideContinue(fileId: Int) async throws
     /// Titles not here yet; `kind` `book` finds works, `nil` films (the server's default).
     func discover(query: String, kind: TitleKind?) async throws -> [DiscoverHit]
     /// `titles` and `discover` sorted and filtered (#61); only for servers that say so in `Me`.
@@ -143,6 +148,13 @@ public enum RemoveScope: String, Codable, Sendable {
 }
 
 public extension MediaService {
+    /// Services without a server (tests, previews) keep no marks.
+    func setWatched(fileId: Int, _ watched: Bool) async throws {
+        throw APIError.server(status: 403, code: "forbidden", message: "not available here")
+    }
+    func hideContinue(fileId: Int) async throws {
+        throw APIError.server(status: 403, code: "forbidden", message: "not available here")
+    }
     /// Services without a server (tests, previews, the demo) add no profiles.
     func createProfile(name: String, isChild: Bool, maxAge: Int?) async throws -> Int {
         throw APIError.server(status: 403, code: "forbidden", message: "not available here")
@@ -308,6 +320,14 @@ public struct LiveMediaService: MediaService {
     public func continueWatching() async throws -> [ContinueItem] {
         struct Answer: Decodable { var items: [ContinueItem] }
         return try await client.get("/api/v1/continue", as: Answer.self).items
+    }
+
+    public func setWatched(fileId: Int, _ watched: Bool) async throws {
+        try await client.send(watched ? "PUT" : "DELETE", "/api/v1/files/\(fileId)/watched")
+    }
+
+    public func hideContinue(fileId: Int) async throws {
+        try await client.send("DELETE", "/api/v1/continue/\(fileId)")
     }
 
     public func continuing() async throws -> Continuing {

@@ -43,7 +43,8 @@
     "remote_url": null,
     "schema_version": 1,
     "search_filters": true,
-    "watch_now": false
+    "watch_now": false,
+    "watched_marks": true
   },
   "method": "GET",
   "path": "/api/v1/me",

@@ -56,6 +56,9 @@ pub const DEVICE_ROUTES: &[(&str, &str)] = &[
     // Needs `library.delete` on top; the app shows it only to accounts that have it.
     ("POST", "/api/v1/titles/{key}/remove"),
     ("GET", "/api/v1/continue"),
+    ("DELETE", "/api/v1/continue/{key}"),
+    ("PUT", "/api/v1/files/{key}/watched"),
+    ("DELETE", "/api/v1/files/{key}/watched"),
     ("POST", "/api/v1/playback"),
     ("DELETE", "/api/v1/playback/{key}"),
     ("PUT", "/api/v1/progress"),

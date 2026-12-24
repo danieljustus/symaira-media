@@ -112,6 +112,9 @@ pub const ROUTES: &[(&str, &str, Access)] = &[
     ("DELETE", "/api/v1/playback/{key}", Access::Authenticated),
     ("PUT", "/api/v1/progress", PLAY),
     ("GET", "/api/v1/continue", PLAY),
+    ("DELETE", "/api/v1/continue/{key}", PLAY),
+    ("PUT", "/api/v1/files/{key}/watched", PLAY),
+    ("DELETE", "/api/v1/files/{key}/watched", PLAY),
     // Watching together across profiles of the same account (issue #77).
     ("POST", "/api/v1/together", PLAY),
     ("DELETE", "/api/v1/together/{key}", PLAY),
