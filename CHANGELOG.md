@@ -40,6 +40,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - The empty library page in the web shows the first title by itself, as it says; before, it
   stayed empty until it was loaded again.
 - A player that is closed before it plays no longer loses the place where a film was left.
+- An MP4 film that is not played as it is (another sound track, sound the device cannot play, a
+  subtitle file beside it) starts right away. Its first start read the whole file before, over a
+  minute from a hard disk.
 - On phones the header of short web pages, such as the player, no longer takes a third of the
   screen.
 - At the largest text sizes Activity, the title page and the audiobook player no longer reach

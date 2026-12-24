@@ -1,8 +1,8 @@
 //! Seekable keyframes of a file, the boundaries of its HLS segments (ADR 0002).
 //!
 //! Matroska: read the Cues element (a few kilobytes, milliseconds even on slow disks). ffmpeg seeks
-//! to cue points, so segments starting there begin exactly where planned. Other containers: one
-//! ffprobe packet scan.
+//! to cue points, so segments starting there begin exactly where planned. MP4: the tables of its
+//! index, a few megabytes. Other containers: one ffprobe packet scan.
 
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
@@ -10,6 +10,8 @@ use std::path::Path;
 use std::process::Command;
 
 use symmedia_domain::playback::SeekPoint;
+
+use crate::fmp4;
 
 pub(crate) const EBML: u32 = 0x1A45_DFA3;
 pub(crate) const SEGMENT: u32 = 0x1853_8067;
@@ -35,6 +37,10 @@ pub(crate) const CLUSTER: u32 = 0x1F43_B675;
 const MAX_CUES: u64 = 64 << 20;
 /// Further seek heads followed from the first ones; real files link one, rarely two.
 const MAX_SEEK_HEADS: usize = 8;
+/// Largest MP4 index read; long films in high quality have about 10 MB.
+const MAX_MOOV: u64 = 64 << 20;
+/// Boxes passed on the way to the index of an MP4; real files have fewer than ten.
+const MAX_BOXES: usize = 1000;
 
 pub(crate) fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_owned())
@@ -322,7 +328,191 @@ fn read_cues<R: Read + Seek>(
     Ok(points)
 }
 
-/// Keyframes by packet scan; for containers without cues. Reads the whole file once.
+/// Keyframes of an MP4 or QuickTime file from the tables of its index, with the times ffmpeg gives
+/// the packets. A packet scan reads the whole film for the same answer, over a minute on a hard
+/// disk. What ffmpeg would read differently is an error: fragments, cuts, open-GOP lists.
+pub fn mp4_keyframes(path: &Path) -> io::Result<Vec<SeekPoint>> {
+    mp4_points(&mp4_index(File::open(path)?)?).map_err(|e| invalid(&e))
+}
+
+/// Content of the `moov` box, which lies before or after the pictures.
+fn mp4_index(mut source: impl Read + Seek) -> io::Result<Vec<u8>> {
+    let end = source.seek(SeekFrom::End(0))?;
+    let mut at = 0;
+    for _ in 0..MAX_BOXES {
+        source.seek(SeekFrom::Start(at))?;
+        let (mut size, mut kind) = ([0u8; 4], [0u8; 4]);
+        source.read_exact(&mut size)?;
+        source.read_exact(&mut kind)?;
+        let (size, header) = match u32::from_be_bytes(size) {
+            0 => (end - at, 8),
+            1 => {
+                let mut size = [0u8; 8];
+                source.read_exact(&mut size)?;
+                (u64::from_be_bytes(size), 16)
+            }
+            size => (u64::from(size), 8),
+        };
+        if size < header || size > end - at {
+            return Err(invalid("truncated MP4 box"));
+        }
+        match &kind {
+            b"moov" if size - header <= MAX_MOOV => {
+                let mut index = vec![0u8; (size - header) as usize];
+                source.read_exact(&mut index)?;
+                return Ok(index);
+            }
+            b"moov" | b"moof" => break,
+            _ => at += size,
+        }
+    }
+    Err(invalid("no MP4 index"))
+}
+
+fn child<'a>(data: &'a [u8], kind: &[u8; 4]) -> Result<&'a [u8], String> {
+    let found = fmp4::children(data, kind)?.first().copied();
+    found.ok_or_else(|| format!("no {} box", kind.escape_ascii()))
+}
+
+fn word(data: &[u8], at: usize) -> Result<u32, String> {
+    let bytes = data.get(at..at + 4).ok_or("short MP4 box")?;
+    Ok(u32::from_be_bytes(bytes.try_into().unwrap_or_default()))
+}
+
+/// Rows of an MP4 table, `N` words each: version and flags, the number of rows, the rows.
+fn rows<const N: usize>(table: &[u8]) -> Result<impl Iterator<Item = [u32; N]>, String> {
+    let bytes = (word(table, 4)? as usize)
+        .checked_mul(4 * N)
+        .and_then(|len| table[8..].get(..len))
+        .ok_or("short MP4 table")?;
+    Ok(bytes.chunks_exact(4 * N).map(|row| {
+        std::array::from_fn(|i| {
+            u32::from_be_bytes(row[4 * i..4 * i + 4].try_into().unwrap_or_default())
+        })
+    }))
+}
+
+fn mp4_points(moov: &[u8]) -> Result<Vec<SeekPoint>, String> {
+    const NO_ROWS: &[u8] = &[0; 8];
+    let wide = |high: u32, low: u32| u64::from(high) << 32 | u64::from(low);
+    let scale = |header: &[u8]| {
+        let scale = word(header, if header.first() == Some(&1) { 20 } else { 12 })?;
+        (scale > 0)
+            .then_some(i64::from(scale))
+            .ok_or("no time scale".to_owned())
+    };
+    let mut video = None;
+    for track in fmp4::children(moov, b"trak")? {
+        let media = child(track, b"mdia")?;
+        if child(media, b"hdlr")?.get(8..12) == Some(b"vide") {
+            video = Some((track, media));
+            break;
+        }
+    }
+    let (track, media) = video.ok_or("no video track")?;
+    let film_scale = scale(child(moov, b"mvhd")?)?;
+    let scale = scale(child(media, b"mdhd")?)?;
+    let tables = child(child(media, b"minf")?, b"stbl")?;
+    let optional = |kind| Ok::<_, String>(fmp4::children(tables, kind)?.first().copied());
+
+    // ponytail: pictures inside an open GOP that a player can also start from are listed apart;
+    // read those lists here once such files turn up, until then they take the packet scan.
+    let groups = fmp4::children(tables, b"sbgp")?;
+    if optional(b"stps")?.is_some()
+        || groups
+            .iter()
+            .any(|g| matches!(g.get(4..8), Some(b"rap " | b"sync")))
+    {
+        return Err("keyframes in several lists".into());
+    }
+
+    let sizes = child(tables, b"stsz")?;
+    if word(sizes, 4)? != 0 {
+        return Err("pictures of one size".into());
+    }
+    let mut sizes = rows::<1>(&sizes[4..])?;
+    let mut steps = rows::<2>(child(tables, b"stts")?)?
+        .flat_map(|[count, step]| std::iter::repeat_n(step, count as usize));
+    let mut offsets = rows::<2>(optional(b"ctts")?.unwrap_or(NO_ROWS))?
+        .flat_map(|[count, offset]| std::iter::repeat_n(offset as i32, count as usize));
+    // Without the list every picture is a keyframe.
+    let listed = optional(b"stss")?;
+    let mut listed_keys = rows::<1>(listed.unwrap_or(NO_ROWS))?.peekable();
+    let chunks: Vec<u64> = match optional(b"co64")? {
+        Some(table) => rows::<2>(table)?
+            .map(|[high, low]| wide(high, low))
+            .collect(),
+        None => rows::<1>(child(tables, b"stco")?)?
+            .map(|[at]| at.into())
+            .collect(),
+    };
+    let mut runs = rows::<3>(child(tables, b"stsc")?)?.peekable();
+
+    let (mut keys, mut first) = (Vec::new(), i64::MAX);
+    let (mut per_chunk, mut number, mut decoded) = (0, 0u32, 0i64);
+    for (chunk, mut pos) in chunks.into_iter().enumerate() {
+        while let Some([_, count, _]) = runs.next_if(|[from, ..]| *from as usize <= chunk + 1) {
+            per_chunk = count;
+        }
+        for _ in 0..per_chunk {
+            let Some([size]) = sizes.next() else { break };
+            let shown = decoded + i64::from(offsets.next().unwrap_or(0));
+            number += 1;
+            first = first.min(shown);
+            if listed_keys.next_if_eq(&[number]).is_some() || listed.is_none() {
+                keys.push((shown, pos));
+            }
+            let step = steps.next().and_then(|step| i32::try_from(step).ok());
+            decoded += i64::from(step.ok_or("bad picture length")?);
+            pos = pos.saturating_add(size.into());
+        }
+    }
+
+    // The edit list: a wait at the start, then the film. ffmpeg shows the first picture at zero or
+    // after the wait and drops what lies behind the end.
+    let (mut shift, mut end) = (0, i64::MAX);
+    if let Some(edits) = fmp4::children(track, b"edts")?.first() {
+        let list = child(edits, b"elst")?;
+        let edits: Vec<(u64, i64, u32)> = if list.first() == Some(&1) {
+            rows::<5>(list)?
+                .map(|[a, b, c, d, rate]| (wide(a, b), wide(c, d) as i64, rate))
+                .collect()
+        } else {
+            rows::<3>(list)?
+                .map(|[length, from, rate]| (length.into(), (from as i32).into(), rate))
+                .collect()
+        };
+        let ticks = |length: u64| (length as f64 * scale as f64 / film_scale as f64).round() as i64;
+        let waits = edits.iter().take_while(|(_, from, _)| *from == -1).count();
+        match edits[waits..] {
+            [] if waits == 0 => {}
+            [(length, from, 0x1_0000)] if (0..=first).contains(&from) => {
+                let wait = edits[..waits]
+                    .iter()
+                    .fold(0u64, |sum, (length, ..)| sum.saturating_add(*length));
+                shift = first.saturating_sub(ticks(wait));
+                end = from.saturating_add(ticks(length));
+            }
+            _ => return Err("cut by an edit list".into()),
+        }
+    }
+    let mut points: Vec<SeekPoint> = keys
+        .into_iter()
+        .filter(|(shown, _)| *shown < end)
+        .map(|(shown, pos)| SeekPoint {
+            // Microseconds, as ffprobe prints them.
+            time: ((shown.saturating_sub(shift)) as f64 / scale as f64 * 1e6).round() / 1e6,
+            pos,
+        })
+        .collect();
+    if points.is_empty() {
+        return Err("no keyframes in the index".into());
+    }
+    points.sort_by(|a, b| a.time.total_cmp(&b.time));
+    Ok(points)
+}
+
+/// Keyframes by packet scan; for containers without an index. Reads the whole file once.
 pub fn ffprobe_keyframes(ffprobe: &Path, path: &Path) -> io::Result<Vec<SeekPoint>> {
     let output = Command::new(ffprobe)
         .args([
@@ -358,12 +548,11 @@ pub fn ffprobe_keyframes(ffprobe: &Path, path: &Path) -> io::Result<Vec<SeekPoin
     Ok(points)
 }
 
-/// Seek points of any supported file: Matroska cues first, packet scan otherwise.
+/// Seek points of any supported file: Matroska cues, the index of an MP4, packet scan otherwise.
 pub fn seek_points(ffprobe: &Path, path: &Path) -> io::Result<Vec<SeekPoint>> {
-    match matroska_cues(path) {
-        Ok(points) => Ok(points),
-        Err(_) => ffprobe_keyframes(ffprobe, path),
-    }
+    matroska_cues(path)
+        .or_else(|_| mp4_keyframes(path))
+        .or_else(|_| ffprobe_keyframes(ffprobe, path))
 }
 
 #[cfg(test)]
@@ -400,6 +589,146 @@ pub(crate) mod tests {
             .map(|p| (p.time * 1000.0).round() / 1000.0)
             .collect();
         assert_eq!(times, vec![0.0, 2.0, 4.0, 6.0, 8.0]);
+    }
+
+    const SAMPLE_MP4: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/keyframes_2s.mp4"
+    );
+
+    /// Times and places as `ffprobe -show_entries packet=pts_time,pos,flags` lists them; the file
+    /// has B-frames, so its first picture is stored later than it is shown.
+    #[test]
+    fn reads_the_index_of_a_real_ffmpeg_mp4() {
+        let points = mp4_keyframes(Path::new(SAMPLE_MP4)).unwrap();
+        let expected = [
+            (0.0, 48),
+            (2.0, 77_029),
+            (4.0, 163_045),
+            (6.0, 245_432),
+            (8.0, 331_437),
+        ];
+        assert_eq!(
+            points.iter().map(|p| (p.time, p.pos)).collect::<Vec<_>>(),
+            expected
+        );
+        // No ffprobe is needed: a scan of a whole film takes over a minute on a hard disk.
+        let missing = Path::new("/nonexistent/ffprobe");
+        assert_eq!(seek_points(missing, Path::new(SAMPLE_MP4)).unwrap(), points);
+        assert!(mp4_keyframes(Path::new(SAMPLE)).is_err(), "not an MP4");
+    }
+
+    fn mp4_box(kind: &[u8; 4], parts: &[&[u8]]) -> Vec<u8> {
+        let body = parts.concat();
+        [&(body.len() as u32 + 8).to_be_bytes()[..], kind, &body].concat()
+    }
+
+    fn table(kind: &[u8; 4], version: u8, rows: u32, words: &[u32]) -> Vec<u8> {
+        let words: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
+        mp4_box(kind, &[&[version, 0, 0, 0], &rows.to_be_bytes(), &words])
+    }
+
+    /// Four pictures of half a second in two chunks, the second one beyond 4 GB, as large films
+    /// have them: 64-bit times and places. The edit list is given.
+    fn large_film(edits: &[u32], extra: &[u8]) -> Vec<u8> {
+        let header = |scale: u32| {
+            [
+                [1 << 24, 0, 0, 0, 0, scale].map(u32::to_be_bytes).concat(),
+                vec![0; 12],
+            ]
+            .concat()
+        };
+        let tables = [
+            table(b"stts", 0, 1, &[4, 500]),
+            table(b"stss", 0, 2, &[1, 3]),
+            table(b"stsc", 0, 1, &[1, 2, 1]),
+            mp4_box(
+                b"stsz",
+                &[&[0; 8], &4u32.to_be_bytes(), &[0, 0, 0, 9].repeat(4)],
+            ),
+            table(b"co64", 0, 2, &[0, 100, 1, 200]),
+            extra.to_vec(),
+        ]
+        .concat();
+        let media = [
+            mp4_box(b"mdhd", &[&header(1000)]),
+            mp4_box(b"hdlr", &[&[0; 8], b"vide", &[0; 13]]),
+            mp4_box(b"minf", &[&mp4_box(b"stbl", &[&tables])]),
+        ]
+        .concat();
+        let edits = table(b"elst", 1, edits.len() as u32 / 5, edits);
+        [
+            mp4_box(b"mvhd", &[&header(600)]),
+            mp4_box(
+                b"trak",
+                &[&mp4_box(b"edts", &[&edits]), &mp4_box(b"mdia", &[&media])],
+            ),
+        ]
+        .concat()
+    }
+
+    const RATE: u32 = 0x1_0000;
+    /// An edit without pictures, before the film: 300 of 600 ticks, half a second.
+    const WAIT: [u32; 5] = [0, 300, u32::MAX, u32::MAX, RATE];
+    const WHOLE: [u32; 5] = [0, 1200, 0, 0, RATE];
+
+    #[test]
+    fn reads_large_mp4_files_and_leaves_what_ffmpeg_reads_differently() {
+        let points = |edits: &[[u32; 5]], extra: &[u8]| {
+            mp4_points(&large_film(&edits.concat(), extra))
+                .map(|p| p.iter().map(|p| (p.time, p.pos)).collect::<Vec<_>>())
+        };
+        let far = (1 << 32) + 200;
+        assert_eq!(points(&[], &[]).unwrap(), [(0.0, 100), (1.0, far)]);
+        assert_eq!(points(&[WHOLE], &[]).unwrap(), [(0.0, 100), (1.0, far)]);
+        assert_eq!(
+            points(&[WAIT, WHOLE], &[]).unwrap(),
+            [(0.5, 100), (1.5, far)]
+        );
+        // The film ends after 0.9 s: the second keyframe is never shown.
+        assert_eq!(points(&[[0, 540, 0, 0, RATE]], &[]).unwrap(), [(0.0, 100)]);
+        for (refused, edits, extra) in [
+            ("a cut at the start", vec![[0, 600, 0, 700, RATE]], vec![]),
+            ("two parts", vec![WHOLE, WHOLE], vec![]),
+            ("half speed", vec![[0, 1200, 0, 0, RATE / 2]], vec![]),
+            ("only a wait", vec![WAIT], vec![]),
+            ("open GOPs", vec![], table(b"stps", 0, 1, &[2])),
+            (
+                "open GOPs",
+                vec![],
+                mp4_box(b"sbgp", &[&[0; 4], b"rap ", &[0; 4]]),
+            ),
+        ] {
+            assert!(points(&edits, &extra).is_err(), "{refused}");
+        }
+    }
+
+    /// Files come from anywhere: a damaged index is an error or other times, never a panic and
+    /// never more work than the tables have rows.
+    #[test]
+    fn a_damaged_mp4_index_does_not_stop_the_server() {
+        let film = std::fs::read(SAMPLE_MP4).unwrap();
+        let real = mp4_index(io::Cursor::new(&film)).unwrap();
+        for index in [real, large_film(&[WAIT, WHOLE].concat(), &[])] {
+            // The first track is the picture; the sound behind it is not read.
+            for at in 0..index.len().min(4200) {
+                for value in [0, 0xFF] {
+                    let mut damaged = index.clone();
+                    damaged[at] = value;
+                    let _ = mp4_points(&damaged);
+                }
+                let _ = mp4_points(&index[..at]);
+            }
+        }
+        for at in (0..48).chain(film.len() - 8367..film.len() - 8351) {
+            for value in [0, 1, 0xFF] {
+                let mut damaged = film.clone();
+                damaged[at] = value;
+                let _ = mp4_index(io::Cursor::new(damaged));
+            }
+        }
+        let boxes = mp4_box(b"free", &[]).repeat(100_000);
+        assert!(mp4_index(io::Cursor::new(boxes)).is_err(), "no index");
     }
 
     /// An element with an 8-byte size, as a muxer may write it.

@@ -30,7 +30,7 @@ fn boxes(data: &[u8], from: usize, to: usize) -> Result<Vec<BoxRef>, String> {
             0 => (to - i, 8),
             s => (s, 8),
         };
-        if size < header || i + size > to {
+        if size < header || size > to - i {
             return Err("truncated MP4 box".into());
         }
         out.push(BoxRef {
@@ -42,6 +42,15 @@ fn boxes(data: &[u8], from: usize, to: usize) -> Result<Vec<BoxRef>, String> {
         i += size;
     }
     Ok(out)
+}
+
+/// Contents of the direct children of one kind; also reads the index of whole files (`keyframes`).
+pub(crate) fn children<'a>(data: &'a [u8], kind: &[u8; 4]) -> Result<Vec<&'a [u8]>, String> {
+    Ok(boxes(data, 0, data.len())?
+        .into_iter()
+        .filter(|b| &b.kind == kind)
+        .map(|b| &data[b.start + b.header..b.end])
+        .collect())
 }
 
 fn u32_at(d: &[u8], i: usize) -> u32 {
