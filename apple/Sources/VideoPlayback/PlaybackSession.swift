@@ -67,6 +67,9 @@ public final class PlaybackSession {
     private let local: Local?
     private let preferredLanguages: [String]
     private let capabilities: DeviceCapabilities
+    /// The viewer's subtitle setting; only tests set it, what a test process reads depends on
+    /// earlier runs.
+    @ObservationIgnored var captionChoice: MACaptionAppearanceDisplayType?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var endObserver: NSObjectProtocol?
@@ -293,16 +296,20 @@ public final class PlaybackSession {
 
     /// What shows without being asked (R12) is the server's choice for the profile, the default
     /// track of the playlist. The system would go by the languages of the device instead: a German
-    /// phone puts German subtitles under an English film for someone who knows both. Someone who
-    /// turned subtitles on or off in a player keeps that choice; off still shows forced ones.
+    /// phone puts German subtitles under an English film for someone who knows both. Subtitles
+    /// turned on in the player stay on for the next film. Off ends with the film: AVKit itself goes
+    /// back to automatic with the next one, whether the app selects a track or not.
     private func selectSubtitles(item: AVPlayerItem) async {
-        let choice = MACaptionAppearanceGetDisplayType(.user)
+        let choice = captionChoice ?? MACaptionAppearanceGetDisplayType(.user)
         guard choice != .alwaysOn, let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
         // A file played as it is brings its own default, whoever set it.
         let fromPlaylist = local.map { $0.url.pathExtension == "movpkg" } ?? (decision?.mode != "direct")
         if !fromPlaylist, decision?.subtitle != nil { return }
         let first = fromPlaylist ? group.defaultOption : nil
         let wanted = choice == .automatic || first?.hasMediaCharacteristic(.containsOnlyForcedSubtitles) == true
+        // AVKit picks a track of its own while the film still loads and may name it without ever
+        // loading it (#68). Choosing the same one again changes nothing, so it is taken out first.
+        item.select(nil, in: group)
         item.select(wanted ? first : nil, in: group)
     }
 

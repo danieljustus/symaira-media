@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import Foundation
 import Testing
 import SymmediaKit
@@ -134,6 +135,7 @@ struct PlaybackSessionTests {
         let service = try await service()
         let session = PlaybackSession(service: service, file: try await file(name, service),
                                       preferredLanguages: ["ger"], capabilities: .current)
+        session.captionChoice = .automatic
         await session.prepare()
         #expect(session.state == .ready, "\(session.state)")
         session.player?.isMuted = true
@@ -157,10 +159,43 @@ struct PlaybackSessionTests {
         #expect(shown.texts.contains { $0.text.contains("Größe & Maß") })
     }
 
+    /// Sound the profile does not understand: its first subtitle language stands on the picture by
+    /// itself (D118). In AVKit's view as in the app, and more than once: while the film loads, the
+    /// view picks a track of its own, names it as chosen and at times never loads it (#68).
+    @Test func foreignSoundBringsItsSubtitles() async throws {
+        let service = try await service()
+        let file = try await file("Sprite Fright", service)
+        for _ in 0..<4 {
+            let session = PlaybackSession(service: service, file: file, preferredLanguages: ["ger", "eng"], capabilities: .current)
+            session.captionChoice = .automatic
+            let view = AVPlayerView()
+            let attach = Task { @MainActor in
+                for _ in 0..<2000 where session.player == nil { try await Task.sleep(for: .milliseconds(5)) }
+                view.player = session.player
+            }
+            await session.prepare()
+            try await attach.value
+            #expect(session.state == .ready, "\(session.state)")
+            session.player?.isMuted = true
+            let shown = ShownTexts()
+            let output = AVPlayerItemLegibleOutput()
+            output.setDelegate(shown, queue: .main)
+            try #require(session.item).add(output)
+            // Each round goes on where the last one stopped; four seconds always hold a line.
+            let start = session.currentPosition
+            session.play()
+            for _ in 0..<750 where session.currentPosition < start + 4 { try await Task.sleep(for: .milliseconds(20)) }
+            view.player = nil
+            await session.stop()
+            #expect(shown.texts.contains { $0.text.hasPrefix("ger ") }, "\(shown.texts)")
+        }
+    }
+
     @Test func directFileForMP4() async throws {
         let service = try await service()
         let session = PlaybackSession(service: service, file: try await file("Sintel", service),
                                       preferredLanguages: ["ger", "eng"], capabilities: .current)
+        session.captionChoice = .automatic
         await session.prepare()
         #expect(session.decision?.mode == "direct")
         #expect(session.state == .ready, "\(session.state)")

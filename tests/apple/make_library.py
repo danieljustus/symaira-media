@@ -10,6 +10,7 @@ Blender open movies so Wikidata matches them, one file per playback path the ser
 | Sintel (2010) | MP4 (faststart), H.264, AAC eng, text subtitles eng marked as default | direct file |
 | Elephants Dream (2006) | MKV, HEVC (hvc1), AAC eng + ger | remux to HLS with HEVC |
 | Tears of Steel (2012) | MKV, H.264, AC-3 5.1 ger, German .srt beside it | remux (or audio transcode if the device lacks AC-3) |
+| Sprite Fright (2021) | MKV, H.264, AAC jpn, SubRip ger + eng | remux to HLS, German subtitles by themselves |
 
 Every subtitle names the second it starts at and stays for three.
 
@@ -35,6 +36,7 @@ FILES = [
     ("Filme/Sintel (2010)/Sintel (2010).mp4", "libx264", [("aac", "eng", 2)], ["eng"]),
     ("Filme/Elephants Dream (2006)/Elephants Dream (2006).mkv", "libx265", [("aac", "eng", 2), ("aac", "ger", 2)], []),
     ("Filme/Tears of Steel (2012)/Tears of Steel (2012).mkv", "libx264", [("ac3", "ger", 6)], []),
+    ("Filme/Sprite Fright (2021)/Sprite Fright (2021).mkv", "libx264", [("aac", "jpn", 2)], ["ger", "eng"]),
 ]
 BESIDE = "Filme/Tears of Steel (2012)/Tears of Steel (2012).de.srt"
 

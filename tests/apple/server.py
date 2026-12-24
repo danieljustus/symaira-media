@@ -80,7 +80,7 @@ def start(binary, data, port, log, bonjour=False):
     raise SystemExit("server did not start")
 
 
-def prepare(api, library, min_titles=4):
+def prepare(api, library, min_titles=5):
     assert api.call("POST", "/api/v1/setup/owner", OWNER)[0] == 201
     # `Serien` is optional: the S1 files (phase 4 acceptance) include two episodes.
     # Setup already made the media-folder libraries (D76); the test ones get their own names.
@@ -119,7 +119,7 @@ def main():
     p.add_argument("--port", type=int, default=18730)
     p.add_argument("--state", required=True)
     p.add_argument("--hold", action="store_true")
-    p.add_argument("--min-titles", type=int, default=4, help="matched titles to wait for")
+    p.add_argument("--min-titles", type=int, default=5, help="matched titles to wait for")
     p.add_argument("--bonjour", action="store_true", help="listen on 0.0.0.0 and announce _symmedia._tcp")
     a = p.parse_args()
     data = tempfile.mkdtemp(prefix="symmedia-apple-")

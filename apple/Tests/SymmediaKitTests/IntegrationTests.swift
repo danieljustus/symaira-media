@@ -43,7 +43,7 @@ struct IntegrationTests {
         #expect(stored.token.hasPrefix("smd_"))
         let service = LiveMediaService(server: stored)
         let titles = try await service.titles(query: nil, kind: .movie)
-        #expect(titles.count == 4)
+        #expect(titles.count == 5)
         let bunny = try #require(titles.first { $0.name == "Big Buck Bunny" })
         let detail = try await service.title(id: bunny.id)
         let file = try #require(detail.files.first)
