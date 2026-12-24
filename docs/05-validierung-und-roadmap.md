@@ -95,7 +95,7 @@ Medienstufen aus D12 bleiben (Stufe 2 Bücher und Hörbücher, Stufe 3 Musik). D
 
 ### Später (eigene Planung)
 
-- R13 PS5; R36 Freundesgruppen; R47 Datei-Exporte der Anbieter (D41); R30 Untertitel; R32 HA-Integration; R48 Relay
+- R13 PS5; R36 Freundesgruppen; R47 Datei-Exporte der Anbieter (D41); R30 Untertitel-Suche und Zeitkorrektur; R32 HA-Integration; R48 Relay
 - Stufe 3 Musik (D12)
 - Preisfrage (D38)
 

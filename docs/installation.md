@@ -1,6 +1,6 @@
 # Installation und Betrieb (M1 bis M4, Stufe 2)
 
-> Stand: 2026-12-16 · gilt für den Server aus den Meilensteinen M1 bis M4 und Stufe 2 (Bücher und Hörbücher): Docker auf Linux amd64 oder arm64, Menüleisten-App auf dem Mac (Apple-Chip)
+> Stand: 2026-12-24 · gilt für den Server aus den Meilensteinen M1 bis M4 und Stufe 2 (Bücher und Hörbücher): Docker auf Linux amd64 oder arm64, Menüleisten-App auf dem Mac (Apple-Chip)
 
 ## In fünf Minuten
 
@@ -82,6 +82,10 @@ Das Zurückspielen behält die vorige Datenbank unter `backups/before-restore-*.
 docker compose -f deploy/compose.yaml pull   # bzw. neues Image laden oder bauen
 docker compose -f deploy/compose.yaml up -d
 ```
+
+## Untertitel
+
+Der Player bietet jede Textspur einer Datei an, dazu jede `.srt`- oder `.vtt`-Datei, die neben dem Video liegt und dessen Namen trägt: `Film (2010).de.srt`, mit Zusatz `Film (2010).de.forced.srt` (nur fremdsprachige Stellen und Schilder) oder `Film (2010).en.sdh.srt` (für Hörgeschädigte). Ohne Sprachkürzel heißt die Spur „Untertitel“. Versteht das Profil die Sprache des Tons, erscheinen nur die erzwungenen von selbst, sonst die in seiner ersten Sprache, die es gibt. Untertitel aus Bildern (Blu-ray, DVD) zeigt der Player nicht; eine passende `.srt` daneben hilft.
 
 ## Bücher und Hörbücher
 

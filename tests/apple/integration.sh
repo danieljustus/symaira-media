@@ -8,6 +8,8 @@ BUILDS=$(cd "$ROOT/../../builds/symaira-media" && pwd)
 DEV=${DEV_EXTERNAL:-$HOME/.local/bin/dev-external}
 STATE="$BUILDS/m3/integration-state.json"
 "$DEV" cargo build -p symmedia --manifest-path "$ROOT/Cargo.toml"
+# The films are kept between runs, made again when their recipe changed.
+[ "$BUILDS/m3/library" -nt "$ROOT/tests/apple/make_library.py" ] || rm -rf "$BUILDS/m3/library"
 python3 -I "$ROOT/tests/apple/make_library.py" "$BUILDS/m3/library" >/dev/null
 rm -f "$STATE"
 python3 -I "$ROOT/tests/apple/server.py" --bin "$BUILDS/target/debug/symmedia" --library "$BUILDS/m3/library" \

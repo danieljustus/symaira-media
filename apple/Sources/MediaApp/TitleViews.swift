@@ -70,7 +70,8 @@ enum TitleFormat {
     /// Distinct language names of the file's audio or subtitle streams, in stream order.
     static func languages(_ file: MediaFile?, kind: String) -> [String] {
         var seen: [String] = []
-        for code in (file?.streams ?? []).filter({ $0.kind == kind }).compactMap(\.language) {
+        let streams = (file?.streams ?? []).filter { $0.kind == kind && (kind != "subtitle" || $0.isTextSubtitle) }
+        for code in streams.compactMap(\.language) {
             let name = SettingsView.languageName(code) ?? code
             if !seen.contains(name) { seen.append(name) }
         }

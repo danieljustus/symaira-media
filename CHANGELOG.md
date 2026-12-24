@@ -7,6 +7,19 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+### Added
+
+- Subtitles while watching (D118), on iPhone, iPad, Mac, Apple TV and in the web player: every
+  text track of a film or episode and every `.srt` or `.vtt` file beside it (`Film.de.srt`,
+  `Film.en.forced.srt`, `Film.en.sdh.srt`). They stay off when the sound is in a language of the
+  profile, except forced ones; with foreign sound they show in the profile's first language that
+  is there. Downloads take the subtitles in the profile's languages along. A subtitle segment
+  reads 0.1 MB of a 1 GB film instead of all of it. Subtitles made of pictures (Blu-ray, DVD)
+  cannot be shown and are no longer promised on the title page. Players ask for them with
+  `capabilities.subtitles` in `POST /api/v1/playback` (`all`, `own` for the profile's languages,
+  `apart` for a page that loads the text itself); the answer names them in `subtitles` and
+  `subtitle`, the HLS playlist carries them as WebVTT. Older apps do not ask and get the same playlists as before.
+
 ### Changed
 
 - On iPhone, iPad, Mac and Apple TV the Watch Together button shows people instead of two arrows

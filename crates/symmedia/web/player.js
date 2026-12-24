@@ -9,6 +9,8 @@ const status = document.getElementById("player-status");
 const errorBox = document.getElementById("player-error");
 const audioWrap = document.getElementById("audio-wrap");
 const audioSelect = document.getElementById("audio-select");
+const subtitleWrap = document.getElementById("subtitle-wrap");
+const subtitleSelect = document.getElementById("subtitle-select");
 const promptBox = document.getElementById("player-prompt");
 const skipButton = document.getElementById("skip-intro");
 const creditsButton = document.getElementById("watch-credits");
@@ -28,6 +30,10 @@ let prompt = null;
 let creditsDismissed = false;
 let countdown = COUNTDOWN;
 let ticker = null;
+/// The subtitle track whose text this page loads itself (see `showSubtitle`).
+let shown = null;
+/// The picture runs: from here on a change of the text tracks comes from the browser's menu.
+let running = false;
 
 function supports(type) {
   if (video.canPlayType(type) !== "") return true;
@@ -51,6 +57,7 @@ function capabilities() {
     audio,
     hls: nativeHls || mse,
     hdr: matchMedia("(dynamic-range: high)").matches && videoCodecs.includes("hevc"),
+    subtitles: "apart",
   };
 }
 
@@ -97,6 +104,119 @@ function fillAudio() {
   );
 }
 
+// Subtitles (R12): this page fetches the text around the current position and hands it to the
+// browser as cues, so its own controls and full screen show them too. Safari could read them
+// from the playlist, but now and then keeps a line on screen after a jump that way.
+const SUBTITLES_KEY = "symmedia.subtitles";
+/// Seconds of text loaded ahead.
+const AHEAD = 30;
+
+// The language chosen last in this browser, "off" for none; blocked storage only forgets it.
+function remembered(value) {
+  try {
+    if (value !== undefined) localStorage.setItem(SUBTITLES_KEY, value);
+    return localStorage.getItem(SUBTITLES_KEY);
+  } catch {
+    return null;
+  }
+}
+
+const selectedSubtitle = () => (playback?.subtitles || []).find((t) => String(t.id) === subtitleSelect.value);
+
+function fillSubtitles() {
+  const tracks = playback.subtitles || [];
+  const wanted = remembered();
+  const first = tracks.find((t) => t.id === playback.subtitle);
+  // Forced subtitles translate what nobody could follow otherwise: "off" does not mean them.
+  const track =
+    wanted === "off" ? (first?.forced ? first : undefined) : tracks.find((t) => !t.forced && t.language === wanted) || first;
+  subtitleWrap.hidden = tracks.length === 0;
+  subtitleSelect.replaceChildren(
+    new Option(i18n.subtitles_off, ""),
+    ...tracks.map((t) => new Option(t.name, String(t.id))),
+  );
+  subtitleSelect.value = track ? String(track.id) : "";
+  // Listed at once, so the browser's own menu offers every track.
+  tracks.forEach(textTrack);
+}
+
+// Text tracks cannot be taken away again: the next episode uses those of the same name.
+function textTrack(track) {
+  const same = [...video.textTracks].find((t) => t.label === track.name);
+  return same || video.addTextTrack("subtitles", track.name, track.language || "");
+}
+
+async function showSubtitle() {
+  const track = selectedSubtitle();
+  const target = track && textTrack(track);
+  for (const other of video.textTracks) {
+    if (other !== target) other.mode = "disabled";
+  }
+  shown = null;
+  if (!target) return;
+  target.mode = "showing";
+  for (const cue of [...(target.cues || [])]) target.removeCue(cue);
+  const here = { target, base: playback.url.replace(/[^/]*$/, ""), parts: [], loaded: new Set(), seen: new Set() };
+  shown = here;
+  if (playback.mode === "direct") {
+    here.parts = [{ start: 0, end: Infinity, uri: `s${track.id}.vtt` }];
+  } else {
+    try {
+      const list = await (await fetch(`${here.base}s${track.id}.m3u8`, { credentials: "same-origin" })).text();
+      let start = 0;
+      for (const [, length, uri] of list.matchAll(/#EXTINF:([\d.]+),\n(\S+)/g)) {
+        here.parts.push({ start, end: start + Number(length), uri });
+        start += Number(length);
+      }
+    } catch {
+      return;
+    }
+  }
+  loadCues();
+}
+
+function loadCues() {
+  const here = shown;
+  const now = video.currentTime;
+  for (const part of here?.parts || []) {
+    if (part.end > now && part.start < now + AHEAD && !here.loaded.has(part.uri)) loadPart(here, part);
+  }
+}
+
+async function loadPart(here, part) {
+  here.loaded.add(part.uri);
+  try {
+    const response = await fetch(here.base + part.uri, { credentials: "same-origin" });
+    if (!response.ok) throw response.status;
+    const text = await response.text();
+    if (shown === here) addCues(here, text);
+  } catch {
+    // The picture goes on; the next look tries again.
+    setTimeout(() => here.loaded.delete(part.uri), 5000);
+  }
+}
+
+const clock = (text) => text.split(":").reduce((sum, part) => sum * 60 + Number.parseFloat(part), 0);
+
+function addCues({ target, seen }, text) {
+  for (const block of text.split("\n\n").map((b) => b.trim())) {
+    const [times, ...lines] = block.split("\n");
+    const match = /^(\S+) --> (\S+)(.*)$/.exec(times);
+    // A subtitle across a cut is in both segments.
+    if (!match || seen.has(block)) continue;
+    seen.add(block);
+    const cue = new VTTCue(clock(match[1]), clock(match[2]), lines.join("\n"));
+    if (match[3].includes("line:0")) cue.line = 0;
+    target.addCue(cue);
+  }
+}
+
+function rememberSubtitle() {
+  const track = selectedSubtitle();
+  if (!track) remembered("off");
+  else if (track.language && !track.forced) remembered(track.language);
+}
+
 // `finished` saves the file as watched to the end ("Next episode" during the credits).
 async function save(keepalive = false, finished = false) {
   if (!playback || !(video.currentTime > 1)) return;
@@ -116,6 +236,8 @@ async function save(keepalive = false, finished = false) {
 }
 
 function stop() {
+  shown = null;
+  running = false;
   if (hls) {
     hls.destroy();
     hls = null;
@@ -214,6 +336,7 @@ async function start(audioLanguage) {
   const mode = i18n.modes?.[playback.mode] || playback.mode;
   show(status, playback.mode === "video_transcode" ? `${mode} (${playback.reason})` : mode);
   fillAudio();
+  fillSubtitles();
   const resumeAt = playback.resume && !playback.resume.watched ? playback.resume.position : 0;
   if (playback.mode === "direct" || nativeHls) {
     video.src = playback.url;
@@ -234,13 +357,16 @@ async function start(audioLanguage) {
     hls.loadSource(playback.url);
     hls.attachMedia(video);
   }
+  showSubtitle();
   video.play().catch(() => {
     /* autoplay blocked: the controls start playback */
   });
 }
 
 video.addEventListener("timeupdate", () => {
+  running = Boolean(playback) && video.currentTime > 0;
   updatePrompt();
+  loadCues();
   if (Date.now() - lastSaved > 10_000) {
     lastSaved = Date.now();
     save();
@@ -264,6 +390,26 @@ nextButton.addEventListener("click", () => playNext());
 // the frame takes its place where the browser allows it.
 document.addEventListener("fullscreenchange", () => {
   if (document.fullscreenElement === video) frame.requestFullscreen?.().catch(() => {});
+});
+video.addEventListener("seeking", loadCues);
+subtitleSelect.addEventListener("change", () => {
+  rememberSubtitle();
+  showSubtitle();
+});
+// The browser's own menu, the only one in full screen, chooses here too. While a film loads,
+// Chrome turns tracks off by itself; then the choice of this page wins.
+video.textTracks.addEventListener("change", () => {
+  const showing = [...video.textTracks].find((t) => t.mode === "showing");
+  const track = (playback?.subtitles || []).find((t) => t.name === showing?.label);
+  const value = track ? String(track.id) : "";
+  if (!playback || (showing && !track) || value === subtitleSelect.value) return;
+  if (!running) {
+    showSubtitle();
+    return;
+  }
+  subtitleSelect.value = value;
+  rememberSubtitle();
+  showSubtitle();
 });
 audioSelect.addEventListener("change", async () => {
   await save();

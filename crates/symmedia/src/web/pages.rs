@@ -353,6 +353,29 @@ fn audio_languages(ctx: &Ctx, file: &TitleFile) -> String {
     langs.join(", ")
 }
 
+/// Languages of the subtitles the player can show: text tracks inside the file.
+fn subtitle_languages(ctx: &Ctx, file: &TitleFile) -> String {
+    let mut names: Vec<String> = Vec::new();
+    for stream in &file.streams {
+        if !crate::subtitles::is_text(stream) {
+            continue;
+        }
+        let tag = stream
+            .language
+            .as_deref()
+            .and_then(crate::languages::tag)
+            .unwrap_or_default();
+        let code = tag.split('-').next().unwrap_or_default();
+        let name = crate::languages::name(code, ctx.lang == Lang::De)
+            .unwrap_or(language_name(ctx.lang, "und"))
+            .to_owned();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.join(", ")
+}
+
 /// Labels of the stored ratings; a rating from another country than the server's names its
 /// country, so "no rating known" next to a foreign "0+" is no contradiction.
 fn rating_labels(ratings: &[crate::ratings::Rating], country: &str) -> Vec<String> {
@@ -381,6 +404,7 @@ fn file_row(
 ) -> Html {
     let t = ctx.t;
     let resume = progress.filter(|p| !p.watched && p.position > 0.0);
+    let subtitles = subtitle_languages(ctx, file);
     html! {
         div.file-row {
             div.file-info {
@@ -394,6 +418,7 @@ fn file_row(
                         (height) "p · "
                     }
                     (t.audio) ": " (audio_languages(ctx, file))
+                    @if !subtitles.is_empty() { " · " (t.subtitles) ": " (subtitles) }
                     @if progress.is_some_and(|p| p.watched) { " · " (icon("confirm")) (t.watched) }
                 }
                 @if let (Some(p), Some(d)) = (resume, file.duration.filter(|d| *d > 0.0)) {
@@ -796,9 +821,15 @@ pub(crate) async fn watch(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
         }
         div.player-bar {
             p #player-status.caption role="status" aria-live="polite" { (t.player_loading) }
-            label #audio-wrap.inline-field hidden {
-                span.field-label { (t.player_audio_track) }
-                select #audio-select {}
+            div.actions {
+                label #audio-wrap.inline-field hidden {
+                    span.field-label { (t.player_audio_track) }
+                    select #audio-select {}
+                }
+                label #subtitle-wrap.inline-field hidden {
+                    span.field-label { (t.subtitles) }
+                    select #subtitle-select {}
+                }
             }
         }
         div #player-error.notice.tone-critical role="alert" hidden {}

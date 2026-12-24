@@ -209,6 +209,12 @@ public struct MediaStream: Codable, Sendable, Hashable {
     public var width: Int?
     public var height: Int?
     public var `default`: Bool?
+
+    /// A subtitle the player can show: text. Subtitles made of pictures (Blu-ray, DVD) are in
+    /// the file, but no player of the app draws them.
+    public var isTextSubtitle: Bool {
+        kind == "subtitle" && ["subrip", "ass", "ssa", "webvtt", "mov_text", "text"].contains(codec)
+    }
 }
 
 public struct MediaFile: Codable, Sendable, Hashable, Identifiable {
@@ -383,6 +389,9 @@ public struct PlaybackDecision: Codable, Sendable, Hashable {
     /// The following episode of the series the caller may play (D96); none for films, the
     /// last episode and older servers.
     public var next: NextEpisode? = nil
+    /// The subtitle track that shows without being asked (R12); none in the usual case, when the
+    /// profile understands the sound.
+    public var subtitle: Int? = nil
 
     /// Where to start: the saved position, unless the file was watched to the end.
     public var resumePosition: Double? {
@@ -403,6 +412,14 @@ public struct DeviceCapabilities: Codable, Sendable, Hashable {
     public var audio: [String]
     public var hls: Bool
     public var hdr: Bool
+    /// The subtitles the stream shall list (R12); none unless asked for, older servers ignore it.
+    public var subtitles: SubtitleList? = nil
+
+    public enum SubtitleList: String, Codable, Sendable, Hashable {
+        /// Those in the profile's languages: a download stores every one of them.
+        case own
+        case all
+    }
 
     public init(containers: [String], video: [String], audio: [String], hls: Bool, hdr: Bool) {
         self.containers = containers

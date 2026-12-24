@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::subtitles::{Track, Wanted};
+
 /// Target segment length in seconds; real segments start on seekable keyframes.
 pub const TARGET_SEGMENT: f64 = 6.0;
 
@@ -56,6 +58,9 @@ pub struct Capabilities {
     /// Can show HDR (PQ, HLG); otherwise HDR video needs a transcode.
     #[serde(default)]
     pub hdr: bool,
+    /// The subtitles the playlist shall list.
+    #[serde(default)]
+    pub subtitles: Wanted,
 }
 
 fn default_containers() -> Vec<String> {
@@ -79,6 +84,7 @@ impl Default for Capabilities {
             audio: default_audio(),
             hls: true,
             hdr: false,
+            subtitles: Wanted::None,
         }
     }
 }
@@ -152,6 +158,8 @@ pub struct FileInfo {
     pub streams: Vec<StreamInfo>,
     pub duration: f64,
     pub size: u64,
+    /// A subtitle file lies next to it: only a playlist can offer that to a player.
+    pub subtitles_beside: bool,
 }
 
 impl FileInfo {
@@ -304,10 +312,13 @@ pub fn decide(
         ));
     }
     if is_mp4(&file.container) && has(&caps.containers, "mp4") {
-        if audio.map(|a| a.index) == first_audio {
-            return Ok(decision(Mode::Direct, "compatible_file".into()));
+        if audio.map(|a| a.index) != first_audio {
+            return Ok(decision(Mode::Remux, "audio_track_selection".into()));
         }
-        return Ok(decision(Mode::Remux, "audio_track_selection".into()));
+        if file.subtitles_beside {
+            return Ok(decision(Mode::Remux, "subtitle_file".into()));
+        }
+        return Ok(decision(Mode::Direct, "compatible_file".into()));
     }
     let container = file.container.split(',').next().unwrap_or("unknown");
     // Matroska timestamps round AC-3 frames at 44.1 kHz to milliseconds, leaving gaps in HLS.
@@ -450,7 +461,70 @@ pub struct Variant {
     pub average_bps: u64,
 }
 
-pub fn master_playlist(variant: &Variant, media_uri: &str) -> String {
+/// What the master playlist lists besides the video; without subtitles it stays as it was.
+#[derive(Clone, Debug, Default)]
+pub struct Renditions {
+    pub subtitles: Vec<Track>,
+    /// The track that shows without being asked.
+    pub initial: Option<u32>,
+    /// Language of the sound inside the stream (BCP 47): players weigh subtitles against it.
+    pub audio: Option<String>,
+    /// The page shows the subtitles itself; the playlist does not list them.
+    pub apart: bool,
+}
+
+impl Renditions {
+    /// The `EXT-X-MEDIA` lines.
+    fn lines(&self) -> String {
+        // Quoted strings of a playlist hold neither quotes nor line breaks.
+        let quoted = |s: &str| {
+            s.replace('"', "'")
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect::<String>()
+        };
+        let yes = |b: bool| if b { "YES" } else { "NO" };
+        let kind = |t: &Track| (t.language.clone(), t.forced, t.sdh);
+        let mut out = String::new();
+        if let Some(audio) = &self.audio {
+            let audio = quoted(audio);
+            out.push_str(&format!(
+                "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"sound\",NAME=\"{audio}\",LANGUAGE=\"{audio}\",\
+                 DEFAULT=YES,AUTOSELECT=YES\n"
+            ));
+        }
+        for (i, t) in self.subtitles.iter().enumerate() {
+            // Players pick by language and kind (RFC 8216, 4.3.4.1.1); a second track of the same
+            // is for the person to pick.
+            let first = self.subtitles[..i]
+                .iter()
+                .all(|other| kind(other) != kind(t));
+            out.push_str(&format!(
+                "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"{}\"",
+                quoted(&t.name)
+            ));
+            if let Some(language) = &t.language {
+                out.push_str(&format!(",LANGUAGE=\"{}\"", quoted(language)));
+            }
+            out.push_str(&format!(
+                ",DEFAULT={},AUTOSELECT={},FORCED={}",
+                yes(self.initial == Some(t.id)),
+                yes(first),
+                yes(t.forced)
+            ));
+            if t.sdh {
+                out.push_str(
+                    ",CHARACTERISTICS=\"public.accessibility.transcribes-spoken-dialog,\
+                     public.accessibility.describes-music-and-sound\"",
+                );
+            }
+            out.push_str(&format!(",URI=\"s{}.m3u8\"\n", t.id));
+        }
+        out
+    }
+}
+
+pub fn master_playlist(variant: &Variant, media_uri: &str, renditions: &Renditions) -> String {
     let mut attrs = vec![
         format!("BANDWIDTH={}", variant.peak_bps.max(1)),
         format!("AVERAGE-BANDWIDTH={}", variant.average_bps.max(1)),
@@ -465,13 +539,37 @@ pub fn master_playlist(variant: &Variant, media_uri: &str) -> String {
         attrs.push(format!("FRAME-RATE={fps:.3}"));
     }
     attrs.push(format!("VIDEO-RANGE={}", variant.range));
+    let mut lines = String::new();
+    match renditions {
+        Renditions { subtitles, .. } if subtitles.is_empty() => {}
+        // Without this Safari adds a nameless track of its own and turns the page's off.
+        Renditions { apart: true, .. } => attrs.push("CLOSED-CAPTIONS=NONE".to_owned()),
+        _ => {
+            lines = renditions.lines();
+            if renditions.audio.is_some() {
+                attrs.push("AUDIO=\"sound\"".to_owned());
+            }
+            attrs.push("SUBTITLES=\"subs\"".to_owned());
+        }
+    }
     format!(
-        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:{}\n{media_uri}\n",
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n{lines}#EXT-X-STREAM-INF:{}\n{media_uri}\n",
         attrs.join(",")
     )
 }
 
 pub fn media_playlist(segments: &[Segment]) -> String {
+    vod_playlist(segments, "#EXT-X-MAP:URI=\"init.mp4\"\n", |i| {
+        format!("{i}.m4s")
+    })
+}
+
+/// Playlist of one subtitle track, cut like the video.
+pub fn subtitle_playlist(segments: &[Segment], track: u32) -> String {
+    vod_playlist(segments, "", |i| format!("s{track}-{i}.vtt"))
+}
+
+fn vod_playlist(segments: &[Segment], map: &str, uri: impl Fn(usize) -> String) -> String {
     let target = segments
         .iter()
         .map(|s| s.duration.ceil() as u64)
@@ -479,10 +577,10 @@ pub fn media_playlist(segments: &[Segment]) -> String {
         .unwrap_or(6)
         .max(1);
     let mut out = format!(
-        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"init.mp4\"\n"
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-INDEPENDENT-SEGMENTS\n{map}"
     );
     for (i, s) in segments.iter().enumerate() {
-        out.push_str(&format!("#EXTINF:{:.3},\n{i}.m4s\n", s.duration));
+        out.push_str(&format!("#EXTINF:{:.3},\n{}\n", s.duration, uri(i)));
     }
     out.push_str("#EXT-X-ENDLIST\n");
     out
@@ -599,6 +697,7 @@ mod tests {
             streams,
             duration: 100.0,
             size: 100_000_000,
+            subtitles_beside: false,
         }
     }
 
@@ -609,6 +708,7 @@ mod tests {
             audio: vec!["aac".into(), "ac3".into(), "eac3".into()],
             hls: true,
             hdr: true,
+            subtitles: Wanted::All,
         }
     }
 
@@ -648,6 +748,16 @@ mod tests {
         mp4.container = "mov,mp4,m4a,3gp,3g2,mj2".into();
         assert_eq!(
             decide(&mp4, &safari(), &de, &allowed()).unwrap().mode,
+            Mode::Direct
+        );
+        // Subtitles in a file next to it need a playlist; a device without HLS plays on directly.
+        mp4.subtitles_beside = true;
+        let mut caps = safari();
+        let d = decide(&mp4, &caps, &de, &allowed()).unwrap();
+        assert_eq!((d.mode, d.reason.as_str()), (Mode::Remux, "subtitle_file"));
+        caps.hls = false;
+        assert_eq!(
+            decide(&mp4, &caps, &de, &allowed()).unwrap().mode,
             Mode::Direct
         );
     }
@@ -759,10 +869,88 @@ mod tests {
                 average_bps: 12_000_000,
             },
             "media.m3u8",
+            &Renditions::default(),
         );
         assert!(master.contains(
             "BANDWIDTH=30000000,AVERAGE-BANDWIDTH=12000000,CODECS=\"hvc1.2.4.L150.90,ac-3\",RESOLUTION=3840x1600,FRAME-RATE=23.976,VIDEO-RANGE=PQ\nmedia.m3u8"
         ));
+    }
+
+    #[test]
+    fn subtitles_join_the_playlists_without_touching_others() {
+        let variant = Variant {
+            codecs: vec!["avc1.640029".into()],
+            width: None,
+            height: None,
+            frame_rate: None,
+            range: "SDR",
+            peak_bps: 2,
+            average_bps: 1,
+        };
+        let track = |id, name: &str, language: Option<&str>, forced, sdh| Track {
+            id,
+            name: name.into(),
+            language: language.map(Into::into),
+            forced,
+            sdh,
+        };
+        let tracks = [
+            track(0, "Deutsch", Some("de"), false, false),
+            track(1, "Deutsch (erzwungen)", Some("de"), true, false),
+            track(2, "Deutsch 2", Some("de"), false, false),
+            track(1000, "Der \"Schnitt\"\n", None, false, true),
+        ];
+        let listed = Renditions {
+            subtitles: tracks.to_vec(),
+            initial: Some(0),
+            audio: Some("de".into()),
+            apart: false,
+        };
+        assert_eq!(
+            master_playlist(&variant, "media.m3u8", &listed),
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n\
+             #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"sound\",NAME=\"de\",LANGUAGE=\"de\",\
+             DEFAULT=YES,AUTOSELECT=YES\n\
+             #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Deutsch\",LANGUAGE=\"de\",\
+             DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI=\"s0.m3u8\"\n\
+             #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Deutsch (erzwungen)\",LANGUAGE=\"de\",\
+             DEFAULT=NO,AUTOSELECT=YES,FORCED=YES,URI=\"s1.m3u8\"\n\
+             #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Deutsch 2\",LANGUAGE=\"de\",\
+             DEFAULT=NO,AUTOSELECT=NO,FORCED=NO,URI=\"s2.m3u8\"\n\
+             #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Der 'Schnitt'\",\
+             DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,\
+             CHARACTERISTICS=\"public.accessibility.transcribes-spoken-dialog,\
+             public.accessibility.describes-music-and-sound\",URI=\"s1000.m3u8\"\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=2,AVERAGE-BANDWIDTH=1,CODECS=\"avc1.640029\",\
+             VIDEO-RANGE=SDR,AUDIO=\"sound\",SUBTITLES=\"subs\"\nmedia.m3u8\n"
+        );
+        let mut other = Renditions {
+            apart: true,
+            ..listed
+        };
+        let plain = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH=2,\
+             AVERAGE-BANDWIDTH=1,CODECS=\"avc1.640029\",VIDEO-RANGE=SDR\nmedia.m3u8\n";
+        assert_eq!(
+            master_playlist(&variant, "media.m3u8", &other),
+            plain.replace("=SDR", "=SDR,CLOSED-CAPTIONS=NONE")
+        );
+        other.subtitles.clear();
+        assert_eq!(
+            master_playlist(&variant, "media.m3u8", &other),
+            plain,
+            "a playlist without subtitles stays as it was"
+        );
+        let segments = [Segment {
+            start: 0.0,
+            duration: 6.5,
+            bytes: None,
+        }];
+        assert_eq!(
+            subtitle_playlist(&segments, 3),
+            media_playlist(&segments)
+                .replace("#EXT-X-MAP:URI=\"init.mp4\"\n", "")
+                .replace("0.m4s", "s3-0.vtt")
+        );
     }
 
     #[test]

@@ -11,48 +11,59 @@ use std::process::Command;
 
 use symmedia_domain::playback::SeekPoint;
 
-const EBML: u32 = 0x1A45_DFA3;
-const SEGMENT: u32 = 0x1853_8067;
+pub(crate) const EBML: u32 = 0x1A45_DFA3;
+pub(crate) const SEGMENT: u32 = 0x1853_8067;
 const SEEK_HEAD: u32 = 0x114D_9B74;
 const SEEK: u32 = 0x4DBB;
 const SEEK_ID: u32 = 0x53AB;
 const SEEK_POSITION: u32 = 0x53AC;
-const INFO: u32 = 0x1549_A966;
-const TIMESTAMP_SCALE: u32 = 0x2A_D7B1;
-const TRACKS: u32 = 0x1654_AE6B;
-const TRACK_ENTRY: u32 = 0xAE;
-const TRACK_NUMBER: u32 = 0xD7;
-const TRACK_TYPE: u32 = 0x83;
+pub(crate) const INFO: u32 = 0x1549_A966;
+pub(crate) const TIMESTAMP_SCALE: u32 = 0x2A_D7B1;
+pub(crate) const TRACKS: u32 = 0x1654_AE6B;
+pub(crate) const TRACK_ENTRY: u32 = 0xAE;
+pub(crate) const TRACK_NUMBER: u32 = 0xD7;
+pub(crate) const TRACK_TYPE: u32 = 0x83;
 const CUES: u32 = 0x1C53_BB6B;
 const CUE_POINT: u32 = 0xBB;
 const CUE_TIME: u32 = 0xB3;
 const CUE_TRACK_POSITIONS: u32 = 0xB7;
 const CUE_TRACK: u32 = 0xF7;
 const CUE_CLUSTER_POSITION: u32 = 0xF1;
-const CLUSTER: u32 = 0x1F43_B675;
+pub(crate) const CLUSTER: u32 = 0x1F43_B675;
 
 /// Cues larger than this are not trusted (corrupt sizes); real ones are kilobytes to a few megabytes.
 const MAX_CUES: u64 = 64 << 20;
 /// Further seek heads followed from the first ones; real files link one, rarely two.
 const MAX_SEEK_HEADS: usize = 8;
 
-fn invalid(message: &str) -> io::Error {
+pub(crate) fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_owned())
 }
 
-struct Reader<R> {
-    inner: R,
+/// EBML elements of a Matroska file; also reads its subtitles (`subtitles`).
+pub(crate) struct Reader<R> {
+    pub(crate) inner: R,
+}
+
+impl<R: Read + Seek> Reader<BufReader<R>> {
+    /// Forward to `pos` without reading again what is already buffered.
+    pub(crate) fn skip_to(&mut self, pos: u64) -> io::Result<()> {
+        let here = self.inner.stream_position()?;
+        let ahead = i64::try_from(i128::from(pos) - i128::from(here))
+            .map_err(|_| invalid("bad element size"))?;
+        self.inner.seek_relative(ahead)
+    }
 }
 
 impl<R: Read + Seek> Reader<R> {
-    fn byte(&mut self) -> io::Result<u8> {
+    pub(crate) fn byte(&mut self) -> io::Result<u8> {
         let mut b = [0u8; 1];
         self.inner.read_exact(&mut b)?;
         Ok(b[0])
     }
 
     /// Variable-length integer; `keep_marker` for element ids. `None` for unknown sizes.
-    fn vint(&mut self, keep_marker: bool) -> io::Result<Option<u64>> {
+    pub(crate) fn vint(&mut self, keep_marker: bool) -> io::Result<Option<u64>> {
         let first = self.byte()?;
         let len = first.leading_zeros() as usize + 1;
         if len > 8 {
@@ -74,7 +85,7 @@ impl<R: Read + Seek> Reader<R> {
         })
     }
 
-    fn header(&mut self) -> io::Result<(u32, Option<u64>, u64)> {
+    pub(crate) fn header(&mut self) -> io::Result<(u32, Option<u64>, u64)> {
         let id = self.vint(true)?.ok_or_else(|| invalid("bad id"))?;
         let size = self.vint(false)?;
         let start = self.inner.stream_position()?;
@@ -85,7 +96,7 @@ impl<R: Read + Seek> Reader<R> {
         ))
     }
 
-    fn uint(&mut self, size: u64) -> io::Result<u64> {
+    pub(crate) fn uint(&mut self, size: u64) -> io::Result<u64> {
         if size > 8 {
             return Err(invalid("integer too long"));
         }
@@ -96,12 +107,26 @@ impl<R: Read + Seek> Reader<R> {
         Ok(value)
     }
 
-    fn seek(&mut self, pos: u64) -> io::Result<()> {
+    pub(crate) fn seek(&mut self, pos: u64) -> io::Result<()> {
         self.inner.seek(SeekFrom::Start(pos)).map(|_| ())
     }
 
+    /// Goes to the content of the file's segment; its start and end.
+    pub(crate) fn segment(&mut self) -> io::Result<(u64, u64)> {
+        let (id, size, start) = self.header()?;
+        if id != EBML {
+            return Err(invalid("not EBML"));
+        }
+        self.seek(start + size.ok_or_else(|| invalid("bad header"))?)?;
+        let (id, size, start) = self.header()?;
+        if id != SEGMENT {
+            return Err(invalid("no segment"));
+        }
+        Ok((start, size.map_or(u64::MAX, |s| start + s)))
+    }
+
     /// Calls `f` for each child element until `end`; `f` may leave the cursor anywhere.
-    fn children(
+    pub(crate) fn children(
         &mut self,
         end: u64,
         mut f: impl FnMut(&mut Self, u32, u64, u64) -> io::Result<bool>,
@@ -138,16 +163,7 @@ pub fn matroska_cues_in(source: impl Read + Seek) -> io::Result<Vec<SeekPoint>> 
     let mut r = Reader {
         inner: BufReader::new(source),
     };
-    let (id, size, start) = r.header()?;
-    if id != EBML {
-        return Err(invalid("not EBML"));
-    }
-    r.seek(start + size.ok_or_else(|| invalid("bad header"))?)?;
-    let (id, segment_size, segment) = r.header()?;
-    if id != SEGMENT {
-        return Err(invalid("no segment"));
-    }
-    let end = segment_size.map_or(u64::MAX, |s| segment + s);
+    let (segment, end) = r.segment()?;
     let (mut scale, mut video, mut inline) = (1_000_000u64, None, None);
     let mut seeks = Seeks::default();
     r.children(end, |r, id, size, start| {
@@ -351,7 +367,7 @@ pub fn seek_points(ffprobe: &Path, path: &Path) -> io::Result<Vec<SeekPoint>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const SAMPLE: &str = concat!(
@@ -387,7 +403,7 @@ mod tests {
     }
 
     /// An element with an 8-byte size, as a muxer may write it.
-    fn el(id: u32, payload: &[u8]) -> Vec<u8> {
+    pub(crate) fn el(id: u32, payload: &[u8]) -> Vec<u8> {
         let mut out: Vec<u8> = id
             .to_be_bytes()
             .into_iter()

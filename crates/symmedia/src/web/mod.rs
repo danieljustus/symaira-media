@@ -248,6 +248,7 @@ fn texts_json(lang: Lang) -> String {
         "folder_empty": t.folder_empty,
         "player_loading": t.player_loading,
         "reader_loading": t.reader_loading,
+        "subtitles_off": t.subtitles_off,
         "languages": pages::language_map(lang),
         "modes": {
             "direct": t.mode_direct,

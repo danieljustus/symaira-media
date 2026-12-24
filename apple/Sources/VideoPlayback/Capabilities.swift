@@ -18,13 +18,15 @@ public extension DeviceCapabilities {
 
     /// Same, with HDR decided by the caller (`s1b-probe --sdr` measures the tone-mapped path).
     static func current(hdr: Bool) -> DeviceCapabilities {
-        DeviceCapabilities(
+        var device = DeviceCapabilities(
             containers: ["mp4", "mov"],
             video: ["h264", "hevc"],
             audio: ["aac", "ac3", "eac3", "mp3", "alac"],
             hls: true,
             hdr: hdr
         )
+        device.subtitles = .all
+        return device
     }
 
     @MainActor

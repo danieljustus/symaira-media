@@ -22,9 +22,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use symmedia_domain::permissions::{Permission, PermissionSet};
 use symmedia_domain::playback::{
-    self as decision, Capabilities, FileInfo, Mode, Policy, SeekPoint, Segment, Stereo, StreamInfo,
-    StreamKind as DecisionKind, Variant,
+    self as decision, Capabilities, FileInfo, Mode, Policy, Renditions, SeekPoint, Segment, Stereo,
+    StreamInfo, StreamKind as DecisionKind, Variant,
 };
+use symmedia_domain::subtitles::Wanted;
 
 use crate::access::SessionToken;
 use crate::accounts::Caller;
@@ -35,6 +36,7 @@ use crate::library::library_scope;
 use crate::probe::{Stream, StreamKind};
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
+use crate::subtitles::{self, Choice, Part};
 
 /// A playback counts as running while its player fetched something within this window.
 pub const ACTIVE_SECS: i64 = 120;
@@ -613,7 +615,7 @@ fn language_variants(code: &str) -> Vec<String> {
     out
 }
 
-fn file_info(file: &PlayableFile) -> FileInfo {
+fn file_info(file: &PlayableFile, subtitles_beside: bool) -> FileInfo {
     FileInfo {
         container: file.container.clone(),
         streams: file
@@ -636,6 +638,7 @@ fn file_info(file: &PlayableFile) -> FileInfo {
             .collect(),
         duration: file.duration,
         size: file.size,
+        subtitles_beside,
     }
 }
 
@@ -723,7 +726,11 @@ pub(crate) async fn start_playback(
         remote,
         encoder_available: transcoding.encoder.is_some(),
     };
-    let info = file_info(&file);
+    let wanted = body.capabilities.subtitles;
+    let info = file_info(
+        &file,
+        wanted != Wanted::None && subtitles::has_beside(&file.path),
+    );
     let chosen = decision::decide(&info, &body.capabilities, &preferred, &policy).map_err(|r| {
         ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -738,7 +745,7 @@ pub(crate) async fn start_playback(
         _ => None,
     };
     let token = auth::new_token().map_err(ApiError::internal)?;
-    let (resume, markers, next) = state.with_store(|s| -> Result<_, ApiError> {
+    let (play, resume, markers, next) = state.with_store(|s| -> Result<_, ApiError> {
         if let Some(limit) = limit {
             let running = s
                 .active_mode(chosen.mode, &session_hash, now)
@@ -752,17 +759,18 @@ pub(crate) async fn start_playback(
                 .with_details(json!({ "mode": chosen.mode, "limit": limit })));
             }
         }
-        s.create_play(&NewPlay {
-            token: &token,
-            session_hash: &session_hash,
-            account_id: caller.account.id,
-            profile_id: caller.profile,
-            file_id: file.id,
-            watch_session_id: body.watch_session_id,
-            decision: &chosen,
-            remote,
-        })
-        .map_err(ApiError::internal)?;
+        let play = s
+            .create_play(&NewPlay {
+                token: &token,
+                session_hash: &session_hash,
+                account_id: caller.account.id,
+                profile_id: caller.profile,
+                file_id: file.id,
+                watch_session_id: body.watch_session_id,
+                decision: &chosen,
+                remote,
+            })
+            .map_err(ApiError::internal)?;
         let resume = match caller.profile {
             Some(p) => s
                 .progress_for_files(p, &[file.id])
@@ -780,14 +788,19 @@ pub(crate) async fn start_playback(
         let next = s
             .next_episode(file.id, effective)
             .map_err(ApiError::internal)?;
-        Ok((resume, markers, next))
+        Ok((play, resume, markers, next))
     })??;
-    let base = format!("/api/v1/stream/{token}");
-    let url = if chosen.mode == Mode::Direct {
-        format!("{base}/file")
-    } else {
-        format!("{base}/master.m3u8")
+    let subtitles = match wanted {
+        Wanted::None => Renditions::default(),
+        _ => subtitle_choice(&state, play, chosen.audio, caller.profile, &file)
+            .await?
+            .listed(wanted),
     };
+    let name = match chosen.mode {
+        Mode::Direct => "file",
+        _ => master_name(wanted),
+    };
+    let url = format!("/api/v1/stream/{token}/{name}");
     let audio_tracks: Vec<Value> = file
         .streams
         .iter()
@@ -804,6 +817,8 @@ pub(crate) async fn start_playback(
             "duration": file.duration,
             "audio_stream": chosen.audio,
             "audio_tracks": audio_tracks,
+            "subtitles": subtitles.subtitles,
+            "subtitle": subtitles.initial,
             "resume": resume,
             "remote": remote,
             "markers": markers,
@@ -916,6 +931,18 @@ pub(crate) async fn continue_watching(
     Ok(api::ok(json!({ "items": items, "books": books })))
 }
 
+const MASTERS: [Wanted; 4] = [Wanted::None, Wanted::Own, Wanted::All, Wanted::Apart];
+
+/// The master playlist by the subtitles it lists, so its address alone says so.
+fn master_name(wanted: Wanted) -> &'static str {
+    match wanted {
+        Wanted::None => "master.m3u8",
+        Wanted::Own => "master-own.m3u8",
+        Wanted::All => "master-all.m3u8",
+        Wanted::Apart => "master-apart.m3u8",
+    }
+}
+
 /// Everything below `/api/v1/stream/{token}/`: checked on every request, so a locked account or a
 /// removed library stops the stream with the next segment (R53).
 pub(crate) async fn stream(
@@ -924,7 +951,7 @@ pub(crate) async fn stream(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let now = auth::now();
-    let (play, file) = state.with_store(|s| -> Result<_, ApiError> {
+    let (play, file, profile) = state.with_store(|s| -> Result<_, ApiError> {
         let play = s
             .play_by_token(&token)
             .map_err(ApiError::internal)?
@@ -941,15 +968,29 @@ pub(crate) async fn stream(
             .map_err(ApiError::internal)?
             .ok_or_else(ApiError::forbidden)?;
         s.touch_play(play.id).map_err(ApiError::internal)?;
-        Ok((play, file))
+        Ok((play, file, caller.profile))
     })??;
+    if let Some((track, part)) = subtitles::address(&name) {
+        let choice = subtitle_choice(&state, play.id, play.audio_stream, profile, &file).await?;
+        return subtitle_part(&state, &file, &play, &choice, track, part).await;
+    }
     match name.as_str() {
         "file" if play.mode == Mode::Direct => direct(&state, &file, &headers).await,
-        "master.m3u8" if play.mode != Mode::Direct => {
+        master
+            if play.mode != Mode::Direct
+                && let Some(wanted) = MASTERS.into_iter().find(|w| master_name(*w) == master) =>
+        {
             let segments = segments(&state, &file).await?;
+            let listed = match wanted {
+                Wanted::None => Renditions::default(),
+                wanted => subtitle_choice(&state, play.id, play.audio_stream, profile, &file)
+                    .await?
+                    .listed(wanted),
+            };
             Ok(playlist(decision::master_playlist(
                 &variant(&file, &play, &segments),
                 "media.m3u8",
+                &listed,
             )))
         }
         "media.m3u8" if play.mode != Mode::Direct => {
@@ -1010,7 +1051,101 @@ fn bytes(content_type: &'static str, data: Vec<u8>) -> Response {
     response
 }
 
+/// The subtitles of a playback, looked up once: at its start, or after a restart of the server
+/// with the first request.
+async fn subtitle_choice(
+    state: &AppState,
+    play: i64,
+    audio: Option<u32>,
+    profile: Option<i64>,
+    file: &PlayableFile,
+) -> Result<Arc<Choice>, ApiError> {
+    let cell = entry(&state.rendered().subtitles, play, LANES_KEEP);
+    cell.get_or_try_init(|| async {
+        let (server, mut known) = state
+            .with_store(|s| -> Result<_, StoreError> {
+                let known = match profile {
+                    Some(p) => s.profile_languages(p)?,
+                    None => Vec::new(),
+                };
+                Ok((s.language()?, known))
+            })?
+            .map_err(ApiError::internal)?;
+        let german = server == "de";
+        if known.is_empty() {
+            known.push(server);
+        }
+        let (file, audio) = (
+            file.clone(),
+            audio
+                .and_then(|i| file.streams.iter().find(|s| s.index == i))
+                .and_then(|s| s.language.clone()),
+        );
+        tokio::task::spawn_blocking(move || {
+            let found = subtitles::find(&file, german);
+            Arc::new(Choice::new(found, audio.as_deref(), &known))
+        })
+        .await
+        .map_err(ApiError::internal)
+    })
+    .await
+    .cloned()
+}
+
+/// Playlist or text of one subtitle track. Text that cannot be read is an empty segment: the
+/// picture goes on without it.
+async fn subtitle_part(
+    state: &AppState,
+    file: &PlayableFile,
+    play: &PlayRow,
+    choice: &Choice,
+    track: u32,
+    part: Part,
+) -> Result<Response, ApiError> {
+    let subtitle = choice
+        .found
+        .iter()
+        .find(|s| s.track.id == track)
+        .cloned()
+        .ok_or_else(ApiError::not_found)?;
+    let ffmpeg = state.transcoding().ffmpeg.clone();
+    let source = file.clone();
+    let read = match part {
+        Part::Playlist if play.mode != Mode::Direct => {
+            let segments = segments(state, file).await?;
+            return Ok(playlist(decision::subtitle_playlist(&segments, track)));
+        }
+        Part::Segment(index) if play.mode != Mode::Direct => {
+            let (points, segments) = seek_plan(state, file).await?;
+            if index >= segments.len() {
+                return Err(ApiError::not_found());
+            }
+            tokio::task::spawn_blocking(move || {
+                subtitles::segment(&source, &subtitle, &points, &segments, index, &ffmpeg)
+            })
+        }
+        Part::Whole if play.mode == Mode::Direct => {
+            tokio::task::spawn_blocking(move || subtitles::whole(&source, &subtitle, &ffmpeg))
+        }
+        _ => return Err(ApiError::not_found()),
+    };
+    let text = read.await.map_err(ApiError::internal)?.unwrap_or_else(|e| {
+        let _ = symaira_core_log::default_logger()
+            .warn(format!("subtitle {track} of file {}: {e}", file.id));
+        "WEBVTT\n".to_owned()
+    });
+    Ok(bytes("text/vtt; charset=utf-8", text.into_bytes()))
+}
+
 async fn segments(state: &AppState, file: &PlayableFile) -> Result<Vec<Segment>, ApiError> {
+    seek_plan(state, file).await.map(|(_, segments)| segments)
+}
+
+/// The seekable places of a file and the segments cut at them.
+async fn seek_plan(
+    state: &AppState,
+    file: &PlayableFile,
+) -> Result<(Vec<SeekPoint>, Vec<Segment>), ApiError> {
     let cached = state
         .with_store(|s| s.cached_seek_points(file))?
         .map_err(ApiError::internal)?;
@@ -1042,7 +1177,8 @@ async fn segments(state: &AppState, file: &PlayableFile) -> Result<Vec<Segment>,
             points
         }
     };
-    Ok(decision::plan_segments(&points, file.duration, file.size))
+    let segments = decision::plan_segments(&points, file.duration, file.size);
+    Ok((points, segments))
 }
 
 fn variant(file: &PlayableFile, play: &PlayRow, segments: &[Segment]) -> Variant {
@@ -1406,7 +1542,11 @@ pub fn split_fmp4(data: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
 }
 
 /// Runs ffmpeg and returns its output; kills it when `cancel` turns true (issue #46).
-fn run_ffmpeg(ffmpeg: &Path, args: &[String], cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+pub(crate) fn run_ffmpeg(
+    ffmpeg: &Path,
+    args: &[String],
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
     let mut child = Command::new(ffmpeg)
         .args(args)
         .stdin(Stdio::null())
@@ -1498,7 +1638,11 @@ type Cut = Arc<(Vec<u8>, Vec<u8>)>;
 pub struct Rendered {
     cells: Mutex<VecDeque<((i64, usize), CutCell)>>,
     lanes: Mutex<VecDeque<(i64, Lane)>>,
+    /// Subtitles by playback, so a segment does not look for them again.
+    subtitles: Mutex<VecDeque<(i64, ChoiceCell)>>,
 }
+
+type ChoiceCell = Arc<tokio::sync::OnceCell<Arc<Choice>>>;
 
 type CutCell = Arc<tokio::sync::OnceCell<Cut>>;
 type Lane = Arc<LaneQueue>;
@@ -1972,6 +2116,11 @@ mod flow {
         let film = media.path().join("Film (2020)");
         std::fs::create_dir_all(&film).unwrap();
         std::fs::copy(SAMPLE, film.join("Film.mkv")).unwrap();
+        std::fs::write(
+            film.join("Film.de.srt"),
+            "1\n00:00:05,000 --> 00:00:07,000\nGrüße\n",
+        )
+        .unwrap();
         let (_, created) = call(&app, "POST", "/api/v1/libraries", &owner,
             json!({"name": "Filme", "kind": "movie", "path": media.path(), "preferred_languages": ["ger"]})).await;
         let library = created["id"].as_i64().unwrap();
@@ -2016,6 +2165,11 @@ mod flow {
             .unwrap()
             .trim_end_matches("master.m3u8")
             .to_owned();
+        assert_eq!(
+            (&play["subtitles"], &play["subtitle"]),
+            (&json!([]), &json!(null)),
+            "a device that does not ask gets no subtitles"
+        );
 
         let (status, master, kind) = get_bytes(&app, &format!("{base}master.m3u8")).await;
         assert_eq!(
@@ -2052,6 +2206,63 @@ mod flow {
         }
         let (status, _, _) = get_bytes(&app, &format!("{base}2.m4s")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // The subtitle file beside the film (R12): offered to devices that ask for subtitles, cut
+        // like the video, and not on by itself.
+        assert!(!master.contains("EXT-X-MEDIA"), "{master}");
+        let (_, play) = call(
+            &app,
+            "POST",
+            "/api/v1/playback",
+            &owner,
+            json!({"file_id": file, "capabilities": {"video": ["h264"], "audio": ["aac"], "subtitles": "all"}}),
+        )
+        .await;
+        let url = play["url"].as_str().unwrap();
+        assert!(url.ends_with("/master-all.m3u8"), "{url}");
+        let base = url.trim_end_matches("master-all.m3u8").to_owned();
+        let (_, master, _) = get_bytes(&app, url).await;
+        let master = String::from_utf8(master).unwrap();
+        assert_eq!(
+            play["subtitles"],
+            json!([{"id": 1000, "language": "de", "name": "German", "forced": false, "sdh": false}])
+        );
+        assert_eq!(play["subtitle"], json!(null));
+        assert!(
+            master.contains("NAME=\"German\",LANGUAGE=\"de\",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI=\"s1000.m3u8\"")
+                && master.contains(",SUBTITLES=\"subs\"\n"),
+            "{master}"
+        );
+        let (_, list, _) = get_bytes(&app, &format!("{base}s1000.m3u8")).await;
+        let list = String::from_utf8(list).unwrap();
+        assert!(
+            list.contains("#EXTINF:6.000,\ns1000-0.vtt\n#EXTINF:4.021,\ns1000-1.vtt\n"),
+            "{list}"
+        );
+        for n in 0..2 {
+            let (status, text, kind) = get_bytes(&app, &format!("{base}s1000-{n}.vtt")).await;
+            assert_eq!(
+                (status, kind.as_str()),
+                (StatusCode::OK, "text/vtt; charset=utf-8")
+            );
+            let text = String::from_utf8(text).unwrap();
+            assert!(
+                text.starts_with("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000\n")
+                    && text.contains("00:00:05.000 --> 00:00:07.000\nGrüße"),
+                "segment {n}: {text}"
+            );
+        }
+        for missing in ["s1000-2.vtt", "s7.m3u8", "s7-0.vtt", "s1000.vtt"] {
+            let (status, _, _) = get_bytes(&app, &format!("{base}{missing}")).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+        }
+        // Text that is gone does not stop the picture.
+        std::fs::remove_file(film.join("Film.de.srt")).unwrap();
+        let (status, text, _) = get_bytes(&app, &format!("{base}s1000-0.vtt")).await;
+        assert_eq!(
+            (status, text.as_slice()),
+            (StatusCode::OK, b"WEBVTT\n".as_slice())
+        );
 
         // Progress and "continue watching" for the active profile (R11).
         let (status, _) = call(
@@ -2115,8 +2326,10 @@ mod flow {
         )
         .await;
         assert_eq!(status, StatusCode::NO_CONTENT);
-        let (status, _, _) = get_bytes(&app, &format!("{guest_base}1.m4s")).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        for name in ["1.m4s", "s1000.m3u8"] {
+            let (status, _, _) = get_bytes(&app, &format!("{guest_base}{name}")).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{name}");
+        }
 
         // Ending a playback is final.
         let token = again["playback"].as_str().unwrap();

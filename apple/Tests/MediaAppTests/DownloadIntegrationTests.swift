@@ -69,7 +69,14 @@ struct DownloadIntegrationTests {
         #expect(playable)
         let duration = try await asset.load(.duration).seconds
         #expect(abs(duration - (file.duration ?? 0)) < 2, "\(duration)")
-        if ext == "movpkg" { #expect(asset.assetCache?.isPlayableOffline == true) }
+        if ext == "movpkg" {
+            #expect(asset.assetCache?.isPlayableOffline == true)
+            // Every subtitle track of the package is here: the player stops at one that is not (R12).
+            let group = try #require(try await asset.loadMediaSelectionGroup(for: .legible))
+            let offline = asset.assetCache?.mediaSelectionOptions(in: group) ?? []
+            #expect(offline.map(\.extendedLanguageTag) == ["de", "en"], "the languages of the profile")
+            #expect(offline.count == group.options.count)
+        }
         // The server's playback slot is free again: a stream limit would not count it.
         #expect(item.playback == nil)
 

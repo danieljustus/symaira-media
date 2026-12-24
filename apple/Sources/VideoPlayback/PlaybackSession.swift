@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MediaAccessibility
 import Observation
 import SymmediaKit
 
@@ -155,6 +156,7 @@ public final class PlaybackSession {
             self.player = player
             try await waitUntilReady(item)
             selectedAudio = await selectAudio(item: item, language: language)
+            await selectSubtitles(item: item)
             observe(player: player, item: item)
             state = .ready
         } catch let error as APIError {
@@ -287,6 +289,21 @@ public final class PlaybackSession {
             item.select(option, in: group)
         }
         return item.currentMediaSelection.selectedMediaOption(in: group)?.locale?.language.languageCode?.identifier
+    }
+
+    /// What shows without being asked (R12) is the server's choice for the profile, the default
+    /// track of the playlist. The system would go by the languages of the device instead: a German
+    /// phone puts German subtitles under an English film for someone who knows both. Someone who
+    /// turned subtitles on or off in a player keeps that choice; off still shows forced ones.
+    private func selectSubtitles(item: AVPlayerItem) async {
+        let choice = MACaptionAppearanceGetDisplayType(.user)
+        guard choice != .alwaysOn, let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
+        // A file played as it is brings its own default, whoever set it.
+        let fromPlaylist = local.map { $0.url.pathExtension == "movpkg" } ?? (decision?.mode != "direct")
+        if !fromPlaylist, decision?.subtitle != nil { return }
+        let first = fromPlaylist ? group.defaultOption : nil
+        let wanted = choice == .automatic || first?.hasMediaCharacteristic(.containsOnlyForcedSubtitles) == true
+        item.select(wanted ? first : nil, in: group)
     }
 
     private func observe(player: AVPlayer, item: AVPlayerItem) {

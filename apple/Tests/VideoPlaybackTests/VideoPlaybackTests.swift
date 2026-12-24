@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 import SymmediaKit
@@ -126,6 +127,36 @@ struct PlaybackSessionTests {
         await session.stop()
     }
 
+    /// Subtitles inside a film and in a file beside it are offered and stand on the picture at
+    /// their second, also after a seek (R12). Their text names the second.
+    @Test(arguments: ["Big Buck Bunny", "Tears of Steel"])
+    func subtitlesShowAtTheirTime(name: String) async throws {
+        let service = try await service()
+        let session = PlaybackSession(service: service, file: try await file(name, service),
+                                      preferredLanguages: ["ger"], capabilities: .current)
+        await session.prepare()
+        #expect(session.state == .ready, "\(session.state)")
+        session.player?.isMuted = true
+        let item = try #require(session.item)
+        let group = try #require(try await item.asset.loadMediaSelectionGroup(for: .legible))
+        // German sound for a profile that knows German: nothing shows by itself.
+        #expect(item.currentMediaSelection.selectedMediaOption(in: group) == nil)
+        let german = try #require(group.options.first { $0.locale?.language.languageCode?.identifier == "de" })
+        item.select(german, in: group)
+        let shown = ShownTexts()
+        let output = AVPlayerItemLegibleOutput()
+        output.setDelegate(shown, queue: .main)
+        item.add(output)
+        await session.seek(to: 28.5)
+        session.play()
+        for _ in 0..<600 where session.currentPosition < 40 { try await Task.sleep(for: .milliseconds(20)) }
+        await session.stop()
+        let starts = shown.texts.compactMap { at, text in Double(text.split(separator: " ").dropFirst().first ?? "").map { (at, $0) } }
+        #expect(Set(starts.map(\.1)).isSuperset(of: [30, 34, 38]), "\(shown.texts)")
+        #expect(starts.allSatisfy { abs($0.0 - $0.1) <= 0.3 }, "\(starts)")
+        #expect(shown.texts.contains { $0.text.contains("Größe & Maß") })
+    }
+
     @Test func directFileForMP4() async throws {
         let service = try await service()
         let session = PlaybackSession(service: service, file: try await file("Sintel", service),
@@ -133,6 +164,20 @@ struct PlaybackSessionTests {
         await session.prepare()
         #expect(session.decision?.mode == "direct")
         #expect(session.state == .ready, "\(session.state)")
+        // The file marks its English subtitles as default; who knows English gets them on request.
+        let item = try #require(session.item)
+        let group = try #require(try await item.asset.loadMediaSelectionGroup(for: .legible))
+        #expect(!group.options.isEmpty && item.currentMediaSelection.selectedMediaOption(in: group) == nil)
         await session.stop()
+    }
+}
+
+/// The texts AVFoundation puts on the picture and when; called on the main queue only.
+private final class ShownTexts: NSObject, AVPlayerItemLegibleOutputPushDelegate, @unchecked Sendable {
+    var texts: [(at: Double, text: String)] = []
+
+    func legibleOutput(_ output: AVPlayerItemLegibleOutput, didOutputAttributedStrings strings: [NSAttributedString],
+                       nativeSampleBuffers: [Any], forItemTime itemTime: CMTime) {
+        texts += strings.map { (itemTime.seconds, $0.string) }
     }
 }

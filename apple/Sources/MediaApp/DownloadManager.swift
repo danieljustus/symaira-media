@@ -140,7 +140,9 @@ public final class DownloadManager {
         begin(item, detail: detail, service: service)
         do {
             let language = AudioLanguage.choose(preferred: languages, available: file.audioLanguages)
-            let decision = try await service.startPlayback(fileId: file.id, capabilities: .current, audioLanguage: language)
+            var device = DeviceCapabilities.current
+            device.subtitles = .own
+            let decision = try await service.startPlayback(fileId: file.id, capabilities: device, audioLanguage: language)
             update(id) { $0.playback = decision.playback }
             let url = try service.streamURL(for: decision)
             let ext = decision.mode == "direct" ? OfflineItem.fileExtension(container: file.container, kind: .video) : "movpkg"
@@ -149,12 +151,27 @@ public final class DownloadManager {
             if decision.mode == "direct" {
                 task = fileSession.downloadTask(with: url)
             } else {
-                let configuration = AVAssetDownloadConfiguration(asset: AVURLAsset(url: url), title: label(of: item))
+                let asset = AVURLAsset(url: url)
+                let configuration = AVAssetDownloadConfiguration(asset: asset, title: label(of: item))
+                let selections = await Self.subtitles(of: asset)
+                if !selections.isEmpty { configuration.primaryContentConfiguration.mediaSelections = selections }
                 task = streamSession.makeAssetDownloadTask(downloadConfiguration: configuration)
             }
             start(task, tag: tag)
         } catch {
             fail(id, error: error)
+        }
+    }
+
+    /// Every subtitle track the stream lists, each with its sound: the player may pick any of
+    /// them, and one that is missing here stops the film (it would come from the server).
+    private static func subtitles(of asset: AVURLAsset) async -> [AVMediaSelection] {
+        guard let group = try? await asset.loadMediaSelectionGroup(for: .legible),
+              let first = try? await asset.load(.preferredMediaSelection) else { return [] }
+        return group.options.compactMap { option in
+            let selection = first.mutableCopy() as? AVMutableMediaSelection
+            selection?.select(option, in: group)
+            return selection
         }
     }
 

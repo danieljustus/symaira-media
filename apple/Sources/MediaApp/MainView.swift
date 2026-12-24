@@ -833,7 +833,7 @@ struct TitlePage: View {
         let texts = [detail.title.kind == .book ? nil : detail.title.year.map(String.init),
                      detail.title.kind == .movie ? file?.duration.map(Format.duration) : nil].compactMap { $0 }
         let badges = [detail.age.map { String(format: L("from age %d"), $0) }, TitleFormat.quality(file),
-                      (file?.streams.contains { $0.kind == "subtitle" } ?? false) ? L("Subtitles") : nil].compactMap { $0 }
+                      (file?.streams.contains(where: \.isTextSubtitle) ?? false) ? L("Subtitles") : nil].compactMap { $0 }
         if !texts.isEmpty || !scores.isEmpty || !badges.isEmpty {
             let text = Text(texts.joined(separator: " · ")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
             // Wraps in the last variant, which is taken when nothing fits (#64); the others keep

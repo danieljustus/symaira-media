@@ -252,6 +252,114 @@ const OFFERED: &[&str] = &[
     "ur", "vi", "zh",
 ];
 
+/// ISO 639-2 codes media files use, both variants where two exist, with the ISO 639-1 code.
+const THREE_LETTERS: &[(&str, &str)] = &[
+    ("afr", "af"),
+    ("alb", "sq"),
+    ("ara", "ar"),
+    ("arm", "hy"),
+    ("aze", "az"),
+    ("baq", "eu"),
+    ("bel", "be"),
+    ("ben", "bn"),
+    ("bos", "bs"),
+    ("bul", "bg"),
+    ("cat", "ca"),
+    ("ces", "cs"),
+    ("chi", "zh"),
+    ("cze", "cs"),
+    ("dan", "da"),
+    ("deu", "de"),
+    ("dut", "nl"),
+    ("ell", "el"),
+    ("eng", "en"),
+    ("est", "et"),
+    ("eus", "eu"),
+    ("fas", "fa"),
+    ("fil", "tl"),
+    ("fin", "fi"),
+    ("fra", "fr"),
+    ("fre", "fr"),
+    ("geo", "ka"),
+    ("ger", "de"),
+    ("gle", "ga"),
+    ("glg", "gl"),
+    ("gre", "el"),
+    ("heb", "he"),
+    ("hin", "hi"),
+    ("hrv", "hr"),
+    ("hun", "hu"),
+    ("hye", "hy"),
+    ("ice", "is"),
+    ("ind", "id"),
+    ("isl", "is"),
+    ("ita", "it"),
+    ("jpn", "ja"),
+    ("kan", "kn"),
+    ("kat", "ka"),
+    ("kaz", "kk"),
+    ("khm", "km"),
+    ("kor", "ko"),
+    ("kur", "ku"),
+    ("lao", "lo"),
+    ("lat", "la"),
+    ("lav", "lv"),
+    ("lit", "lt"),
+    ("mac", "mk"),
+    ("mal", "ml"),
+    ("mar", "mr"),
+    ("may", "ms"),
+    ("mkd", "mk"),
+    ("mon", "mn"),
+    ("msa", "ms"),
+    ("nld", "nl"),
+    ("nob", "nb"),
+    ("nor", "no"),
+    ("per", "fa"),
+    ("pol", "pl"),
+    ("por", "pt"),
+    ("ron", "ro"),
+    ("rum", "ro"),
+    ("rus", "ru"),
+    ("slk", "sk"),
+    ("slo", "sk"),
+    ("slv", "sl"),
+    ("spa", "es"),
+    ("sqi", "sq"),
+    ("srp", "sr"),
+    ("swe", "sv"),
+    ("tam", "ta"),
+    ("tel", "te"),
+    ("tgl", "tl"),
+    ("tha", "th"),
+    ("tur", "tr"),
+    ("ukr", "uk"),
+    ("urd", "ur"),
+    ("vie", "vi"),
+    ("zho", "zh"),
+];
+
+/// A language as media files and their names write it (`ger`, `de`, `pt-BR`, `en_US`) as a
+/// BCP 47 tag; an unknown code stays, `und` and anything that is no code is `None`.
+pub fn tag(input: &str) -> Option<String> {
+    let (primary, rest) = input.split_once(['-', '_']).unwrap_or((input, ""));
+    let primary = primary.to_ascii_lowercase();
+    let is_code = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric());
+    if primary == "und" || !(2..=3).contains(&primary.len()) || !is_code(&primary) {
+        return None;
+    }
+    let short = THREE_LETTERS
+        .iter()
+        .find(|(three, _)| *three == primary)
+        .map_or(primary.as_str(), |(_, two)| two);
+    let region = rest.replace('_', "-");
+    Some(if region.is_empty() || !region.split('-').all(is_code) {
+        short.to_owned()
+    } else {
+        format!("{short}-{region}")
+    })
+}
+
 /// The stored form of an ISO 639-1 code, if it is one.
 pub fn code(input: &str) -> Option<&'static str> {
     LANGUAGES
@@ -313,6 +421,22 @@ mod tests {
         assert_eq!(offered(true).len(), OFFERED.len(), "each has a name");
         for (variety, _) in VARIETIES {
             assert!(code(variety).is_some(), "{variety}");
+        }
+        for (three, two) in THREE_LETTERS {
+            assert!(code(two).is_some(), "{three}");
+        }
+        for (written, expected) in [
+            ("ger", Some("de")),
+            ("DEU", Some("de")),
+            ("en_US", Some("en-US")),
+            ("por-BR", Some("pt-BR")),
+            ("zh-Hans", Some("zh-Hans")),
+            ("gsw", Some("gsw")),
+            ("und", None),
+            ("", None),
+            ("e\"", None),
+        ] {
+            assert_eq!(tag(written).as_deref(), expected, "{written}");
         }
     }
 }

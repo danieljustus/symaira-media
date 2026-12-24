@@ -8,4 +8,5 @@ pub mod permissions;
 pub mod playback;
 pub mod release;
 pub mod retention;
+pub mod subtitles;
 pub mod totp;
