@@ -45,6 +45,11 @@ const BLOCK: usize = 256 << 10;
 const MAIN_SHARE: f64 = 0.5;
 
 /// Streams of this server: the loopback service and the sources built so far.
+/// A panicking worker must not poison a lock and take every later call down with it.
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 #[derive(Default)]
 pub struct Hub {
     service: Mutex<Option<(u16, String)>>,
@@ -98,7 +103,7 @@ impl Source {
     }
 
     fn handle(&self, state: &AppState, volume: usize) -> io::Result<Arc<File>> {
-        let mut handles = self.handles.lock().unwrap_or_else(|p| p.into_inner());
+        let mut handles = lock(&self.handles);
         if let Some(h) = handles.get(&volume) {
             return Ok(h.clone());
         }
@@ -300,11 +305,7 @@ fn job_of(state: &AppState, download_id: i64) -> Option<i64> {
 impl Hub {
     /// Why the download's film did not become playable, if preparing it failed in this run.
     pub fn failure(&self, download_id: i64) -> Option<String> {
-        self.failures
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(&download_id)
-            .cloned()
+        lock(&self.failures).get(&download_id).cloned()
     }
 
     /// The film of a download, built on first use (blocking: it may wait for first articles).
@@ -322,7 +323,7 @@ impl Hub {
     }
 
     fn lock_sources(&self) -> std::sync::MutexGuard<'_, HashMap<i64, Arc<Source>>> {
-        self.sources.lock().unwrap_or_else(|p| p.into_inner())
+        lock(&self.sources)
     }
 
     /// Forgets the sources of downloads that no longer stream (their handles close).
@@ -332,7 +333,7 @@ impl Hub {
 
     /// URL ffmpeg and ffprobe read a download's film from; starts the service on first use.
     pub fn url(&self, state: &AppState, download_id: i64) -> io::Result<String> {
-        let mut service = self.service.lock().unwrap_or_else(|p| p.into_inner());
+        let mut service = lock(&self.service);
         if service.is_none() {
             *service = Some(serve(state)?);
         }
@@ -482,13 +483,7 @@ pub fn consider(state: &AppState, d: &Download, kind: ClientKind) {
 /// Prepares a download's film once per server run, in its own thread; "watch now" calls it
 /// right after the hand-over instead of waiting for the next download poll.
 pub fn start(state: &AppState, download_id: i64, wanted: i64) {
-    if !state
-        .streams()
-        .considered
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .insert(download_id)
-    {
+    if !lock(&state.streams().considered).insert(download_id) {
         return;
     }
     let (state, id) = (state.clone(), download_id);
@@ -507,12 +502,7 @@ pub fn start(state: &AppState, download_id: i64, wanted: i64) {
                     let _ = log.info(format!(
                         "download {id}: not playable before the import: {e}"
                     ));
-                    state
-                        .streams()
-                        .failures
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .insert(id, e);
+                    lock(&state.streams().failures).insert(id, e);
                 }
             }
         });

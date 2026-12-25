@@ -643,13 +643,7 @@ impl<'a> Client<'a> {
             }
             let message = self.redact(&error_text(&value, "the source refused the request"));
             if is_rate_limit_json(&value) {
-                let reason = format!("rate_limited ({message})");
-                self.rate_limited = true;
-                let now = auth::now();
-                let until = now + RATE_LIMIT_PAUSE;
-                let _ = self
-                    .state
-                    .with_store(|s| s.pause_eapi_source(self.source.id, until, &reason));
+                let reason = self.rate_limit_pause(&reply, &message);
                 return Err((reason, false));
             }
             if attempt == 0 && is_auth_error(&message) {
@@ -2310,5 +2304,52 @@ mod tests {
             0,
             "contentAvailable:false domains must never be contacted"
         );
+    }
+
+    /// A rate limit during a search (not only at sign-in) pauses the source once, records the
+    /// outcome and honours Retry-After through the same helper as the login path.
+    #[test]
+    fn a_rate_limit_during_search_pauses_the_source_once() {
+        let searches = Arc::new(AtomicUsize::new(0));
+        let searches_srv = searches.clone();
+        let base = serve(move |r| match (r.method.as_str(), r.path.as_str()) {
+            ("POST", "/eapi/user/login") => login_reply(),
+            ("POST", "/eapi/book/search") => {
+                searches_srv.fetch_add(1, Ordering::SeqCst);
+                let mut reply = json_reply(r#"{"success":0,"error":"Too many requests"}"#);
+                reply.1.push(("retry-after".into(), "120".into()));
+                reply
+            }
+            _ => (404, Vec::new(), Vec::new()),
+        });
+        let (_dir, state, source_id) = book_setup(&base);
+        let mut client = client(&state, &base);
+        let err = client.search("Kafka", "epub").unwrap_err();
+        assert!(err.starts_with("rate_limited"), "{err}");
+        assert_eq!(searches.load(Ordering::SeqCst), 1, "no retry loop");
+        let row = state
+            .with_store(|s| s.eapi_source(source_id))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let now = crate::auth::now();
+        let until = row.paused_until.expect("the source is paused");
+        assert!((until - now).abs() <= 120, "Retry-After honoured: {row:?}");
+        assert!(
+            row.pause_reason
+                .as_deref()
+                .unwrap_or("")
+                .contains("rate_limited")
+        );
+        assert!(
+            row.last_error
+                .as_deref()
+                .unwrap_or("")
+                .contains("rate_limited"),
+            "the refusal is recorded for the services page"
+        );
+        // While the cooldown runs, a fresh sign-in stays closed without another request.
+        assert!(client.login().is_err());
+        assert_eq!(searches.load(Ordering::SeqCst), 1);
     }
 }
