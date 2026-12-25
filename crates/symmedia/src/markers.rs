@@ -14,7 +14,6 @@
 //! through the titles one after the other, so the analysis never takes more than one worker.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -599,11 +598,7 @@ pub fn ffmpeg_decode(
     // The answer is raw PCM of the requested length; anything more belongs to a broken file.
     let limit = (len.max(0.0) as u64 * u64::from(RATE) * 2) + (1 << 16);
     let reader = std::thread::spawn(move || crate::playback::bounded_read(out, limit));
-    let err_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = err.take(64 << 10).read_to_end(&mut buf);
-        buf
-    });
+    let err_reader = std::thread::spawn(move || crate::playback::error_text(err));
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
@@ -623,7 +618,7 @@ pub fn ffmpeg_decode(
         .ok_or("more audio than asked for")?;
     let stderr = err_reader.join().unwrap_or_default();
     if !status.success() {
-        return Err(String::from_utf8_lossy(&stderr).trim().to_owned());
+        return Err(stderr);
     }
     Ok(bytes
         .as_chunks::<2>()

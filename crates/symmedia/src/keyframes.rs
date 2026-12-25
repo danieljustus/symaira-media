@@ -515,8 +515,6 @@ fn mp4_points(moov: &[u8]) -> Result<Vec<SeekPoint>, String> {
 /// Largest packet listing read from ffprobe: two hours of video are a few megabytes. A crafted
 /// index can list millions of packets; only the keyframes are kept, never the whole listing.
 const MAX_PACKET_SCAN: u64 = 64 << 20;
-/// Largest ffprobe error text read back.
-const MAX_PROBE_ERRORS: u64 = 64 << 10;
 
 /// Keyframes from ffprobe's packet lines, streaming: the listing itself is never collected.
 fn packet_points(source: impl Read, limit: u64) -> io::Result<Vec<SeekPoint>> {
@@ -569,21 +567,13 @@ pub fn ffprobe_keyframes(ffprobe: &Path, path: &Path) -> io::Result<Vec<SeekPoin
     let stdout = child.stdout.take().ok_or_else(|| invalid("no stdout"))?;
     let stderr = child.stderr.take().ok_or_else(|| invalid("no stderr"))?;
     let reader = std::thread::spawn(move || packet_points(stdout, MAX_PACKET_SCAN));
-    let errors = std::thread::spawn(move || {
-        let mut out = String::new();
-        let _ = stderr.take(MAX_PROBE_ERRORS).read_to_string(&mut out);
-        out
-    });
+    let errors = std::thread::spawn(move || crate::playback::error_text(stderr));
     let status = child.wait()?;
     let points = reader
         .join()
         .map_err(|_| invalid("packet reader panicked"))??;
     if !status.success() {
-        return Err(io::Error::other(
-            String::from_utf8_lossy(errors.join().unwrap_or_default().as_bytes())
-                .trim()
-                .to_owned(),
-        ));
+        return Err(io::Error::other(errors.join().unwrap_or_default()));
     }
     Ok(points)
 }

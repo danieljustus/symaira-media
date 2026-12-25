@@ -1821,6 +1821,18 @@ pub(crate) fn bounded_read(source: impl Read, limit: u64) -> std::io::Result<Opt
     Ok((n as u64 <= limit).then_some(out))
 }
 
+/// The beginning of a tool's error text. The rest is read and thrown away: closing the pipe
+/// early kills ffprobe, and a damaged file with many complaints would count as unreadable.
+pub(crate) fn error_text(mut source: impl Read) -> String {
+    let mut out = Vec::new();
+    let _ = source
+        .by_ref()
+        .take(MAX_FFMPEG_ERRORS)
+        .read_to_end(&mut out);
+    let _ = std::io::copy(&mut source, &mut std::io::sink());
+    String::from_utf8_lossy(&out).trim().to_owned()
+}
+
 /// Runs ffmpeg and returns at most `max_bytes` of its output; kills it when `cancel` turns true
 /// (issue #46). More output is an error, not a reason to allocate more memory.
 pub(crate) fn run_ffmpeg(
@@ -1839,11 +1851,7 @@ pub(crate) fn run_ffmpeg(
     let stdout = child.stdout.take().ok_or("no stdout")?;
     let stderr = child.stderr.take().ok_or("no stderr")?;
     let reader = std::thread::spawn(move || bounded_read(stdout, max_bytes));
-    let errors = std::thread::spawn(move || {
-        let mut out = String::new();
-        let _ = stderr.take(MAX_FFMPEG_ERRORS).read_to_string(&mut out);
-        out
-    });
+    let errors = std::thread::spawn(move || error_text(stderr));
     let deadline = Instant::now() + SEGMENT_TIMEOUT;
     let status = loop {
         match child.try_wait().map_err(|e| e.to_string())? {
@@ -1868,7 +1876,7 @@ pub(crate) fn run_ffmpeg(
         .ok_or_else(|| format!("ffmpeg's output is larger than {max_bytes} bytes"))?;
     let message = errors.join().unwrap_or_default();
     if !status.success() {
-        return Err(format!("ffmpeg failed: {}", message.trim()));
+        return Err(format!("ffmpeg failed: {message}"));
     }
     Ok(out)
 }

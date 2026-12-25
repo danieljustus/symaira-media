@@ -260,12 +260,9 @@ pub fn run_with_timeout(
     file: &Path,
     timeout: std::time::Duration,
 ) -> Result<Probe, ProbeError> {
-    use std::io::Read;
     /// A file's stream and chapter list is kilobytes; a crafted file with thousands of streams
     /// must not turn the answer into an unbounded allocation.
     const MAX_PROBE: u64 = 16 << 20;
-    /// Error text is short; a chatty probe must not fill the pipe or the memory either.
-    const MAX_ERRORS: u64 = 64 << 10;
     let mut child = Command::new(ffprobe)
         .args([
             "-v",
@@ -286,11 +283,7 @@ pub fn run_with_timeout(
     let out = child.stdout.take().expect("piped");
     let err = child.stderr.take().expect("piped");
     let out_reader = std::thread::spawn(move || crate::playback::bounded_read(out, MAX_PROBE));
-    let err_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = err.take(MAX_ERRORS).read_to_end(&mut buf);
-        buf
-    });
+    let err_reader = std::thread::spawn(move || crate::playback::error_text(err));
     let started = std::time::Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().map_err(ProbeError::Spawn)? {
@@ -306,24 +299,20 @@ pub fn run_with_timeout(
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
-    let output = std::process::Output {
-        status,
-        stdout: out_reader
-            .join()
-            .unwrap_or(Ok(None))
-            .map_err(ProbeError::Spawn)?
-            .ok_or_else(|| ProbeError::Failed("ffprobe's answer is too large".into()))?,
-        stderr: err_reader.join().unwrap_or_default(),
-    };
-    if !output.status.success() {
-        let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let answer = out_reader
+        .join()
+        .unwrap_or(Ok(None))
+        .map_err(ProbeError::Spawn)?
+        .ok_or_else(|| ProbeError::Failed("ffprobe's answer is too large".into()))?;
+    if !status.success() {
+        let message = err_reader.join().unwrap_or_default();
         return Err(ProbeError::Failed(if message.is_empty() {
-            format!("exit status {}", output.status)
+            format!("exit status {status}")
         } else {
             message
         }));
     }
-    parse(&output.stdout)
+    parse(&answer)
 }
 
 #[cfg(test)]
@@ -350,6 +339,42 @@ mod tests {
             "{result:?}"
         );
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// ffprobe dies when nobody reads its complaints: a damaged file with many of them must still
+    /// be read, by the file probe and by the packet scan.
+    #[cfg(unix)]
+    #[test]
+    fn many_complaints_do_not_make_a_file_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("ffprobe");
+        // 200 KB of errors from the shell itself, then the answer; a closed pipe ends the shell.
+        let noisy = |answer: &str| {
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\ni=0\nwhile [ $i -lt 2000 ]; do printf '%0100d\\n' 0 >&2; i=$((i+1)); \
+                     done\nprintf '%s\\n' '{answer}'\n"
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        noisy(std::str::from_utf8(SAMPLE).unwrap().trim());
+        let result = run_with_timeout(
+            &script,
+            Path::new("x.mkv"),
+            std::time::Duration::from_secs(20),
+        );
+        assert_eq!(
+            result.unwrap().container.as_deref(),
+            Some("matroska,webm"),
+            "the file probe reads on"
+        );
+        noisy("0.000000,48,K__");
+        let points = crate::keyframes::ffprobe_keyframes(&script, Path::new("x.mkv")).unwrap();
+        assert_eq!((points.len(), points[0].pos), (1, 48));
     }
 
     const SAMPLE: &[u8] = include_bytes!("../tests/fixtures/ffprobe_sample_mkv.json");
