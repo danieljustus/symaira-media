@@ -6,10 +6,13 @@
 //! headers of just these clusters (measured on a 1 GB film: 0.1 MB instead of 1 GB). Picture
 //! subtitles (PGS, VobSub) carry no text and are not offered.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use symmedia_domain::playback::{Renditions, SeekPoint, Segment};
 use symmedia_domain::subtitles::{self as text, Cue, Track, Wanted};
@@ -464,7 +467,48 @@ fn payload<R: Read + Seek>(
 }
 
 /// Every cue of a track that is not in a Matroska file.
-fn all_cues(file: &PlayableFile, source: &Source, ffmpeg: &Path) -> Result<Vec<Cue>, String> {
+/// A sidecar is read again whenever its size or mtime changes, an MP4 track whenever the file's
+/// inventory changes. Parsing and, for MP4, a whole ffmpeg run otherwise repeats per segment.
+fn all_cues(file: &PlayableFile, source: &Source, ffmpeg: &Path) -> Result<Arc<Vec<Cue>>, String> {
+    let key = match source {
+        Source::Beside(path) => {
+            let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+            Key::Beside(path.clone(), meta.len(), meta.mtime())
+        }
+        Source::Stream(index) => Key::Stream(file.id, *index, file.size, file.mtime),
+        Source::Matroska { .. } => return Err("a Matroska track is read by segment".into()),
+    };
+    {
+        let mut cache = CUES.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(at) = cache.iter().position(|(k, _)| *k == key) {
+            let found = cache.remove(at).expect("position exists").1;
+            cache.push_back((key.clone(), found.clone()));
+            return Ok(found);
+        }
+    }
+    // Outside the lock: an ffmpeg run or a large file must not stop other readers. Two callers
+    // may parse the same new track at once; both answers are identical.
+    let cues = Arc::new(read_cues(file, source, ffmpeg)?);
+    let mut cache = CUES.lock().unwrap_or_else(|p| p.into_inner());
+    if cache.len() == CACHED_TRACKS {
+        cache.pop_front();
+    }
+    cache.push_back((key, cues.clone()));
+    Ok(cues)
+}
+
+/// What identifies a parsed track: a sidecar by path, size and mtime, an MP4 track by the file's
+/// id, stream and inventory. Eight entries at most; the oldest is forgotten first.
+const CACHED_TRACKS: usize = 8;
+static CUES: Mutex<VecDeque<(Key, Arc<Vec<Cue>>)>> = Mutex::new(VecDeque::new());
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Key {
+    Beside(PathBuf, u64, i64),
+    Stream(i64, u32, u64, i64),
+}
+
+fn read_cues(file: &PlayableFile, source: &Source, ffmpeg: &Path) -> Result<Vec<Cue>, String> {
     match source {
         Source::Beside(path) => {
             let mut bytes = Vec::new();
@@ -519,8 +563,10 @@ pub fn segment(
                 .rfind(|p| p.time <= before)
                 .ok_or("no seek point")?;
             let source = File::open(&file.path).map_err(|e| e.to_string())?;
-            matroska_cues(source, start.pos, to, (*number, *ass, *scale))
-                .map_err(|e| e.to_string())?
+            Arc::new(
+                matroska_cues(source, start.pos, to, (*number, *ass, *scale))
+                    .map_err(|e| e.to_string())?,
+            )
         }
         source => all_cues(file, source, ffmpeg)?,
     };
@@ -888,6 +934,36 @@ mod tests {
             whole(&file, &found[beside], none)
                 .unwrap()
                 .contains("MPEGTS:0,")
+        );
+    }
+
+    #[test]
+    fn a_sidecar_is_parsed_once_until_it_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Film.de.srt");
+        let file = playable(dir.path().join("Film.mkv"), "matroska,webm");
+        let source = Source::Beside(path.clone());
+        let ffmpeg = Path::new("/nonexistent");
+        let write = |text: &str| {
+            std::fs::write(&path, format!("1\n00:00:01,000 --> 00:00:02,000\n{text}\n")).unwrap();
+        };
+        write("Eins");
+        assert_eq!(all_cues(&file, &source, ffmpeg).unwrap()[0].text, "Eins");
+        // Same size and mtime: the parsed cues are reused, the file is not read again.
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        write("Zwei");
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        assert_eq!(all_cues(&file, &source, ffmpeg).unwrap()[0].text, "Eins");
+        // A real change is read again.
+        write("Drei und mehr");
+        assert_eq!(
+            all_cues(&file, &source, ffmpeg).unwrap()[0].text,
+            "Drei und mehr"
         );
     }
 
