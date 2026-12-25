@@ -110,8 +110,12 @@ pub fn srt_text(raw: &str) -> (String, bool) {
     let mut out = String::with_capacity(raw.len());
     let mut top = false;
     let mut rest = raw;
+    // Beyond the last `}` no override block can close: searching the rest of the text for every
+    // unclosed `{` would make the work grow with the square of the text's length.
+    let last_close = raw.rfind('}').map(|i| i + 1).unwrap_or(0);
     while let Some(c) = rest.chars().next() {
         if c == '{'
+            && raw.len() - rest.len() < last_close
             && rest[1..].starts_with('\\')
             && let Some(end) = rest.find('}')
         {
@@ -150,8 +154,11 @@ pub fn ass_text(raw: &str) -> (String, bool) {
     let mut out = String::with_capacity(raw.len());
     let (mut top, mut italic, mut drawing) = (false, false, false);
     let mut rest = raw;
+    // As in `srt_text`: no closing brace left means no more blocks, without searching again.
+    let last_close = raw.rfind('}').map(|i| i + 1).unwrap_or(0);
     while let Some(c) = rest.chars().next() {
         if c == '{'
+            && raw.len() - rest.len() < last_close
             && let Some(end) = rest.find('}')
         {
             let overrides = &rest[1..end];
@@ -519,6 +526,23 @@ mod tests {
             "Anderer Film.de.srt",
         ] {
             assert_eq!(read(other), None, "{other}");
+        }
+    }
+
+    /// Unclosed override blocks must not be searched for their end again and again: the work
+    /// stays linear in the text's length instead of growing with its square.
+    #[test]
+    fn unclosed_overrides_cost_linear_time() {
+        let raw = "{\\".repeat(400_000);
+        for clean in [srt_text, ass_text] {
+            let started = std::time::Instant::now();
+            let (text, top) = clean(&raw);
+            assert!(!top && text == raw, "unclosed blocks stay text, as before");
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(5),
+                "800 KB of unclosed blocks took {:?}",
+                started.elapsed()
+            );
         }
     }
 }

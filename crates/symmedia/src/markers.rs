@@ -594,16 +594,14 @@ pub fn ffmpeg_decode(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("ffmpeg could not be started: {e}"))?;
-    let mut out = child.stdout.take().expect("piped");
-    let mut err = child.stderr.take().expect("piped");
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = out.read_to_end(&mut buf);
-        buf
-    });
+    let out = child.stdout.take().expect("piped");
+    let err = child.stderr.take().expect("piped");
+    // The answer is raw PCM of the requested length; anything more belongs to a broken file.
+    let limit = (len.max(0.0) as u64 * u64::from(RATE) * 2) + (1 << 16);
+    let reader = std::thread::spawn(move || crate::playback::bounded_read(out, limit));
     let err_reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
-        let _ = err.read_to_end(&mut buf);
+        let _ = err.take(64 << 10).read_to_end(&mut buf);
         buf
     });
     let started = Instant::now();
@@ -618,7 +616,11 @@ pub fn ffmpeg_decode(
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    let bytes = reader.join().unwrap_or_default();
+    let bytes = reader
+        .join()
+        .map_err(|_| "reader panicked".to_owned())?
+        .map_err(|e| e.to_string())?
+        .ok_or("more audio than asked for")?;
     let stderr = err_reader.join().unwrap_or_default();
     if !status.success() {
         return Err(String::from_utf8_lossy(&stderr).trim().to_owned());

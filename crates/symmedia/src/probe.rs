@@ -261,6 +261,11 @@ pub fn run_with_timeout(
     timeout: std::time::Duration,
 ) -> Result<Probe, ProbeError> {
     use std::io::Read;
+    /// A file's stream and chapter list is kilobytes; a crafted file with thousands of streams
+    /// must not turn the answer into an unbounded allocation.
+    const MAX_PROBE: u64 = 16 << 20;
+    /// Error text is short; a chatty probe must not fill the pipe or the memory either.
+    const MAX_ERRORS: u64 = 64 << 10;
     let mut child = Command::new(ffprobe)
         .args([
             "-v",
@@ -278,16 +283,12 @@ pub fn run_with_timeout(
         .spawn()
         .map_err(ProbeError::Spawn)?;
     // Drain both pipes in threads so a chatty probe never blocks on a full pipe.
-    let mut out = child.stdout.take().expect("piped");
-    let mut err = child.stderr.take().expect("piped");
-    let out_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = out.read_to_end(&mut buf);
-        buf
-    });
+    let out = child.stdout.take().expect("piped");
+    let err = child.stderr.take().expect("piped");
+    let out_reader = std::thread::spawn(move || crate::playback::bounded_read(out, MAX_PROBE));
     let err_reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
-        let _ = err.read_to_end(&mut buf);
+        let _ = err.take(MAX_ERRORS).read_to_end(&mut buf);
         buf
     });
     let started = std::time::Instant::now();
@@ -307,7 +308,11 @@ pub fn run_with_timeout(
     };
     let output = std::process::Output {
         status,
-        stdout: out_reader.join().unwrap_or_default(),
+        stdout: out_reader
+            .join()
+            .unwrap_or(Ok(None))
+            .map_err(ProbeError::Spawn)?
+            .ok_or_else(|| ProbeError::Failed("ffprobe's answer is too large".into()))?,
         stderr: err_reader.join().unwrap_or_default(),
     };
     if !output.status.success() {

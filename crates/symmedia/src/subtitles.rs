@@ -536,7 +536,7 @@ fn read_cues(file: &PlayableFile, source: &Source, ffmpeg: &Path) -> Result<Vec<
                 "pipe:1",
             ]
             .map(str::to_owned);
-            let out = run_ffmpeg(ffmpeg, &args, &AtomicBool::new(false))?;
+            let out = run_ffmpeg(ffmpeg, &args, &AtomicBool::new(false), MAX_FILE)?;
             Ok(text::parse(&String::from_utf8_lossy(&out)))
         }
         Source::Matroska { .. } => Err("a Matroska track is read by segment".into()),

@@ -1806,11 +1806,28 @@ pub fn split_fmp4(data: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
     Ok((init, media))
 }
 
-/// Runs ffmpeg and returns its output; kills it when `cancel` turns true (issue #46).
+/// Largest ffmpeg output the server keeps in memory. A segment lasts about six seconds plus the
+/// distance to the next keyframe, so a UHD remux stays far below this; a crafted index can name
+/// gigabytes of pictures and must fail instead of filling the memory.
+const MAX_FFMPEG_OUTPUT: u64 = 512 << 20;
+/// Largest ffmpeg error text read back.
+const MAX_FFMPEG_ERRORS: u64 = 64 << 10;
+
+/// Reads at most `limit + 1` bytes of a tool's output, so an endless or amplified answer cannot
+/// grow without bound. `Ok(None)` when there was more than `limit`.
+pub(crate) fn bounded_read(source: impl Read, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
+    let mut out = Vec::new();
+    let n = source.take(limit + 1).read_to_end(&mut out)?;
+    Ok((n as u64 <= limit).then_some(out))
+}
+
+/// Runs ffmpeg and returns at most `max_bytes` of its output; kills it when `cancel` turns true
+/// (issue #46). More output is an error, not a reason to allocate more memory.
 pub(crate) fn run_ffmpeg(
     ffmpeg: &Path,
     args: &[String],
     cancel: &AtomicBool,
+    max_bytes: u64,
 ) -> Result<Vec<u8>, String> {
     let mut child = Command::new(ffmpeg)
         .args(args)
@@ -1819,15 +1836,12 @@ pub(crate) fn run_ffmpeg(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("ffmpeg could not be started: {e}"))?;
-    let mut stdout = child.stdout.take().ok_or("no stdout")?;
-    let mut stderr = child.stderr.take().ok_or("no stderr")?;
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        stdout.read_to_end(&mut out).map(|_| out)
-    });
+    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let stderr = child.stderr.take().ok_or("no stderr")?;
+    let reader = std::thread::spawn(move || bounded_read(stdout, max_bytes));
     let errors = std::thread::spawn(move || {
         let mut out = String::new();
-        let _ = stderr.read_to_string(&mut out);
+        let _ = stderr.take(MAX_FFMPEG_ERRORS).read_to_string(&mut out);
         out
     });
     let deadline = Instant::now() + SEGMENT_TIMEOUT;
@@ -1850,7 +1864,8 @@ pub(crate) fn run_ffmpeg(
     let out = reader
         .join()
         .map_err(|_| "reader panicked".to_owned())?
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("ffmpeg's output is larger than {max_bytes} bytes"))?;
     let message = errors.join().unwrap_or_default();
     if !status.success() {
         return Err(format!("ffmpeg failed: {}", message.trim()));
@@ -2098,7 +2113,8 @@ async fn cut(
     let last = index + 1 == segments.len();
     let end = segments[index].start + segments[index].duration;
     let (init, media) = tokio::task::spawn_blocking(move || {
-        let (init, media) = run_ffmpeg(&ffmpeg, &args, &cancel).and_then(|out| split_fmp4(&out))?;
+        let (init, media) = run_ffmpeg(&ffmpeg, &args, &cancel, MAX_FFMPEG_OUTPUT)
+            .and_then(|out| split_fmp4(&out))?;
         if last {
             return Ok((init, media));
         }
@@ -2832,9 +2848,35 @@ mod tests {
             drop(CancelOnDrop(flag));
         });
         let started = Instant::now();
-        let result = run_ffmpeg(Path::new("/bin/sleep"), &["30".to_owned()], &cancel);
+        let result = run_ffmpeg(Path::new("/bin/sleep"), &["30".to_owned()], &cancel, 1024);
         assert!(result.unwrap_err().starts_with("cancelled"));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn ffmpeg_output_is_bounded_but_an_ordinary_answer_passes() {
+        let cancel = AtomicBool::new(false);
+        let out = run_ffmpeg(Path::new("/bin/echo"), &["hello".to_owned()], &cancel, 1024)
+            .expect("a short answer is kept");
+        assert_eq!(out, b"hello\n");
+        // Endless output: the reader stops at the limit, the tool dies on the closed pipe.
+        let started = Instant::now();
+        let result = run_ffmpeg(
+            Path::new("/bin/cat"),
+            &["/dev/zero".to_owned()],
+            &cancel,
+            1 << 20,
+        );
+        assert!(
+            result.unwrap_err().contains("larger than"),
+            "more than a megabyte must not be kept"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(
+            bounded_read(&b"exactly"[..], 7).unwrap(),
+            Some(b"exactly".to_vec())
+        );
+        assert_eq!(bounded_read(&b"one too many"[..], 7).unwrap(), None);
     }
 
     #[test]

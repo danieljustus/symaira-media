@@ -5,7 +5,7 @@
 //! index, a few megabytes. Other containers: one ffprobe packet scan.
 
 use std::fs::File;
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::Command;
 
@@ -512,9 +512,45 @@ fn mp4_points(moov: &[u8]) -> Result<Vec<SeekPoint>, String> {
     Ok(points)
 }
 
+/// Largest packet listing read from ffprobe: two hours of video are a few megabytes. A crafted
+/// index can list millions of packets; only the keyframes are kept, never the whole listing.
+const MAX_PACKET_SCAN: u64 = 64 << 20;
+/// Largest ffprobe error text read back.
+const MAX_PROBE_ERRORS: u64 = 64 << 10;
+
+/// Keyframes from ffprobe's packet lines, streaming: the listing itself is never collected.
+fn packet_points(source: impl Read, limit: u64) -> io::Result<Vec<SeekPoint>> {
+    let mut input = BufReader::new(source.take(limit));
+    let mut points = Vec::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if input.read_line(&mut line)? == 0 {
+            break;
+        }
+        let mut parts = line.trim_end().split(',');
+        let Some(point) = (|| {
+            let time = parts.next()?.parse().ok()?;
+            let pos = parts.next()?.parse().ok()?;
+            parts
+                .next()?
+                .starts_with('K')
+                .then_some(SeekPoint { time, pos })
+        })() else {
+            continue;
+        };
+        points.push(point);
+    }
+    if input.get_ref().limit() == 0 {
+        return Err(invalid("packet scan too long"));
+    }
+    points.sort_by(|a, b| a.time.total_cmp(&b.time));
+    Ok(points)
+}
+
 /// Keyframes by packet scan; for containers without an index. Reads the whole file once.
 pub fn ffprobe_keyframes(ffprobe: &Path, path: &Path) -> io::Result<Vec<SeekPoint>> {
-    let output = Command::new(ffprobe)
+    let mut child = Command::new(ffprobe)
         .args([
             "-v",
             "error",
@@ -526,25 +562,29 @@ pub fn ffprobe_keyframes(ffprobe: &Path, path: &Path) -> io::Result<Vec<SeekPoin
             "csv=p=0",
         ])
         .arg(path)
-        .output()?;
-    if !output.status.success() {
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let stdout = child.stdout.take().ok_or_else(|| invalid("no stdout"))?;
+    let stderr = child.stderr.take().ok_or_else(|| invalid("no stderr"))?;
+    let reader = std::thread::spawn(move || packet_points(stdout, MAX_PACKET_SCAN));
+    let errors = std::thread::spawn(move || {
+        let mut out = String::new();
+        let _ = stderr.take(MAX_PROBE_ERRORS).read_to_string(&mut out);
+        out
+    });
+    let status = child.wait()?;
+    let points = reader
+        .join()
+        .map_err(|_| invalid("packet reader panicked"))??;
+    if !status.success() {
         return Err(io::Error::other(
-            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            String::from_utf8_lossy(errors.join().unwrap_or_default().as_bytes())
+                .trim()
+                .to_owned(),
         ));
     }
-    let mut points: Vec<SeekPoint> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split(',');
-            let time = parts.next()?.parse().ok()?;
-            let pos = parts.next()?.parse().ok()?;
-            parts
-                .next()?
-                .starts_with('K')
-                .then_some(SeekPoint { time, pos })
-        })
-        .collect();
-    points.sort_by(|a, b| a.time.total_cmp(&b.time));
     Ok(points)
 }
 
@@ -813,5 +853,19 @@ pub(crate) mod tests {
         let path = dir.path().join("x.mkv");
         std::fs::write(&path, b"not a matroska file at all").unwrap();
         assert!(matroska_cues(&path).is_err());
+    }
+
+    #[test]
+    fn a_packet_scan_keeps_only_keyframes_and_stops_at_its_limit() {
+        let listing = b"0.000000,48,K_\n0.041667,1000,__\n2.000000,77029,K_\n";
+        let points = packet_points(&listing[..], 1024).unwrap();
+        assert_eq!(
+            points.iter().map(|p| (p.time, p.pos)).collect::<Vec<_>>(),
+            [(0.0, 48), (2.0, 77_029)]
+        );
+        // A listing of millions of packets is an error, not a gigabyte in memory.
+        let endless = b"0.041667,1000,__\n".repeat(1000);
+        assert!(packet_points(&endless[..], 100).is_err());
+        assert!(packet_points(&endless[..], 100_000).is_ok());
     }
 }
