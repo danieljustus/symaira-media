@@ -517,8 +517,7 @@ fn read_cues(file: &PlayableFile, source: &Source, ffmpeg: &Path) -> Result<Vec<
                 .map_err(|e| e.to_string())?;
             Ok(text::parse(&text::decode(&bytes)))
         }
-        // ponytail: one ffmpeg run per segment of an MP4 that needs a remux, cheap by its index;
-        // keep the cues with the playback if somebody downloads many of them.
+        // One ffmpeg run over the whole track; `all_cues` keeps the result.
         Source::Stream(index) => {
             let map = format!("0:{index}");
             let args = [

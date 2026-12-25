@@ -44,12 +44,12 @@ const BLOCK: usize = 256 << 10;
 /// A file at least this share of the release counts as the film, not a sample.
 const MAIN_SHARE: f64 = 0.5;
 
-/// Streams of this server: the loopback service and the sources built so far.
 /// A panicking worker must not poison a lock and take every later call down with it.
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// Streams of this server: the loopback service and the sources built so far.
 #[derive(Default)]
 pub struct Hub {
     service: Mutex<Option<(u16, String)>>,
