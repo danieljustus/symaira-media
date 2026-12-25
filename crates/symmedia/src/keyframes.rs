@@ -518,7 +518,7 @@ const MAX_PACKET_SCAN: u64 = 64 << 20;
 
 /// Keyframes from ffprobe's packet lines, streaming: the listing itself is never collected.
 fn packet_points(source: impl Read, limit: u64) -> io::Result<Vec<SeekPoint>> {
-    let mut input = BufReader::new(source.take(limit));
+    let mut input = BufReader::new(source.take(limit + 1));
     let mut points = Vec::new();
     let mut line = String::new();
     loop {
@@ -857,5 +857,9 @@ pub(crate) mod tests {
         let endless = b"0.041667,1000,__\n".repeat(1000);
         assert!(packet_points(&endless[..], 100).is_err());
         assert!(packet_points(&endless[..], 100_000).is_ok());
+        // Exactly at the limit nothing is missing.
+        let all = endless.len() as u64;
+        assert!(packet_points(&endless[..], all).is_ok());
+        assert!(packet_points(&endless[..], all - 1).is_err());
     }
 }

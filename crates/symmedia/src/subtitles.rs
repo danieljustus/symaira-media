@@ -9,10 +9,10 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use symmedia_domain::playback::{Renditions, SeekPoint, Segment};
 use symmedia_domain::subtitles::{self as text, Cue, Track, Wanted};
@@ -473,7 +473,8 @@ fn all_cues(file: &PlayableFile, source: &Source, ffmpeg: &Path) -> Result<Arc<V
     let key = match source {
         Source::Beside(path) => {
             let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
-            Key::Beside(path.clone(), meta.len(), meta.mtime())
+            let modified = meta.modified().map_err(|e| e.to_string())?;
+            Key::Beside(path.clone(), meta.len(), modified)
         }
         Source::Stream(index) => Key::Stream(file.id, *index, file.size, file.mtime),
         Source::Matroska { .. } => return Err("a Matroska track is read by segment".into()),
@@ -504,7 +505,7 @@ static CUES: Mutex<VecDeque<(Key, Arc<Vec<Cue>>)>> = Mutex::new(VecDeque::new())
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Key {
-    Beside(PathBuf, u64, i64),
+    Beside(PathBuf, u64, SystemTime),
     Stream(i64, u32, u64, i64),
 }
 
@@ -958,7 +959,15 @@ mod tests {
             .set_modified(modified)
             .unwrap();
         assert_eq!(all_cues(&file, &source, ffmpeg).unwrap()[0].text, "Eins");
-        // A real change is read again.
+        // A correction of the same length a moment later, in the same second, is read again.
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified + std::time::Duration::from_micros(1))
+            .unwrap();
+        assert_eq!(all_cues(&file, &source, ffmpeg).unwrap()[0].text, "Zwei");
+        // So is any other change.
         write("Drei und mehr");
         assert_eq!(
             all_cues(&file, &source, ffmpeg).unwrap()[0].text,
