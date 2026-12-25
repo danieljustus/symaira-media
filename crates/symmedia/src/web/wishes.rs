@@ -891,6 +891,16 @@ pub(crate) async fn watch_now(
                         a.btn.secondary href=(format!("/watch-now/{id}")) { (icon("play")) (watch_now_label(&ctx)) }
                     }
                 }
+                // Waiting is no dead end: the title and the requests stay one tap away.
+                div.toolbar {
+                    @if let Some(title) = status["title_id"].as_i64() {
+                        a.btn.secondary href=(format!("/titles/{title}")) {
+                            (icon("play"))
+                            (text("Zum Titel", "Open title"))
+                        }
+                    }
+                    a.btn.secondary href="/requests" { (text("Zu den Anfragen", "Back to the requests")) }
+                }
             }
         }
     };
@@ -983,6 +993,31 @@ mod tests {
             assert!(kept.contains(r#"<a class="btn secondary" href="/requests">"#));
             assert!(kept.contains(r#"data-watch-now="2""#), "still followed");
         }
+    }
+
+    /// Waiting for the film is not a dead end: title and requests are one tap away (#51).
+    #[tokio::test]
+    async fn watch_now_page_leads_to_title_and_requests() {
+        let (_dir, state, app, owner) = two_wishes().await;
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO title (id, kind, name, created_at, updated_at, authors)
+                        VALUES (2, 'movie', 'Nur heute', 0, 0, '[]');
+                     UPDATE wanted SET title_id = 2 WHERE id = 1;",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let (_, markup) = page(&app, "/watch-now/1", Some(&owner)).await;
+        assert!(markup.contains(r#"<a class="btn secondary" href="/titles/2">"#));
+        assert!(markup.contains(r#"<a class="btn secondary" href="/requests">"#));
+        assert!(markup.contains("Open title"));
+        assert!(markup.contains("Back to the requests"));
+        speak(&state, "de");
+        let (_, markup) = page(&app, "/watch-now/1", Some(&owner)).await;
+        assert!(markup.contains("Zum Titel"));
+        assert!(markup.contains("Zu den Anfragen"));
     }
 
     /// #52: the list marks the film that goes again and leads to Keep and Remove; kept, it reads
