@@ -7,6 +7,26 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-25
+
+### Security
+
+- A media file made for it could fill the server's memory: its index named the same bytes as many
+  pictures or subtitles, ffmpeg wrote them all, and the server kept the whole answer. What ffmpeg
+  and ffprobe write is now bounded for segments, subtitles, the packet scan, the file probe and the
+  marker analysis; a file beyond the limit fails alone and the server goes on
+  (GHSA-w9c5-j95h-rrjw, 0.1.0 to 0.11.0).
+- A subtitle file made for it could keep the server busy for seconds per request with style blocks
+  that never close (GHSA-grp3-xmhv-m827, 0.11.0).
+
+### Fixed
+
+- Subtitles inside an MP4 and `.srt` or `.vtt` files beside a film are read once instead of again
+  for every segment. The first time still takes as long as before (#70).
+- A search that a source answers with "too many requests" waits as long as the source asks, and the
+  services page shows it. Only the sign-in did that before.
+- The page that waits for a film to watch now leads to the title and to the requests.
+
 ## [0.11.0] - 2026-12-24
 
 ### Added
