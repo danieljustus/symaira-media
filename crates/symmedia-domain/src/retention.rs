@@ -36,7 +36,7 @@ pub struct FileFacts {
     pub size: i64,
     /// Tagged "behalten" (keep).
     pub keep: bool,
-    /// Latest "watched" from this server or any history source.
+    /// Latest "watched" from this server or any history source since the file is there.
     pub watched_at: Option<i64>,
     /// Someone started it again after that and has not finished.
     pub in_progress: bool,

@@ -65,6 +65,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - On an iPhone the buttons of a title page, of the codes to watch together and of a tapped
   highlight go into a second row instead of being cut ("Erneut abs…"). A title a profile may not
   see is no longer called gone from the server.
+- Cleanup rules leave a film alone that somebody watches for the second time, and a copy that came
+  after the viewing: one wished again, in better quality or taken out of the trash. They used to
+  take it with the next run. Migration 0060 stores when a file arrived.
 
 ## [0.12.0] - 2026-12-26
 
