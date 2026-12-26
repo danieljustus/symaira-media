@@ -188,10 +188,15 @@ pub struct ContinueItem {
 /// Seconds from which a file counts as started: closing it earlier leaves nothing to resume.
 const STARTED: f64 = 10.0;
 const CONTINUE_LIMIT: usize = 20;
-/// An episode counts as watched when one of its versions is; `?2` is the profile.
+/// An episode counts as watched when one of its versions is; `?2` is the profile. The title
+/// narrows it to the files of one series: there is no index on the episode, and without it every
+/// episode went through everything the profile ever played. `CROSS JOIN` keeps SQLite in this
+/// order; a database without statistics (`ANALYZE`), so every one here, starts at the profile
+/// otherwise.
 const UNWATCHED: &str =
-    " AND NOT EXISTS (SELECT 1 FROM progress w JOIN media_file wf ON wf.id = w.file_id
-                  WHERE w.profile_id = ?2 AND w.watched = 1 AND wf.episode_id = f.episode_id)";
+    " AND NOT EXISTS (SELECT 1 FROM media_file wf CROSS JOIN progress w ON w.file_id = wf.id
+                  WHERE wf.title_id = f.title_id AND wf.episode_id = f.episode_id
+                    AND w.profile_id = ?2 AND w.watched = 1)";
 
 /// A file to go on with and the second to start at.
 struct Spot {
@@ -2787,6 +2792,30 @@ mod tests {
         assert_eq!(parse_range("bytes=90-200", 100), Some((90, 99)));
         assert_eq!(parse_range("bytes=100-", 100), None);
         assert_eq!(parse_range("items=0-1", 100), None);
+    }
+
+    /// Home asks this for every episode after the last one seen, for up to all series.
+    #[test]
+    fn whether_an_episode_was_seen_needs_only_the_files_of_its_series() {
+        let (_dir, state) = crate::server::testing::state();
+        let steps: Vec<String> = state
+            .with_store(|s| {
+                let mut plan = s
+                    .conn()
+                    .prepare(&format!(
+                        "EXPLAIN QUERY PLAN SELECT f.id FROM media_file f WHERE f.title_id = ?1{UNWATCHED}"
+                    ))
+                    .unwrap();
+                let rows = plan.query_map([1, 1], |r| r.get(3)).unwrap();
+                rows.collect::<Result<_, _>>().unwrap()
+            })
+            .unwrap();
+        for part in [
+            "SEARCH wf USING INDEX media_file_title",
+            "profile_id=? AND file_id=?",
+        ] {
+            assert!(steps.iter().any(|s| s.contains(part)), "{part}: {steps:?}");
+        }
     }
 
     #[test]
