@@ -428,16 +428,16 @@ impl Store {
         position: f64,
         duration: Option<f64>,
     ) -> Result<(), StoreError> {
+        // A player that never got to play closes at 0; that is no progress, and it must not take the
+        // place someone was at or the next episode out of "Continue".
+        if position < 1.0 {
+            return Ok(());
+        }
         let watched = duration.is_some_and(|d| decision::is_watched(position, d));
-        let was_watched: bool = self
-            .conn()
-            .query_row(
-                "SELECT watched FROM progress WHERE profile_id = ?1 AND file_id = ?2",
-                params![profile_id, file_id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .unwrap_or(false);
+        let was_watched = self
+            .progress_for_files(profile_id, &[file_id])?
+            .iter()
+            .any(|p| p.watched);
         self.conn().execute(
             "INSERT INTO progress (profile_id, file_id, position, duration, watched, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -453,7 +453,7 @@ impl Store {
                 auth::now()
             ],
         )?;
-        // The history keeps one entry per transition to watched (R16).
+        // The history keeps one entry per viewing (R16).
         if watched && !was_watched {
             self.record_local_view(profile_id, file_id)?;
         }
@@ -576,7 +576,7 @@ impl Store {
                     continue;
                 }
                 // `hide_continue` leaves position 0; opened and closed right away is above it.
-                if !latest.watched && latest.position <= 0.0 {
+                if latest.position <= 0.0 {
                     continue;
                 }
                 self.series_spot(profile_id, latest, rights)?
@@ -679,7 +679,8 @@ impl Store {
              VALUES (?1, ?2, ?3, ?3, 1, ?4)
              ON CONFLICT (profile_id, file_id) DO UPDATE SET position = excluded.position,
                 duration = excluded.duration, watched = 1, updated_at = excluded.updated_at",
-            params![profile_id, file.id, file.duration, auth::now()],
+            // Never 0, the mark of `hide_continue`, for a file that does not know its length.
+            params![profile_id, file.id, file.duration.max(1.0), auth::now()],
         )?;
         Ok(())
     }
@@ -703,7 +704,7 @@ impl Store {
             "INSERT INTO progress (profile_id, file_id, position, watched, updated_at)
              VALUES (?1, ?2, 0, 0, ?3)
              ON CONFLICT (profile_id, file_id) DO UPDATE SET position = 0,
-                updated_at = excluded.updated_at WHERE watched = 0",
+                updated_at = excluded.updated_at",
             params![profile_id, file_id, auth::now()],
         )?;
         Ok(())
@@ -724,12 +725,17 @@ impl Store {
     }
 }
 
+/// `watched` stays in the table once it is set. Started again and stopped before the end is a
+/// second viewing: there is something to go on with, so everybody who asks is told what they were
+/// told the first time (R11).
 fn progress_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Progress> {
+    let (position, duration): (f64, Option<f64>) = (row.get(1)?, row.get(2)?);
+    let again = position >= STARTED && duration.is_some_and(|d| !decision::is_watched(position, d));
     Ok(Progress {
         file_id: row.get(0)?,
-        position: row.get(1)?,
-        duration: row.get(2)?,
-        watched: row.get::<_, i64>(3)? != 0,
+        position,
+        duration,
+        watched: row.get::<_, i64>(3)? != 0 && !again,
         updated_at: row.get(4)?,
     })
 }
@@ -1085,11 +1091,6 @@ pub(crate) async fn save_progress(
 ) -> Result<StatusCode, ApiError> {
     validate_position(body.position, body.duration)?;
     let profile = caller.need_profile()?;
-    // A player that never got to play closes at 0; that is no progress, and it must not take the
-    // place someone was at or the next episode out of "Continue".
-    if body.position < 1.0 {
-        return Ok(StatusCode::NO_CONTENT);
-    }
     state.with_store(|s| -> Result<(), ApiError> {
         match body.profile_ids.as_deref() {
             Some(ids) if !ids.is_empty() => {
@@ -2777,6 +2778,23 @@ mod flow {
         assert_eq!(status, StatusCode::NO_CONTENT);
         let (_, film) = call(&app, "GET", "/api/v1/titles/2", &owner, json!(null)).await;
         assert_eq!(film["progress"][0]["watched"], false);
+
+        // Seen before and started again: offered like the first time, and removed like it.
+        watch(21, 595.0).await;
+        assert_eq!(now().await.0, vec![(12, 0.0, true)], "the film is finished");
+        watch(21, 200.0).await;
+        watch(11, 120.0).await;
+        assert_eq!(
+            now().await,
+            (vec![(11, 120.0, false), (21, 200.0, false)], Some(11))
+        );
+        let (_, film) = call(&app, "GET", "/api/v1/titles/2", &owner, json!(null)).await;
+        assert_eq!(film["progress"][0]["watched"], false, "in the middle of it");
+        to("DELETE", "/api/v1/continue/11", json!(null)).await;
+        to("DELETE", "/api/v1/continue/21", json!(null)).await;
+        assert_eq!(now().await, (vec![], Some(12)), "seen stays seen");
+        let (_, film) = call(&app, "GET", "/api/v1/titles/2", &owner, json!(null)).await;
+        assert_eq!(film["progress"][0]["watched"], true);
     }
 }
 

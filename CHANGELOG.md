@@ -25,6 +25,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   audiobook, film or book under the profile that was listening, watching or reading. It used to
   land with the next one. Player and reader windows on the Mac close with the change, and
   highlights stay with their profile.
+- A film or an episode started again after it was seen is in "Continue" with its place, like the
+  first time, and can be taken out of it. Watching it to the end once more is another view in the
+  history; going back to a scene is not.
 
 ## [0.12.0] - 2026-12-26
 

@@ -83,11 +83,16 @@ pub struct WatchlistItem {
 }
 
 impl Store {
-    /// A local file reached "watched" for a profile: one history entry per transition.
+    /// A profile saw a local file to the end: one history entry per viewing. Back to a scene and
+    /// on to the end again is the same one, so half the runtime has to pass before the next.
     pub fn record_local_view(&self, profile_id: i64, file_id: i64) -> Result<(), StoreError> {
         self.conn().execute(
             "INSERT OR IGNORE INTO view_event (profile_id, title_id, episode_id, source, item_key, watched_at)
-             SELECT ?1, f.title_id, f.episode_id, ?2, 'file:' || f.id, ?3 FROM media_file f WHERE f.id = ?4",
+             SELECT ?1, f.title_id, f.episode_id, ?2, 'file:' || f.id, ?3
+             FROM media_file f LEFT JOIN progress p ON p.file_id = f.id AND p.profile_id = ?1
+             WHERE f.id = ?4 AND NOT EXISTS (SELECT 1 FROM view_event v
+                WHERE v.profile_id = ?1 AND v.source = ?2 AND v.item_key = 'file:' || f.id
+                  AND v.watched_at > ?3 - p.duration / 2)",
             params![profile_id, SOURCE_LOCAL, auth::now(), file_id],
         )?;
         Ok(())
@@ -909,6 +914,12 @@ mod tests {
         call(&app, "PUT", "/api/v1/progress", &owner, progress(99.0)).await;
         call(&app, "PUT", "/api/v1/progress", &owner, progress(10.0)).await;
         assert_eq!(views(&state, profile), 1, "staying watched adds nothing");
+        call(&app, "PUT", "/api/v1/progress", &owner, progress(97.0)).await;
+        assert_eq!(
+            views(&state, profile),
+            1,
+            "back to a scene is the same viewing"
+        );
 
         let (status, body) = call(&app, "GET", "/api/v1/history", &owner, json!(null)).await;
         assert_eq!(status, StatusCode::OK);
@@ -941,6 +952,22 @@ mod tests {
         assert_eq!(
             detail["last_watched_at"], item["last_watched_at"],
             "the latest view counts"
+        );
+
+        // Seen again another day: one more view.
+        state
+            .with_store(|s| {
+                s.conn()
+                    .execute("UPDATE view_event SET watched_at = watched_at - 86400", [])
+            })
+            .unwrap()
+            .unwrap();
+        call(&app, "PUT", "/api/v1/progress", &owner, progress(30.0)).await;
+        call(&app, "PUT", "/api/v1/progress", &owner, progress(98.0)).await;
+        let (_, body) = call(&app, "GET", "/api/v1/history", &owner, json!(null)).await;
+        assert_eq!(
+            body["items"][0]["views"], 3,
+            "two here, one by hand: {body}"
         );
     }
 
