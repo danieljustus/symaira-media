@@ -942,7 +942,7 @@ mod tests {
         // Owner saw Drama Klein (id 1); Partner watched Drama Erwachsen (id 2) 5 times recently.
         state
             .with_store(|s| -> Result<(), StoreError> {
-                s.record_local_view(owner_profile, 1)?;
+                s.record_local_view(owner_profile, 1, crate::auth::now())?;
                 let now = crate::auth::now();
                 for i in 0..5 {
                     s.conn().execute(

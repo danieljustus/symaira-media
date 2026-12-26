@@ -198,37 +198,9 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Saves progress; returns true when the format just became finished.
-    #[allow(clippy::too_many_arguments)]
-    pub fn save_book_progress(
-        &self,
-        profile_id: i64,
-        title_id: i64,
-        format: Format,
-        file_id: i64,
-        locator: &Value,
-        chapter: Option<usize>,
-        fraction: f64,
-        finished: bool,
-    ) -> Result<bool, StoreError> {
-        Ok(self
-            .save_book_progress_at(
-                profile_id,
-                title_id,
-                format,
-                file_id,
-                locator,
-                chapter,
-                fraction,
-                finished,
-                (auth::now(), false),
-            )?
-            .unwrap_or(false))
-    }
-
-    /// Saves progress as of `at`; with `keep_newer` a row at least as new stays (takeover from
-    /// another server never overwrites what was done here, phase 7). `None`: kept; `Some`: whether
-    /// the format just became finished.
+    /// Saves progress as of `at`; with `keep_newer` a row at least as new stays (what a device kept
+    /// offline and a takeover from another server never overwrite what was done here, phase 7).
+    /// `None`: kept; `Some`: whether the format just became finished.
     #[allow(clippy::too_many_arguments)]
     pub fn save_book_progress_at(
         &self,
@@ -706,6 +678,9 @@ pub(crate) struct SaveReading {
     fraction: f64,
     #[serde(default)]
     finished: bool,
+    /// Unix seconds; only for a place kept offline and sent later. A newer one stays.
+    #[serde(default)]
+    at: Option<i64>,
 }
 
 /// `PUT /api/v1/titles/{key}/reading`: where the profile stands in one format.
@@ -736,7 +711,8 @@ pub(crate) async fn put_reading(
             return Err(ApiError::invalid("chapter is out of range"));
         }
         let finished = body.finished || body.fraction >= FINISHED_AT;
-        s.save_book_progress(
+        let now = auth::now();
+        s.save_book_progress_at(
             profile,
             title_id,
             format.format,
@@ -745,6 +721,7 @@ pub(crate) async fn put_reading(
             body.chapter,
             body.fraction,
             finished,
+            body.at.map_or((now, false), |at| (at.clamp(0, now), true)),
         )
         .map_err(ApiError::internal)?;
         Ok(())
@@ -982,8 +959,21 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+        // Read offline before that and sent only now: the newer place stays.
+        let (status, _) = send(
+            &app,
+            request(
+                "PUT",
+                &reading,
+                Some(&owner),
+                json!({"file_id": ebook, "locator": {"spine": 0}, "chapter": 0, "fraction": 0.1, "at": auth::now() - 60}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
         let (_, state_now) = send(&app, request("GET", &reading, Some(&owner), Value::Null)).await;
         assert_eq!(state_now["progress"][0]["format"], "ebook");
+        assert_eq!(state_now["progress"][0]["fraction"], 0.35);
         assert_eq!(
             state_now["offers"],
             json!([{"format": "audiobook", "file_id": m4b, "chapter": 1, "title": "II.", "from": "ebook"}])

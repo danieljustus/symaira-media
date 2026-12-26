@@ -428,34 +428,49 @@ impl Store {
         position: f64,
         duration: Option<f64>,
     ) -> Result<(), StoreError> {
+        self.save_progress_at(profile_id, file_id, position, duration, None)
+    }
+
+    /// `at`: when somebody was there, for what a device kept while it was offline. A newer place
+    /// stays; seen to the end counts all the same, from that moment.
+    fn save_progress_at(
+        &self,
+        profile_id: i64,
+        file_id: i64,
+        position: f64,
+        duration: Option<f64>,
+        at: Option<i64>,
+    ) -> Result<(), StoreError> {
         // A player that never got to play closes at 0; that is no progress, and it must not take the
         // place someone was at or the next episode out of "Continue".
         if position < 1.0 {
             return Ok(());
         }
         let watched = duration.is_some_and(|d| decision::is_watched(position, d));
-        let was_watched = self
-            .progress_for_files(profile_id, &[file_id])?
-            .iter()
-            .any(|p| p.watched);
+        let before = self.progress_for_files(profile_id, &[file_id])?.pop();
+        // The place before says whether the end is reached now. The mark does not: it stays when
+        // somebody takes a seen film out of "Continue", and the next viewing is one all the same.
+        let was_at_end = before.as_ref().is_some_and(|p| {
+            p.duration
+                .is_some_and(|d| decision::is_watched(p.position, d))
+        });
+        let now = auth::now();
+        let at = at.map_or(now, |at| at.clamp(0, now));
+        let (place, since) = match before {
+            Some(newer) if at < now && newer.updated_at > at => (newer.position, newer.updated_at),
+            _ => (position, at),
+        };
         self.conn().execute(
             "INSERT INTO progress (profile_id, file_id, position, duration, watched, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (profile_id, file_id) DO UPDATE SET position = excluded.position,
                 duration = COALESCE(excluded.duration, duration),
                 watched = MAX(watched, excluded.watched), updated_at = excluded.updated_at",
-            params![
-                profile_id,
-                file_id,
-                position,
-                duration,
-                watched,
-                auth::now()
-            ],
+            params![profile_id, file_id, place, duration, watched, since],
         )?;
         // The history keeps one entry per viewing (R16).
-        if watched && !was_watched {
-            self.record_local_view(profile_id, file_id)?;
+        if watched && !was_at_end {
+            self.record_local_view(profile_id, file_id, at)?;
         }
         Ok(())
     }
@@ -1070,6 +1085,9 @@ pub(crate) struct SaveProgress {
     /// Optional profiles of the same account watching together on one device (issue #77).
     #[serde(default)]
     profile_ids: Option<Vec<i64>>,
+    /// Unix seconds; only for a place kept offline and sent later.
+    #[serde(default)]
+    at: Option<i64>,
 }
 
 pub(crate) fn validate_position(position: f64, duration: Option<f64>) -> Result<(), ApiError> {
@@ -1091,6 +1109,10 @@ pub(crate) async fn save_progress(
 ) -> Result<StatusCode, ApiError> {
     validate_position(body.position, body.duration)?;
     let profile = caller.need_profile()?;
+    let save = |s: &Store, profile: i64| {
+        s.save_progress_at(profile, body.file_id, body.position, body.duration, body.at)
+            .map_err(ApiError::internal)
+    };
     state.with_store(|s| -> Result<(), ApiError> {
         match body.profile_ids.as_deref() {
             Some(ids) if !ids.is_empty() => {
@@ -1103,8 +1125,7 @@ pub(crate) async fn save_progress(
                     &combined,
                 )?;
                 for target in profiles {
-                    s.save_progress(target.id, body.file_id, body.position, body.duration)
-                        .map_err(ApiError::internal)?;
+                    save(s, target.id)?;
                 }
                 Ok(())
             }
@@ -1112,8 +1133,7 @@ pub(crate) async fn save_progress(
                 s.playable_file(body.file_id, &caller.effective)
                     .map_err(ApiError::internal)?
                     .ok_or_else(ApiError::not_found)?;
-                s.save_progress(profile, body.file_id, body.position, body.duration)
-                    .map_err(ApiError::internal)
+                save(s, profile)
             }
         }
     })??;
@@ -2644,6 +2664,58 @@ mod flow {
         let (status, items) = call(&app, "GET", "/api/v1/continue", &owner, json!(null)).await;
         assert_eq!(status, StatusCode::OK);
         assert!(items["items"].as_array().unwrap().is_empty());
+    }
+
+    /// What a device kept while it was offline arrives late: a newer place stays, and a film seen
+    /// to the end in between counts from the moment it was seen.
+    #[tokio::test]
+    async fn a_place_kept_offline_arrives_with_its_time() {
+        let (dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(&format!(
+                    "INSERT INTO library (id, name, kind, path, created_at) VALUES (2, 'Filme', 'movie', '{}', 1);
+                     INSERT INTO title (id, kind, name, created_at, updated_at, authors) VALUES (2, 'movie', 'Film', 1, 1, '[]');
+                     INSERT INTO media_file (id, library_id, rel_path, size, mtime, container, duration,
+                        streams, scanned_at, title_id, match_state) VALUES
+                        (21, 2, 'film.mkv', 1, 1, 'matroska,webm', 600, '[]', 1, 2, 'matched');",
+                    dir.path().display()
+                ))
+            })
+            .unwrap()
+            .unwrap();
+        let now = crate::auth::now();
+        let send = async |position: f64, at: i64| {
+            let body = json!({"file_id": 21, "position": position, "duration": 600.0, "at": at});
+            let (status, _) = call(&app, "PUT", "/api/v1/progress", &owner, body).await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+            let (_, film) = call(&app, "GET", "/api/v1/titles/2", &owner, json!(null)).await;
+            let place = &film["progress"][0];
+            (
+                place["position"].as_f64().unwrap(),
+                place["updated_at"].as_i64().unwrap(),
+            )
+        };
+        assert_eq!(send(100.0, now - 3600).await, (100.0, now - 3600));
+        assert_eq!(send(300.0, now - 60).await, (300.0, now - 60));
+        assert_eq!(send(200.0, now - 1800).await, (300.0, now - 60), "older");
+        for _ in 0..2 {
+            assert_eq!(send(598.0, now - 1200).await, (300.0, now - 60));
+            let (_, seen) = call(&app, "GET", "/api/v1/history", &owner, json!(null)).await;
+            let entry = &seen["items"][0];
+            assert_eq!(
+                (&entry["views"], &entry["last_watched_at"]),
+                (&json!(1), &json!(now - 1200)),
+                "seen in between, also when it is sent twice"
+            );
+        }
+        let (position, since) = send(400.0, now + 86_400).await;
+        assert!(
+            position == 400.0 && since < now + 3600,
+            "a clock that is ahead"
+        );
     }
 
     /// "Continue" and "Play" follow a series (R11): on to the next episode after a finished one,

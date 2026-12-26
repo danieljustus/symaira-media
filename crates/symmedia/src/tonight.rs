@@ -342,7 +342,7 @@ mod tests {
 
         // Together with Ada (up to 6) and only films; Ada has seen Urmel.
         state
-            .with_store(|s| s.record_local_view(ada, 1))
+            .with_store(|s| s.record_local_view(ada, 1, crate::auth::now()))
             .unwrap()
             .unwrap();
         let (_, body) = call(

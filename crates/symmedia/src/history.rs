@@ -85,15 +85,20 @@ pub struct WatchlistItem {
 impl Store {
     /// A profile saw a local file to the end: one history entry per viewing. Back to a scene and
     /// on to the end again is the same one, so half the runtime has to pass before the next.
-    pub fn record_local_view(&self, profile_id: i64, file_id: i64) -> Result<(), StoreError> {
+    pub fn record_local_view(
+        &self,
+        profile_id: i64,
+        file_id: i64,
+        at: i64,
+    ) -> Result<(), StoreError> {
         self.conn().execute(
             "INSERT OR IGNORE INTO view_event (profile_id, title_id, episode_id, source, item_key, watched_at)
              SELECT ?1, f.title_id, f.episode_id, ?2, 'file:' || f.id, ?3
              FROM media_file f LEFT JOIN progress p ON p.file_id = f.id AND p.profile_id = ?1
              WHERE f.id = ?4 AND NOT EXISTS (SELECT 1 FROM view_event v
                 WHERE v.profile_id = ?1 AND v.source = ?2 AND v.item_key = 'file:' || f.id
-                  AND v.watched_at > ?3 - p.duration / 2)",
-            params![profile_id, SOURCE_LOCAL, auth::now(), file_id],
+                  AND ABS(v.watched_at - ?3) < p.duration / 2)",
+            params![profile_id, SOURCE_LOCAL, at, file_id],
         )?;
         Ok(())
     }
@@ -969,6 +974,36 @@ mod tests {
             body["items"][0]["views"], 3,
             "two here, one by hand: {body}"
         );
+
+        // Taken out of "Continue", seen again another day by a device that only sends the end.
+        state
+            .with_store(|s| {
+                s.conn()
+                    .execute("UPDATE view_event SET watched_at = watched_at - 86400", [])
+            })
+            .unwrap()
+            .unwrap();
+        call(&app, "DELETE", "/api/v1/continue/1", &owner, json!(null)).await;
+        call(&app, "PUT", "/api/v1/progress", &owner, progress(98.0)).await;
+        call(&app, "PUT", "/api/v1/progress", &owner, progress(99.0)).await;
+        let (_, body) = call(&app, "GET", "/api/v1/history", &owner, json!(null)).await;
+        assert_eq!(body["items"][0]["views"], 4, "{body}");
+    }
+
+    /// Without a length a place does not say that the film is over. Once somebody sends it, this is
+    /// the end reached now.
+    #[tokio::test]
+    async fn an_end_counts_once_the_length_is_known() {
+        let (_d, _m, state, app, owner, profile) = fixture().await;
+        for body in [
+            json!({"file_id": 1, "position": 97.0}),
+            json!({"file_id": 1, "position": 97.0, "duration": 100.0}),
+        ] {
+            assert_eq!(views(&state, profile), 0);
+            let (status, _) = call(&app, "PUT", "/api/v1/progress", &owner, body).await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+        }
+        assert_eq!(views(&state, profile), 1);
     }
 
     #[tokio::test]
@@ -1086,7 +1121,7 @@ mod tests {
         .await;
         let kid_id = kid["id"].as_i64().unwrap();
         state
-            .with_store(|s| s.record_local_view(kid_id, 1))
+            .with_store(|s| s.record_local_view(kid_id, 1, crate::auth::now()))
             .unwrap()
             .unwrap();
         state
