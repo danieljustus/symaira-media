@@ -578,11 +578,10 @@ pub fn ffprobe_keyframes(ffprobe: &Path, path: &Path) -> io::Result<Vec<SeekPoin
     Ok(points)
 }
 
-/// Seek points of any supported file: Matroska cues, the index of an MP4, packet scan otherwise.
-pub fn seek_points(ffprobe: &Path, path: &Path) -> io::Result<Vec<SeekPoint>> {
-    matroska_cues(path)
-        .or_else(|_| mp4_keyframes(path))
-        .or_else(|_| ffprobe_keyframes(ffprobe, path))
+/// Seek points from the index of a file: Matroska cues or the tables of an MP4. Without one only
+/// [`ffprobe_keyframes`] knows them.
+pub fn index(path: &Path) -> io::Result<Vec<SeekPoint>> {
+    matroska_cues(path).or_else(|_| mp4_keyframes(path))
 }
 
 #[cfg(test)]
@@ -643,8 +642,7 @@ pub(crate) mod tests {
             expected
         );
         // No ffprobe is needed: a scan of a whole film takes over a minute on a hard disk.
-        let missing = Path::new("/nonexistent/ffprobe");
-        assert_eq!(seek_points(missing, Path::new(SAMPLE_MP4)).unwrap(), points);
+        assert_eq!(index(Path::new(SAMPLE_MP4)).unwrap(), points);
         assert!(mp4_keyframes(Path::new(SAMPLE)).is_err(), "not an MP4");
     }
 

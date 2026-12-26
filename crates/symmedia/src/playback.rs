@@ -2,7 +2,7 @@
 //! server's own playlists and fMP4 segments cut by ffmpeg per request, progress per profile, stream
 //! limits, and a token check on every segment (R09 to R12, R51, R53).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -1442,34 +1442,83 @@ async fn seek_plan(
         .map_err(ApiError::internal)?;
     let points = match cached {
         Some(points) => points,
-        None => {
-            let (ffprobe, path) = (state.ffprobe().to_path_buf(), file.path.clone());
-            let (stream, st) = (file.stream, state.clone());
-            let points = tokio::task::spawn_blocking(move || match stream {
-                // Only the cues' articles, never a scan of the whole film.
-                Some(d) => {
-                    let source = st.streams().source(&st, d).map_err(std::io::Error::other)?;
-                    crate::usenet_stream::seek_points(&st, &source)
-                }
-                None => keyframes::seek_points(&ffprobe, &path),
-            })
-            .await
-            .map_err(ApiError::internal)?
-            .map_err(|e| {
-                ApiError::new(
-                    StatusCode::CONFLICT,
-                    "unsupported_media",
-                    format!("no seek index: {e}"),
-                )
-            })?;
-            state
-                .with_store(|s| s.store_seek_points(file, &points))?
-                .map_err(ApiError::internal)?;
-            points
-        }
+        None => scan(state, file).await?,
     };
     let segments = decision::plan_segments(&points, file.duration, file.size);
     Ok((points, segments))
+}
+
+/// Reads the seekable places of a file and keeps them. Without an index that takes a minute from a
+/// slow disk, longer than players wait (#69): the scan is a task of its own that ends also when
+/// nobody waits any more, and whoever asks meanwhile gets its result instead of starting another.
+async fn scan(state: &AppState, file: &PlayableFile) -> Result<Vec<SeekPoint>, ApiError> {
+    let cell = state.rendered().scans().entry(file.id).or_default().clone();
+    let (st, file) = (state.clone(), file.clone());
+    tokio::spawn(async move {
+        let points = cell
+            .get_or_init(|| async {
+                // Another scan may have ended since the caller looked.
+                if let Ok(Ok(Some(points))) = st.with_store(|s| s.cached_seek_points(&file)) {
+                    return Ok(points);
+                }
+                let (reader, path) = (st.clone(), file.path.clone());
+                let points = match file.stream {
+                    // Only the cues' articles, never a scan of the whole film.
+                    Some(d) => {
+                        blocking(move || {
+                            let source = reader
+                                .streams()
+                                .source(&reader, d)
+                                .map_err(std::io::Error::other)?;
+                            crate::usenet_stream::seek_points(&reader, &source)
+                        })
+                        .await?
+                    }
+                    None => match blocking(move || keyframes::index(&path)).await {
+                        Ok(points) => points,
+                        Err(_) => {
+                            let _alone = st.rendered().whole_film.lock().await;
+                            let (reader, path) = (st.clone(), file.path.clone());
+                            blocking(move || keyframes::ffprobe_keyframes(reader.ffprobe(), &path))
+                                .await?
+                        }
+                    },
+                };
+                if let Ok(Err(e)) = st.with_store(|s| s.store_seek_points(&file, &points)) {
+                    let _ = symaira_core_log::default_logger()
+                        .warn(format!("seek index of file {}: {e}", file.id));
+                }
+                Ok(points)
+            })
+            .await
+            .clone();
+        // Kept in the store now, or worth another try; one that has begun meanwhile stays.
+        let mut scans = st.rendered().scans();
+        if scans
+            .get(&file.id)
+            .is_some_and(|now| Arc::ptr_eq(now, &cell))
+        {
+            scans.remove(&file.id);
+        }
+        points
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(|e| {
+        ApiError::new(
+            StatusCode::CONFLICT,
+            "unsupported_media",
+            format!("no seek index: {e}"),
+        )
+    })
+}
+
+/// Runs file work on a thread of its own.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
 fn variant(file: &PlayableFile, play: &PlayRow, segments: &[Segment]) -> Variant {
@@ -1954,9 +2003,15 @@ pub struct Rendered {
     lanes: Mutex<VecDeque<(i64, Lane)>>,
     /// Subtitles by playback, so a segment does not look for them again.
     subtitles: Mutex<VecDeque<(i64, ChoiceCell)>>,
+    /// Films whose seekable places are being read right now, by file.
+    scans: Mutex<HashMap<i64, ScanCell>>,
+    /// Held while a whole film is read: two at once only make a disk slower, and nobody can pile
+    /// them up by asking for many and leaving.
+    whole_film: tokio::sync::Mutex<()>,
 }
 
 type ChoiceCell = Arc<tokio::sync::OnceCell<Arc<Choice>>>;
+type ScanCell = Arc<tokio::sync::OnceCell<Result<Vec<SeekPoint>, String>>>;
 
 type CutCell = Arc<tokio::sync::OnceCell<Cut>>;
 type Lane = Arc<LaneQueue>;
@@ -2069,6 +2124,10 @@ fn entry<K: PartialEq, V: Clone + Default>(
 }
 
 impl Rendered {
+    fn scans(&self) -> std::sync::MutexGuard<'_, HashMap<i64, ScanCell>> {
+        self.scans.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn cell(&self, key: (i64, usize)) -> CutCell {
         entry(&self.cells, key, RENDERED_KEEP)
     }
@@ -2716,6 +2775,89 @@ mod flow {
             position == 400.0 && since < now + 3600,
             "a clock that is ahead"
         );
+    }
+
+    /// Films without an index, and an ffprobe that takes `seconds` for one and logs when it starts
+    /// and ends.
+    #[cfg(unix)]
+    fn unindexed(
+        count: i64,
+        seconds: f32,
+    ) -> (tempfile::TempDir, AppState, Vec<super::PlayableFile>) {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, state) = state();
+        let script = dir.path().join("slow-ffprobe");
+        let log = dir.path().join("log");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho start >> '{0}'\nsleep {seconds}\necho end >> '{0}'\nprintf '0.0,0,K__\\n2.0,500,K__\\n'\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let state = state.with_ffprobe(script);
+        let files = state
+            .with_store(|s| {
+                let insert = "INSERT INTO library (id, name, kind, path, created_at) VALUES (1, 'Filme', 'movie', ?1, 1)";
+                s.conn().execute(insert, [dir.path().to_str()]).unwrap();
+                let film = |id: i64| {
+                    let name = format!("film{id}.ts");
+                    std::fs::write(dir.path().join(&name), b"no index").unwrap();
+                    let insert = "INSERT INTO media_file (id, library_id, rel_path, size, mtime, container, duration, streams, scanned_at)
+                        VALUES (?1, 1, ?2, 1000, 1, 'mpegts', 4, '[]', 1)";
+                    s.conn().execute(insert, (id, name)).unwrap();
+                    let owner = Template::Owner.permission_set();
+                    s.playable_file(id, &owner).unwrap().unwrap()
+                };
+                (1..=count).map(film).collect()
+            })
+            .unwrap();
+        (dir, state, files)
+    }
+
+    /// Reading a film without an index takes longer than a player waits (#69): the scan ends all
+    /// the same and is kept, and whoever asks meanwhile waits for it instead of starting another.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_scan_outlives_the_player_that_asked_for_it() {
+        let (dir, state, files) = unindexed(1, 1.0);
+        let ask = || super::seek_plan(&state, &files[0]);
+        let gave_up = tokio::time::timeout(std::time::Duration::from_millis(200), ask()).await;
+        assert!(gave_up.is_err(), "the player waits no longer");
+        let (a, b) = tokio::join!(ask(), ask());
+        assert_eq!((a.unwrap().0.len(), b.unwrap().0.len()), (2, 2));
+        assert_eq!(ask().await.unwrap().0.len(), 2);
+        let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+        assert_eq!(log, "start\nend\n");
+    }
+
+    /// However many films somebody asks for, the disk reads one after the other. And who waited
+    /// for a scan that failed does not clear away the one that has begun since.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn films_without_an_index_are_read_one_at_a_time() {
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        use super::{ScanCell, seek_plan};
+
+        let (dir, state, files) = unindexed(3, 0.3);
+        let (a, b) = tokio::join!(seek_plan(&state, &files[0]), seek_plan(&state, &files[1]));
+        assert_eq!((a.unwrap().0.len(), b.unwrap().0.len()), (2, 2));
+        let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+        assert_eq!(log, "start\nend\n".repeat(2));
+
+        let newer = ScanCell::default();
+        let meanwhile = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let mut scans = state.rendered().scans();
+            assert!(scans.insert(files[2].id, newer.clone()).is_some());
+        };
+        let (old, ()) = tokio::join!(seek_plan(&state, &files[2]), meanwhile);
+        assert_eq!(old.unwrap().0.len(), 2);
+        assert!(Arc::ptr_eq(&state.rendered().scans()[&files[2].id], &newer));
     }
 
     /// "Continue" and "Play" follow a series (R11): on to the next episode after a finished one,

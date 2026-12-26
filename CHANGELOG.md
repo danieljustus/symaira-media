@@ -31,6 +31,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - A place kept offline tells the server when somebody was there (`at` in `PUT /api/v1/progress` and
   `PUT /api/v1/titles/{id}/reading`), and a newer one there stays. A phone that came home used to
   overwrite what was watched on the Apple TV meanwhile.
+- Films without an index (`avi`, `ts`, some MP4 and Matroska) start from a slow disk too (#69). The
+  server reads such a film once from beginning to end; that went on for nobody when the player gave
+  up, and every new try began again. Now it ends, is kept, and serves whoever asks meanwhile; the
+  disk reads one such film at a time.
 
 ## [0.12.0] - 2026-12-26
 
