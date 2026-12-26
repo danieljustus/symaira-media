@@ -14,6 +14,12 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   once, right after a request, and Settings has the switch. iOS decides when the app may look, so a
   notification can come hours later.
 
+### Changed
+
+- Home, the pages of the media areas and "What shall we watch tonight?" open at once in large
+  libraries too. With 18,000 files and 6,000 places they took seconds, and everything else waited
+  for them.
+
 ### Fixed
 
 - Places and "watched" marks stay when files change: while a disk is not connected, when a film is

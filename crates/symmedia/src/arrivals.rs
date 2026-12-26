@@ -46,7 +46,7 @@ impl Store {
              WHERE come.at IS NOT NULL
                AND EXISTS (SELECT 1 FROM media_file f
                     WHERE f.title_id = t.id AND f.probe_error IS NULL{})
-               AND NOT EXISTS (SELECT 1 FROM progress p JOIN media_file f ON f.id = p.file_id
+               AND NOT EXISTS (SELECT 1 FROM media_file f CROSS JOIN progress p ON p.file_id = f.id
                     WHERE p.profile_id = ?2 AND f.title_id = t.id
                       AND (t.kind = 'movie' OR p.updated_at >= come.at))
                AND NOT EXISTS (SELECT 1 FROM view_event v

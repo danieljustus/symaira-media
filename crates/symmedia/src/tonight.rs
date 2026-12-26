@@ -13,6 +13,7 @@ use crate::accounts::Caller;
 use crate::api::{self, ApiError};
 use crate::auth;
 use crate::library::library_scope;
+use crate::playback::seen_title;
 use crate::profiles::Profile;
 use crate::ratings::age_scope;
 use crate::server::AppState;
@@ -80,13 +81,13 @@ impl Store {
              WHERE EXISTS (SELECT 1 FROM media_file f WHERE f.title_id = t.id{libraries})
                AND NOT EXISTS (SELECT 1 FROM view_event v WHERE v.title_id = t.id
                                  AND v.profile_id IN ({list}) AND v.match_state = 'matched')
-               AND NOT EXISTS (SELECT 1 FROM progress p JOIN media_file f ON f.id = p.file_id
-                                 WHERE f.title_id = t.id AND p.profile_id IN ({list}) AND p.watched = 1){kind_filter}{age}
+               AND NOT {seen}{kind_filter}{age}
              ORDER BY (SELECT COUNT(*) FROM watchlist w WHERE w.title_id = t.id AND w.profile_id IN ({list})) DESC,
                       (SELECT AVG(s.stars) FROM title_stars s WHERE s.title_id = t.id AND s.profile_id IN ({list})) DESC NULLS LAST,
                       t.created_at DESC, t.name COLLATE NOCASE, t.id
              LIMIT {LIMIT}",
             libraries = library_scope(&rights.libraries, "f.library_id"),
+            seen = seen_title(&list),
             age = age_scope(combined_age(rights.max_age, profiles), "t.id"),
         );
         let now = auth::now();

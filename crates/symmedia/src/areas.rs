@@ -18,6 +18,7 @@ use crate::api::{self, ApiError};
 use crate::auth;
 use crate::catalog::{SUMMARY_COLUMNS_NO_ARTWORK, TitleSummary, summary_from_row};
 use crate::library::library_scope;
+use crate::playback::seen_title;
 use crate::profiles::Profile;
 use crate::ratings::age_scope;
 use crate::server::AppState;
@@ -434,7 +435,7 @@ impl Store {
         // 1. Collect genre affinity from the active profile's matched history and watchlist.
         let mut affinity: HashMap<String, (String, i64)> = HashMap::new();
         {
-            let mut stmt = self.conn().prepare(
+            let mut stmt = self.conn().prepare(&format!(
                 "SELECT g.value, COUNT(DISTINCT t.id) AS cnt
                  FROM title t
                  JOIN title_facts tf ON tf.title_id = t.id,
@@ -446,13 +447,13 @@ impl Store {
                    AND (
                        EXISTS (SELECT 1 FROM view_event v
                                WHERE v.title_id = t.id AND v.profile_id = ?1 AND v.match_state = 'matched')
-                       OR EXISTS (SELECT 1 FROM progress p JOIN media_file mf ON mf.id = p.file_id
-                                  WHERE mf.title_id = t.id AND p.profile_id = ?1 AND p.watched = 1)
+                       OR {}
                        OR EXISTS (SELECT 1 FROM watchlist w
                                   WHERE w.title_id = t.id AND w.profile_id = ?1)
                    )
                  GROUP BY LOWER(TRIM(g.value))",
-            )?;
+                seen_title("?1")
+            ))?;
             let rows = stmt.query_map([profile_id], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
             })?;
@@ -486,9 +487,9 @@ impl Store {
                AND EXISTS (SELECT 1 FROM media_file f WHERE f.title_id = t.id{libraries})
                AND NOT EXISTS (SELECT 1 FROM view_event v
                                WHERE v.title_id = t.id AND v.profile_id = {profile_id} AND v.match_state = 'matched')
-               AND NOT EXISTS (SELECT 1 FROM progress p JOIN media_file mf ON mf.id = p.file_id
-                               WHERE mf.title_id = t.id AND p.profile_id = {profile_id} AND p.watched = 1)
+               AND NOT {seen}
                {age}{area_filter}{genre_sql}",
+            seen = seen_title(&profile_id.to_string()),
             libraries = library_scope(&rights.libraries, "f.library_id"),
             age = age_scope(age, "t.id"),
             area_filter = area_sql_filter(area, rights),
@@ -594,8 +595,8 @@ impl Store {
             Some(pid) => format!(
                 " AND NOT EXISTS (SELECT 1 FROM view_event v \
                                   WHERE v.title_id = t.id AND v.profile_id = {pid} AND v.match_state = 'matched') \
-                  AND NOT EXISTS (SELECT 1 FROM progress p JOIN media_file mf ON mf.id = p.file_id \
-                                  WHERE mf.title_id = t.id AND p.profile_id = {pid} AND p.watched = 1)"
+                  AND NOT {}",
+                seen_title(&pid.to_string())
             ),
             None => String::new(),
         };

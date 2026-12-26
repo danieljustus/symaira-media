@@ -198,6 +198,15 @@ const UNWATCHED: &str =
                   WHERE wf.title_id = f.title_id AND wf.episode_id = f.episode_id
                     AND w.profile_id = ?2 AND w.watched = 1)";
 
+/// One of `profiles` (a parameter or a comma list) saw a file of title `t` to the end. In the same
+/// order as `UNWATCHED`, for the same reason: suggestions ask it for every title.
+pub(crate) fn seen_title(profiles: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM media_file sf CROSS JOIN progress s ON s.file_id = sf.id
+                 WHERE sf.title_id = t.id AND s.profile_id IN ({profiles}) AND s.watched = 1)"
+    )
+}
+
 /// A file to go on with and the second to start at.
 struct Spot {
     file_id: i64,
@@ -3026,27 +3035,37 @@ mod tests {
         assert_eq!(parse_range("items=0-1", 100), None);
     }
 
-    /// Home asks this for every episode after the last one seen, for up to all series.
+    /// Home asks this for every episode after the last one seen, for up to all series, and the
+    /// suggestions for every title.
     #[test]
-    fn whether_an_episode_was_seen_needs_only_the_files_of_its_series() {
+    fn whether_something_was_seen_needs_only_the_files_of_its_title() {
         let (_dir, state) = crate::server::testing::state();
-        let steps: Vec<String> = state
-            .with_store(|s| {
-                let mut plan = s
-                    .conn()
-                    .prepare(&format!(
-                        "EXPLAIN QUERY PLAN SELECT f.id FROM media_file f WHERE f.title_id = ?1{UNWATCHED}"
-                    ))
-                    .unwrap();
-                let rows = plan.query_map([1, 1], |r| r.get(3)).unwrap();
-                rows.collect::<Result<_, _>>().unwrap()
-            })
-            .unwrap();
-        for part in [
-            "SEARCH wf USING INDEX media_file_title",
-            "profile_id=? AND file_id=?",
+        for (sql, first) in [
+            (
+                format!("SELECT f.id FROM media_file f WHERE f.title_id = ?1{UNWATCHED}"),
+                "SEARCH wf USING INDEX media_file_title",
+            ),
+            (
+                format!(
+                    "SELECT t.id FROM title t WHERE t.id <> ?1 AND {}",
+                    seen_title("?2")
+                ),
+                "SEARCH sf USING",
+            ),
         ] {
-            assert!(steps.iter().any(|s| s.contains(part)), "{part}: {steps:?}");
+            let steps: Vec<String> = state
+                .with_store(|s| {
+                    let mut plan = s
+                        .conn()
+                        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                        .unwrap();
+                    let rows = plan.query_map([1, 1], |r| r.get(3)).unwrap();
+                    rows.collect::<Result<_, _>>().unwrap()
+                })
+                .unwrap();
+            for part in [first, "(title_id=?)", "(profile_id=? AND file_id=?)"] {
+                assert!(steps.iter().any(|s| s.contains(part)), "{part}: {steps:?}");
+            }
         }
     }
 
