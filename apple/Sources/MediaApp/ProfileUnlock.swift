@@ -110,8 +110,11 @@ struct ProfileSwitcher: ViewModifier {
             onSwitched()
         } catch {
             self.secret = ""
-            let wrong = (error as? APIError)?.code == "forbidden"
-            failure = wrong ? (needsPin ? L("The PIN is wrong.") : L("The password is wrong.")) : model.message(for: error)
+            failure = switch (error as? APIError)?.code {
+            case "forbidden": needsPin ? L("The PIN is wrong.") : L("The password is wrong.")
+            case "too_many_attempts": L("Too many wrong answers. Wait 15 minutes, then try again.")
+            default: model.message(for: error)
+            }
             if asking == nil { target = nil }
         }
     }

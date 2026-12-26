@@ -3,7 +3,7 @@
 //! a long-lived device token. Device tokens watch, request and manage their own account; all
 //! management stays in the web (D34), like agent keys only propose (ADR 0003).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
 use axum::extract::{Path, State};
@@ -14,7 +14,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::accounts::Caller;
+use crate::accounts::{self, Caller};
 use crate::api::{self, ApiError, JsonBody};
 use crate::auth;
 use crate::server::AppState;
@@ -327,6 +327,36 @@ impl CodeFailures {
     }
 }
 
+/// Tries to leave a child profile with a PIN or the password (D22): like at the sign-in
+/// ([`accounts::MAX_FAILED_LOGINS`]) ten wrong ones in a quarter of an hour are enough. Counted
+/// per session: a child has no way to a new one, and guessing on its device must not lock the
+/// others of the account.
+#[derive(Default)]
+pub struct UnlockAttempts(Mutex<HashMap<String, VecDeque<i64>>>);
+
+impl UnlockAttempts {
+    /// Counts a try before it is checked, so tries that arrive at once count too; false when
+    /// there were too many.
+    pub(crate) fn take(&self, session: &str, now: i64) -> bool {
+        let mut sessions = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.retain(|_, times| {
+            times.retain(|t| *t > now - accounts::LOCK_SECS);
+            !times.is_empty()
+        });
+        let times = sessions.entry(auth::token_hash(session)).or_default();
+        if times.len() >= accounts::MAX_FAILED_LOGINS as usize {
+            return false;
+        }
+        times.push_back(now);
+        true
+    }
+
+    pub(crate) fn clear(&self, session: &str) {
+        let mut sessions = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.remove(&auth::token_hash(session));
+    }
+}
+
 /// `http(s)://host[:port]` as the browser sees this server, for links into the app.
 pub fn request_origin(headers: &HeaderMap) -> Option<String> {
     let host = headers.get(axum::http::header::HOST)?.to_str().ok()?;
@@ -573,6 +603,16 @@ mod tests {
             }
         }
         calls
+    }
+
+    #[test]
+    fn tries_to_unlock_count_per_session_and_come_back() {
+        let tries = UnlockAttempts::default();
+        assert!((0..10).all(|_| tries.take("tv", 1000)));
+        assert!(!tries.take("tv", 999 + accounts::LOCK_SECS));
+        assert!(tries.take("phone", 1000));
+        assert!(tries.take("tv", 1000 + accounts::LOCK_SECS));
+        assert_eq!(tries.0.lock().unwrap().len(), 1, "old ones go");
     }
 
     /// The app cannot call a route its device token is refused for (#49).

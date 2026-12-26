@@ -6721,6 +6721,16 @@
         }
       }
     },
+    "Too many wrong answers. Wait 15 minutes, then try again.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu viele falsche Eingaben. Warte 15 Minuten und versuche es dann noch einmal."
+          }
+        }
+      }
+    },
     "Too many wrong codes. Wait five minutes and create a new code in the web interface.": {
       "localizations": {
         "de": {

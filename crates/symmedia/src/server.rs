@@ -53,6 +53,8 @@ pub struct AppState {
     link_failures: Arc<crate::devices::CodeFailures>,
     /// Wrong watch-session join and guest codes (brute-force guard).
     watch_join_failures: Arc<crate::devices::CodeFailures>,
+    /// Tries to leave a child profile, per account.
+    unlock_attempts: Arc<crate::devices::UnlockAttempts>,
     /// Segments being cut or just cut, shared by concurrent and repeated requests (M3).
     rendered: Arc<playback::Rendered>,
     /// Media folder the setup fills with one subfolder per kind (D76); `None` skips that.
@@ -89,6 +91,7 @@ impl AppState {
             pairing_failures: Arc::default(),
             link_failures: Arc::default(),
             watch_join_failures: Arc::default(),
+            unlock_attempts: Arc::default(),
             rendered: Arc::default(),
             media_root: None,
             data_dir: None,
@@ -218,6 +221,10 @@ impl AppState {
 
     pub(crate) fn watch_join_failures(&self) -> &crate::devices::CodeFailures {
         &self.watch_join_failures
+    }
+
+    pub(crate) fn unlock_attempts(&self) -> &crate::devices::UnlockAttempts {
+        &self.unlock_attempts
     }
 
     pub(crate) fn with_store<T>(&self, f: impl FnOnce(&mut Store) -> T) -> Result<T, ApiError> {

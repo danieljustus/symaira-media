@@ -135,6 +135,18 @@ impl Store {
         if count <= 1 {
             return Ok(Err(ProfileError::LastProfile));
         }
+        // A session without a profile has the rights of the whole account, so whoever is signed
+        // in on a restricted profile is signed out with it, the device included.
+        const RESTRICTED: &str = "SELECT id FROM profile
+            WHERE id = ?1 AND (is_child = 1 OR max_age IS NOT NULL)";
+        for sql in [
+            format!(
+                "DELETE FROM device WHERE id IN (SELECT device_id FROM session WHERE profile_id IN ({RESTRICTED}))"
+            ),
+            format!("DELETE FROM session WHERE profile_id IN ({RESTRICTED})"),
+        ] {
+            tx.execute(&sql, [profile_id])?;
+        }
         tx.execute("DELETE FROM profile WHERE id = ?1", [profile_id])?;
         tx.commit()?;
         Ok(Ok(()))

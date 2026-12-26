@@ -154,7 +154,8 @@ pub(crate) struct SwitchProfile {
     password: Option<String>,
 }
 
-/// Leaving a child profile needs the target's PIN, or the account password if it has none (D22).
+/// Leaving a child profile needs the target's PIN, or the account password if it has none (D22);
+/// too many wrong ones pause it for this session.
 pub(crate) async fn switch_profile(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
@@ -185,16 +186,19 @@ pub(crate) async fn switch_profile(
                 })
     });
     if needs_unlock {
-        let unlocked = match (target_pin, body.pin, body.password) {
-            (Some(hash), Some(pin), _) => verify_blocking(pin, hash).await?,
-            (None, _, Some(password)) => {
-                verify_blocking(password, caller.account.password_hash.clone()).await?
-            }
-            _ => false,
+        let wrong = || ApiError::forbidden().with_details(json!({ "reason": "pin_required" }));
+        let (secret, hash) = match (target_pin, body.pin, body.password) {
+            (Some(hash), Some(pin), _) => (pin, hash),
+            (None, _, Some(password)) => (password, caller.account.password_hash.clone()),
+            _ => return Err(wrong()),
         };
-        if !unlocked {
-            return Err(ApiError::forbidden().with_details(json!({ "reason": "pin_required" })));
+        if !state.unlock_attempts().take(&token, auth::now()) {
+            return Err(crate::device_login::too_many_attempts());
         }
+        if !verify_blocking(secret, hash).await? {
+            return Err(wrong());
+        }
+        state.unlock_attempts().clear(&token);
     }
     state
         .with_store(|s| s.set_session_profile(&token, id))?
@@ -336,4 +340,162 @@ pub(crate) async fn totp_disable(
         s.clear_totp(caller.account.id).map_err(ApiError::internal)
     })??;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::Router;
+
+    use super::*;
+    use crate::server::router;
+    use crate::server::testing::*;
+
+    async fn call(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        token: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        send(app, request(method, uri, Some(token), body)).await
+    }
+
+    fn switch(profile: i64) -> String {
+        format!("/api/v1/profiles/{profile}/switch")
+    }
+
+    /// A session of the owner on a child profile; its token, a parent profile with the PIN 4711
+    /// and the child profile.
+    async fn on_child_profile(app: &Router) -> (String, i64, i64) {
+        let token = owner_token(app).await;
+        let mut ids = Vec::new();
+        for body in [
+            json!({"name": "Eltern", "pin": "4711"}),
+            json!({"name": "Ada", "is_child": true, "max_age": 6}),
+        ] {
+            let (status, made) = call(app, "POST", "/api/v1/profiles", &token, body).await;
+            assert_eq!(status, StatusCode::CREATED, "{made}");
+            ids.push(made["id"].as_i64().unwrap());
+        }
+        let (status, _) = call(app, "POST", &switch(ids[1]), &token, json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        (token, ids[0], ids[1])
+    }
+
+    /// A PIN has four digits: the server stops the guessing, also when the guesses arrive at once.
+    #[tokio::test]
+    async fn guessing_a_profile_pin_is_stopped() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let (token, parent, child) = on_child_profile(&app).await;
+        let mut guesses = tokio::task::JoinSet::new();
+        for pin in 0..40 {
+            let (app, token) = (app.clone(), token.clone());
+            guesses.spawn(async move {
+                let body = json!({"pin": format!("{pin:04}")});
+                call(&app, "POST", &switch(parent), &token, body).await
+            });
+        }
+        let (mut wrong, mut stopped) = (0, 0);
+        while let Some(answer) = guesses.join_next().await {
+            match answer.unwrap() {
+                (StatusCode::FORBIDDEN, _) => wrong += 1,
+                (StatusCode::TOO_MANY_REQUESTS, body) => {
+                    assert_eq!(body["error"]["code"], "too_many_attempts");
+                    stopped += 1;
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!((wrong, stopped), (10, 30));
+        // The right PIN has to wait as well, and the session stays on the child profile.
+        let (status, _) = call(
+            &app,
+            "POST",
+            &switch(parent),
+            &token,
+            json!({"pin": "4711"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        let (_, me) = call(&app, "GET", "/api/v1/me", &token, json!(null)).await;
+        assert_eq!(me["profile_id"], child);
+        // The other devices of the family do not wait with it.
+        let other = auth::new_token().unwrap();
+        state
+            .with_store(|s| {
+                s.create_session(1, &other).unwrap();
+                s.set_session_profile(&other, child).unwrap();
+            })
+            .unwrap();
+        let body = json!({"pin": "4711"});
+        let (status, _) = call(&app, "POST", &switch(parent), &other, body).await;
+        assert_eq!(status, StatusCode::OK);
+        // Moving to a stricter place needs no PIN and still works.
+        let (status, _) = call(&app, "POST", &switch(child), &token, json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    /// Mistyping a few times is no attack: the right PIN opens the door and clears the count.
+    #[tokio::test]
+    async fn the_right_pin_clears_the_wrong_ones() {
+        let (_dir, state) = state();
+        let app = router(state);
+        let (token, parent, child) = on_child_profile(&app).await;
+        for _ in 0..2 {
+            for _ in 0..6 {
+                let body = json!({"pin": "0000"});
+                let (status, _) = call(&app, "POST", &switch(parent), &token, body).await;
+                assert_eq!(status, StatusCode::FORBIDDEN);
+            }
+            let body = json!({"pin": "4711"});
+            let (status, _) = call(&app, "POST", &switch(parent), &token, body).await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, _) = call(&app, "POST", &switch(child), &token, json!({})).await;
+            assert_eq!(status, StatusCode::OK);
+        }
+    }
+
+    /// Without its profile a session would have the rights of the whole account: deleting a
+    /// child profile signs its sessions out, an ordinary profile leaves them alone.
+    #[tokio::test]
+    async fn deleting_a_child_profile_signs_its_sessions_out() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let (browser, parent, child) = on_child_profile(&app).await;
+        let (tv, tablet, admin) = state
+            .with_store(|s| {
+                let now = auth::now();
+                let device = |name: &str, profile: i64| {
+                    let (token, ..) = s.issue_device(1, name, "tvos", now).unwrap().unwrap();
+                    s.set_session_profile(&token, profile).unwrap();
+                    token
+                };
+                let tv = device("Kinderzimmer", child);
+                let tablet = device("Wohnzimmer", parent);
+                let admin = auth::new_token().unwrap();
+                s.create_session(1, &admin).unwrap();
+                (tv, tablet, admin)
+            })
+            .unwrap();
+        for profile in [child, parent] {
+            let uri = format!("/api/v1/profiles/{profile}");
+            let (status, _) = call(&app, "DELETE", &uri, &admin, json!(null)).await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+        }
+        for token in [&tv, &browser] {
+            let (status, me) = call(&app, "GET", "/api/v1/me", token, json!(null)).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{me}");
+        }
+        let (status, _) = call(&app, "GET", "/api/v1/me", &tablet, json!(null)).await;
+        assert_eq!(status, StatusCode::OK);
+        let names: Vec<String> = state
+            .with_store(|s| s.devices(1))
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|d| d.name)
+            .collect();
+        assert_eq!(names, ["Wohnzimmer"]);
+    }
 }
