@@ -7,6 +7,7 @@ import UIKit
 import AppKit
 #endif
 #if !os(tvOS)
+import Network
 import WebKit
 #endif
 
@@ -452,6 +453,12 @@ final class BookResourceCache {
         return folder.appending(path: name)
     }
 
+    /// The file in the book an address `symbook://book/<path>` means; `nil` when it leads out of
+    /// the book. WebKit resolves `../` itself, so one that is left came in as `..%2F`.
+    static func entry(_ url: URL) -> String? {
+        ZipArchive.safePath(String(url.path.dropFirst()))
+    }
+
     static func remoteURL(path: String, base: URL) throws -> URL {
         guard let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed), let url = URL(string: encoded, relativeTo: base) else {
             throw URLError(.badURL)
@@ -495,6 +502,10 @@ final class BookResourceCache {
 /// (`allowsContentJavaScript = false`), so only the app's own script in its world runs.
 @MainActor
 final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
+    /// A book shows what is in it and loads nothing else, or its publisher would learn when and
+    /// where somebody reads; the same rule as the server's `EPUB_CSP` for the web reader.
+    static let policy = "default-src \(EpubController.scheme): data:; script-src 'none'; object-src 'none'; frame-src 'none'; style-src \(EpubController.scheme): data: 'unsafe-inline'"
+
     weak var controller: EpubController?
     private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
@@ -503,11 +514,10 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
-        guard let url = task.request.url, let controller, let base = controller.base else {
+        guard let url = task.request.url, let path = BookResourceCache.entry(url), let controller, let base = controller.base else {
             task.didFailWithError(URLError(.badURL))
             return
         }
-        let path = String(url.path.dropFirst())
         let key = ObjectIdentifier(task)
         tasks[key] = Task { [weak self] in
             let result: Result<Data, Error>
@@ -518,7 +528,8 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
             case let .failure(error):
                 task.didFailWithError(error)
             case let .success(data):
-                task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": BookResourceCache.contentType(path, data: data)])!)
+                let headers = ["Content-Type": BookResourceCache.contentType(path, data: data), "Content-Security-Policy": Self.policy]
+                task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!)
                 task.didReceive(data)
                 task.didFinish()
             }
@@ -612,6 +623,9 @@ func makeReaderWebView(controller: EpubController, bridge: ReaderBridge) -> Read
     configuration.setURLSchemeHandler(EpubSchemeHandler(controller: controller), forURLScheme: EpubController.scheme)
     configuration.defaultWebpagePreferences.allowsContentJavaScript = false
     configuration.websiteDataStore = .nonPersistent()
+    // A book needs no network, everything comes from the scheme handler. Its policy stops
+    // requests, but `<link rel="preconnect">` still dials; a proxy that is not there ends that.
+    configuration.websiteDataStore.proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: 9))]
     configuration.userContentController.add(bridge, contentWorld: EpubController.world, name: "reader")
     #if os(iOS)
     configuration.dataDetectorTypes = []

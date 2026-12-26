@@ -43,7 +43,7 @@ public enum ZipArchive {
     }
 
     /// Relative path without `..`, empty or absolute parts; `nil` when the name is unsafe.
-    static func safePath(_ name: String) -> String? {
+    public static func safePath(_ name: String) -> String? {
         guard !name.isEmpty, !name.hasPrefix("/"), !name.contains("\\") else { return nil }
         let parts = name.split(separator: "/", omittingEmptySubsequences: false)
         let inner = name.hasSuffix("/") ? parts.dropLast() : parts[...]
