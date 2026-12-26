@@ -230,7 +230,7 @@ public final class AppModel {
     /// one before stays signed in (D109). The same account again only renews its pairing.
     public func addAccount(_ new: StoredServer) async {
         addingAccount = false
-        if isDemo { forget() }
+        if isDemo { forget() } else { await leavingProfile {} }
         if let current = server, !isDemo, !current.isSameAccount(as: new) {
             var others = otherAccounts.filter { !$0.stored.isSameAccount(as: new) }
             others.insert(OtherAccount(stored: current, profiles: profiles?.profiles ?? []), at: 0)
@@ -245,7 +245,9 @@ public final class AppModel {
     /// "Who's watching?" picked a profile of another account on this device: that account
     /// becomes the active one; the profile switch follows like within one account.
     public func activate(_ other: OtherAccount) async {
-        guard let current = server, !isDemo else { return }
+        guard server != nil, !isDemo else { return }
+        await leavingProfile {}
+        guard let current = server else { return }
         var others = otherAccounts.filter { $0.id != other.id }
         others.insert(OtherAccount(stored: current, profiles: profiles?.profiles ?? []), at: 0)
         otherAccounts = others
@@ -372,7 +374,7 @@ public final class AppModel {
         do {
             try await call { try await $0.removeTitle(id: removal.titleId, scope: removal.scope, episodeId: removal.episodeId) }
             // The server forgot this profile's annotations of the title; so does this device.
-            if removal.scope == .forget, removal.episodeId == nil { storeAnnotations(StoredAnnotations(), titleId: removal.titleId) }
+            if removal.scope == .forget, removal.episodeId == nil { storeAnnotations(StoredAnnotations(), titleId: removal.titleId, of: annotationOwner) }
             if removal.episodeId == nil, openTitle == removal.titleId { openTitle = nil }
             reload()
         } catch {
@@ -928,17 +930,49 @@ public final class AppModel {
     }
 
     public func switchProfile(_ profile: Profile, pin: String?, password: String?) async throws {
-        try await call { try await $0.switchProfile(id: profile.id, pin: pin, password: password) }
+        try await leavingProfile {
+            try await call { try await $0.switchProfile(id: profile.id, pin: pin, password: password) }
+        }
         watchingWith = []
         watchingWithOthers = []
-        await audiobook.stop()
         reloadToken += 1
         await refreshAccount()
     }
 
+    /// A player or reader window of the Mac. It stays open next to the settings, where the
+    /// profile changes.
+    struct OpenWindow {
+        var save: @MainActor () async -> Void
+        var setSaving: @MainActor (Bool) -> Void
+        var close: @MainActor () -> Void
+    }
+
+    @ObservationIgnored var openWindows: [UUID: OpenWindow] = [:]
+
+    /// The server files a position under the profile in use when it arrives. What is open saves
+    /// before `change` therefore, never during or after it, and closes once it is done.
+    private func leavingProfile(_ change: @MainActor () async throws -> Void) async rethrows {
+        await audiobook.save()
+        for window in openWindows.values { await window.save() }
+        setSaving(false)
+        do {
+            try await change()
+        } catch {
+            setSaving(true)
+            throw error
+        }
+        audiobook.close()
+        for window in openWindows.values { window.close() }
+    }
+
+    private func setSaving(_ on: Bool) {
+        audiobook.savesPosition = on
+        for window in openWindows.values { window.setSaving(on) }
+    }
+
     /// Signs the device out on the server (best effort) and forgets the pairing.
     public func signOut() async {
-        if !isDemo { _ = try? await call { try await $0.signOut() } }
+        if !isDemo { await leavingProfile { _ = try? await call { try await $0.signOut() } } }
         forget()
     }
 
@@ -950,8 +984,7 @@ public final class AppModel {
 
     /// Callers that explain the sign-out set `notice` after this.
     private func forget() {
-        let player = audiobook
-        Task { await player.stop() }
+        audiobook.close()
         reading = nil
         showsAudiobook = false
         notice = nil

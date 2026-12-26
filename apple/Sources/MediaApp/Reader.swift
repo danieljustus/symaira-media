@@ -84,6 +84,8 @@ struct ReaderView: View {
     /// another device.
     @State private var knownAt = 0
     @State private var lastSaved: ReadingLocator?
+    /// Off while the profile changes and once the window closes for it.
+    @State private var savesPosition = true
     @State private var finished = false
     @State private var scrub: Double?
     @State private var areaSize = CGSize(width: 800, height: 800)
@@ -117,6 +119,9 @@ struct ReaderView: View {
         reader
             .environment(\.colorScheme, theme.colorScheme)
             .task { await load() }
+            #if os(macOS)
+            .closesWithProfile(AppModel.OpenWindow(save: { await save() }, setSaving: { savesPosition = $0 }, close: { dismiss() }))
+            #endif
             .onDisappear { Task { await save() } }
             .task(id: book?.token) {
                 // Every few seconds while open; the server keeps the newest.
@@ -666,7 +671,7 @@ struct ReaderView: View {
     // MARK: Position
 
     private func save(finished done: Bool = false) async {
-        guard book != nil, let locator = currentLocator else { return }
+        guard savesPosition, book != nil, let locator = currentLocator else { return }
         guard done || locator != lastSaved else { return }
         let chapter: Int? = isPDF ? nil : (done ? epub.toc.indices.last : epub.chapter)
         let share = done ? 1 : (fraction * 1000).rounded() / 1000

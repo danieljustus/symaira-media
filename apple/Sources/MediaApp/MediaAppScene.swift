@@ -136,12 +136,34 @@ public struct MediaAppScene: Scene {
     #endif
 }
 
+#if os(macOS)
+extension View {
+    /// Lets the model save and close this player or reader window when the profile changes.
+    func closesWithProfile(_ window: AppModel.OpenWindow) -> some View { modifier(ClosesWithProfile(window: window)) }
+}
+
+private struct ClosesWithProfile: ViewModifier {
+    let window: AppModel.OpenWindow
+    @Environment(AppModel.self) private var model
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { model.openWindows[id] = window }
+            .onDisappear { model.openWindows[id] = nil }
+    }
+}
+#endif
+
 /// Loads the file, then plays it with the profile's audio language (R12) through
 /// `PlaybackSession`; closing the window stops the playback and saves the position.
 /// "Next Episode" (D96) plays the following episode in the same window.
 struct PlayerWindow: View {
     let request: PlayRequest
     @Environment(AppModel.self) private var model
+    #if os(macOS)
+    @Environment(\.dismiss) private var dismiss
+    #endif
     /// The episode "Next Episode" moved on to; `request` until then.
     @State private var current: PlayRequest?
     @State private var session: PlaybackSession?
@@ -269,6 +291,11 @@ struct PlayerWindow: View {
         }
         .background(SymairaTokens.canvas)
         .navigationTitle(title)
+        #if os(macOS)
+        .closesWithProfile(AppModel.OpenWindow(
+            save: { await session?.savePosition() }, setSaving: { session?.savesPosition = $0 }, close: { dismiss() }
+        ))
+        #endif
         .task(id: active) { await load() }
         .onChange(of: session?.state) { _, newState in
             guard let session, let newState else { return }

@@ -436,10 +436,17 @@ public final class PlaybackSession {
         }
     }
 
+    /// Off while the profile changes and for good after it: the server files a position under
+    /// the profile in use when it arrives.
+    @ObservationIgnored public var savesPosition = true
+
+    /// Saves the position now, outside the usual interval.
+    public func savePosition() async { await saveProgress(force: true) }
+
     private func saveProgress(force: Bool) async {
         // Inside a watch session, PUT /api/v1/watch-sessions/{id} is the sole writer so guest
         // visits stay in foreign_view without silently overwriting local progress (issue #79).
-        guard watchSessionId == nil, let player, local != nil || decision != nil else { return }
+        guard savesPosition, watchSessionId == nil, let player, local != nil || decision != nil else { return }
         let position = state == .ended ? (duration ?? player.currentTime().seconds) : player.currentTime().seconds
         guard position.isFinite, position >= 0, force || abs(position - lastSaved) >= 1 else { return }
         lastSaved = position

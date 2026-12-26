@@ -21,6 +21,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   used to forget where everybody was. An empty library folder is an error now that names its likely
   reason, "Scan now" no longer waits for the next try after one, and a subfolder the server may not
   read no longer keeps everything new out.
+- Changing the profile, the account on the Apple TV or signing out files the place in an open
+  audiobook, film or book under the profile that was listening, watching or reading. It used to
+  land with the next one. Player and reader windows on the Mac close with the change, and
+  highlights stay with their profile.
 
 ## [0.12.0] - 2026-12-26
 

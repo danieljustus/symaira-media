@@ -78,6 +78,8 @@ public final class AudiobookPlayer {
     @ObservationIgnored var localFile: (@MainActor (Int) -> URL?)?
     @ObservationIgnored var loadReading: (@MainActor (Int) async -> Reading?)?
     @ObservationIgnored var storeReading: (@MainActor (Int, Int, ReadingLocator, Int?, Double, Bool) async -> Bool)?
+    /// Off while the profile changes: the server files a position under the one in use.
+    @ObservationIgnored var savesPosition = true
 
     public init() {}
 
@@ -217,15 +219,23 @@ public final class AudiobookPlayer {
 
     public func cancelSleep() { sleep = .off }
 
-    /// Saves, stops and forgets the audiobook (switching profile, signing out, closing).
+    /// Saves, stops and forgets the audiobook.
     public func stop() async {
+        guard item != nil else { return }
+        player.pause()
+        await save()
+        close()
+    }
+
+    /// Stops and forgets it without saving: whoever listened is no longer the one signed in.
+    func close() {
+        savesPosition = true
         guard item != nil else { return }
         #if os(iOS) || os(tvOS)
         pendingPlay?.cancel()
         pendingPlay = nil
         #endif
         player.pause()
-        await save()
         isPlaying = false
         player.replaceCurrentItem(with: nil)
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -318,8 +328,8 @@ public final class AudiobookPlayer {
         }
     }
 
-    private func save(finished: Bool = false) async {
-        guard let item, let service, current >= 0 else { return }
+    func save(finished: Bool = false) async {
+        guard savesPosition, let item, let service, current >= 0 else { return }
         lastSaved = Date()
         let fraction = finished ? 1 : (duration > 0 ? min(position / duration, 1) : 0)
         if let storeReading {

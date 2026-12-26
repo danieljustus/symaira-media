@@ -60,6 +60,16 @@ final class FakeService: MediaService, @unchecked Sendable {
     }
     func streamURL(for decision: PlaybackDecision) throws -> URL { URL(string: "http://example.invalid")! }
     func saveProgress(fileId: Int, position: Double, duration: Double?) async throws { try record("progress") }
+    /// The bundled book of the demo, and what was filed: "<profile>: <position>", under the
+    /// profile in use when the call arrives, like on the server.
+    private let books = DemoService()
+    private(set) var filed: [String] = []
+    func openBook(fileId: Int) async throws -> OpenedBook { try await books.openBook(fileId: fileId) }
+    func serverURL(path: String) throws -> URL { try books.serverURL(path: path) }
+    func saveReading(titleId: Int, fileId: Int, locator: ReadingLocator, chapter: Int?, fraction: Double, finished: Bool) async throws {
+        try record("reading")
+        filed.append("\(profileList.activeProfileId ?? 0): \(locator.position ?? -1)")
+    }
     func stopPlayback(_ playback: String) async throws { try record("stop") }
     func discover(query: String, kind: TitleKind?) async throws -> [DiscoverHit] { try record("discover"); return [] }
     func request(kind: TitleKind, wikidataId: String?, tvmazeId: Int?, format: BookFormat?, note: String) async throws -> WishRequest {
