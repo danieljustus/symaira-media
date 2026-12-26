@@ -55,6 +55,9 @@ struct SettingsView: View {
                     }
                 }
                 profileFormSection
+                #if os(iOS)
+                ArrivalNoticesSection()
+                #endif
                 AreaSettingsSection()
                 if let extra = model.settingsExtension { extra() }
             }

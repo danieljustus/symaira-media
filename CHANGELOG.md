@@ -7,6 +7,13 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+### Added
+
+- iPhone and iPad tell when a request arrives (D122): the app looks at the server in the background
+  and shows a notification with the title; a tap opens it. No push service is involved. The app asks
+  once, right after a request, and Settings has the switch. iOS decides when the app may look, so a
+  notification can come hours later.
+
 ## [0.12.0] - 2026-12-26
 
 ### Added

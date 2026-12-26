@@ -321,6 +321,7 @@ struct HomeFeed: View {
         books = found?.books ?? []
         watching = found?.watching ?? []
         arrived = found?.arrived ?? []
+        if let found { model.sawArrivals(found.arrived) }
     }
 }
 

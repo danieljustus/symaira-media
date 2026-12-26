@@ -2,6 +2,9 @@ import SwiftUI
 import SymairaTheme
 import SymmediaKit
 import VideoPlayback
+#if os(iOS)
+import UserNotifications
+#endif
 
 /// What the player plays: a window on the Mac (restored with it), full screen on iPhone and iPad.
 public struct PlayRequest: Codable, Hashable, Identifiable, Sendable {
@@ -39,6 +42,10 @@ public struct MediaAppScene: Scene {
     public init(model: AppModel) {
         _model = State(initialValue: model)
         _ = ArtworkCache.diskCache
+        #if os(iOS)
+        // Before the launch ends, or iOS drops the tap that started the app.
+        UNUserNotificationCenter.current().delegate = ArrivalNotices.shared
+        #endif
     }
 
     #if os(macOS)
@@ -122,6 +129,9 @@ public struct MediaAppScene: Scene {
                 .environment(model)
                 .preferredColorScheme(appearance.colorScheme)
         }
+        #if os(iOS)
+        .backgroundTask(.appRefresh(ArrivalNotices.task)) { await ArrivalNotices.shared.refresh() }
+        #endif
     }
     #endif
 }

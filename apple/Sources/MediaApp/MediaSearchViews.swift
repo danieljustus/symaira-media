@@ -388,6 +388,7 @@ struct DiscoverRow: View {
                 try await $0.request(kind: hit.kind, wikidataId: hit.wikidataId, tvmazeId: hit.tvmazeId, format: nil, note: "")
             }
             done = true
+            model.wished()
             onRequested()
         } catch {
             failure = model.message(for: error)
@@ -581,6 +582,7 @@ struct DiscoverPreview: View {
             _ = try await model.call { [hit] in
                 try await $0.request(kind: hit.kind, wikidataId: hit.wikidataId, tvmazeId: hit.tvmazeId, format: nil, note: "")
             }
+            model.wished()
             await loadRequest()
         } catch {
             failure = model.message(for: error)
@@ -644,6 +646,7 @@ struct SeriesWishOptions: View {
                         try await $0.requestEpisode(tvmazeId: tvmazeId, season: season, episode: episode)
                     }
                     submitted.insert(key)
+                    model.wished()
                 } catch { failure = model.message(for: error) }
             }
         }
@@ -701,6 +704,7 @@ struct FormatWishButton: View {
                 }
             }
             done = true
+            model.wished()
             onRequested()
         } catch {
             failure = model.message(for: error)

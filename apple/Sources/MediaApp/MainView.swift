@@ -48,11 +48,17 @@ public struct MainView: View {
         #endif
         .task { await model.start() }
         .onOpenURL { model.handle(url: $0) }
+        #if os(iOS)
+        .onAppear { ArrivalNotices.shared.open = { model.handle(url: $0) } }
+        #endif
         #if !os(tvOS)
         .onContinueUserActivity(ReaderHandoff.type) { model.continueReading($0) }
         #endif
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.becameActive() } }
+            #if os(iOS)
+            if phase == .background, !model.isDemo { ArrivalNotices.shared.schedule() }
+            #endif
         }
         .onChange(of: model.phase) { _, phase in
             if phase == .connected { Task { await model.becameActive() } }
@@ -294,6 +300,8 @@ struct Workspace: View {
         .modifier(RemovalConfirmation())
         .bookOpening()
         .tint(SymairaTokens.selected)
+        // A tapped notice opens its title (D122), also when Settings was left open.
+        .onChange(of: model.openTitle) { _, title in if title != nil { showsSettings = false } }
         .sheet(isPresented: $showsSettings) {
             NavigationStack {
                 SettingsView()
@@ -1332,6 +1340,7 @@ struct MissingEpisodeRow: View {
                 try await $0.requestEpisode(tvmazeId: tvmazeId, season: episode.season, episode: episode.number)
             }
             requested = true
+            model.wished()
         } catch let APIError.server(_, code, _) where code == "already_wanted" || code == "already_requested" {
             requested = true
         } catch {

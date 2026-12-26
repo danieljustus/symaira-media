@@ -2,6 +2,7 @@ import Foundation
 @testable import MediaApp
 @testable import SymmediaKit
 import Testing
+import TopShelfKit
 
 /// Server stand-in: answers from fixed values, fails on demand.
 final class FakeService: MediaService, @unchecked Sendable {
@@ -43,7 +44,16 @@ final class FakeService: MediaService, @unchecked Sendable {
         return id
     }
     func titles(query: String?, kind: TitleKind?) async throws -> [TitleSummary] { try record("titles"); return [] }
-    func title(id: Int) async throws -> TitleDetail { try record("title"); throw APIError.server(status: 404, code: "not_found", message: "") }
+    var details: [Int: TitleDetail] = [:]
+    func title(id: Int) async throws -> TitleDetail {
+        try record("title")
+        guard let detail = details[id] else { throw APIError.server(status: 404, code: "not_found", message: "") }
+        return detail
+    }
+    var arrivals: [Arrival] = []
+    func continuing() async throws -> Continuing {
+        Continuing(watching: try await continueWatching(), books: try await continueBooks(), arrived: arrivals)
+    }
     func continueWatching() async throws -> [ContinueItem] { try record("continue"); return [] }
     func startPlayback(fileId: Int, capabilities: DeviceCapabilities, audioLanguage: String?) async throws -> PlaybackDecision {
         try record("playback"); throw APIError.transport("unused")
@@ -316,6 +326,21 @@ struct AppModelTests {
         await guest.start()
         #expect(guest.serviceProblems.isEmpty && !guestService.calls.contains("services"))
         #expect(guest.webURL(.services) == nil)
+    }
+
+    /// D122: a tapped notice opens the title over the area in use, before and after the app is
+    /// connected; a change of the area at the same time would end the page's load.
+    @Test func aTitleLinkOpensOverTheAreaInUse() async {
+        let (model, _) = model(FakeService(rights: ["play"]))
+        model.handle(url: TopShelfLink.title(5).url)
+        #expect(model.openTitle == nil, "waits for the connection")
+        await model.start()
+        #expect(model.openTitle == 5)
+        model.openTitle = nil
+        model.destination = .movies
+        model.searching = true
+        model.handle(url: TopShelfLink.title(6).url)
+        #expect(model.openTitle == 6 && model.destination == .movies)
     }
 
     /// D120: who may approve learns how many requests wait, also when the app comes back; nobody

@@ -638,6 +638,22 @@ public final class AppModel {
         if let open = try? await call({ try await $0.openRequests() }) { openRequests = open.count }
     }
 
+    /// A wish was sent: the moment to ask whether to tell when it comes (D122).
+    func wished() {
+        #if os(iOS)
+        guard !isDemo else { return }
+        Task { await ArrivalNotices.shared.ask() }
+        #endif
+    }
+
+    /// Home listed the wishes that came.
+    func sawArrivals(_ arrivals: [Arrival]) {
+        #if os(iOS)
+        guard !isDemo, let server else { return }
+        ArrivalNotices.shared.seen(arrivals, on: server)
+        #endif
+    }
+
     // MARK: Home and outside
 
     /// The address in use does not answer (left home, or came back): the other one, if this
@@ -1027,7 +1043,11 @@ public final class AppModel {
         case let .play(titleId, fileId):
             playing = PlayRequest(titleId: titleId, fileId: fileId, profileIds: watchingProfileIds)
         case let .title(id):
+            // iPhone and iPad open it over the area in use (D122): SwiftUI ends the load of a page
+            // that comes together with a change of the tab, and never starts it again.
+            #if os(tvOS)
             destination = .home
+            #endif
             openTitle = id
         }
     }

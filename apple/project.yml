@@ -101,7 +101,9 @@ targets:
           [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown,
            UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # Picture in Picture and AirPlay keep playing in the background.
-        UIBackgroundModes: [audio]
+        # The short look for wishes that came (D122) needs fetch.
+        UIBackgroundModes: [audio, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.symaira.media.arrivals]
   # Self-build variant (ADR 0007, D42, D79): same app record, provider history on the iPhone,
   # uploaded only as "TestFlight Internal Only". WebPage for the provider sign-in needs iOS 26.
   SymairaMediaSelbstbau:
@@ -173,7 +175,9 @@ targets:
         UISupportedInterfaceOrientations~ipad:
           [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown,
            UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        UIBackgroundModes: [audio]
+        # The short look for wishes that came (D122) needs fetch.
+        UIBackgroundModes: [audio, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.symaira.media.arrivals]
   # Apple TV (M5, D10, D82): own target with the same bundle id, so it joins the app record as
   # the tvOS platform; logic and screens come from the same package (spike S8).
   SymairaMediaTV:
