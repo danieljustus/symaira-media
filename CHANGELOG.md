@@ -14,6 +14,14 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   once, right after a request, and Settings has the switch. iOS decides when the app may look, so a
   notification can come hours later.
 
+### Fixed
+
+- Places and "watched" marks stay when files change: while a disk is not connected, when a film is
+  renamed or sorted into another folder, and when a better version takes its place. The next scan
+  used to forget where everybody was. An empty library folder is an error now that names its likely
+  reason, "Scan now" no longer waits for the next try after one, and a subfolder the server may not
+  read no longer keeps everything new out.
+
 ## [0.12.0] - 2026-12-26
 
 ### Added

@@ -325,6 +325,35 @@ impl Store {
         )?)
     }
 
+    /// Where people are in a file and who finished it, for the file that takes its place.
+    pub fn places(&self, library_id: i64, rel_path: &str) -> Result<Vec<Place>, StoreError> {
+        let mut st = self.conn().prepare(
+            "SELECT p.profile_id, p.position, p.duration, p.watched, p.updated_at
+             FROM progress p JOIN media_file f ON f.id = p.file_id
+             WHERE f.library_id = ?1 AND f.rel_path = ?2",
+        )?;
+        let rows = st.query_map(params![library_id, rel_path], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Hands them on; of two places of one profile the later one stays.
+    pub fn take_over_places(&self, file_id: i64, places: &[Place]) -> Result<(), StoreError> {
+        for (profile, position, duration, watched, at) in places {
+            self.conn().execute(
+                "INSERT INTO progress (profile_id, file_id, position, duration, watched, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT (profile_id, file_id) DO UPDATE SET position = excluded.position,
+                    duration = excluded.duration, watched = MAX(watched, excluded.watched),
+                    updated_at = excluded.updated_at
+                 WHERE excluded.updated_at > updated_at",
+                params![profile, file_id, position, duration, watched, at],
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn remove_file_row(&self, library_id: i64, rel_path: &str) -> Result<(), StoreError> {
         self.conn().execute(
             "DELETE FROM media_file WHERE library_id = ?1 AND rel_path = ?2",
@@ -337,10 +366,21 @@ impl Store {
         &self,
         library_id: i64,
         results: &[Probed],
-        removed: &[String],
+        plan: &ScanPlan,
     ) -> Result<(), StoreError> {
         let now = auth::now();
         let tx = self.conn().unchecked_transaction()?;
+        for (from, to) in &plan.moved {
+            // The name says which title it is: the match run looks at it again. A film that
+            // still streams can hold the path (D99); then the next scan settles it.
+            tx.execute(
+                "UPDATE OR IGNORE media_file SET rel_path = ?3, match_state = 'unmatched', title_id = NULL,
+                    episode_id = NULL, match_reason = NULL, match_candidates = '[]',
+                    match_checked_at = NULL
+                 WHERE library_id = ?1 AND rel_path = ?2",
+                params![library_id, from, to],
+            )?;
+        }
         for item in results {
             let (container, duration, streams, error) = match &item.probe {
                 Ok(p) => (
@@ -367,7 +407,7 @@ impl Store {
                 ],
             )?;
         }
-        for rel in removed {
+        for rel in &plan.removed {
             tx.execute(
                 "DELETE FROM media_file WHERE library_id = ?1 AND rel_path = ?2",
                 params![library_id, rel],
@@ -389,6 +429,9 @@ const UPSERT_FILE: &str = "INSERT INTO media_file (library_id, rel_path, size, m
         duration = excluded.duration, streams = excluded.streams,
         probe_error = excluded.probe_error, scanned_at = excluded.scanned_at, book = excluded.book,
         stream_download_id = NULL";
+
+/// What a profile did with a file: profile, position, duration, watched, when.
+pub type Place = (i64, f64, Option<f64>, bool, i64);
 
 /// A file found on disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -446,11 +489,36 @@ fn probe_file(
 /// Recursively lists files with one of `extensions`. Hidden entries (including
 /// `.symmedia-trash`) and symlinked directories are skipped, so loops cannot occur.
 pub fn walk(root: &Path, extensions: &[&str]) -> std::io::Result<Vec<Found>> {
+    let (found, unreadable) = walk_readable(root, extensions)?;
+    match unreadable.into_iter().next() {
+        Some((dir, e)) => Err(std::io::Error::new(e.kind(), format!("{dir}: {e}"))),
+        None => Ok(found),
+    }
+}
+
+/// A folder below the root, relative to it, and why it could not be read.
+type Unreadable = (String, std::io::Error);
+
+/// [`walk`] that goes on past folders below `root` it cannot read and names them.
+fn walk_readable(
+    root: &Path,
+    extensions: &[&str],
+) -> std::io::Result<(Vec<Found>, Vec<Unreadable>)> {
     let mut found = Vec::new();
+    let mut unreadable = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir)? {
-            let entry = entry?;
+        let entries = std::fs::read_dir(&dir).and_then(|d| d.collect::<Result<Vec<_>, _>>());
+        let entries = match entries {
+            Ok(entries) => entries,
+            Err(e) if dir == root => return Err(e),
+            Err(e) => {
+                let rel = dir.strip_prefix(root).unwrap_or(&dir);
+                unreadable.push((rel.to_string_lossy().into_owned(), e));
+                continue;
+            }
+        };
+        for entry in entries {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
             if name.starts_with('.') {
@@ -488,7 +556,7 @@ pub fn walk(root: &Path, extensions: &[&str]) -> std::io::Result<Vec<Found>> {
         }
     }
     found.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
-    Ok(found)
+    Ok((found, unreadable))
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
@@ -509,6 +577,8 @@ pub struct ScanFailure {
 /// What a scan must do, given the disk listing and the stored index.
 pub struct ScanPlan {
     pub to_probe: Vec<(Found, bool)>,
+    /// Files that only have another name now: the path they had, and where they are.
+    pub moved: Vec<(String, String)>,
     pub removed: Vec<String>,
     pub unchanged: usize,
 }
@@ -516,7 +586,9 @@ pub struct ScanPlan {
 /// Stored rows: path to (size, mtime, probed successfully).
 pub type Index = HashMap<String, (i64, i64, bool)>;
 
-/// Failed probes are retried on every scan.
+/// Failed probes are retried on every scan. A file that is gone from its path and one with the
+/// same size and time that is new at another are the same file, as long as nothing else has them:
+/// a place given to the wrong film is worse than one that is lost.
 pub fn plan(found: Vec<Found>, index: &Index) -> ScanPlan {
     let on_disk: HashSet<&str> = found.iter().map(|f| f.rel_path.as_str()).collect();
     let mut removed: Vec<String> = index
@@ -525,6 +597,10 @@ pub fn plan(found: Vec<Found>, index: &Index) -> ScanPlan {
         .cloned()
         .collect();
     removed.sort();
+    let mut same: HashMap<(i64, i64), usize> = HashMap::new();
+    for file in &found {
+        *same.entry((file.size, file.mtime)).or_default() += 1;
+    }
     let mut unchanged = 0;
     let mut to_probe = Vec::new();
     for file in found {
@@ -536,8 +612,28 @@ pub fn plan(found: Vec<Found>, index: &Index) -> ScanPlan {
             None => to_probe.push((file, true)),
         }
     }
+    let mut gone: HashMap<(i64, i64), Vec<String>> = HashMap::new();
+    for rel in &removed {
+        if let (size, mtime, true) = index[rel] {
+            gone.entry((size, mtime)).or_default().push(rel.clone());
+        }
+    }
+    let mut moved = Vec::new();
+    to_probe.retain(|(file, new)| {
+        let key = (file.size, file.mtime);
+        match gone.get(&key).map(Vec::as_slice) {
+            Some([from]) if *new && same[&key] == 1 => {
+                moved.push((from.clone(), file.rel_path.clone()));
+                false
+            }
+            _ => true,
+        }
+    });
+    let left: HashSet<&str> = moved.iter().map(|(from, _)| from.as_str()).collect();
+    removed.retain(|rel| !left.contains(rel.as_str()));
     ScanPlan {
         to_probe,
+        moved,
         removed,
         unchanged,
     }
@@ -555,8 +651,23 @@ pub async fn scan(
         .with_store(|s| s.file_index(library.id))?
         .map_err(ApiError::internal)?;
     let kind = library.kind;
-    let (plan, probed) = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
-        let plan = plan(walk(&root, kind.extensions())?, &index);
+    let (plan, probed, unreadable) = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
+        let (found, unreadable) = walk_readable(&root, kind.extensions())?;
+        // A disk that is not mounted leaves its empty mount point: nothing in there says that
+        // the files are gone.
+        if found.is_empty() && !index.is_empty() && std::fs::read_dir(&root)?.next().is_none() {
+            return Err(std::io::Error::other(format!(
+                "it is empty, but {} files are known; is its disk connected?",
+                index.len()
+            )));
+        }
+        let mut plan = plan(found, &index);
+        // The same for a folder that cannot be read.
+        plan.removed.retain(|rel| {
+            !unreadable
+                .iter()
+                .any(|(dir, _)| Path::new(rel).starts_with(dir))
+        });
         let probed: Vec<(Probed, bool)> = plan
             .to_probe
             .iter()
@@ -574,7 +685,7 @@ pub async fn scan(
                 )
             })
             .collect();
-        Ok((plan, probed))
+        Ok((plan, probed, unreadable))
     })
     .await
     .map_err(ApiError::internal)?
@@ -587,7 +698,15 @@ pub async fn scan(
     })?;
     let mut report = ScanReport {
         unchanged: plan.unchanged,
+        updated: plan.moved.len(),
         removed: plan.removed.len(),
+        failed: unreadable
+            .into_iter()
+            .map(|(path, e)| ScanFailure {
+                path,
+                error: e.to_string(),
+            })
+            .collect(),
         ..ScanReport::default()
     };
     for (item, new) in &probed {
@@ -605,7 +724,7 @@ pub async fn scan(
     }
     let items: Vec<Probed> = probed.into_iter().map(|(p, _)| p).collect();
     state
-        .with_store(|s| s.apply_scan(library.id, &items, &plan.removed))?
+        .with_store(|s| s.apply_scan(library.id, &items, &plan))?
         .map_err(ApiError::internal)?;
     Ok(report)
 }
@@ -699,6 +818,28 @@ mod tests {
         );
     }
 
+    /// B is gone and C looks like it, but so does the film that stays: C may be the one that was
+    /// there before. Alone it is B under another name.
+    #[test]
+    fn a_twin_that_stays_leaves_a_move_open() {
+        let file = |rel_path: &str| Found {
+            rel_path: rel_path.into(),
+            size: 7,
+            mtime: 7,
+        };
+        let row = |rel_path: &str| (rel_path.to_owned(), (7, 7, true));
+        let twins = plan(
+            vec![file("A.mkv"), file("C.mkv")],
+            &[row("A.mkv"), row("B.mkv")].into(),
+        );
+        assert_eq!(
+            (twins.moved.len(), twins.removed),
+            (0, vec!["B.mkv".into()])
+        );
+        let alone = plan(vec![file("C.mkv")], &[row("B.mkv")].into());
+        assert_eq!(alone.moved, [("B.mkv".into(), "C.mkv".into())]);
+    }
+
     #[test]
     fn scope_sql() {
         assert_eq!(library_scope(&Libraries::All, "id"), "");
@@ -742,6 +883,183 @@ mod tests {
                 store.unmatched_file_count(&scope).unwrap(),
                 store.files(&scope, None, true).unwrap().len()
             );
+        }
+    }
+
+    /// Places and "watched" marks hang on the row of a file: it only goes with the file itself.
+    #[cfg(unix)]
+    mod rows {
+        use std::os::unix::fs::PermissionsExt;
+
+        use super::*;
+        use crate::api::ApiError;
+        use crate::server::AppState;
+        use crate::server::testing::{fake_ffprobe, state};
+
+        struct Fixture {
+            dir: tempfile::TempDir,
+            state: AppState,
+            library: Library,
+            root: PathBuf,
+        }
+
+        const A: &str = "A (2020).mkv";
+        const B: &str = "Alt/B (2021).mkv";
+
+        /// Two scanned films, both watched to the first minute.
+        async fn fixture() -> Fixture {
+            let (dir, state) = state();
+            let state = state.with_ffprobe(fake_ffprobe(dir.path()));
+            let root = dir.path().join("Filme");
+            std::fs::create_dir_all(root.join("Alt")).unwrap();
+            for name in [A, B] {
+                std::fs::write(root.join(name), name).unwrap();
+            }
+            let library = state
+                .with_store(|s| {
+                    let path = root.to_str().unwrap();
+                    let id = s
+                        .create_library("Filme", LibraryKind::Movie, path, &[], &[])
+                        .unwrap()
+                        .unwrap();
+                    s.library(id, &Libraries::All).unwrap().unwrap()
+                })
+                .unwrap();
+            let f = Fixture {
+                dir,
+                state,
+                library,
+                root,
+            };
+            assert_eq!(f.scan().await.unwrap().added, 2);
+            f.sql(
+                "INSERT INTO account (id, name, kind, password_hash, status, permissions, created_at)
+                     VALUES (1, 'Daniel', 'owner', 'x', 'active', '{}', 0);
+                 INSERT INTO profile (id, account_id, name) VALUES (1, 1, 'Daniel');
+                 INSERT INTO title (id, kind, name, created_at, updated_at)
+                     VALUES (1, 'movie', 'A', 0, 0);
+                 UPDATE media_file SET match_state = 'matched', title_id = 1, match_checked_at = 1;
+                 INSERT INTO progress (profile_id, file_id, position, duration, updated_at)
+                     SELECT 1, id, 60, 600, 1 FROM media_file;",
+            );
+            f
+        }
+
+        impl Fixture {
+            async fn scan(&self) -> Result<ScanReport, ApiError> {
+                scan(
+                    &self.state,
+                    &self.library,
+                    self.state.ffprobe().to_path_buf(),
+                )
+                .await
+            }
+
+            fn sql(&self, sql: &str) {
+                self.state
+                    .with_store(|s| s.conn().execute_batch(sql))
+                    .unwrap()
+                    .unwrap();
+            }
+
+            /// The files somebody has a place in.
+            fn places(&self) -> Vec<String> {
+                self.state
+                    .with_store(|s| {
+                        let mut st = s
+                            .conn()
+                            .prepare(
+                                "SELECT f.rel_path FROM progress p JOIN media_file f ON f.id = p.file_id
+                                 WHERE p.position = 60 ORDER BY f.rel_path",
+                            )
+                            .unwrap();
+                        let rows = st.query_map([], |r| r.get(0)).unwrap();
+                        rows.collect::<Result<_, _>>().unwrap()
+                    })
+                    .unwrap()
+            }
+        }
+
+        /// A disk that is not mounted leaves its empty mount point behind.
+        #[tokio::test]
+        async fn an_empty_mount_point_takes_nothing_away() {
+            let f = fixture().await;
+            let disk = f.dir.path().join("disk");
+            std::fs::rename(&f.root, &disk).unwrap();
+            std::fs::create_dir(&f.root).unwrap();
+            let err = f.scan().await.unwrap_err();
+            assert!(err.message().contains("empty"), "{}", err.message());
+            assert_eq!(f.places(), [A, B]);
+
+            std::fs::remove_dir(&f.root).unwrap();
+            std::fs::rename(&disk, &f.root).unwrap();
+            let report = f.scan().await.unwrap();
+            assert_eq!((report.unchanged, report.removed), (2, 0));
+            // A film deleted from a folder that is there leaves as before, the last one too.
+            for (name, left) in [(B, vec![A]), (A, vec![])] {
+                std::fs::remove_file(f.root.join(name)).unwrap();
+                assert_eq!(f.scan().await.unwrap().removed, 1);
+                assert_eq!(f.places(), left);
+            }
+        }
+
+        #[tokio::test]
+        async fn a_moved_file_keeps_its_row_and_is_matched_again() {
+            let f = fixture().await;
+            let (sorted, renamed) = ("A (2020)/A (2020).mkv", "Alt/Besser (2021).mkv");
+            std::fs::create_dir(f.root.join("A (2020)")).unwrap();
+            for (from, to) in [(A, sorted), (B, renamed)] {
+                std::fs::rename(f.root.join(from), f.root.join(to)).unwrap();
+            }
+            let report = f.scan().await.unwrap();
+            assert_eq!((report.added, report.updated, report.removed), (0, 2, 0));
+            assert_eq!(f.places(), [sorted, renamed]);
+            // The name says which film it is, so the match run looks at it again.
+            let waiting = f
+                .state
+                .with_store(|s| s.pending_matches(f.library.id, false))
+                .unwrap()
+                .unwrap();
+            assert_eq!(waiting.len(), 2);
+        }
+
+        /// Two files that look the same: nobody can say which one went where.
+        #[tokio::test]
+        async fn a_move_that_is_not_clear_is_a_new_file() {
+            let f = fixture().await;
+            f.sql("UPDATE media_file SET size = 12, mtime = 1");
+            let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1);
+            for (from, to) in [(A, "C.mkv"), (B, "D.mkv")] {
+                std::fs::remove_file(f.root.join(from)).unwrap();
+                std::fs::write(f.root.join(to), b"twelve bytes").unwrap();
+                let file = std::fs::File::options()
+                    .write(true)
+                    .open(f.root.join(to))
+                    .unwrap();
+                file.set_modified(time).unwrap();
+            }
+            let report = f.scan().await.unwrap();
+            assert_eq!((report.added, report.removed), (2, 2));
+            assert!(f.places().is_empty());
+        }
+
+        /// One folder without rights (`lost+found`) must not hide what is new elsewhere.
+        #[tokio::test]
+        async fn a_folder_that_cannot_be_read_keeps_its_files() {
+            let f = fixture().await;
+            let mode = |m| {
+                let rights = std::fs::Permissions::from_mode(m);
+                std::fs::set_permissions(f.root.join("Alt"), rights).unwrap();
+            };
+            mode(0o000);
+            std::fs::write(f.root.join("C (2022).mkv"), b"new").unwrap();
+            let report = f.scan().await;
+            mode(0o755);
+            let report = report.unwrap();
+            assert_eq!((report.added, report.removed), (1, 0));
+            assert_eq!(report.failed.len(), 1);
+            assert_eq!(report.failed[0].path, "Alt");
+            assert_eq!(f.places(), [A, B]);
         }
     }
 }

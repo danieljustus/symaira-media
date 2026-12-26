@@ -285,12 +285,15 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
                         }
                     }
                     // Revalidate the replacement copy, but never move the original a second time.
-                    staged.publish(s, &library, title_id, original.episode_id, &rel, probe)?;
+                    let new = staged.publish(s, &library, title_id, original.episode_id, &rel, probe)?;
                     s.conn().execute(
                         "UPDATE trash_item SET library_id = ?2, title_id = ?3 WHERE journal_id = ?1 AND library_id IS NULL AND title_id IS NULL",
                         params![journal, library.id, title_id],
                     ).map_err(|e| e.to_string())?;
                     if status != "restored" && original_absent {
+                        s.places(library.id, &old_rel.to_string_lossy())
+                            .and_then(|places| s.take_over_places(new, &places))
+                            .map_err(|e| e.to_string())?;
                         s.conn().execute(
                             "DELETE FROM media_file WHERE id = ?1 AND library_id = ?2 AND rel_path = ?3 AND title_id = ?4",
                             params![original.file_id, library.id, old_rel.to_string_lossy(), title_id],
@@ -303,12 +306,15 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
                 if old.rel == rel || old.identity.title_id != title_id || old.root != staged.root {
                     return Err("the replacement no longer matches the original library or title".into());
                 }
-                staged.publish(s, &library, title_id, original.episode_id, &rel, probe)?;
+                let new = staged.publish(s, &library, title_id, original.episode_id, &rel, probe)?;
                 let journal = retention::trash(s, &old.root, &old.root.join(&old.rel),
                     &reason,
                     Origin { library_id: Some(library.id), title_id: Some(title_id) },
                 ).map_err(|e| format!("the new file is available, but the original could not go to the trash: {e:?}"))?;
-                s.remove_file_row(library.id, &old.rel).map_err(|e| e.to_string())?;
+                s.places(library.id, &old.rel)
+                    .and_then(|places| s.take_over_places(new, &places))
+                    .and_then(|()| s.remove_file_row(library.id, &old.rel))
+                    .map_err(|e| e.to_string())?;
                 Ok(journal)
             }).map_err(store_err)??;
             placed.push(Placed {
@@ -978,7 +984,7 @@ impl StagedAddition {
         episode_id: Option<i64>,
         rel: &str,
         probe: &Probe,
-    ) -> Result<(), String> {
+    ) -> Result<i64, String> {
         let dir = self.target.parent().ok_or("target has no folder")?;
         if s.library(library.id, &Libraries::All)
             .map_err(|e| e.to_string())?
@@ -1018,12 +1024,12 @@ impl StagedAddition {
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_secs() as i64);
-        let write = || -> Result<(), StoreError> {
+        let write = || -> Result<i64, StoreError> {
             let tx = s.conn().unchecked_transaction()?;
             let id = s.record_file(library.id, rel, meta.len() as i64, mtime, probe)?;
             s.assign_file(id, title_id, episode_id, "import")?;
             tx.commit()?;
-            Ok(())
+            Ok(id)
         };
         write().map_err(|e| e.to_string())
     }
@@ -1066,8 +1072,9 @@ fn place(
     // Older files: the same title (movie) or episode in this library, and whatever already
     // sits at the target path.
     let episode = matching::parse_episode(rel);
-    let replaced = state
-        .with_store(|s| -> Result<Result<Vec<(i64, String)>, String>, StoreError> {
+    type Replaced = (Vec<i64>, Vec<library::Place>);
+    let (replaced, places) = state
+        .with_store(|s| -> Result<Result<Replaced, String>, StoreError> {
             let episode_id = match episode {
                 Some((season, number)) => s.episode_id(title_id, season, number)?,
                 None => None,
@@ -1085,7 +1092,9 @@ fn place(
                 old.push((0, rel.to_owned()));
             }
             let mut journal = Vec::new();
+            let mut places = Vec::new();
             for (_, old_rel) in &old {
+                places.extend(s.places(library.id, old_rel)?);
                 let path = root.join(old_rel);
                 if !path.exists() {
                     s.remove_file_row(library.id, old_rel)?;
@@ -1103,7 +1112,7 @@ fn place(
                 ) {
                     Ok(id) => {
                         s.remove_file_row(library.id, old_rel)?;
-                        journal.push((id, old_rel.clone()));
+                        journal.push(id);
                     }
                     Err(retention::TrashError::Move { journal, error }) => {
                         return Ok(Err(format!(
@@ -1113,7 +1122,7 @@ fn place(
                     Err(retention::TrashError::Store(e)) => return Err(e),
                 }
             }
-            Ok(Ok(journal))
+            Ok(Ok((journal, places)))
         })
         .map_err(|e| undo(store_err(e)))?
         .map_err(|e| undo(e.to_string()))?
@@ -1128,7 +1137,11 @@ fn place(
         .map_or(0, |d| d.as_secs() as i64);
     let file = Pending {
         id: state
-            .with_store(|s| s.record_file(library.id, rel, meta.len() as i64, mtime, probe))
+            .with_store(|s| -> Result<i64, StoreError> {
+                let id = s.record_file(library.id, rel, meta.len() as i64, mtime, probe)?;
+                s.take_over_places(id, &places)?;
+                Ok(id)
+            })
             .map_err(store_err)?
             .map_err(|e| e.to_string())?,
         rel_path: rel.to_owned(),
@@ -1144,7 +1157,7 @@ fn place(
     Ok(Placed {
         rel_path: rel.to_owned(),
         moved,
-        replaced: replaced.into_iter().map(|(id, _)| id).collect(),
+        replaced,
     })
 }
 
@@ -2044,6 +2057,54 @@ mod tests {
             q::<i64>(&env, "SELECT COUNT(*) FROM trash_item WHERE title_id = 1"),
             1
         );
+    }
+
+    /// A better version takes the place of the file, not of what people did with the film.
+    #[test]
+    fn a_better_version_keeps_places_and_watched_marks() {
+        let env = env();
+        let (first, _) = completed(
+            &env,
+            "Big.Buck.Bunny.2008.German.DL.720p.WEB.h264-A",
+            "usenet",
+            b"v1",
+        );
+        run(&env.state, first).unwrap();
+        env.state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO account (id, name, kind, password_hash, status, permissions, created_at)
+                         VALUES (1, 'Daniel', 'owner', 'x', 'active', '{}', 0);
+                     INSERT INTO profile (id, account_id, name) VALUES (1, 1, 'A'), (2, 1, 'B');
+                     INSERT INTO progress (profile_id, file_id, position, duration, watched, updated_at)
+                         SELECT 1, id, 2400, 7200, 0, 5 FROM media_file UNION ALL
+                         SELECT 2, id, 7200, 7200, 1, 6 FROM media_file;",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        // The same name, and another one for the third version.
+        for (n, name) in [(2, "mkv"), (3, "mp4")] {
+            let (id, file) = completed(
+                &env,
+                &format!("Big.Buck.Bunny.2008.German.DL.1080p.WEB.h264-{n}"),
+                "torrent",
+                format!("v{n}").as_bytes(),
+            );
+            std::fs::rename(&file, file.with_extension(name)).unwrap();
+            let out = run(&env.state, id).unwrap();
+            assert!(out["rejected"].is_null(), "{out}");
+            assert_eq!(q::<i64>(&env, "SELECT COUNT(*) FROM media_file"), 1);
+            assert_eq!(
+                q::<String>(
+                    &env,
+                    "SELECT group_concat(p.profile_id || ' ' || p.position || ' ' || p.watched || ' ' || p.updated_at, ', ')
+                     FROM progress p JOIN media_file f ON f.id = p.file_id WHERE f.title_id = 1"
+                ),
+                "1 2400.0 0 5, 2 7200.0 1 6",
+                "{name}"
+            );
+        }
     }
 
     #[test]

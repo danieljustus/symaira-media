@@ -180,16 +180,23 @@ pub fn match_key(library_id: i64) -> String {
     format!("match:{library_id}")
 }
 
-/// Queues a scan of the library (a match run follows it) and wakes the runner.
+/// Queues a scan of the library (a match run follows it) and wakes the runner. One that waits
+/// for its next try starts now: whoever asks may just have connected the disk.
 pub fn enqueue_scan(state: &AppState, library_id: i64) -> Result<i64, ApiError> {
+    let now = auth::now();
     let id = state
-        .with_store(|s| {
-            s.enqueue_job(
+        .with_store(|s| -> Result<i64, StoreError> {
+            let id = s.enqueue_job(
                 "scan",
                 &scan_key(library_id),
                 &json!({ "library_id": library_id }),
-                auth::now(),
-            )
+                now,
+            )?;
+            s.conn().execute(
+                "UPDATE job SET run_after = ?2 WHERE id = ?1 AND state = 'pending' AND run_after > ?2",
+                params![id, now],
+            )?;
+            Ok(id)
         })?
         .map_err(ApiError::internal)?;
     wake(state);
@@ -519,6 +526,27 @@ mod tests {
             ("dead", Some("HTTP 429"))
         );
         assert!(!s.job_open("match:2").unwrap());
+    }
+
+    /// Somebody connects the disk again and asks for a scan: it does not wait for the next try.
+    #[test]
+    fn asking_for_a_scan_starts_the_one_that_waits() {
+        let (_dir, state) = crate::server::testing::state();
+        let claim = || {
+            state
+                .with_store(|s| s.claim_job(auth::now()))
+                .unwrap()
+                .unwrap()
+        };
+        let id = enqueue_scan(&state, 1).unwrap();
+        let job = claim().unwrap();
+        state
+            .with_store(|s| s.fail_job(&job, "library folder cannot be read", auth::now()))
+            .unwrap()
+            .unwrap();
+        assert!(claim().is_none());
+        assert_eq!(enqueue_scan(&state, 1).unwrap(), id);
+        assert_eq!(claim().map(|j| j.id), Some(id));
     }
 
     #[test]
