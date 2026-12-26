@@ -7,6 +7,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-26
+
 ### Added
 
 - Your requests are here (D120): Home on iPhone, iPad, Mac, Apple TV and in the web lists the
