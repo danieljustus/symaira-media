@@ -5,6 +5,7 @@
 use axum::response::Response;
 use maud::{Html, html};
 use serde_json::Value;
+use symmedia_domain::permissions::Libraries;
 
 use super::pages::{api_form, field};
 use super::{Ctx, Head, Nav, PageError, icon, shell};
@@ -176,6 +177,10 @@ fn size(bytes: i64) -> String {
 
 fn rule_fields(ctx: &Ctx, r: Option<&RuleRow>, libraries: &[(i64, String)]) -> Html {
     let c = ctx.t.clean;
+    // An account for some libraries only makes rules for those.
+    let everywhere = ctx
+        .caller()
+        .is_ok_and(|c| c.effective.libraries == Libraries::All);
     let d = RuleRow {
         id: 0,
         name: String::new(),
@@ -194,7 +199,9 @@ fn rule_fields(ctx: &Ctx, r: Option<&RuleRow>, libraries: &[(i64, String)]) -> H
             (field(ctx.t.name, None, html! { input type="text" name="name" value=(r.name) maxlength="80" required; }))
             (field(c.library, None, html! {
                 select name="library_id" data-type="int" {
-                    option value="" selected[r.library_id.is_none()] { (c.all_movie_libraries) }
+                    @if everywhere {
+                        option value="" selected[r.library_id.is_none()] { (c.all_movie_libraries) }
+                    }
                     @for (id, name) in libraries {
                         option value=(id) selected[r.library_id == Some(*id)] { (name) }
                     }
@@ -442,9 +449,10 @@ fn journal_section(ctx: &Ctx, open: &[JournalEntry]) -> Html {
 
 pub(crate) async fn page(ctx: Ctx) -> Result<Response, PageError> {
     let c = ctx.t.clean;
+    let scope = ctx.caller()?.effective.libraries.clone();
     let (rules, libraries, servers, trash, open) = ctx.store(|s| {
         let mut rules = Vec::new();
-        for r in s.retention_rules()? {
+        for r in s.retention_rules_in(&scope)? {
             let p = crate::retention::preview_json(s, &r)?;
             rules.push((r, p));
         }
@@ -456,10 +464,13 @@ pub(crate) async fn page(ctx: Ctx) -> Result<Response, PageError> {
             .collect::<Result<_, _>>()?;
         Ok((
             rules,
-            libraries,
+            libraries
+                .into_iter()
+                .filter(|(id, _)| scope.allows(*id))
+                .collect::<Vec<_>>(),
             s.foreign_servers()?,
-            s.trash_items(Some("trashed"))?,
-            s.journal(Some("open"))?,
+            s.trash_items_in(&scope, Some("trashed"))?,
+            s.journal_in(&scope, Some("open"))?,
         ))
     })?;
     let content = html! {

@@ -47,6 +47,52 @@ pub struct RemovePayload {
     /// The profile to forget for; set for `forget` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<i64>,
+    /// The files it is about; an approval covers no others. Missing in proposals from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<ProposedFile>>,
+}
+
+/// A file as it was when its removal was proposed. An approval covers it as long as nothing has
+/// changed: SQLite gives the number of a deleted row to the next file, a better version takes the
+/// place of an old one, and somebody may have taken a copy back out of the trash.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct ProposedFile {
+    pub id: i64,
+    pub library_id: i64,
+    pub rel_path: String,
+    pub size: i64,
+    pub mtime: i64,
+    pub added_at: i64,
+}
+
+impl ProposedFile {
+    const COLUMNS: &str = "m.id, m.library_id, m.rel_path, m.size, m.mtime, m.added_at";
+
+    fn from_row(r: &rusqlite::Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: r.get(0)?,
+            library_id: r.get(1)?,
+            rel_path: r.get(2)?,
+            size: r.get(3)?,
+            mtime: r.get(4)?,
+            added_at: r.get(5)?,
+        })
+    }
+}
+
+impl Store {
+    /// These files as they are now, for a proposal and for its approval.
+    pub(crate) fn proposed_files(&self, ids: &[i64]) -> Result<Vec<ProposedFile>, StoreError> {
+        let list: Vec<String> = ids.iter().map(i64::to_string).collect();
+        let sql = format!(
+            "SELECT {} FROM media_file m WHERE m.id IN ({})",
+            ProposedFile::COLUMNS,
+            list.join(", ")
+        );
+        let mut stmt = self.conn().prepare(&sql)?;
+        let rows = stmt.query_map([], ProposedFile::from_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
 }
 
 /// The title must be visible to the caller; an episode must belong to it; removing files needs
@@ -90,11 +136,8 @@ fn validate(
 }
 
 struct FileRow {
-    id: i64,
-    library_id: i64,
+    file: ProposedFile,
     root: PathBuf,
-    rel_path: String,
-    size: i64,
 }
 
 /// The media files of the title (or episode) inside the libraries the caller may see.
@@ -105,26 +148,41 @@ fn files_in_scope(
     episode_id: Option<i64>,
 ) -> Result<Vec<FileRow>, ApiError> {
     let sql = format!(
-        "SELECT m.id, m.library_id, l.path, m.rel_path, m.size
-         FROM media_file m JOIN library l ON l.id = m.library_id
+        "SELECT {}, l.path FROM media_file m JOIN library l ON l.id = m.library_id
          WHERE m.title_id = ?1 AND (?2 IS NULL OR m.episode_id = ?2)
            AND m.stream_download_id IS NULL{}
          ORDER BY m.id",
+        ProposedFile::COLUMNS,
         library_scope(libraries, "m.library_id")
     );
     let mut stmt = s.conn().prepare(&sql).map_err(ApiError::internal)?;
     let rows = stmt
         .query_map(params![title_id, episode_id], |r| {
             Ok(FileRow {
-                id: r.get(0)?,
-                library_id: r.get(1)?,
-                root: PathBuf::from(r.get::<_, String>(2)?),
-                rel_path: r.get(3)?,
-                size: r.get(4)?,
+                file: ProposedFile::from_row(r)?,
+                root: PathBuf::from(r.get::<_, String>(6)?),
             })
         })
         .map_err(ApiError::internal)?;
     rows.collect::<Result<_, _>>().map_err(ApiError::internal)
+}
+
+/// Whether every file of a `remove` proposal is in a library of the account: an approval takes
+/// all or none, and nobody learns of copies elsewhere. Proposals from before name no files; only
+/// who sees every library sees them.
+pub(crate) fn proposal_in_scope(libraries: &Libraries, payload: &Value) -> bool {
+    *libraries == Libraries::All
+        || payload["files"]
+            .as_array()
+            .is_some_and(|files| !files.is_empty() && all_in_scope(libraries, files))
+}
+
+/// Whether the files a proposal names ([`ProposedFile`]) are all in libraries of the account.
+pub(crate) fn all_in_scope(libraries: &Libraries, files: &[Value]) -> bool {
+    let library = |f: &Value| f["library_id"].as_i64();
+    files
+        .iter()
+        .all(|f| library(f).is_some_and(|l| libraries.allows(l)))
 }
 
 /// Clears what the profile has on the title (or on one episode of it). Provider entries stay as
@@ -188,13 +246,18 @@ pub fn execute(
     payload: &RemovePayload,
     reason: &str,
 ) -> Result<Value, ApiError> {
-    let files = files_in_scope(s, libraries, payload.title_id, payload.episode_id)?;
+    let proposed = payload
+        .files
+        .as_deref()
+        .ok_or_else(crate::commands::proposal_outdated)?;
+    let mut files = files_in_scope(s, libraries, payload.title_id, payload.episode_id)?;
+    files.retain(|f| proposed.contains(&f.file));
     let mut trashed: Vec<i64> = Vec::new();
     let mut failed: Vec<Value> = Vec::new();
     let mut missing = 0;
     let mut bytes = 0;
-    for file in files {
-        let path = file.root.join(&file.rel_path);
+    for FileRow { file, root } in files {
+        let path = root.join(&file.rel_path);
         if !path.exists() {
             // Gone from the disk already: only the catalog row is stale.
             s.remove_file_row(file.library_id, &file.rel_path)
@@ -206,7 +269,7 @@ pub fn execute(
             library_id: Some(file.library_id),
             title_id: Some(payload.title_id),
         };
-        match trash(s, &file.root, &path, reason, origin) {
+        match trash(s, &root, &path, reason, origin) {
             Ok(journal) => {
                 s.remove_file_row(file.library_id, &file.rel_path)
                     .map_err(ApiError::internal)?;
@@ -294,11 +357,13 @@ pub(crate) fn propose(
     }
     state.with_store(|s| -> Result<i64, ApiError> {
         validate(s, &caller.effective, p.title_id, p.episode_id, p.scope)?;
+        let files = files_in_scope(s, &caller.effective.libraries, p.title_id, p.episode_id)?;
         let payload = RemovePayload {
             title_id: p.title_id,
             episode_id: p.episode_id,
             scope: Scope::Files,
             profile_id: None,
+            files: Some(files.into_iter().map(|f| f.file).collect()),
         };
         s.propose(
             "remove",
@@ -341,31 +406,27 @@ pub(crate) async fn remove_title(
         Scope::Forget => Some(caller.need_profile()?),
         Scope::Files => None,
     };
-    let payload = RemovePayload {
-        title_id,
-        episode_id: body.episode_id,
-        scope,
-        profile_id,
-    };
     let reason = match scope {
         Scope::Files => "removed from the disk in the app",
         Scope::Forget => "removed from the disk and forgotten in the app",
     };
-    let payload_json = serde_json::to_value(&payload).map_err(ApiError::internal)?;
     let by = caller.account.id;
-    let id = state.with_store(|s| -> Result<i64, ApiError> {
+    let libraries = caller.effective.libraries.clone();
+    let (id, payload) = state.with_store(|s| -> Result<_, ApiError> {
         validate(s, &caller.effective, title_id, body.episode_id, scope)?;
-        s.propose("remove", &payload_json, reason, by, None)
-            .map_err(ApiError::internal)
+        let files = files_in_scope(s, &libraries, title_id, body.episode_id)?;
+        let payload = serde_json::to_value(RemovePayload {
+            title_id,
+            episode_id: body.episode_id,
+            scope,
+            profile_id,
+            files: Some(files.into_iter().map(|f| f.file).collect()),
+        })
+        .map_err(ApiError::internal)?;
+        let id = s.propose("remove", &payload, reason, by, None);
+        Ok((id.map_err(ApiError::internal)?, payload))
     })??;
-    claim_and_run(
-        &state,
-        id,
-        by,
-        caller.effective.libraries.clone(),
-        payload_json,
-    )
-    .await?;
+    claim_and_run(&state, id, by, libraries, payload).await?;
     let command = state
         .with_store(|s| s.command(id))?
         .map_err(ApiError::internal)?
@@ -411,6 +472,10 @@ mod tests {
             .with_store(|s| s.conn().execute_batch(statements))
             .unwrap()
             .unwrap();
+    }
+
+    fn urmel() -> Value {
+        json!({"kind": "remove", "reason": "space needed", "title_id": 1, "scope": "files"})
     }
 
     fn count(state: &AppState, query: &str) -> i64 {
@@ -786,6 +851,79 @@ mod tests {
             ),
             1
         );
+    }
+
+    /// The approval covers the files the proposal was about: a copy that arrived in between is
+    /// nothing anybody has agreed to.
+    #[tokio::test]
+    async fn an_approval_leaves_files_added_after_the_proposal() {
+        let f = fixture().await;
+        let (status, body) = call(&f.app, "POST", "/api/v1/commands", &f.owner, urmel()).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let id = body["command"]["id"].as_i64().unwrap();
+        std::fs::write(f.media.path().join("Urmel/4k.mkv"), b"urmel 4k").unwrap();
+        sql(
+            &f.state,
+            "INSERT INTO media_file (id, library_id, rel_path, size, mtime, scanned_at, title_id, match_state)
+                 VALUES (9, 1, 'Urmel/4k.mkv', 8, 0, 0, 1, 'matched');",
+        );
+        let uri = format!("/api/v1/commands/{id}/approve");
+        let (status, body) = call(&f.app, "POST", &uri, &f.owner, json!(null)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["command"]["state"], "executed");
+        assert!(!f.media.path().join("Urmel/u.mkv").exists());
+        assert!(f.media.path().join("Urmel/4k.mkv").exists());
+        assert_eq!(
+            count(
+                &f.state,
+                "SELECT COUNT(*) FROM media_file WHERE title_id = 1"
+            ),
+            1
+        );
+    }
+
+    /// Nor does it cover what has taken the place of a proposed file: SQLite gives the number of
+    /// the last row to the next one, a better version may have the same path, and a copy taken out
+    /// of the trash is the same file, but one somebody wants.
+    #[tokio::test]
+    async fn an_approval_leaves_what_took_the_place_of_a_proposed_file() {
+        for replaced in [
+            "DELETE FROM media_file WHERE id >= 1;
+             INSERT INTO media_file (library_id, rel_path, size, mtime, scanned_at, title_id, match_state)
+                 VALUES (1, 'Urmel/4k.mkv', 8, 5, 0, 1, 'matched');",
+            "DELETE FROM media_file WHERE id >= 1;
+             INSERT INTO media_file (library_id, rel_path, size, mtime, scanned_at, title_id, match_state)
+                 VALUES (1, 'Urmel/4k.mkv', 5, 0, 0, 1, 'matched');",
+            "UPDATE media_file SET size = 8, mtime = 5 WHERE id = 1;",
+            "UPDATE media_file SET added_at = 7 WHERE id = 1;",
+        ] {
+            let f = fixture().await;
+            let (_, body) = call(&f.app, "POST", "/api/v1/commands", &f.owner, urmel()).await;
+            let id = body["command"]["id"].as_i64().unwrap();
+            std::fs::write(f.media.path().join("Urmel/4k.mkv"), b"urmel 4k").unwrap();
+            sql(&f.state, replaced);
+            assert_eq!(count(&f.state, "SELECT id FROM media_file WHERE title_id = 1"), 1);
+            let uri = format!("/api/v1/commands/{id}/approve");
+            let (status, body) = call(&f.app, "POST", &uri, &f.owner, json!(null)).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["command"]["result"]["trashed"], json!([]), "{body}");
+            assert_eq!(count(&f.state, "SELECT id FROM media_file WHERE title_id = 1"), 1);
+        }
+    }
+
+    /// A proposal of a version that did not write down the files says too little to delete by.
+    #[tokio::test]
+    async fn a_proposal_without_files_removes_nothing() {
+        let f = fixture().await;
+        let old = json!({"title_id": 1, "scope": "files"});
+        let id = f
+            .state
+            .with_store(|s| s.propose("remove", &old, "x", 1, None));
+        let uri = format!("/api/v1/commands/{}/approve", id.unwrap().unwrap());
+        let (_, body) = call(&f.app, "POST", &uri, &f.owner, json!(null)).await;
+        assert_eq!(body["command"]["state"], "failed", "{body}");
+        assert_eq!(body["command"]["result"]["code"], "proposal_outdated");
+        assert!(f.media.path().join("Urmel/u.mkv").exists());
     }
 
     #[tokio::test]

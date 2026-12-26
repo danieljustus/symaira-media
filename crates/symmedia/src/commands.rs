@@ -166,6 +166,14 @@ fn visible(s: &Store, caller: &Caller, command: &Command) -> Result<bool, StoreE
     if caller.agent_key.is_some() && s.command_account(command.id)? != Some(caller.account.id) {
         return Ok(false);
     }
+    let libraries = &caller.effective.libraries;
+    if command.kind == "cleanup"
+        && !crate::retention::proposal_in_scope(s, libraries, &command.payload)?
+        || command.kind == "remove"
+            && !crate::remove::proposal_in_scope(libraries, &command.payload)
+    {
+        return Ok(false);
+    }
     if let Some(right) = decide_right(&command.kind) {
         return Ok(caller.effective.has(right)
             || s.command_account(command.id)? == Some(caller.account.id));
@@ -231,7 +239,8 @@ pub(crate) async fn propose(
                 .as_i64()
                 .ok_or_else(|| ApiError::invalid("rule_id missing"))?;
             state.with_store(|s| -> Result<i64, ApiError> {
-                let payload = crate::retention::cleanup_payload(s, rule_id)?;
+                let libraries = &caller.effective.libraries;
+                let payload = crate::retention::cleanup_payload(s, libraries, rule_id)?;
                 s.propose(
                     "cleanup",
                     &payload,
@@ -335,6 +344,14 @@ pub(crate) async fn get(
 
 pub(crate) fn already_decided() -> ApiError {
     ApiError::conflict("command_decided", "this proposal was already decided")
+}
+
+/// For proposals of older versions: they do not say what the files were like.
+pub(crate) fn proposal_outdated() -> ApiError {
+    ApiError::conflict(
+        "proposal_outdated",
+        "this proposal does not describe its files; propose it again",
+    )
 }
 
 /// Approves and executes a proposal. Runs the same code path as a manual confirmation.

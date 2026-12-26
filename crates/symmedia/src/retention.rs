@@ -15,13 +15,15 @@ use axum::{Extension, Json};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use symmedia_domain::permissions::Permission;
+use symmedia_domain::permissions::{Libraries, Permission};
 use symmedia_domain::playback::WATCHED_SHARE;
 use symmedia_domain::retention::{self as plan, FileFacts, Plan, Rule, Source};
 
 use crate::accounts::Caller;
 use crate::api::{self, ApiError, JsonBody};
 use crate::auth;
+use crate::library::library_scope;
+use crate::remove::ProposedFile;
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
 
@@ -68,10 +70,28 @@ impl Store {
     }
 
     pub fn journal(&self, state: Option<&str>) -> Result<Vec<JournalEntry>, StoreError> {
-        let mut stmt = self.conn().prepare(
+        self.journal_in(&Libraries::All, state)
+    }
+
+    /// The journal of these libraries: every move starts below the folder of one, the trash
+    /// included.
+    pub fn journal_in(
+        &self,
+        libraries: &Libraries,
+        state: Option<&str>,
+    ) -> Result<Vec<JournalEntry>, StoreError> {
+        let scope = match libraries {
+            Libraries::All => String::new(),
+            _ => format!(
+                " AND EXISTS (SELECT 1 FROM library l WHERE substr(j.source, 1, length(rtrim(l.path, '/')) + 1)
+                    = rtrim(l.path, '/') || '/'{})",
+                library_scope(libraries, "l.id")
+            ),
+        };
+        let mut stmt = self.conn().prepare(&format!(
             "SELECT id, operation, source, target, state, reason, error, created_at, updated_at
-             FROM journal WHERE ?1 IS NULL OR state = ?1 ORDER BY id DESC LIMIT 500",
-        )?;
+             FROM journal j WHERE (?1 IS NULL OR state = ?1){scope} ORDER BY id DESC LIMIT 500"
+        ))?;
         let rows = stmt.query_map([state], |r| {
             Ok(JournalEntry {
                 id: r.get(0)?,
@@ -212,6 +232,12 @@ fn default_fresh() -> u32 {
 }
 fn yes() -> bool {
     true
+}
+
+/// Whether an account may handle what belongs to this library (ADR 0011). `None` stands for all
+/// libraries, or for one that is gone: that takes an account without a limit.
+fn in_scope(libraries: &Libraries, library: Option<i64>) -> bool {
+    *libraries == Libraries::All || library.is_some_and(|l| libraries.allows(l))
 }
 
 impl RuleRow {
@@ -366,15 +392,31 @@ impl Store {
         Ok(plan::plan(&rule.rule(), &files, &sources, auth::now()))
     }
 
+    /// The rules an account may handle: those for its libraries only.
+    pub fn retention_rules_in(&self, libraries: &Libraries) -> Result<Vec<RuleRow>, StoreError> {
+        let mut rules = self.retention_rules()?;
+        rules.retain(|r| in_scope(libraries, r.library_id));
+        Ok(rules)
+    }
+
     pub fn trash_items(&self, state: Option<&str>) -> Result<Vec<TrashEntry>, StoreError> {
-        let mut st = self.conn().prepare(
+        self.trash_items_in(&Libraries::All, state)
+    }
+
+    pub fn trash_items_in(
+        &self,
+        libraries: &Libraries,
+        state: Option<&str>,
+    ) -> Result<Vec<TrashEntry>, StoreError> {
+        let mut st = self.conn().prepare(&format!(
             "SELECT i.journal_id, i.origin, i.trash_path, i.library_id, i.title_id, t.name, i.size,
                     i.deletable_after, i.state, j.created_at
              FROM trash_item i JOIN journal j ON j.id = i.journal_id
              LEFT JOIN title t ON t.id = i.title_id
-             WHERE j.state = 'done' AND (?1 IS NULL OR i.state = ?1)
+             WHERE j.state = 'done' AND (?1 IS NULL OR i.state = ?1){}
              ORDER BY i.journal_id DESC LIMIT 500",
-        )?;
+            library_scope(libraries, "i.library_id")
+        ))?;
         let rows = st.query_map([state], |r| {
             Ok(TrashEntry {
                 journal_id: r.get(0)?,
@@ -747,27 +789,36 @@ fn validate_rule(state: &AppState, r: &mut RuleRow) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn existing_rule(state: &AppState, key: &str) -> Result<RuleRow, ApiError> {
+/// A rule for the caller's libraries; any other is not there for this account.
+fn existing_rule(state: &AppState, caller: &Caller, key: &str) -> Result<RuleRow, ApiError> {
     let id = api::parse_id(key)?;
     state
         .with_store(|s| s.retention_rule(id))?
         .map_err(ApiError::internal)?
+        .filter(|r| in_scope(&caller.effective.libraries, r.library_id))
         .ok_or_else(ApiError::not_found)
 }
 
-pub(crate) async fn list_rules(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+pub(crate) async fn list_rules(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+) -> Result<Json<Value>, ApiError> {
     let rules = state
-        .with_store(|s| s.retention_rules())?
+        .with_store(|s| s.retention_rules_in(&caller.effective.libraries))?
         .map_err(ApiError::internal)?;
     Ok(api::ok(json!({ "rules": rules })))
 }
 
 async fn save_rule(
     state: AppState,
+    caller: &Caller,
     id: Option<i64>,
     mut body: RuleRow,
 ) -> Result<RuleRow, ApiError> {
     validate_rule(&state, &mut body)?;
+    if !in_scope(&caller.effective.libraries, body.library_id) {
+        return Err(ApiError::forbidden());
+    }
     let saved = state
         .with_store(|s| s.save_retention_rule(id, &body))?
         .map_err(ApiError::internal)?
@@ -780,27 +831,30 @@ async fn save_rule(
 
 pub(crate) async fn create_rule(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     JsonBody(body): JsonBody<RuleRow>,
 ) -> Result<Response, ApiError> {
-    let r = save_rule(state, None, body).await?;
+    let r = save_rule(state, &caller, None, body).await?;
     Ok((StatusCode::CREATED, api::ok(json!({ "rule": r }))).into_response())
 }
 
 pub(crate) async fn update_rule(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     UrlPath(key): UrlPath<String>,
     JsonBody(body): JsonBody<RuleRow>,
 ) -> Result<Json<Value>, ApiError> {
-    let id = existing_rule(&state, &key)?.id;
-    let r = save_rule(state, Some(id), body).await?;
+    let id = existing_rule(&state, &caller, &key)?.id;
+    let r = save_rule(state, &caller, Some(id), body).await?;
     Ok(api::ok(json!({ "rule": r })))
 }
 
 pub(crate) async fn delete_rule(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     UrlPath(key): UrlPath<String>,
 ) -> Result<StatusCode, ApiError> {
-    let id = existing_rule(&state, &key)?.id;
+    let id = existing_rule(&state, &caller, &key)?.id;
     state
         .with_store(|s| s.delete_retention_rule(id))?
         .map_err(ApiError::internal)?;
@@ -838,9 +892,10 @@ pub fn preview_json(s: &Store, rule: &RuleRow) -> Result<Value, StoreError> {
 
 pub(crate) async fn preview(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     Query(q): Query<PreviewQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let rule = existing_rule(&state, &q.rule)?;
+    let rule = existing_rule(&state, &caller, &q.rule)?;
     let v = state
         .with_store(|s| preview_json(s, &rule))?
         .map_err(ApiError::internal)?;
@@ -854,7 +909,7 @@ pub(crate) async fn run_now(
     Extension(caller): Extension<Caller>,
     UrlPath(key): UrlPath<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let rule = existing_rule(&state, &key)?;
+    let rule = existing_rule(&state, &caller, &key)?;
     let worker = state.clone();
     let account = caller.account.id;
     let result = tokio::task::spawn_blocking(move || {
@@ -902,26 +957,52 @@ pub fn approve_cleanup(
     let rule_id = payload["rule_id"]
         .as_i64()
         .ok_or_else(|| ApiError::invalid("rule_id missing"))?;
-    let ids: Vec<i64> = payload["file_ids"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_i64).collect())
-        .unwrap_or_default();
+    let proposed: Vec<ProposedFile> = serde_json::from_value(payload["files"].clone())
+        .map_err(|_| crate::commands::proposal_outdated())?;
+    let ids: Vec<i64> = proposed.iter().map(|f| f.id).collect();
     let v = state
-        .with_store(|s| run_rule(s, rule_id, Some(&ids), "approved cleanup proposal"))?
+        .with_store(|s| {
+            let mut now = s.proposed_files(&ids).map_err(|e| e.to_string())?;
+            now.retain(|f| proposed.contains(f));
+            let ids: Vec<i64> = now.iter().map(|f| f.id).collect();
+            run_rule(s, rule_id, Some(&ids), "approved cleanup proposal")
+        })?
         .map_err(|e| ApiError::conflict("cleanup_blocked", e))?;
     crate::status::emit(state, "cleanup", v.clone());
     Ok(v)
 }
 
-/// The payload of a `cleanup` proposal: the rule and the files its preview shows now.
-pub fn cleanup_payload(s: &Store, rule_id: i64) -> Result<Value, ApiError> {
+/// Whether a `cleanup` proposal is the account's to see and decide: its rule as well as the files
+/// it names, which stay those of another library when the rule moves to this one.
+pub fn proposal_in_scope(
+    s: &Store,
+    libraries: &Libraries,
+    payload: &Value,
+) -> Result<bool, StoreError> {
+    if *libraries == Libraries::All {
+        return Ok(true);
+    }
+    let rule = s.retention_rule(payload["rule_id"].as_i64().unwrap_or(-1))?;
+    let files = payload["files"].as_array();
+    Ok(rule.is_some_and(|r| in_scope(libraries, r.library_id))
+        && files.is_none_or(|f| crate::remove::all_in_scope(libraries, f)))
+}
+
+/// The payload of a `cleanup` proposal: the rule and the files its preview shows now, as they are
+/// now; an approval covers no others.
+pub fn cleanup_payload(s: &Store, libraries: &Libraries, rule_id: i64) -> Result<Value, ApiError> {
     let rule = s
         .retention_rule(rule_id)
         .map_err(ApiError::internal)?
+        .filter(|r| in_scope(libraries, r.library_id))
         .ok_or_else(ApiError::not_found)?;
     let plan = s.retention_plan(&rule).map_err(ApiError::internal)?;
     let ids: Vec<i64> = plan.selected.iter().map(|p| p.file_id).collect();
-    Ok(json!({ "rule_id": rule_id, "file_ids": ids, "bytes": plan.bytes, "blocked": plan.blocked }))
+    let files = s.proposed_files(&ids).map_err(ApiError::internal)?;
+    Ok(
+        json!({ "rule_id": rule_id, "file_ids": ids, "files": files, "bytes": plan.bytes,
+               "blocked": plan.blocked }),
+    )
 }
 
 #[derive(Deserialize)]
@@ -931,30 +1012,48 @@ pub(crate) struct StateQuery {
 
 pub(crate) async fn list_trash(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     Query(q): Query<StateQuery>,
 ) -> Result<Json<Value>, ApiError> {
+    let wanted = q.state.as_deref().or(Some("trashed"));
     let items = state
-        .with_store(|s| s.trash_items(q.state.as_deref().or(Some("trashed"))))?
+        .with_store(|s| s.trash_items_in(&caller.effective.libraries, wanted))?
         .map_err(ApiError::internal)?;
     Ok(api::ok(json!({ "trash": items })))
 }
 
 pub(crate) async fn list_journal(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     Query(q): Query<StateQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let entries = state
-        .with_store(|s| s.journal(q.state.as_deref()))?
+        .with_store(|s| s.journal_in(&caller.effective.libraries, q.state.as_deref()))?
         .map_err(ApiError::internal)?;
     Ok(api::ok(json!({ "journal": entries })))
 }
 
 pub(crate) async fn restore_item(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     UrlPath(key): UrlPath<String>,
 ) -> Result<Json<Value>, ApiError> {
     let id = api::parse_id(&key)?;
-    let result = state.with_store(|s| restore(s, id))?;
+    let result = state.with_store(|s| {
+        let library: Option<Option<i64>> = s
+            .conn()
+            .query_row(
+                "SELECT library_id FROM trash_item WHERE journal_id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(StoreError::from)?;
+        if !library.is_some_and(|l| in_scope(&caller.effective.libraries, l)) {
+            return Err(RestoreError::NotFound);
+        }
+        restore(s, id)
+    })?;
     match result {
         Ok((journal, library)) => {
             if let Some(l) = library {
@@ -980,25 +1079,37 @@ pub(crate) struct KeepBody {
     keep: bool,
 }
 
-/// `PUT /api/v1/titles/{id}/keep`: tag "behalten".
+/// `PUT /api/v1/titles/{id}/keep`: tag "behalten". It holds in every library, so an account that
+/// sees only some of the files does not decide.
 pub(crate) async fn set_keep(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     UrlPath(key): UrlPath<String>,
     JsonBody(body): JsonBody<KeepBody>,
 ) -> Result<Json<Value>, ApiError> {
     let id = api::parse_id(&key)?;
-    let changed = state
-        .with_store(|s| {
-            s.conn().execute(
-                "UPDATE title SET keep = ?2 WHERE id = ?1",
-                params![id, body.keep],
-            )
+    let libraries = &caller.effective.libraries;
+    let (changed, visible) = state
+        .with_store(|s| -> Result<_, rusqlite::Error> {
+            let files = |scope: &str| {
+                let sql = format!("SELECT COUNT(*) FROM media_file m WHERE m.title_id = ?1{scope}");
+                s.conn().query_row(&sql, [id], |r| r.get::<_, i64>(0))
+            };
+            if *libraries != Libraries::All {
+                let own = files(&library_scope(libraries, "m.library_id"))?;
+                if own == 0 || own < files("")? {
+                    return Ok((0, own > 0));
+                }
+            }
+            let sql = "UPDATE title SET keep = ?2 WHERE id = ?1";
+            Ok((s.conn().execute(sql, params![id, body.keep])?, false))
         })?
         .map_err(ApiError::internal)?;
-    if changed == 0 {
-        return Err(ApiError::not_found());
+    match (changed, visible) {
+        (0, true) => Err(ApiError::forbidden()),
+        (0, false) => Err(ApiError::not_found()),
+        _ => Ok(api::ok(json!({ "title_id": id, "keep": body.keep }))),
     }
-    Ok(api::ok(json!({ "title_id": id, "keep": body.keep })))
 }
 
 #[cfg(test)]
@@ -1371,5 +1482,299 @@ mod tests {
         std::fs::set_permissions(&ancestor, std::fs::Permissions::from_mode(0o700)).unwrap();
         result.unwrap();
         assert!(!media.join("file").exists());
+    }
+
+    /// An approval covers the files its proposal was about, not what has taken their place since,
+    /// and nothing at all when the proposal does not say what they were like.
+    #[tokio::test]
+    async fn an_approved_cleanup_leaves_what_took_the_place_of_a_proposed_file() {
+        use crate::server::router;
+        use crate::server::testing::{owner_token, request, send, state};
+
+        let (dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let root = dir.path().join("Filme");
+        let film = root.join("a.mkv");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&film, b"film").unwrap();
+        let sql = |statements: &str| {
+            let done = state.with_store(|s| s.conn().execute_batch(statements));
+            done.unwrap().unwrap();
+        };
+        sql(&format!(
+            "INSERT INTO library (id, name, kind, path, created_at) VALUES (1, 'Filme', 'movie', '{}', 0);
+             INSERT INTO title (id, kind, name, created_at, updated_at) VALUES (1, 'movie', 'A', 0, 0);
+             INSERT INTO media_file (id, library_id, rel_path, size, mtime, streams, match_state, title_id, scanned_at)
+                 VALUES (1, 1, 'a.mkv', 4, 0, '[]', 'matched', 1, 0);
+             INSERT INTO progress (profile_id, file_id, position, duration, watched, updated_at)
+                 SELECT id, 1, 100, 100, 1, {} FROM profile;
+             INSERT INTO retention_rule (id, name, created_at) VALUES (1, 'Gesehene Filme', 0);",
+            root.display(),
+            auth::now() - 10 * 86_400
+        ));
+        let post = async |uri: &str, body: Value| {
+            let (_, answer) = send(&app, request("POST", uri, Some(&owner), body)).await;
+            answer["command"].clone()
+        };
+        let approve = async |id: &Value| {
+            let uri = format!("/api/v1/commands/{id}/approve");
+            post(&uri, json!(null)).await["result"].clone()
+        };
+        for (meanwhile, trashed) in [("UPDATE media_file SET size = 9", 0), ("", 1)] {
+            let body = json!({"kind": "cleanup", "reason": "x", "rule_id": 1});
+            let made = post("/api/v1/commands", body).await;
+            sql(meanwhile);
+            let result = approve(&made["id"]).await;
+            assert_eq!(result["trashed"], trashed, "{result}");
+            assert_eq!(film.exists(), trashed == 0);
+        }
+        let old = json!({"rule_id": 1, "file_ids": [1]});
+        let id = state.with_store(|s| s.propose("cleanup", &old, "x", 1, None));
+        let result = approve(&json!(id.unwrap().unwrap())).await;
+        assert_eq!(result["code"], "proposal_outdated", "{result}");
+    }
+
+    /// ADR 0011: `library.delete` reaches as far as the account's libraries. A co-admin for one
+    /// library sees and moves nothing of the others.
+    #[tokio::test]
+    async fn library_delete_stays_inside_the_libraries_of_the_account() {
+        use std::collections::BTreeSet;
+
+        use symmedia_domain::permissions::{Libraries, PermissionSet, Template};
+
+        use crate::accounts::AccountKind;
+        use crate::server::router;
+        use crate::server::testing::{owner_token, request, send, state};
+
+        let (dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let root = |n: i64| dir.path().join(format!("Filme {n}"));
+        let long_ago = auth::now() - 10 * 86_400;
+        let helper = state
+            .with_store(|s| {
+                for n in [1, 2] {
+                    std::fs::create_dir_all(root(n)).unwrap();
+                    for name in ["due.mkv", "gone.mkv"] {
+                        std::fs::write(root(n).join(name), b"film").unwrap();
+                    }
+                    s.conn()
+                        .execute_batch(&format!(
+                            "INSERT INTO library (id, name, kind, path, created_at)
+                                 VALUES ({n}, 'Filme {n}', 'movie', '{path}', 0);
+                             INSERT INTO title (id, kind, name, created_at, updated_at)
+                                 VALUES ({n}, 'movie', 'Film {n}', 0, 0);
+                             INSERT INTO media_file (id, library_id, rel_path, size, mtime, streams, match_state, title_id, scanned_at)
+                                 VALUES ({n}, {n}, 'due.mkv', 4, 0, '[]', 'matched', {n}, 0);
+                             INSERT INTO progress (profile_id, file_id, position, duration, watched, updated_at)
+                                 VALUES (1, {n}, 100, 100, 1, {long_ago});
+                             INSERT INTO retention_rule (id, name, library_id, created_at)
+                                 VALUES ({n}, 'Regel {n}', {n}, 0);",
+                            path = root(n).display()
+                        ))
+                        .unwrap();
+                    let origin = Origin {
+                        library_id: Some(n),
+                        title_id: Some(n),
+                    };
+                    trash(s, &root(n), &root(n).join("gone.mkv"), "test", origin).unwrap();
+                }
+                s.conn()
+                    .execute_batch(
+                        "INSERT INTO retention_rule (id, name, created_at) VALUES (3, 'Alle', 0);",
+                    )
+                    .unwrap();
+                let rights = PermissionSet {
+                    libraries: Libraries::Only(BTreeSet::from([1])),
+                    ..Template::CoAdmin.permission_set()
+                };
+                let id = s
+                    .create_account("Helfer", AccountKind::Household, "x", &rights)
+                    .unwrap();
+                let token = auth::new_token().unwrap();
+                s.create_session(id, &token).unwrap();
+                token
+            })
+            .unwrap();
+        let call = async |method: &str, uri: &str, token: &str, body: Value| {
+            send(&app, request(method, uri, Some(token), body)).await
+        };
+        let ids = |list: &Value, key: &str| -> Vec<i64> {
+            let mut ids: Vec<i64> = list
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v[key].as_i64().unwrap())
+                .collect();
+            ids.sort_unstable();
+            ids
+        };
+
+        // What the helper sees: the own library only; the owner sees everything.
+        for (token, rules, trash) in [(&owner, vec![1, 2, 3], 2), (&helper, vec![1], 1)] {
+            let (_, body) = call("GET", "/api/v1/retention/rules", token, json!(null)).await;
+            assert_eq!(ids(&body["rules"], "id"), rules);
+            let (_, body) = call("GET", "/api/v1/trash", token, json!(null)).await;
+            assert_eq!(body["trash"].as_array().unwrap().len(), trash);
+            let (_, body) = call("GET", "/api/v1/journal", token, json!(null)).await;
+            assert_eq!(body["journal"].as_array().unwrap().len(), trash);
+        }
+        let (_, body) = call("GET", "/api/v1/trash", &helper, json!(null)).await;
+        assert_eq!(body["trash"][0]["library_id"], 1);
+        let mine = body["trash"][0]["journal_id"].as_i64().unwrap();
+        let (_, body) = call("GET", "/api/v1/trash", &owner, json!(null)).await;
+        let foreign = ids(&body["trash"], "journal_id")
+            .into_iter()
+            .find(|j| *j != mine)
+            .unwrap();
+        let (_, page) = crate::server::testing::page(&app, "/manage/cleanup", Some(&helper)).await;
+        assert!(page.contains("Regel 1") && page.contains("Film 1"));
+        assert!(!page.contains("Regel 2") && !page.contains("Film 2") && !page.contains("Filme 2"));
+
+        // Nothing of the other library, and no rule across all of them.
+        let everywhere = json!({"name": "Neu", "library_id": null});
+        let elsewhere = json!({"name": "Neu", "library_id": 2});
+        let run = "/api/v1/retention/rules";
+        for (method, uri, body) in [
+            (
+                "GET",
+                "/api/v1/retention/preview?rule=2".to_owned(),
+                json!(null),
+            ),
+            (
+                "GET",
+                "/api/v1/retention/preview?rule=3".to_owned(),
+                json!(null),
+            ),
+            ("POST", format!("{run}/2/run"), json!(null)),
+            ("POST", format!("{run}/3/run"), json!(null)),
+            (
+                "PUT",
+                format!("{run}/2"),
+                json!({"name": "Regel 2", "library_id": 1}),
+            ),
+            ("PUT", format!("{run}/1"), elsewhere.clone()),
+            ("PUT", format!("{run}/1"), everywhere.clone()),
+            ("DELETE", format!("{run}/3"), json!(null)),
+            ("POST", run.to_owned(), everywhere),
+            ("POST", run.to_owned(), elsewhere),
+            (
+                "POST",
+                format!("/api/v1/trash/{foreign}/restore"),
+                json!(null),
+            ),
+            (
+                "PUT",
+                "/api/v1/titles/2/keep".to_owned(),
+                json!({"keep": true}),
+            ),
+            (
+                "POST",
+                "/api/v1/commands".to_owned(),
+                json!({"kind": "cleanup", "reason": "x", "rule_id": 2}),
+            ),
+        ] {
+            let (status, answer) = call(method, &uri, &helper, body).await;
+            assert!(
+                status == StatusCode::NOT_FOUND || status == StatusCode::FORBIDDEN,
+                "{method} {uri}: {status} {answer}"
+            );
+        }
+        // A proposal by the owner for the other library is not the helper's to approve.
+        let (_, made) = call(
+            "POST",
+            "/api/v1/commands",
+            &owner,
+            json!({"kind": "cleanup", "reason": "x", "rule_id": 2}),
+        )
+        .await;
+        let id = made["command"]["id"].as_i64().unwrap();
+        let uri = format!("/api/v1/commands/{id}/approve");
+        // Nor is it once the rule is one for the own library: it still names files of the other.
+        for library in [1, 2] {
+            let (status, _) = call("POST", &uri, &helper, json!(null)).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            let (_, list) = call("GET", "/api/v1/commands", &helper, json!(null)).await;
+            assert!(!ids(&list["commands"], "id").contains(&id), "{list}");
+            let rule = json!({"name": "Regel 2", "library_id": library});
+            let (status, _) = call("PUT", &format!("{run}/2"), &owner, rule).await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        assert!(root(2).join("due.mkv").exists() && !root(2).join("gone.mkv").exists());
+        let kept: i64 = state
+            .with_store(|s| {
+                s.conn()
+                    .query_row("SELECT SUM(keep) FROM title", [], |r| r.get(0))
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept, 0);
+
+        // A film in both libraries is not the helper's alone: neither to keep nor to let go, and
+        // a proposal for both copies stays with somebody who sees both.
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO title (id, kind, name, keep, created_at, updated_at)
+                         VALUES (4, 'movie', 'Doppelt', 1, 0, 0);
+                     INSERT INTO media_file (library_id, rel_path, size, mtime, streams, match_state, title_id, scanned_at)
+                         VALUES (1, 'doppelt.mkv', 4, 0, '[]', 'matched', 4, 0),
+                                (2, 'doppelt.mkv', 4, 0, '[]', 'matched', 4, 0);",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let (status, _) = call(
+            "PUT",
+            "/api/v1/titles/4/keep",
+            &helper,
+            json!({"keep": false}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        for (title, status) in [(4, StatusCode::NOT_FOUND), (1, StatusCode::OK)] {
+            let body =
+                json!({"kind": "remove", "reason": "x", "title_id": title, "scope": "files"});
+            let (_, made) = call("POST", "/api/v1/commands", &owner, body).await;
+            let uri = format!("/api/v1/commands/{}", made["command"]["id"]);
+            let (seen, answer) = call("GET", &uri, &helper, json!(null)).await;
+            assert_eq!(seen, status, "{answer}");
+            let (_, list) = call("GET", "/api/v1/commands", &helper, json!(null)).await;
+            let listed =
+                ids(&list["commands"], "id").contains(&made["command"]["id"].as_i64().unwrap());
+            assert_eq!(listed, status == StatusCode::OK);
+        }
+
+        // The own library works as before.
+        let (status, _) = call(
+            "PUT",
+            "/api/v1/titles/1/keep",
+            &helper,
+            json!({"keep": true}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = call(
+            "PUT",
+            "/api/v1/titles/1/keep",
+            &helper,
+            json!({"keep": false}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, body) = call("POST", &format!("{run}/1/run"), &helper, json!(null)).await;
+        assert_eq!(
+            (status, &body["result"]["trashed"]),
+            (StatusCode::OK, &json!(1))
+        );
+        assert!(!root(1).join("due.mkv").exists());
+        let uri = format!("/api/v1/trash/{mine}/restore");
+        let (status, _) = call("POST", &uri, &helper, json!(null)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(root(1).join("gone.mkv").exists());
+        let body = json!({"name": "Eigene", "library_id": 1});
+        let (status, _) = call("POST", run, &helper, body).await;
+        assert_eq!(status, StatusCode::CREATED);
     }
 }
