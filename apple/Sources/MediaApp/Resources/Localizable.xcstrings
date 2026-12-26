@@ -201,6 +201,16 @@
         }
       }
     },
+    "%d requests wait for your decision.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d Anfragen warten auf deine Entscheidung."
+          }
+        }
+      }
+    },
     "%d s": {
       "localizations": {
         "de": {
@@ -257,6 +267,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Noch 1 Seite im Kapitel"
+          }
+        }
+      }
+    },
+    "1 request waits for your decision.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 Anfrage wartet auf deine Entscheidung."
           }
         }
       }
@@ -1477,6 +1497,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dunkel"
+          }
+        }
+      }
+    },
+    "Decide in the Browser": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Im Browser entscheiden"
           }
         }
       }
@@ -7227,6 +7257,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "DEINE ANFRAGEN"
+          }
+        }
+      }
+    },
+    "YOUR REQUESTS ARE HERE": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DEINE WÜNSCHE SIND DA"
           }
         }
       }

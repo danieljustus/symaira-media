@@ -683,7 +683,11 @@ mod tests {
                          INSERT INTO wanted (kind, name, year, wikidata_id, account_id, command_id,
                                 watch_now, created_at, updated_at) VALUES
                             ('movie', 'Harbor Lights', 2019, 'Q900001', 1, 1, 0, 1700000000, 1700000000),
-                            ('movie', 'Night Train', 2021, 'Q900002', 1, 2, 1, 1700000000, 1700000000);"#,
+                            ('movie', 'Night Train', 2021, 'Q900002', 1, 2, 1, 1700000000, 1700000000);
+                         -- A wish that came and waits on Home (D120).
+                         INSERT INTO wanted (kind, name, tvmaze_id, account_id, title_id, state,
+                                created_at, updated_at) VALUES
+                            ('series', 'Tears of Steel', 6677, 1, 3, 'available', 1700000000, 1700000000);"#,
                     )?;
                     Ok::<_, StoreError>(())
                 })

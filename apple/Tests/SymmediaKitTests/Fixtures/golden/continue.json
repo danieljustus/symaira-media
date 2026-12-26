@@ -1,5 +1,11 @@
 {
   "body": {
+    "arrived": [
+      {
+        "arrived_at": 1767225600,
+        "title_id": 3
+      }
+    ],
     "books": [
       {
         "authors": [

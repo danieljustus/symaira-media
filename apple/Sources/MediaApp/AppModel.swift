@@ -86,6 +86,8 @@ public final class AppModel {
     public private(set) var me: Me?
     /// Outside services of the server that need the owner's look (D103), read with the account.
     public private(set) var serviceProblems: [ServiceStatus] = []
+    /// Requests that wait for this account's decision (D120), read with the account.
+    public private(set) var openRequests = 0
     public private(set) var profiles: ProfileList?
     /// False after a call failed to reach the server; the sidebar says so (STATE-4).
     public private(set) var reachable = true
@@ -583,6 +585,8 @@ public final class AppModel {
         case services
         /// Download ways and shadow mode (TestFlight feedback AOkjUBttLV6l1Jr8KGlAmLI).
         case acquisition
+        /// Requests to approve or decline (D120).
+        case requests
     }
 
     /// Address of a web page for accounts with its management right; `nil` in the demo and for
@@ -598,6 +602,8 @@ public final class AppModel {
             permissions.has(.serverManage) ? "manage/services" : nil
         case .acquisition:
             permissions.has(.acquisitionManage) ? "manage/acquisition" : nil
+        case .requests:
+            permissions.has(.approve) ? "requests" : nil
         }
         return path.map { server.url.appending(path: $0) }
     }
@@ -611,6 +617,7 @@ public final class AppModel {
         await checkAddress()
         // The server may have solved or found a problem in the meantime (#65).
         if me?.permissions.has(.serverManage) == true { await loadServiceProblems() }
+        await loadOpenRequests()
         guard let onActive else { return }
         await onActive()
     }
@@ -619,6 +626,16 @@ public final class AppModel {
     private func loadServiceProblems() async {
         guard let states = try? await call({ try await $0.services() }) else { return }
         serviceProblems = states.filter(\.attention)
+    }
+
+    /// Requests that wait for a decision, for those who may decide. Without an answer the last
+    /// known number stays.
+    private func loadOpenRequests() async {
+        guard !isDemo, me?.permissions.has(.approve) == true else {
+            openRequests = 0
+            return
+        }
+        if let open = try? await call({ try await $0.openRequests() }) { openRequests = open.count }
     }
 
     // MARK: Home and outside
@@ -725,6 +742,7 @@ public final class AppModel {
         me = nil
         profiles = nil
         serviceProblems = []
+        openRequests = 0
         watchingWith = []
         watchingWithOthers = []
         destination = .home
@@ -781,6 +799,7 @@ public final class AppModel {
         serviceProblems = !isDemo && me.permissions.has(.serverManage)
             ? ((try? await call { try await $0.services() }) ?? []).filter(\.attention)
             : []
+        await loadOpenRequests()
         if firstLoad {
             areaPrefs = areaPreferences(profile: profiles?.activeProfileId)
             #if os(tvOS)

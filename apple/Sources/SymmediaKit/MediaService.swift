@@ -34,6 +34,8 @@ public protocol MediaService: Sendable {
     /// A wish; books name the format.
     func request(kind: TitleKind, wikidataId: String?, tvmazeId: Int?, format: BookFormat?, note: String) async throws -> WishRequest
     func requests() async throws -> [WishRequest]
+    /// Requests nobody has decided about yet: all of the server for accounts that may approve.
+    func openRequests() async throws -> [WishRequest]
     func seriesEpisodes(tvmazeId: Int) async throws -> [SeriesEpisodeChoice]
     func requestEpisode(tvmazeId: Int, season: Int, episode: Int?) async throws -> WishRequest
     /// History of the active profile, newest first (R16).
@@ -128,14 +130,17 @@ public protocol MediaService: Sendable {
     func resumeForeignView(id: Int) async throws -> ForeignViewResume
 }
 
-/// The Continue row of Home: what the active profile started and has not finished.
+/// What Home shows first: what the active profile started and has not finished, and the wishes
+/// that came and wait to be started (D120).
 public struct Continuing: Sendable {
     public var watching: [ContinueItem]
     public var books: [ContinueBook]
+    public var arrived: [Arrival]
 
-    public init(watching: [ContinueItem], books: [ContinueBook]) {
+    public init(watching: [ContinueItem], books: [ContinueBook], arrived: [Arrival] = []) {
         self.watching = watching
         self.books = books
+        self.arrived = arrived
     }
 }
 
@@ -172,6 +177,7 @@ public extension MediaService {
         throw APIError.server(status: 403, code: "forbidden", message: "not available here")
     }
     func continueBooks() async throws -> [ContinueBook] { [] }
+    func openRequests() async throws -> [WishRequest] { try await requests().filter { $0.state == "proposed" } }
     func continuing() async throws -> Continuing {
         Continuing(watching: try await continueWatching(), books: try await continueBooks())
     }
@@ -331,10 +337,10 @@ public struct LiveMediaService: MediaService {
     }
 
     public func continuing() async throws -> Continuing {
-        // Older servers answer without `books`.
-        struct Answer: Decodable { var items: [ContinueItem]; var books: [ContinueBook]? }
+        // Older servers answer without `books` or `arrived`.
+        struct Answer: Decodable { var items: [ContinueItem]; var books: [ContinueBook]?; var arrived: [Arrival]? }
         let answer = try await client.get("/api/v1/continue", as: Answer.self)
-        return Continuing(watching: answer.items, books: answer.books ?? [])
+        return Continuing(watching: answer.items, books: answer.books ?? [], arrived: answer.arrived ?? [])
     }
 
     public func artwork(path: String) async throws -> Data {
@@ -574,6 +580,11 @@ public struct LiveMediaService: MediaService {
     public func requests() async throws -> [WishRequest] {
         struct Answer: Decodable { var requests: [WishRequest] }
         return try await client.get("/api/v1/requests", as: Answer.self).requests
+    }
+
+    public func openRequests() async throws -> [WishRequest] {
+        struct Answer: Decodable { var requests: [WishRequest] }
+        return try await client.get("/api/v1/requests", query: [URLQueryItem(name: "state", value: "proposed")], as: Answer.self).requests
     }
 
     public func activity() async throws -> Activity {

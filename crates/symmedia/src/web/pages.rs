@@ -16,7 +16,7 @@ use super::{
     time,
 };
 use crate::accounts::AccountKind;
-use crate::catalog::TitleFile;
+use crate::catalog::{TitleFile, TitleSummary};
 use crate::invitations::InvitationState;
 use crate::library::Library;
 use crate::playback::Progress;
@@ -123,32 +123,41 @@ pub(crate) async fn library(
     let plain = kind.is_none() && q.is_none() && order == TitleFilter::default();
     let profile = caller.profile;
     let manage = ctx.has(Permission::ServerManage);
-    let (libraries, mut titles, items, books, unmatched, posters_missing) = ctx.store(|s| {
-        let (items, books) = match profile {
-            Some(p) if plain => (
-                s.continue_watching(p, &caller.effective)?,
-                s.continue_books(p, &caller.effective)?,
-            ),
-            _ => (Vec::new(), Vec::new()),
-        };
-        let title_kind = match kind {
-            Some("ebook" | "audiobook") => Some("book"),
-            other => other,
-        };
-        Ok((
-            s.list_libraries(scope)?,
-            s.search_titles(&caller.effective, title_kind, q, order)?,
-            items,
-            books,
-            s.unmatched_file_count(scope)?,
-            manage && s.posters_need_tmdb_key()?,
-        ))
-    })?;
+    let (libraries, mut titles, items, books, arrived, unmatched, posters_missing) =
+        ctx.store(|s| {
+            let (items, books, arrived) = match profile {
+                Some(p) if plain => (
+                    s.continue_watching(p, &caller.effective)?,
+                    s.continue_books(p, &caller.effective)?,
+                    s.arrivals(caller.account.id, p, &caller.effective)?,
+                ),
+                _ => (Vec::new(), Vec::new(), Vec::new()),
+            };
+            let title_kind = match kind {
+                Some("ebook" | "audiobook") => Some("book"),
+                other => other,
+            };
+            Ok((
+                s.list_libraries(scope)?,
+                s.search_titles(&caller.effective, title_kind, q, order)?,
+                items,
+                books,
+                arrived,
+                s.unmatched_file_count(scope)?,
+                manage && s.posters_need_tmdb_key()?,
+            ))
+        })?;
     match kind {
         Some("ebook") => titles.retain(|t| t.formats.iter().any(|f| f == "ebook")),
         Some("audiobook") => titles.retain(|t| t.formats.iter().any(|f| f == "audiobook")),
         _ => {}
     }
+    // The plain page lists every title, so the wishes that came (D120) are among them.
+    let arrived: Vec<&TitleSummary> = arrived
+        .iter()
+        .filter_map(|a| titles.iter().find(|t| t.id == a.title_id))
+        .collect();
+    let waiting = if plain { super::open_requests(&ctx) } else { 0 };
     // Areas only for kinds the caller has a visible library of (D61).
     let has_kind = |k: crate::library::LibraryKind| libraries.iter().any(|l| l.kind == k);
     let filter = |value: Option<&'static str>, label: &str, current: bool| {
@@ -194,6 +203,12 @@ pub(crate) async fn library(
         }
         @if invalid { (search_controls::invalid(&ctx)) }
         (search_controls::chips(&ctx, &address, &active, &format!("{} {}", titles.len(), t.titles)))
+        @if waiting > 0 {
+            p.notice.tone-info #open-requests-notice {
+                span { (icon("team")) @if waiting == 1 { (t.requests_wait_one) } @else { (waiting) " " (t.requests_wait) } }
+                " " a href="/requests" { (t.requests_open_action) }
+            }
+        }
         @if !items.is_empty() {
             h2.section-label { (t.continue_watching) }
             div.shelf {
@@ -215,6 +230,25 @@ pub(crate) async fn library(
             }
         }
         (super::books::continue_cards(&ctx, &books))
+        @if !arrived.is_empty() {
+            h2.section-label #arrived { (t.arrived_heading) " · " (arrived.len()) }
+            div.shelf {
+                @for title in &arrived {
+                    a.card.cover-tile href=(format!("/titles/{}", title.id)) {
+                        div.cover-slot {
+                            @if let Some(poster) = &title.poster {
+                                img src=(sized(poster, 640)) alt="" loading="lazy" decoding="async";
+                            } @else { (icon("video")) }
+                        }
+                        span.card-title { (title.name) }
+                        span.card-meta {
+                            (kind_label(&ctx, &title.kind))
+                            @if let Some(year) = title.year { " · " (year) }
+                        }
+                    }
+                }
+            }
+        }
         @if libraries.is_empty() {
             @if ctx.has(Permission::LibraryEdit) && ctx.state.media_root().is_some() {
                 div.card.empty {

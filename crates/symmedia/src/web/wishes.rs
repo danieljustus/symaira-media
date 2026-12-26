@@ -734,10 +734,10 @@ pub(crate) async fn requests(ctx: Ctx) -> Result<Response, PageError> {
         }
         section.card #wanted-activity data-live-section aria-labelledby="wanted-list" {
             h2.card-heading #wanted-list { (if de { "In Arbeit" } else { "In progress" }) " · " (loading.len() + searching.len()) }
-            @if wanted.is_empty() {
+            @if wanted.is_empty() && open.is_empty() {
                 p.caption { (t.wanted_none) }
             } @else if loading.is_empty() && searching.is_empty() {
-                p.caption { (if de { "Gerade wird nichts gesucht oder geladen." } else { "Nothing is being searched or downloaded right now." }) }
+                p.caption { (t.wanted_idle) }
             }
             @if !loading.is_empty() {
                 h3.section-label { (if de { "Wird geladen" } else { "Downloading" }) " · " (loading.len()) }

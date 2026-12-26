@@ -9,6 +9,7 @@ pub mod api;
 #[cfg(test)]
 pub mod api_contract;
 pub mod areas;
+pub mod arrivals;
 pub mod artwork;
 pub mod audiobookshelf;
 pub mod auth;

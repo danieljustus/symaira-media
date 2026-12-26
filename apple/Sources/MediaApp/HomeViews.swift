@@ -38,6 +38,12 @@ public enum HomeShelf: String, CaseIterable, Codable, Hashable, Sendable {
     static func newest(_ titles: [TitleSummary]) -> [TitleSummary] {
         titles.sorted { ($0.addedAt ?? 0, $0.id) > ($1.addedAt ?? 0, $1.id) }
     }
+
+    /// The wishes that came (D120) as titles, in the server's order: the latest first.
+    static func arrived(_ arrivals: [Arrival], in titles: [TitleSummary]) -> [TitleSummary] {
+        let byId = Dictionary(titles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return arrivals.compactMap { byId[$0.titleId] }
+    }
 }
 
 /// Something started: a film or episode to resume, a book to read on, an audiobook to hear on.
@@ -168,6 +174,7 @@ struct HomeFeed: View {
     @State private var watching: [ContinueItem] = []
     @State private var books: [ContinueBook] = []
     @State private var watchlist: [WatchlistItem] = []
+    @State private var arrived: [Arrival] = []
 
     private var showsVideo: Bool {
         model.mediaShelves.contains(.movies) || model.mediaShelves.contains(.series)
@@ -195,27 +202,23 @@ struct HomeFeed: View {
                     #endif
                 }
                 ServerAttentionNotice()
+                OpenRequestsNotice()
                 continueRow
+                if case let .loaded(titles) = state { arrivedShelf(HomeShelf.arrived(arrived, in: visible(titles))) }
                 // Without a server Tonight fails too; one notice with its retry is enough
                 // (TestFlight feedback ACbb8gJiwCMy25csOhk49QA).
                 if case .failed = state {} else if showsVideo { TonightSection() }
                 watchlistShelf
                 SymairaPageState(state: state, loading: L("Loading the library…"), retry: { Task { await load() } }) { titles in
-                    let visible = titles.filter { title in model.mediaShelves.contains { $0.contains(title) } }
-                    let recent = Array(HomeShelf.newest(visible).prefix(10))
-                    if recent.isEmpty && watching.isEmpty && books.isEmpty {
+                    // A wish that came has its own row above, once per page is enough.
+                    let recent = Array(HomeShelf.newest(visible(titles)).filter { title in !arrived.contains { $0.titleId == title.id } }.prefix(10))
+                    if recent.isEmpty && watching.isEmpty && books.isEmpty && arrived.isEmpty {
                         NoTitlesYet()
                     } else if !recent.isEmpty {
                         VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
                             Text(L("NEWLY ADDED")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
                             Shelf {
-                                ForEach(recent) { title in
-                                    PosterTile(
-                                        titleId: title.id, name: title.name, caption: tileCaption(title),
-                                        poster: title.poster, aspect: Format.coverAspect(title),
-                                        icon: Format.icon(title), kind: title.kind
-                                    )
-                                }
+                                ForEach(recent) { title in tile(title) }
                             }
                         }
                     }
@@ -228,6 +231,27 @@ struct HomeFeed: View {
         .task(id: model.reloadToken) { await load() }
         .onChange(of: model.audiobook.progressRevision) { _, _ in Task { await loadContinue() } }
         .onChange(of: model.reading) { _, open in if open == nil { Task { await loadContinue() } } }
+    }
+
+    /// Titles of the profile's media areas.
+    private func visible(_ titles: [TitleSummary]) -> [TitleSummary] {
+        titles.filter { title in model.mediaShelves.contains { $0.contains(title) } }
+    }
+
+    private func tile(_ title: TitleSummary) -> some View {
+        PosterTile(titleId: title.id, name: title.name, caption: tileCaption(title), poster: title.poster,
+                   aspect: Format.coverAspect(title), icon: Format.icon(title), kind: title.kind)
+    }
+
+    /// Wishes that came and nobody started yet (D120).
+    @ViewBuilder private func arrivedShelf(_ titles: [TitleSummary]) -> some View {
+        if !titles.isEmpty {
+            VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
+                Text(L("YOUR REQUESTS ARE HERE")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
+                    .accessibilityAddTraits(.isHeader)
+                Shelf { ForEach(titles) { title in tile(title) } }
+            }
+        }
     }
 
     private func tileCaption(_ title: TitleSummary) -> String {
@@ -296,6 +320,7 @@ struct HomeFeed: View {
         let found = try? await model.call { try await $0.continuing() }
         books = found?.books ?? []
         watching = found?.watching ?? []
+        arrived = found?.arrived ?? []
     }
 }
 
@@ -481,6 +506,28 @@ struct RemovalConfirmation: ViewModifier {
     }
 }
 
+/// Tells those who may approve that requests wait (D120); deciding stays in the web (D34), the
+/// Apple TV shows its address.
+struct OpenRequestsNotice: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if model.openRequests > 0 {
+            VStack(alignment: .leading, spacing: SymairaSpacing.small) {
+                SymairaNotice(message: Self.message(model.openRequests), tone: .informative)
+                if let url = model.webURL(.requests) {
+                    WebPageButton(title: forDevice(tv: L("Show Address…"), other: L("Decide in the Browser")), url: url)
+                        .quietButtonStyle()
+                }
+            }
+        }
+    }
+
+    static func message(_ count: Int) -> String {
+        count == 1 ? L("1 request waits for your decision.") : String(format: L("%d requests wait for your decision."), count)
+    }
+}
+
 /// Tells the owner on Home when an outside service of the server needs a look (D103): a missing
 /// or refused key costs covers. Keys are entered in the web (Services), never in the app; the
 /// Apple TV has no browser, so it only names the page.
@@ -504,9 +551,10 @@ struct ServerAttentionNotice: View {
         }
     }
 
-    /// One sentence naming each service and what is wrong with it.
+    /// One sentence naming each service and what is wrong with it; a full drive goes by that
+    /// alone, its name is the list of the server's folders.
     static func message(_ problems: [ServiceStatus]) -> String {
-        let named = problems.map { "\($0.name): \(state($0.state))" }.joined(separator: "; ")
+        let named = problems.map { $0.state == "low_space" ? state($0.state) : "\($0.name): \(state($0.state))" }.joined(separator: "; ")
         return String(format: L("The server needs a look (%@). Details and keys are in the web under Services."), named)
     }
 

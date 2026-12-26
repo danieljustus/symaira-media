@@ -101,7 +101,7 @@ struct ContractTests {
     struct LibrariesAnswer: Decodable { var libraries: [LibraryInfo] }
     struct TitlesAnswer: Decodable { var titles: [TitleSummary] }
     struct DiscoverAnswer: Decodable { var results: [DiscoverHit]; var leftOutUnknown: Int? }
-    struct ContinueAnswer: Decodable { var items: [ContinueItem]; var books: [ContinueBook]? }
+    struct ContinueAnswer: Decodable { var items: [ContinueItem]; var books: [ContinueBook]?; var arrived: [Arrival]? }
     struct HistoryAnswer: Decodable { var items: [HistoryItem] }
     struct WatchlistAnswer: Decodable { var items: [WatchlistItem] }
     struct OpenHistoryAnswer: Decodable { var groups: [OpenHistoryGroup] }
@@ -173,6 +173,7 @@ struct ContractTests {
         #expect(answer.items.count == 1)
         #expect(answer.items.first?.position == 60)
         #expect(answer.books?.first?.format == .ebook)
+        #expect(answer.arrived?.map(\.titleId) == [3], "a wish that came (D120)")
         let history = try Self.golden("history").decode(HistoryAnswer.self)
         #expect(history.items.map(\.titleId) == [2])
         #expect(history.items.first?.sources.contains("manual") == true)

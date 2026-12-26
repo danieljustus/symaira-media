@@ -6,11 +6,12 @@ Symaira Media sucht Gewünschtes bei deinen eigenen Indexern, lädt mit der eing
 
 ## Ablauf
 
-1. **Wunsch:** unter Entdecken (Filme aus Wikidata, Serien aus TVmaze) oder auf der Titelseite. Ohne das Recht „ohne Freigabe holen“ entsteht eine Anfrage, die jemand mit „Wünsche freigeben“ unter Anfragen annimmt. Kontingente gelten rollierend je Art; ist eins aufgebraucht, nennt die Seite den Zeitpunkt des nächsten möglichen Wunsches.
+1. **Wunsch:** unter Entdecken (Filme aus Wikidata, Serien aus TVmaze) oder auf der Titelseite. Ohne das Recht „ohne Freigabe holen“ entsteht eine Anfrage, die jemand mit „Wünsche freigeben“ unter Anfragen annimmt; auf der Startseite und in der App steht für diese Konten, wie viele warten. Kontingente gelten rollierend je Art; ist eins aufgebraucht, nennt die Seite den Zeitpunkt des nächsten möglichen Wunsches.
 2. **Suche:** sofort nach der Freigabe, danach regelmäßig über RSS. Die Suche fragt zuerst nach der Kennung (IMDb, TVmaze); findet ein Indexer darunter nichts, fragt sie ihn mit dem Namen. RSS nutzt höchstens die Hälfte eines Tageslimits, der Rest bleibt für Suchen. Jede Fundstelle wird gegen die Regeln geprüft; warum ein Release gewählt oder abgelehnt wurde, steht unter Erwerb beim Wunsch.
 3. **Download:** das gewählte Release geht an einen aktiven Download-Weg der passenden Art. Fehlt der, nimmt der Server das nächste zulässige Release.
 4. **Import:** echtes `ffprobe` prüft die fertige Datei (Videocodec, Auflösung, jede Pflichtsprache als Tonspur). Eine Ablehnung sperrt das Release, entfernt den Download beim Client und sucht weiter; die Datei kommt nie in die Bibliothek. Sonst landet sie als `Name (Jahr)/Name (Jahr).ext` bzw. `Name/Staffel NN/Name - SxxEyy.ext`.
-5. **Aufräumen:** Regeln unter Aufräumen legen Gesehenes nach einer Frist in den Papierkorb; endgültig gelöscht wird erst nach 7 Tagen.
+5. **Ankunft:** Fertige Wünsche stehen auf der Startseite und in den Apps unter „Deine Wünsche sind da“, bis das Profil sie anfängt oder als gesehen markiert.
+6. **Aufräumen:** Regeln unter Aufräumen legen Gesehenes nach einer Frist in den Papierkorb; endgültig gelöscht wird erst nach 7 Tagen.
 
 ## Regeln
 

@@ -1172,16 +1172,17 @@ pub(crate) async fn continue_watching(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
 ) -> Result<Json<Value>, ApiError> {
-    let (items, books) = match caller.profile {
+    let (items, books, arrived) = match caller.profile {
         Some(p) => state
             .with_store(|s| -> Result<_, crate::store::StoreError> {
                 Ok((
                     s.continue_watching(p, &caller.effective)?,
                     s.continue_books(p, &caller.effective)?,
+                    s.arrivals(caller.account.id, p, &caller.effective)?,
                 ))
             })?
             .map_err(ApiError::internal)?,
-        None => (Vec::new(), Vec::new()),
+        None => (Vec::new(), Vec::new(), Vec::new()),
     };
     // Agents get no images (ADR 0006).
     let (mut items, mut books) = (items, books);
@@ -1193,7 +1194,10 @@ pub(crate) async fn continue_watching(
             .iter_mut()
             .for_each(|b| (b.poster, b.backdrop, b.logo) = (None, None, None));
     }
-    Ok(api::ok(json!({ "items": items, "books": books })))
+    // Wishes that came and are not started yet (D120); Home shows them next to what is going on.
+    Ok(api::ok(
+        json!({ "items": items, "books": books, "arrived": arrived }),
+    ))
 }
 
 const MASTERS: [Wanted; 4] = [Wanted::None, Wanted::Own, Wanted::All, Wanted::Apart];

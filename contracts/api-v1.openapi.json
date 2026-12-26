@@ -205,6 +205,24 @@
       },
       "GetContinueAnswer": {
         "properties": {
+          "arrived": {
+            "items": {
+              "properties": {
+                "arrived_at": {
+                  "type": "integer"
+                },
+                "title_id": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "arrived_at",
+                "title_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "books": {
             "items": {
               "properties": {
@@ -333,6 +351,7 @@
           }
         },
         "required": [
+          "arrived",
           "books",
           "items",
           "schema_version"

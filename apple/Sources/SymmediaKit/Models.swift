@@ -76,6 +76,8 @@ public enum Right: String, Sendable, CaseIterable {
     case usersManage = "users.manage"
     case serverManage = "server.manage"
     case acquisitionManage = "acquisition.manage"
+    /// Deciding about other people's requests; the app says that some wait (D120).
+    case approve
 }
 
 public struct Me: Codable, Sendable, Hashable {
@@ -369,6 +371,18 @@ public struct ContinueItem: Codable, Sendable, Hashable, Identifiable {
     public var fraction: Double? {
         guard upNext != true, let duration, duration > 0 else { return nil }
         return min(max(position / duration, 0), 1)
+    }
+}
+
+/// A title the account wished that is in the library now and that the active profile has not
+/// started since (D120).
+public struct Arrival: Codable, Sendable, Hashable {
+    public var titleId: Int
+    public var arrivedAt: Int
+
+    public init(titleId: Int, arrivedAt: Int) {
+        self.titleId = titleId
+        self.arrivedAt = arrivedAt
     }
 }
 

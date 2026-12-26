@@ -9,6 +9,13 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Added
 
+- Your requests are here (D120): Home on iPhone, iPad, Mac, Apple TV and in the web lists the
+  requests that reached the library until the profile starts them, the latest first. A series
+  shows again when more of it arrives. Before, a finished request was only the state "In the
+  library" on another page, and after ten newer titles nothing on Home told of it. "Newly Added"
+  no longer repeats them. `GET /api/v1/continue` carries them as `arrived`; older apps ignore it.
+- Whoever may approve requests sees on Home and in the web's navigation that some wait, with the
+  way to the page that decides (D120).
 - The title page in the web shows backdrop, cover, genres, running time, scores, critics, cast,
   director, studio and the trailer like the apps (D121).
 
@@ -23,6 +30,7 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - On phones the services page shows the state of every service right under its name (#71).
 - On phones the accounts and invitations tables stand below each other instead of scrolling sideways
   out of reach of the keyboard.
+- The requests page no longer says that nothing was wished next to requests that wait.
 
 ## [0.11.1] - 2026-12-25
 

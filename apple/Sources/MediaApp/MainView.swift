@@ -394,6 +394,7 @@ struct HomePage: View {
     @State private var state: SymairaPageLoadState<[ContinueItem]> = .idle
     @State private var books: [ContinueBook] = []
     @State private var watchlist: [WatchlistItem] = []
+    @State private var arrivals: [Arrival] = []
     @State private var titles: [TitleSummary] = []
     @State private var titlesLoaded = false
 
@@ -425,6 +426,9 @@ struct HomePage: View {
             .focusSection()
             ServerAttentionNotice()
                 .topoProtected()
+            OpenRequestsNotice()
+                .topoProtected()
+                .focusSection()
             SymairaPageState(state: state, loading: L("Loading what you watched…"), retry: { Task { await load() } }) { watching in
                 let entries = ContinueEntry.merged(watching: watching, books: books, video: showsVideo, shows: { model.shows($0) })
                 if !entries.isEmpty {
@@ -441,6 +445,8 @@ struct HomePage: View {
                 }
             }
             .topoProtectedUnlessLoaded(state)
+            // Wishes that came and nobody started yet (D120).
+            shelf(L("YOUR REQUESTS ARE HERE"), titles: arrived)
             // Without a server Tonight fails too; one notice is enough (as on iPhone, D88).
             if case .failed = state {} else if showsVideo { TonightSection() }
             if !onWatchlist.isEmpty {
@@ -456,7 +462,8 @@ struct HomePage: View {
                     TVPosterShelf(items: onWatchlist.map(TVPosterShelf.Item.init(title:)))
                 }
             }
-            shelf(L("NEWLY ADDED"), titles: recent)
+            // A wish that came has its own row above, once per page is enough.
+            shelf(L("NEWLY ADDED"), titles: Array(newest.filter { title in !arrived.contains(title) }.prefix(10)))
         }
         .padding(SymairaSpacing.xLarge)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -478,9 +485,12 @@ struct HomePage: View {
         titles.filter { title in model.mediaShelves.contains { $0.contains(title) } }
     }
 
-    private var recent: [TitleSummary] {
-        Array(HomeShelf.newest(visible).prefix(10))
-    }
+    private var newest: [TitleSummary] { HomeShelf.newest(visible) }
+
+    /// The Home Screen of the TV shows all that is new, wished or not.
+    private var recent: [TitleSummary] { Array(newest.prefix(10)) }
+
+    private var arrived: [TitleSummary] { HomeShelf.arrived(arrivals, in: visible) }
 
     /// Watchlist entries in the library, in the watchlist's order.
     private var onWatchlist: [TitleSummary] {
@@ -513,6 +523,7 @@ struct HomePage: View {
         do {
             let found = try await model.call { try await $0.continuing() }
             books = found.books
+            arrivals = found.arrived
             state = .loaded(found.watching)
             // On a later change (audiobook progress); the first load publishes once all rows are in.
             if titlesLoaded { publishTopShelf() }

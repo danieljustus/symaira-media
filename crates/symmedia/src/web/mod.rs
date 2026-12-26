@@ -305,6 +305,18 @@ pub(crate) fn icon(name: &str) -> Html {
     html! { span.si aria-hidden="true" { (Html::from_already_escaped_const(svg)) } }
 }
 
+/// Requests that wait for this account to decide (D120); 0 without the right to approve.
+pub(crate) fn open_requests(ctx: &Ctx) -> i64 {
+    if !ctx.has(Permission::Approve) {
+        return 0;
+    }
+    ctx.state
+        .with_store(|s| s.open_request_count())
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(0)
+}
+
 pub(crate) struct Head<'a> {
     pub title: &'a str,
     pub subtitle: Option<&'a str>,
@@ -334,6 +346,7 @@ pub(crate) fn shell(ctx: &Ctx, head: Head<'_>, content: Html) -> Response {
     };
     let advanced = ctx.advanced();
     let active = head.nav;
+    let open_requests = open_requests(ctx);
     let services_attention = ctx.has(Permission::ServerManage)
         && ctx
             .state
@@ -352,7 +365,12 @@ pub(crate) fn shell(ctx: &Ctx, head: Head<'_>, content: Html) -> Response {
                             (link(Nav::Discover, "/discover", "search", t.nav_discover))
                         }
                         @if [Permission::RequestMovie, Permission::RequestSeries, Permission::RequestBook, Permission::Approve].iter().any(|p| ctx.has(*p)) {
-                            (link(Nav::Requests, "/requests", "history", t.nav_requests))
+                            a.nav-link href="/requests" aria-current=[(head.nav == Nav::Requests).then_some("page")] {
+                                (icon("history")) span { (t.nav_requests) }
+                                @if open_requests > 0 {
+                                    span.nav-count role="img" aria-label=(format!("{open_requests} {}", t.requests_open_label)) { (open_requests) }
+                                }
+                            }
                         }
                         @if ctx.has(Permission::UsersManage) {
                             (link(Nav::Accounts, "/manage/accounts", "team", t.nav_accounts))

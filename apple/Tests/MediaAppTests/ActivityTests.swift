@@ -138,6 +138,10 @@ import Testing
         func title(_ id: Int, added: Int?) -> TitleSummary {
             TitleSummary(id: id, kind: .movie, name: "T\(id)", originalName: nil, year: nil, fileCount: 1, addedAt: added)
         }
-        #expect(HomeShelf.newest([title(1, added: 10), title(2, added: 30), title(3, added: nil)]).map(\.id) == [2, 1, 3])
+        let titles = [title(1, added: 10), title(2, added: 30), title(3, added: nil)]
+        #expect(HomeShelf.newest(titles).map(\.id) == [2, 1, 3])
+        // Wishes that came keep the server's order; a title the page does not show stays away (D120).
+        let arrivals = [3, 9, 1].map { Arrival(titleId: $0, arrivedAt: 0) }
+        #expect(HomeShelf.arrived(arrivals, in: titles).map(\.id) == [3, 1])
     }
 }

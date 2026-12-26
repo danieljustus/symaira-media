@@ -51,6 +51,10 @@ h3 { font-weight: 650; font-size: 14px; line-height: 1.35; }
 }
 .nav-link:hover { background: var(--sym-raised); }
 .nav-link[aria-current="page"] { background: var(--sym-selection); color: var(--sym-ink); font-weight: 700; }
+.nav-count {
+  min-width: 20px; margin-left: auto; padding: 0 6px; border-radius: var(--sym-radius-pill); flex: none;
+  background: var(--sym-selected); color: var(--sym-on-selected); font: 700 11.5px/20px var(--sym-font-text, var(--sym-font)); text-align: center;
+}
 .nav-dot { width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--sym-critical); flex: none; }
 .sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: var(--sym-space-sm); }
 .content { position: relative; padding: var(--sym-space-xl) var(--sym-space-xxl); width: 100%; max-width: 1240px; }
@@ -97,6 +101,7 @@ h3 { font-weight: 650; font-size: 14px; line-height: 1.35; }
 .tone-positive { color: var(--sym-positive); }
 .tone-warning { color: var(--sym-warning); }
 .notice { padding: var(--sym-space-md) var(--sym-space-lg); border-radius: var(--sym-radius-md); background: var(--sym-critical-soft); font-weight: 550; }
+.notice.tone-info { background: var(--sym-primary-soft); color: var(--sym-ink); margin: 0 0 var(--sym-space-md); }
 .notice .si { vertical-align: -4px; margin-right: var(--sym-space-xs); }
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sym-space-sm); min-height: 240px; text-align: center; }
 .empty p { max-width: 46ch; margin: 0 0 var(--sym-space-sm); color: var(--sym-ink-2); }
@@ -124,16 +129,18 @@ div.card.continue > a { padding-right: 36px; text-decoration: none; }
 div.card.continue > a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 div.card.continue > form { position: absolute; top: var(--sym-space-sm); right: var(--sym-space-sm); margin: 0; }
 div.card.continue .card-kind { margin-top: auto; }
-/* One row that scrolls sideways instead of a stack: what is going on, people.
+/* One row that scrolls sideways instead of a stack: what is going on, wishes that came, people.
    The room around the tiles keeps their focus ring whole. */
 .shelf { display: flex; gap: var(--sym-space-md); overflow-x: auto; margin: 0 -4px var(--sym-space-sm); padding: 4px 4px var(--sym-space-sm); scroll-padding-inline: 4px; scrollbar-width: thin; }
 .shelf > * { flex: 0 0 auto; }
 .shelf .card { margin: 0; min-height: 0; padding: var(--sym-space-sm); }
 .shelf .card.continue { width: 232px; }
-.still { position: relative; display: grid; place-items: center; overflow: hidden; border-radius: var(--sym-radius-md); background: var(--sym-raised); color: var(--sym-ink-3); }
+.shelf .cover-tile { width: 148px; }
+.still, .cover-slot { position: relative; display: grid; place-items: center; overflow: hidden; border-radius: var(--sym-radius-md); background: var(--sym-raised); color: var(--sym-ink-3); }
 .still { aspect-ratio: 16 / 9; }
-.still img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-a.card.continue .still img { object-fit: contain; }
+.cover-slot { aspect-ratio: 2 / 3; }
+.still img, .cover-slot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+a.card.continue .still img, .cover-slot img { object-fit: contain; }
 /* The plate keeps the bar readable on any picture. */
 .still .done { position: absolute; inset: auto 0 0; padding: 5px var(--sym-space-sm); background: color-mix(in srgb, var(--sym-surface) 85%, transparent); }
 .still .done progress { display: block; }
@@ -359,6 +366,9 @@ dialog p { margin: 0 0 var(--sym-space-lg); }
   table.list.sources td[data-label]::before { content: attr(data-label) ": "; color: var(--sym-ink-3); }
   .shelf { margin-bottom: 0; padding-bottom: 4px; }
   .shelf .card.continue { width: 176px; }
+  .shelf .cover-tile { width: 94px; }
+  .notice.tone-info { padding: var(--sym-space-sm); margin-block: var(--sym-space-xs); }
+  .shelf .cover-tile .card-title { -webkit-line-clamp: 1; }
   .person { width: 92px; }
   /* The three ways out of the library fit in one row. */
   .toolbar > .actions .btn .si { display: none; }

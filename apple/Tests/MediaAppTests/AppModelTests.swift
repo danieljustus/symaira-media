@@ -55,7 +55,8 @@ final class FakeService: MediaService, @unchecked Sendable {
     func request(kind: TitleKind, wikidataId: String?, tvmazeId: Int?, format: BookFormat?, note: String) async throws -> WishRequest {
         try record("request"); throw APIError.transport("unused")
     }
-    func requests() async throws -> [WishRequest] { try record("requests"); return [] }
+    var wishes: [WishRequest] = []
+    func requests() async throws -> [WishRequest] { try record("requests"); return wishes }
     func history() async throws -> [HistoryItem] { try record("history"); return [] }
     func watchlist() async throws -> [WatchlistItem] { try record("watchlist"); return [] }
     func setWatchlist(titleId: Int, listed: Bool) async throws { try record("setWatchlist") }
@@ -308,11 +309,40 @@ struct AppModelTests {
         await owner.start()
         #expect(owner.serviceProblems.map(\.id) == ["tmdb"])
         #expect(owner.webURL(.services)?.absoluteString == "http://192.168.1.20:8484/manage/services")
+        let full = ServiceStatus(id: "storage:1", name: "/media/Filme, /media/Serien", state: "low_space", attention: true)
+        #expect(!ServerAttentionNotice.message(owner.serviceProblems + [full]).contains("/media"), "folders mean nothing on Home")
         let guestService = FakeService(rights: ["play"])
         let (guest, _) = model(guestService)
         await guest.start()
         #expect(guest.serviceProblems.isEmpty && !guestService.calls.contains("services"))
         #expect(guest.webURL(.services) == nil)
+    }
+
+    /// D120: who may approve learns how many requests wait, also when the app comes back; nobody
+    /// else asks. A server that does not answer changes nothing.
+    @Test func openRequestsShowToThoseWhoDecide() async {
+        let wish = { (id: Int, state: String) in
+            WishRequest(id: id, state: state, title: WishTitle(kind: .movie, name: "A", year: nil), note: "", requestedBy: nil,
+                        viaAgent: false, createdAt: 0, decidedBy: nil, decidedAt: nil)
+        }
+        let service = FakeService(rights: ["play", "approve"])
+        service.wishes = [wish(1, "proposed"), wish(2, "executed"), wish(3, "proposed")]
+        let (parent, _) = model(service)
+        await parent.start()
+        #expect(parent.openRequests == 2)
+        #expect(parent.webURL(.requests)?.absoluteString == "http://192.168.1.20:8484/requests")
+        service.failure = .transport("offline")
+        await parent.becameActive()
+        #expect(parent.openRequests == 2, "unknown is not decided")
+        service.failure = nil
+        service.wishes = [wish(1, "executed")]
+        await parent.becameActive()
+        #expect(parent.openRequests == 0)
+        let guestService = FakeService(rights: ["play", "request.movie"])
+        guestService.wishes = [wish(1, "proposed")]
+        let (guest, _) = model(guestService)
+        await guest.start()
+        #expect(guest.openRequests == 0 && guest.webURL(.requests) == nil && !guestService.calls.contains("requests"))
     }
 
     /// #65: back in front, the notice follows the server without pulling down; accounts without
