@@ -23,6 +23,10 @@ use crate::store::{Store, StoreError};
 /// Sync interval; well inside the 48 h freshness of the default rule.
 pub const SYNC_INTERVAL: i64 = 6 * 3600;
 const PAGE: usize = 500;
+/// Most pages and entries read from one server at a time, beyond any real library: a server that
+/// always has one more would keep the job and its memory for good.
+const MAX_PAGES: usize = 5_000;
+const MAX_ITEMS: usize = 500_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -139,6 +143,26 @@ pub(crate) fn send(net: &dyn Net, r: Request) -> Result<Reply, String> {
     net.send(r).map_err(|e| e.to_string())
 }
 
+/// What one server has delivered so far, over all its lists.
+#[derive(Default)]
+pub(crate) struct Delivered {
+    pages: usize,
+    items: usize,
+}
+
+impl Delivered {
+    /// Counts a page and refuses to go on when there is no end to them.
+    pub(crate) fn page(&mut self, items: usize) -> Result<(), String> {
+        self.pages += 1;
+        self.items += items;
+        if self.pages > MAX_PAGES || self.items > MAX_ITEMS {
+            let read = self.items;
+            return Err(format!("the list does not end ({read} entries read)"));
+        }
+        Ok(())
+    }
+}
+
 mod plex {
     use super::*;
 
@@ -168,6 +192,7 @@ mod plex {
             .as_array()
             .ok_or("no library sections in answer")?;
         let mut out = Vec::new();
+        let mut delivered = Delivered::default();
         for dir in dirs.iter().filter(|d| d["type"] == "movie") {
             let key = dir["key"].as_str().ok_or("section without key")?;
             let mut start = 0usize;
@@ -182,6 +207,7 @@ mod plex {
                 ))?;
                 let mc = &page["MediaContainer"];
                 let items = mc["Metadata"].as_array().cloned().unwrap_or_default();
+                delivered.page(items.len())?;
                 let total = mc["totalSize"].as_u64().map(|t| t as usize).ok_or(
                     "answer without totalSize; the page cannot be checked for completeness",
                 )?;
@@ -247,6 +273,7 @@ mod mediabrowser {
         let users = json_of(send(net, get(url, token, "/Users")))?;
         let users = users.as_array().ok_or("no user list in answer")?;
         let mut out = Vec::new();
+        let mut delivered = Delivered::default();
         for user in users {
             let id = user["Id"].as_str().ok_or("user without id")?;
             let name = user["Name"].as_str().unwrap_or(id);
@@ -263,6 +290,7 @@ mod mediabrowser {
                         .query("Limit", PAGE.to_string()),
                 ))?;
                 let items = page["Items"].as_array().cloned().unwrap_or_default();
+                delivered.page(items.len())?;
                 let total = page["TotalRecordCount"]
                     .as_u64()
                     .map(|t| t as usize)
@@ -705,6 +733,54 @@ mod tests {
             last_error: None,
             items: 0,
             has_secret: true,
+        }
+    }
+
+    /// A server that answers every request with the same page out of `total`.
+    struct SamePage {
+        asked: Mutex<usize>,
+        page: Value,
+        total: u64,
+    }
+
+    impl Net for SamePage {
+        fn send(&self, r: Request) -> Result<Reply, NetError> {
+            let mut asked = self.asked.lock().unwrap();
+            *asked += 1;
+            assert!(*asked < 20_000, "still asking");
+            let (page, total) = (&self.page, self.total);
+            let body = if r.url.ends_with("/Users") {
+                json!([{"Id": "a", "Name": "Daniel"}])
+            } else if r.url.ends_with("/library/sections") {
+                json!({"MediaContainer": {"Directory": [{"type": "movie", "key": "1"}]}})
+            } else {
+                json!({"Items": page, "TotalRecordCount": total,
+                       "MediaContainer": {"Metadata": page, "totalSize": total}})
+            };
+            Ok(Reply {
+                status: 200,
+                headers: Vec::new(),
+                body: body.to_string().into_bytes(),
+            })
+        }
+    }
+
+    /// One more film on every page, or more entries on the last page than any library has.
+    #[test]
+    fn a_list_without_an_end_is_given_up() {
+        let film = json!({"viewCount": 1, "Guid": [{"id": "imdb://tt1254207"}],
+                          "ProviderIds": {"Imdb": "tt1254207"}});
+        let huge = vec![0; MAX_ITEMS + 1];
+        for (page, total) in [(json!([film]), u64::MAX), (json!(huge), huge.len() as u64)] {
+            for kind in [Kind::Plex, Kind::Jellyfin] {
+                let net = SamePage {
+                    asked: Mutex::default(),
+                    page: page.clone(),
+                    total,
+                };
+                let err = fetch(&net, &server(kind), "t").unwrap_err();
+                assert!(err.contains("does not end"), "{err}");
+            }
         }
     }
 

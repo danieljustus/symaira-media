@@ -28,7 +28,7 @@ use crate::api::{self, ApiError, JsonBody};
 use crate::auth;
 use crate::book_works::{self, WorkFormat};
 use crate::books::Format;
-use crate::foreign::{json_of, send};
+use crate::foreign::{Delivered, json_of, send};
 use crate::library::LibraryKind;
 use crate::net::{Net, Request};
 use crate::reading::FINISHED_AT;
@@ -92,6 +92,7 @@ pub fn read_libraries(net: &dyn Net, url: &str, token: &str) -> Result<Vec<Value
         .as_array()
         .ok_or("no library list in answer")?;
     let mut out = Vec::new();
+    let mut delivered = Delivered::default();
     for lib in libs.iter().filter(|l| l["mediaType"] == "book") {
         let id = lib["id"].as_str().ok_or("library without id")?;
         let (mut items, mut audiobooks, mut ebooks) = (0usize, 0usize, 0usize);
@@ -106,6 +107,7 @@ pub fn read_libraries(net: &dyn Net, url: &str, token: &str) -> Result<Vec<Value
             let results = answer["results"]
                 .as_array()
                 .ok_or("no item list in answer")?;
+            delivered.page(results.len())?;
             let total = answer["total"]
                 .as_u64()
                 .map(|t| t as usize)
@@ -1015,6 +1017,30 @@ mod tests {
         Recorded {
             seen: Mutex::new(Vec::new()),
         }
+    }
+
+    #[test]
+    fn a_library_without_an_end_is_given_up() {
+        struct Endless(Mutex<usize>);
+        impl Net for Endless {
+            fn send(&self, r: Request) -> Result<Reply, NetError> {
+                let mut asked = self.0.lock().unwrap();
+                *asked += 1;
+                assert!(*asked < 20_000, "still asking");
+                let body = if r.url.ends_with("/api/libraries") {
+                    json!({"libraries": [{"id": "a", "mediaType": "book"}]})
+                } else {
+                    json!({"results": [{"media": {}}], "total": u64::MAX})
+                };
+                Ok(Reply {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: body.to_string().into_bytes(),
+                })
+            }
+        }
+        let err = read_libraries(&Endless(Mutex::default()), "http://abs", "t").unwrap_err();
+        assert!(err.contains("does not end"), "{err}");
     }
 
     #[test]
