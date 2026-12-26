@@ -379,9 +379,7 @@ pub(crate) async fn resume_foreign_view(
     UrlPath(key): UrlPath<String>,
 ) -> Result<Json<Value>, ApiError> {
     let id = api::parse_id(&key)?;
-    let profile_id = caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    let profile_id = caller.need_profile()?;
 
     let payload = state.with_store(|s| -> Result<Value, ApiError> {
         let Some(ForeignViewRow {

@@ -338,11 +338,7 @@ pub(crate) async fn remove_title(
         _ => return Err(ApiError::invalid("scope must be files or forget")),
     };
     let profile_id = match scope {
-        Scope::Forget => Some(
-            caller
-                .profile
-                .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?,
-        ),
+        Scope::Forget => Some(caller.need_profile()?),
         Scope::Files => None,
     };
     let payload = RemovePayload {

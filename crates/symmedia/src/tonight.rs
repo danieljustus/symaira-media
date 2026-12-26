@@ -172,11 +172,7 @@ pub fn chosen_profiles(
             .map(|id| id.trim().parse::<i64>())
             .collect::<Result<_, _>>()
             .map_err(|_| ApiError::invalid("profiles must be a comma list of profile ids"))?,
-        None => vec![
-            caller
-                .profile
-                .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?,
-        ],
+        None => vec![caller.need_profile()?],
     };
     if wanted.is_empty() || wanted.len() > MAX_PROFILES {
         return Err(ApiError::invalid("choose 1 to 10 profiles"));

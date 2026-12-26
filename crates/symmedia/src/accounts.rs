@@ -4,6 +4,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use symmedia_domain::permissions::{PermissionSet, ProfileRestriction, ServerPolicy};
 
+use crate::api::ApiError;
 use crate::auth;
 use crate::store::{Store, StoreError};
 
@@ -72,6 +73,14 @@ pub struct Caller {
     pub device: Option<i64>,
     /// True when the active profile of this session is a child profile (R14, D22).
     pub is_child: bool,
+}
+
+impl Caller {
+    /// The active profile, for what belongs to one.
+    pub fn need_profile(&self) -> Result<i64, ApiError> {
+        self.profile
+            .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))
+    }
 }
 
 const ACCOUNT_COLUMNS: &str =

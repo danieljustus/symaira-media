@@ -120,9 +120,7 @@ pub fn verify_member_for_playback(
             "watch session is no longer active for this file",
         ));
     }
-    let profile_id = caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    let profile_id = caller.need_profile()?;
     let device_id = caller.device.unwrap_or(0);
     let member = store
         .is_watch_member(session.id, profile_id, device_id)
@@ -166,31 +164,22 @@ impl Store {
             .optional()?)
     }
 
-    pub(crate) fn raw_watch_session_by_code_hash(
+    /// Finds a session by the code of the household or, for `guest`, of a guest invite.
+    fn raw_watch_session_by_code(
         &self,
         hash: &str,
+        guest: bool,
     ) -> Result<Option<RawSession>, StoreError> {
+        let column = if guest {
+            "guest_code_hash"
+        } else {
+            "join_code_hash"
+        };
         Ok(self
             .conn()
             .query_row(
                 &format!(
-                    "SELECT {SESSION_COLUMNS} FROM watch_session WHERE join_code_hash = ?1 ORDER BY id DESC LIMIT 1"
-                ),
-                [hash],
-                raw_from_row,
-            )
-            .optional()?)
-    }
-
-    pub(crate) fn raw_watch_session_by_guest_hash(
-        &self,
-        hash: &str,
-    ) -> Result<Option<RawSession>, StoreError> {
-        Ok(self
-            .conn()
-            .query_row(
-                &format!(
-                    "SELECT {SESSION_COLUMNS} FROM watch_session WHERE guest_code_hash = ?1 ORDER BY id DESC LIMIT 1"
+                    "SELECT {SESSION_COLUMNS} FROM watch_session WHERE {column} = ?1 ORDER BY id DESC LIMIT 1"
                 ),
                 [hash],
                 raw_from_row,
@@ -214,6 +203,134 @@ impl Store {
             )
             .optional()?
             .is_some())
+    }
+
+    /// Joins `caller` with a code: another device or profile of the household or, for `guest`, an
+    /// account of somebody else (#79). `key` names the session or is `code`, to find it by the
+    /// code. `None` when the code opens nothing, whatever the reason.
+    fn join_watch_session(
+        &self,
+        caller: &Caller,
+        profile_id: i64,
+        key: &str,
+        code_hash: &str,
+        guest: bool,
+        now: i64,
+    ) -> Result<Option<Value>, ApiError> {
+        self.expire_watch_sessions(now)
+            .map_err(ApiError::internal)?;
+        let session = match key {
+            "code" => self.raw_watch_session_by_code(code_hash, guest),
+            _ => key
+                .parse()
+                .map_or(Ok(None), |id| self.raw_watch_session(id)),
+        };
+        let Some(session) = session.map_err(ApiError::internal)? else {
+            return Ok(None);
+        };
+        let same_account = session.account_id == caller.account.id;
+        if guest && same_account {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "use household join for devices in the same account",
+            ));
+        }
+        let (used, code_expires_at, hash) = if guest {
+            let hash = session.guest_code_hash.as_deref();
+            (session.guest_code_used, session.guest_code_expires_at, hash)
+        } else {
+            let hash = Some(session.join_code_hash.as_str());
+            let expires_at = Some(session.join_code_expires_at);
+            (session.join_code_used, expires_at, hash)
+        };
+        if !(guest || same_account)
+            || session.state == "ended"
+            || session.expires_at < now
+            || used
+            || code_expires_at.is_none_or(|at| at < now)
+            || hash != Some(code_hash)
+        {
+            return Ok(None);
+        }
+
+        // Strictest age limit across all members plus the joining profile (ADR 0011).
+        let mut profiles = self
+            .session_member_profiles(session.id)
+            .map_err(ApiError::internal)?;
+        let joining = self
+            .profile(caller.account.id, profile_id)
+            .map_err(ApiError::internal)?;
+        profiles.extend(joining.map(|(profile, _)| profile));
+        let mut combined = caller.effective.clone();
+        combined.max_age = crate::tonight::combined_age(caller.effective.max_age, &profiles);
+        let (file, title_id, episode_id) = crate::together::check_playable_with_age(
+            self,
+            session.file_id,
+            &caller.effective,
+            &combined,
+        )?;
+
+        let join = || -> Result<Option<Value>, StoreError> {
+            let (used, kind, host) = if guest {
+                let host = (self.server_id()?, self.server_name()?);
+                ("guest_code_used", "guest", Some(host))
+            } else {
+                ("join_code_used", "household", None)
+            };
+            let tx = self.conn().unchecked_transaction()?;
+            tx.execute(
+                &format!("UPDATE watch_session SET {used} = 1, expires_at = ?2 WHERE id = ?1"),
+                params![session.id, now + SESSION_TTL_SECS],
+            )?;
+            tx.execute(
+                "INSERT INTO watch_member (session_id, profile_id, device_id, joined_at, last_seen_at, kind, account_id)
+                 VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)
+                 ON CONFLICT (session_id, profile_id, device_id) DO UPDATE SET
+                    last_seen_at = excluded.last_seen_at, kind = excluded.kind, account_id = excluded.account_id",
+                params![
+                    session.id,
+                    profile_id,
+                    caller.device.unwrap_or(0),
+                    now,
+                    kind,
+                    caller.account.id
+                ],
+            )?;
+            tx.commit()?;
+            if let Some((host_id, host_label)) = &host {
+                // The visit stays out of the guest's history on this server.
+                self.upsert_foreign_view(
+                    profile_id,
+                    title_id,
+                    episode_id,
+                    Some(session.file_id),
+                    Some(file.size as i64),
+                    host_id,
+                    host_label,
+                    session.position,
+                    session.duration.or(Some(file.duration)),
+                    now,
+                )?;
+            } else {
+                // The place of the session is the joining profile's too, so resume works at once.
+                self.save_progress(
+                    profile_id,
+                    session.file_id,
+                    session.position,
+                    session.duration,
+                )?;
+            }
+            let view = self.watch_session_view(session.id, caller.account.id, now)?;
+            Ok(view.map(|view| match host {
+                Some((_, label)) => json!({ "session": view, "host_label": label }),
+                None => json!({ "session": view }),
+            }))
+        };
+        let answer = join()
+            .map_err(ApiError::internal)?
+            .ok_or_else(ApiError::not_found)?;
+        Ok(Some(answer))
     }
 
     pub(crate) fn watch_session_view(
@@ -353,9 +470,7 @@ pub(crate) async fn create_session(
     }
     let position = body.position.unwrap_or(0.0);
     crate::playback::validate_position(position, body.duration)?;
-    let profile_id = caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    let profile_id = caller.need_profile()?;
     let device_id = caller.device.unwrap_or(0);
     let session_hash = auth::token_hash(&login);
     let now = auth::now();
@@ -450,121 +565,44 @@ fn record_join_failure(state: &AppState, now: i64) -> Result<(), ApiError> {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct JoinSessionBody {
+pub(crate) struct JoinBody {
     join_code: String,
+}
+
+async fn join(
+    state: AppState,
+    caller: Caller,
+    key: String,
+    body: JoinBody,
+    guest: bool,
+) -> Result<Json<Value>, ApiError> {
+    let profile_id = caller.need_profile()?;
+    let now = auth::now();
+    if state.watch_join_failures().blocked(now) {
+        return Err(crate::device_login::too_many_attempts());
+    }
+    let code = devices::normalize_code(&body.join_code);
+    let joined = if code.is_empty() {
+        None
+    } else {
+        let hash = auth::token_hash(&code);
+        state
+            .with_store(|s| s.join_watch_session(&caller, profile_id, &key, &hash, guest, now))??
+    };
+    let Some(answer) = joined else {
+        record_join_failure(&state, now)?;
+        return Err(invalid_join_code());
+    };
+    Ok(api::ok(answer))
 }
 
 pub(crate) async fn join_session(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     UrlPath(key): UrlPath<String>,
-    JsonBody(body): JsonBody<JoinSessionBody>,
+    JsonBody(body): JsonBody<JoinBody>,
 ) -> Result<Json<Value>, ApiError> {
-    let profile_id = caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
-    let device_id = caller.device.unwrap_or(0);
-    let now = auth::now();
-    if state.watch_join_failures().blocked(now) {
-        return Err(crate::device_login::too_many_attempts());
-    }
-    let normalized = devices::normalize_code(&body.join_code);
-    if normalized.is_empty() {
-        record_join_failure(&state, now)?;
-        return Err(invalid_join_code());
-    }
-    let code_hash = auth::token_hash(&normalized);
-
-    let outcome: Result<WatchSessionView, Option<ApiError>> = state.with_store(|s| {
-        s.expire_watch_sessions(now)
-            .map_err(|e| Some(ApiError::internal(e)))?;
-        let session = if key == "code" {
-            match s
-                .raw_watch_session_by_code_hash(&code_hash)
-                .map_err(|e| Some(ApiError::internal(e)))?
-            {
-                Some(session) => session,
-                None => return Err(None),
-            }
-        } else {
-            let Ok(id) = key.parse::<i64>() else {
-                return Err(None);
-            };
-            match s
-                .raw_watch_session(id)
-                .map_err(|e| Some(ApiError::internal(e)))?
-            {
-                Some(session) => session,
-                None => return Err(None),
-            }
-        };
-
-        if session.account_id != caller.account.id
-            || session.state == "ended"
-            || session.expires_at < now
-            || session.join_code_used
-            || session.join_code_expires_at < now
-            || session.join_code_hash != code_hash
-        {
-            return Err(None);
-        }
-
-        // Strictest age limit across all existing members plus the joining profile (ADR 0011).
-        let mut profiles = s
-            .session_member_profiles(session.id)
-            .map_err(|e| Some(ApiError::internal(e)))?;
-        if let Some((joining_profile, _)) = s
-            .profile(caller.account.id, profile_id)
-            .map_err(|e| Some(ApiError::internal(e)))?
-        {
-            profiles.push(joining_profile);
-        }
-        let mut combined = caller.effective.clone();
-        combined.max_age = crate::tonight::combined_age(caller.effective.max_age, &profiles);
-        crate::together::check_playable_with_age(
-            s,
-            session.file_id,
-            &caller.effective,
-            &combined,
-        )
-        .map_err(Some)?;
-
-        let tx = s
-            .conn()
-            .unchecked_transaction()
-            .map_err(|e| Some(ApiError::internal(e)))?;
-        tx.execute(
-            "UPDATE watch_session SET join_code_used = 1, expires_at = ?2 WHERE id = ?1",
-            params![session.id, now + SESSION_TTL_SECS],
-        )
-        .map_err(|e| Some(ApiError::internal(e)))?;
-        tx.execute(
-            "INSERT INTO watch_member (session_id, profile_id, device_id, joined_at, last_seen_at, kind, account_id)
-             VALUES (?1, ?2, ?3, ?4, ?4, 'household', ?5)
-             ON CONFLICT (session_id, profile_id, device_id) DO UPDATE SET last_seen_at = excluded.last_seen_at",
-            params![session.id, profile_id, device_id, now, caller.account.id],
-        )
-        .map_err(|e| Some(ApiError::internal(e)))?;
-        tx.commit().map_err(|e| Some(ApiError::internal(e)))?;
-
-        // Sync initial position to the joining profile so resume works immediately.
-        s.save_progress(profile_id, session.file_id, session.position, session.duration)
-            .map_err(|e| Some(ApiError::internal(e)))?;
-
-        s.watch_session_view(session.id, caller.account.id, now)
-            .map_err(|e| Some(ApiError::internal(e)))?
-            .ok_or_else(|| Some(ApiError::not_found()))
-    })?;
-    let view = match outcome {
-        Ok(view) => view,
-        Err(Some(err)) => return Err(err),
-        Err(None) => {
-            record_join_failure(&state, now)?;
-            return Err(invalid_join_code());
-        }
-    };
-
-    Ok(api::ok(json!({ "session": view })))
+    join(state, caller, key, body, false).await
 }
 
 #[derive(Deserialize, Default)]
@@ -655,9 +693,7 @@ pub(crate) async fn update_session(
 ) -> Result<Json<Value>, ApiError> {
     crate::playback::validate_position(body.position, body.duration)?;
     let id = api::parse_id(&key)?;
-    let profile_id = caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    let profile_id = caller.need_profile()?;
     let device_id = caller.device.unwrap_or(0);
     let now = auth::now();
     // Last-write-wins by updated_at (clamped against future clock skew).
@@ -774,9 +810,7 @@ pub(crate) async fn leave_session(
     UrlPath(key): UrlPath<String>,
 ) -> Result<StatusCode, ApiError> {
     let id = api::parse_id(&key)?;
-    let profile_id = caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    let profile_id = caller.need_profile()?;
     let device_id = caller.device.unwrap_or(0);
     let now = auth::now();
 
@@ -821,9 +855,7 @@ pub(crate) async fn guest_invite(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let id = api::parse_id(&key)?;
-    let profile_id = caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    let profile_id = caller.need_profile()?;
     let now = auth::now();
     let (code, expires_at, host_label, host_server_id, session_id) =
         state.with_store(|s| -> Result<_, ApiError> {
@@ -894,11 +926,6 @@ pub(crate) async fn guest_invite(
     })))
 }
 
-#[derive(Deserialize)]
-pub(crate) struct JoinGuestBody {
-    join_code: String,
-}
-
 /// Lets a guest account on this server join an active watch session using a single-use guest code
 /// (issue #79). Enforces the guest's library rights and strictest combined age limit (ADR 0011)
 /// and records the visit in `foreign_view` without writing into the host profile's history.
@@ -906,139 +933,9 @@ pub(crate) async fn join_guest(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     UrlPath(key): UrlPath<String>,
-    JsonBody(body): JsonBody<JoinGuestBody>,
+    JsonBody(body): JsonBody<JoinBody>,
 ) -> Result<Json<Value>, ApiError> {
-    let profile_id = caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
-    let device_id = caller.device.unwrap_or(0);
-    let now = auth::now();
-    if state.watch_join_failures().blocked(now) {
-        return Err(crate::device_login::too_many_attempts());
-    }
-    let normalized = devices::normalize_code(&body.join_code);
-    if normalized.is_empty() {
-        record_join_failure(&state, now)?;
-        return Err(invalid_join_code());
-    }
-    let code_hash = auth::token_hash(&normalized);
-
-    let outcome: Result<(WatchSessionView, String), Option<ApiError>> = state.with_store(|s| {
-        s.expire_watch_sessions(now)
-            .map_err(|e| Some(ApiError::internal(e)))?;
-        let session = if key == "code" {
-            match s
-                .raw_watch_session_by_guest_hash(&code_hash)
-                .map_err(|e| Some(ApiError::internal(e)))?
-            {
-                Some(session) => session,
-                None => return Err(None),
-            }
-        } else {
-            let Ok(id) = key.parse::<i64>() else {
-                return Err(None);
-            };
-            match s
-                .raw_watch_session(id)
-                .map_err(|e| Some(ApiError::internal(e)))?
-            {
-                Some(session) => session,
-                None => return Err(None),
-            }
-        };
-
-        if session.account_id == caller.account.id {
-            return Err(Some(ApiError::new(
-                StatusCode::FORBIDDEN,
-                "forbidden",
-                "use household join for devices in the same account",
-            )));
-        }
-
-        if session.state == "ended"
-            || session.expires_at < now
-            || session.guest_code_used
-            || session.guest_code_expires_at.is_none_or(|exp| exp < now)
-            || session.guest_code_hash.as_deref() != Some(code_hash.as_str())
-        {
-            return Err(None);
-        }
-
-        // Strictest age limit across guest account/profile and all existing session members.
-        let mut profiles = s
-            .session_member_profiles(session.id)
-            .map_err(|e| Some(ApiError::internal(e)))?;
-        if let Some((guest_profile, _)) = s
-            .profile(caller.account.id, profile_id)
-            .map_err(|e| Some(ApiError::internal(e)))?
-        {
-            profiles.push(guest_profile);
-        }
-        let mut combined = caller.effective.clone();
-        combined.max_age = crate::tonight::combined_age(caller.effective.max_age, &profiles);
-        let (file, title_id, episode_id) = crate::together::check_playable_with_age(
-            s,
-            session.file_id,
-            &caller.effective,
-            &combined,
-        )
-        .map_err(Some)?;
-
-        let host_server_id = s.server_id().map_err(|e| Some(ApiError::internal(e)))?;
-        let host_label = s.server_name().map_err(|e| Some(ApiError::internal(e)))?;
-
-        let tx = s
-            .conn()
-            .unchecked_transaction()
-            .map_err(|e| Some(ApiError::internal(e)))?;
-        tx.execute(
-            "UPDATE watch_session SET guest_code_used = 1, expires_at = ?2 WHERE id = ?1",
-            params![session.id, now + SESSION_TTL_SECS],
-        )
-        .map_err(|e| Some(ApiError::internal(e)))?;
-        tx.execute(
-            "INSERT INTO watch_member (session_id, profile_id, device_id, joined_at, last_seen_at, kind, account_id)
-             VALUES (?1, ?2, ?3, ?4, ?4, 'guest', ?5)
-             ON CONFLICT (session_id, profile_id, device_id)
-             DO UPDATE SET last_seen_at = excluded.last_seen_at, kind = 'guest', account_id = excluded.account_id",
-            params![session.id, profile_id, device_id, now, caller.account.id],
-        )
-        .map_err(|e| Some(ApiError::internal(e)))?;
-        tx.commit().map_err(|e| Some(ApiError::internal(e)))?;
-
-        s.upsert_foreign_view(
-            profile_id,
-            title_id,
-            episode_id,
-            Some(session.file_id),
-            Some(file.size as i64),
-            &host_server_id,
-            &host_label,
-            session.position,
-            session.duration.or(Some(file.duration)),
-            now,
-        )
-        .map_err(|e| Some(ApiError::internal(e)))?;
-
-        let view = s
-            .watch_session_view(session.id, caller.account.id, now)
-            .map_err(|e| Some(ApiError::internal(e)))?
-            .ok_or_else(|| Some(ApiError::not_found()))?;
-        Ok((view, host_label))
-    })?;
-    let (view, host_label) = match outcome {
-        Ok(res) => res,
-        Err(Some(err)) => return Err(err),
-        Err(None) => {
-            record_join_failure(&state, now)?;
-            return Err(invalid_join_code());
-        }
-    };
-
-    Ok(api::ok(json!({
-        "session": view,
-        "host_label": host_label,
-    })))
+    join(state, caller, key, body, true).await
 }
 
 #[cfg(test)]

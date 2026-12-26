@@ -441,12 +441,6 @@ fn in_library_sql(rights: &PermissionSet) -> String {
     )
 }
 
-fn profile_of(caller: &Caller) -> Result<i64, ApiError> {
-    caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))
-}
-
 /// A visible title of the request path, else 404 (hidden titles look like unknown ones).
 fn visible_title(state: &AppState, caller: &Caller, key: &str) -> Result<i64, ApiError> {
     let id = api::parse_id(key)?;
@@ -505,7 +499,7 @@ pub(crate) async fn put_stars(
     if !valid_rating(body.stars) {
         return Err(ApiError::invalid("stars must be 0.5 to 5 in steps of 0.5"));
     }
-    let profile = profile_of(&caller)?;
+    let profile = caller.need_profile()?;
     let title = visible_title(&state, &caller, &key)?;
     state
         .with_store(|s| s.set_stars(profile, title, body.stars))?
@@ -518,7 +512,7 @@ pub(crate) async fn delete_stars(
     Extension(caller): Extension<Caller>,
     Path(key): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let profile = profile_of(&caller)?;
+    let profile = caller.need_profile()?;
     let title = visible_title(&state, &caller, &key)?;
     state
         .with_store(|s| s.clear_stars(profile, title))?
@@ -544,7 +538,7 @@ pub(crate) async fn put_watchlist(
     Extension(caller): Extension<Caller>,
     Path(key): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let profile = profile_of(&caller)?;
+    let profile = caller.need_profile()?;
     let title = visible_title(&state, &caller, &key)?;
     state
         .with_store(|s| s.add_to_watchlist(profile, title))?
@@ -557,7 +551,7 @@ pub(crate) async fn delete_watchlist(
     Extension(caller): Extension<Caller>,
     Path(key): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let profile = profile_of(&caller)?;
+    let profile = caller.need_profile()?;
     let title = visible_title(&state, &caller, &key)?;
     state
         .with_store(|s| s.remove_from_watchlist(profile, title))?
@@ -582,7 +576,7 @@ pub(crate) async fn post_manual(
     Extension(caller): Extension<Caller>,
     JsonBody(body): JsonBody<ManualView>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let profile = profile_of(&caller)?;
+    let profile = caller.need_profile()?;
     let now = auth::now();
     let at = body.watched_at.unwrap_or(now);
     if !(EARLIEST..=now + 60).contains(&at) {
@@ -639,7 +633,7 @@ pub(crate) async fn delete_manual(
     Extension(caller): Extension<Caller>,
     Path(key): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let profile = profile_of(&caller)?;
+    let profile = caller.need_profile()?;
     let title = visible_title(&state, &caller, &key)?;
     state
         .with_store(|s| s.clear_manual_views(profile, title))?

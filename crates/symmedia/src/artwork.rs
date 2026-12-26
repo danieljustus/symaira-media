@@ -1965,15 +1965,17 @@ fn tmdb_find_poster(
         .filter(|p| p.starts_with('/') && path_safe(&p[1..].replace(['.', '-', '_'], ""))))
 }
 
-/// The cover of a discover hit: from the cache folder, else fetched once and kept there.
-/// `None` when no source has one (or it is unreachable right now).
-fn discover_cover(
-    state: &AppState,
+type Image = (Vec<u8>, &'static str);
+
+/// A picture from the cache folder, else fetched once and kept there. `None` when no source has
+/// one (or it is unreachable right now).
+fn kept_image(
     dir: &Path,
-    kind: &str,
-    id: &str,
-) -> Result<Option<(Vec<u8>, &'static str)>, String> {
-    let base = dir.join(format!("{kind}-{id}"));
+    name: &str,
+    what: &str,
+    fetch: impl FnOnce() -> Result<Result<Option<Vec<u8>>, Failure>, String>,
+) -> Result<Option<Image>, String> {
+    let base = dir.join(name);
     for ext in ["jpg", "png", "webp"] {
         if let Ok(bytes) = std::fs::read(base.with_extension(ext))
             && let Some((mime, _)) = sniff(&bytes)
@@ -1981,49 +1983,86 @@ fn discover_cover(
             return Ok(Some((bytes, mime)));
         }
     }
-    let net = state.net();
-    let fetched = match kind {
-        "movie" => {
-            let (key, language) = state.db(|s| Ok((s.tmdb_key(), s.language()?)))?;
-            let Some(key) = key else { return Ok(None) };
-            tmdb_find_poster(net, &key, &language, id).and_then(|path| match path {
-                Some(path) => download(
-                    net,
-                    Host::TmdbImages,
-                    &format!("{TMDB_IMAGES}/{DISCOVER_POSTER_SIZE}{path}"),
-                    &[],
-                ),
-                None => Ok(None),
-            })
-        }
-        "series" => {
-            let Ok(tvmaze) = id.parse::<i64>() else {
-                return Ok(None);
-            };
-            tvmaze_poster(net, tvmaze).and_then(|poster| match poster {
-                Some(url) => download(net, Host::Tvmaze, &url, &[]),
-                None => Ok(None),
-            })
-        }
-        "book" => openlibrary_cover(net, Host::OpenLibraryOlid, id, "M"),
-        _ => return Ok(None),
-    };
-    let bytes = match fetched {
+    let bytes = match fetch()? {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Ok(None),
         Err(Failure::Transient(e) | Failure::Rejected(e)) => {
-            log_warn(format!("discover cover {kind}/{id}: {e}"));
+            log_warn(format!("{what}: {e}"));
             return Ok(None);
         }
     };
     let Some((mime, ext)) = sniff(&bytes) else {
         return Ok(None);
     };
-    // ponytail: covers stay cached for good (a few dozen KB each); prune with the trash job if
-    // the folder ever grows noticeably.
+    // ponytail: pictures stay cached for good (a few dozen KB each); prune with the trash job if
+    // a folder ever grows noticeably.
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     std::fs::write(base.with_extension(ext), &bytes).map_err(|e| e.to_string())?;
     Ok(Some((bytes, mime)))
+}
+
+/// Answers with a picture kept in `<data dir>/artwork/<folder>`.
+async fn serve_kept(
+    state: AppState,
+    folder: &str,
+    cache: &'static str,
+    load: impl FnOnce(&AppState, &Path) -> Result<Option<Image>, String> + Send + 'static,
+) -> Result<Response, ApiError> {
+    let dir = state
+        .data_dir()
+        .ok_or_else(ApiError::not_found)?
+        .join("artwork")
+        .join(folder);
+    let (bytes, mime) = tokio::task::spawn_blocking(move || load(&state, &dir))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(ApiError::internal)?
+        .ok_or_else(ApiError::not_found)?;
+    let headers = [
+        (header::CONTENT_TYPE, mime),
+        (header::CACHE_CONTROL, cache),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    ];
+    Ok((headers, bytes).into_response())
+}
+
+/// The cover of a discover hit.
+fn discover_cover(
+    state: &AppState,
+    dir: &Path,
+    kind: &str,
+    id: &str,
+) -> Result<Option<Image>, String> {
+    let what = format!("discover cover {kind}/{id}");
+    kept_image(dir, &format!("{kind}-{id}"), &what, || {
+        let net = state.net();
+        Ok(match kind {
+            "movie" => {
+                let (key, language) = state.db(|s| Ok((s.tmdb_key(), s.language()?)))?;
+                let Some(key) = key else { return Ok(Ok(None)) };
+                tmdb_find_poster(net, &key, &language, id).and_then(|path| match path {
+                    Some(path) => download(
+                        net,
+                        Host::TmdbImages,
+                        &format!("{TMDB_IMAGES}/{DISCOVER_POSTER_SIZE}{path}"),
+                        &[],
+                    ),
+                    None => Ok(None),
+                })
+            }
+            "series" => {
+                let Ok(tvmaze) = id.parse::<i64>() else {
+                    return Ok(Ok(None));
+                };
+                tvmaze_poster(net, tvmaze).and_then(|poster| match poster {
+                    Some(url) => download(net, Host::Tvmaze, &url, &[]),
+                    None => Ok(None),
+                })
+            }
+            "book" => openlibrary_cover(net, Host::OpenLibraryOlid, id, "M"),
+            _ => Ok(None),
+        })
+    })
 }
 
 /// `GET /api/v1/discover/artwork/{kind}/{id}`: the cover of a discover hit that is not in the
@@ -2038,30 +2077,13 @@ pub(crate) async fn get_discover_artwork(
     if caller.agent_key.is_some() || !path_safe(&id) {
         return Err(ApiError::not_found());
     }
-    let dir = state
-        .data_dir()
-        .ok_or_else(ApiError::not_found)?
-        .join("artwork")
-        .join("discover");
-    let worker = state.clone();
-    let (bytes, mime) =
-        tokio::task::spawn_blocking(move || discover_cover(&worker, &dir, &kind, &id))
-            .await
-            .map_err(ApiError::internal)?
-            .map_err(ApiError::internal)?
-            .ok_or_else(ApiError::not_found)?;
-    let mut response = bytes.into_response();
-    let out = response.headers_mut();
-    out.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
-    out.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=86400"),
-    );
-    out.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    Ok(response)
+    serve_kept(
+        state,
+        "discover",
+        "private, max-age=86400",
+        move |s, dir| discover_cover(s, dir, &kind, &id),
+    )
+    .await
 }
 
 /// A Commons file name as a path segment: spaces become underscores, everything but letters,
@@ -2078,42 +2100,24 @@ fn commons_name(file: &str) -> String {
     out
 }
 
-/// The portrait of an actor: from the cache folder, else the Commons image Wikidata names for
-/// them (known from the facts of a title), fetched once as a 300 px thumbnail and kept there.
-fn person_photo(
-    state: &AppState,
-    dir: &Path,
-    qid: &str,
-) -> Result<Option<(Vec<u8>, &'static str)>, String> {
-    let base = dir.join(qid);
-    for ext in ["jpg", "png", "webp"] {
-        if let Ok(bytes) = std::fs::read(base.with_extension(ext))
-            && let Some((mime, _)) = sniff(&bytes)
-        {
-            return Ok(Some((bytes, mime)));
-        }
-    }
-    let Some(file) = state.db(|s| s.person_photo_file(qid))? else {
-        return Ok(None);
-    };
-    let url = format!(
-        "https://commons.wikimedia.org/wiki/Special:FilePath/{}?width=300",
-        commons_name(&file)
-    );
-    let bytes = match download(state.net(), Host::Commons, &url, &["wikimedia.org"]) {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => return Ok(None),
-        Err(Failure::Transient(e) | Failure::Rejected(e)) => {
-            log_warn(format!("portrait {qid}: {e}"));
-            return Ok(None);
-        }
-    };
-    let Some((mime, ext)) = sniff(&bytes) else {
-        return Ok(None);
-    };
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    std::fs::write(base.with_extension(ext), &bytes).map_err(|e| e.to_string())?;
-    Ok(Some((bytes, mime)))
+/// The portrait of an actor: the Commons image Wikidata names for them (known from the facts of
+/// a title), as a 300 px thumbnail.
+fn person_photo(state: &AppState, dir: &Path, qid: &str) -> Result<Option<Image>, String> {
+    kept_image(dir, qid, &format!("portrait {qid}"), || {
+        let Some(file) = state.db(|s| s.person_photo_file(qid))? else {
+            return Ok(Ok(None));
+        };
+        let url = format!(
+            "https://commons.wikimedia.org/wiki/Special:FilePath/{}?width=300",
+            commons_name(&file)
+        );
+        Ok(download(
+            state.net(),
+            Host::Commons,
+            &url,
+            &["wikimedia.org"],
+        ))
+    })
 }
 
 /// `GET /api/v1/people/{qid}/photo`: the portrait of an actor listed in a title's cast, from
@@ -2127,29 +2131,10 @@ pub(crate) async fn get_person_photo(
     if caller.agent_key.is_some() || !crate::catalog_api::is_qid(&qid) || qid.len() > 16 {
         return Err(ApiError::not_found());
     }
-    let dir = state
-        .data_dir()
-        .ok_or_else(ApiError::not_found)?
-        .join("artwork")
-        .join("people");
-    let worker = state.clone();
-    let (bytes, mime) = tokio::task::spawn_blocking(move || person_photo(&worker, &dir, &qid))
-        .await
-        .map_err(ApiError::internal)?
-        .map_err(ApiError::internal)?
-        .ok_or_else(ApiError::not_found)?;
-    let mut response = bytes.into_response();
-    let out = response.headers_mut();
-    out.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
-    out.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=604800"),
-    );
-    out.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    Ok(response)
+    serve_kept(state, "people", "private, max-age=604800", move |s, dir| {
+        person_photo(s, dir, &qid)
+    })
+    .await
 }
 
 #[cfg(test)]

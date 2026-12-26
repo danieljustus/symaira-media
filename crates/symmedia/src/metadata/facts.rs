@@ -344,51 +344,15 @@ fn close_quote(text: &str) -> String {
 }
 
 impl Catalog<'_> {
-    /// Labels (and, for actors, claims) of items in as few calls as possible: batches of 50,
-    /// answers restricted to the server language, the all-languages label and English. A batch
-    /// that is too large is halved; one item that still is too large is left out.
+    /// Labels (and, for actors, claims) of items in as few calls as possible: answers restricted
+    /// to the server language, the all-languages label and English.
     pub(super) fn lite_entities(
         &self,
         ids: &[String],
         props: &str,
     ) -> Result<HashMap<String, Value>, MetaError> {
-        let mut sorted: Vec<String> = ids.to_vec();
-        sorted.sort();
-        sorted.dedup();
-        let mut out = HashMap::new();
-        for batch in sorted.chunks(50) {
-            self.lite_batch(batch, props, &mut out)?;
-        }
-        Ok(out)
-    }
-
-    fn lite_batch(
-        &self,
-        batch: &[String],
-        props: &str,
-        out: &mut HashMap<String, Value>,
-    ) -> Result<(), MetaError> {
-        let body = match self.wd(&[
-            ("action", "wbgetentities".into()),
-            ("ids", batch.join("|")),
-            ("props", props.into()),
-            ("languages", format!("{}|mul|en", self.language)),
-        ]) {
-            Ok(body) => body,
-            Err(MetaError::TooLarge) if batch.len() > 1 => {
-                let (a, b) = batch.split_at(batch.len() / 2);
-                self.lite_batch(a, props, out)?;
-                return self.lite_batch(b, props, out);
-            }
-            Err(MetaError::TooLarge) => return Ok(()),
-            Err(e) => return Err(e),
-        };
-        if let Some(map) = body["entities"].as_object() {
-            for (id, entity) in map {
-                out.insert(id.clone(), entity.clone());
-            }
-        }
-        Ok(())
+        let languages = format!("{}|mul|en", self.language);
+        self.fetch_entities(ids, &[("props", props.into()), ("languages", languages)])
     }
 
     /// The facts of a film, series or book by its Wikidata id: the item, then one call for the

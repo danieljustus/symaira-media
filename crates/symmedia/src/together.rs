@@ -60,9 +60,7 @@ pub fn resolve_together_profiles(
     if requested_ids.len() > MAX_PROFILES {
         return Err(ApiError::invalid("too many profiles"));
     }
-    let active_id = caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    let active_id = caller.need_profile()?;
     let account_profiles = store
         .list_profiles(caller.account.id)
         .map_err(ApiError::internal)?;

@@ -406,12 +406,6 @@ fn validate(body: &ImportBody) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn profile_of(caller: &Caller) -> Result<i64, ApiError> {
-    caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))
-}
-
 const JOB_KIND: &str = "history_match";
 
 fn enqueue_lookup(state: &AppState, profile_id: i64) -> Result<(), ApiError> {
@@ -435,7 +429,7 @@ pub(crate) async fn import(
     JsonBody(body): JsonBody<ImportBody>,
 ) -> Result<Json<Value>, ApiError> {
     validate(&body)?;
-    let profile = profile_of(&caller)?;
+    let profile = caller.need_profile()?;
     let label = clean(body.account_label.as_deref());
     let report = state.with_store(|s| -> Result<ImportReport, ApiError> {
         let conflict = s
@@ -523,7 +517,7 @@ pub(crate) async fn decide(
     Path(key): Path<String>,
     JsonBody(body): JsonBody<Decision>,
 ) -> Result<StatusCode, ApiError> {
-    let profile = profile_of(&caller)?;
+    let profile = caller.need_profile()?;
     let changed = state.with_store(|s| -> Result<usize, ApiError> {
         match (body.title_id, body.ignore) {
             (Some(title), false) => {

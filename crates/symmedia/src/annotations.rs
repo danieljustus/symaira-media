@@ -187,9 +187,7 @@ pub(crate) async fn list(
     Path(key): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let title_id = api::parse_id(&key)?;
-    let profile = caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    let profile = caller.need_profile()?;
     let annotations = state.with_store(|s| -> Result<_, ApiError> {
         reading::work(s, title_id, &caller.effective)?;
         s.book_annotations(profile, title_id)
@@ -238,9 +236,7 @@ pub(crate) async fn put(
         updated_at: body.updated_at,
         deleted: body.deleted,
     };
-    let profile = caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    let profile = caller.need_profile()?;
     let stored = state.with_store(|s| -> Result<_, ApiError> {
         let (formats, _) = reading::work(s, title_id, &caller.effective)?;
         let format = formats

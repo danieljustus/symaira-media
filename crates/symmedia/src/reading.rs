@@ -722,9 +722,7 @@ pub(crate) async fn put_reading(
     if !body.locator.is_object() || body.locator.to_string().len() > 1024 {
         return Err(ApiError::invalid("locator must be a small JSON object"));
     }
-    let profile = caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    let profile = caller.need_profile()?;
     state.with_store(|s| -> Result<(), ApiError> {
         let (formats, _) = work(s, title_id, &caller.effective)?;
         let format = formats

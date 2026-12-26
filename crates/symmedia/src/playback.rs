@@ -1079,9 +1079,7 @@ pub(crate) async fn save_progress(
     JsonBody(body): JsonBody<SaveProgress>,
 ) -> Result<StatusCode, ApiError> {
     validate_position(body.position, body.duration)?;
-    let profile = caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    let profile = caller.need_profile()?;
     // A player that never got to play closes at 0; that is no progress, and it must not take the
     // place someone was at or the next episode out of "Continue".
     if body.position < 1.0 {
@@ -1155,9 +1153,7 @@ fn own_file(
     change: impl FnOnce(&Store, i64, &PlayableFile) -> Result<(), StoreError>,
 ) -> Result<StatusCode, ApiError> {
     let id = api::parse_id(key)?;
-    let profile = caller
-        .profile
-        .ok_or_else(|| ApiError::conflict("no_profile", "select a profile first"))?;
+    let profile = caller.need_profile()?;
     state.with_store(|s| -> Result<(), ApiError> {
         let file = s
             .playable_file(id, &caller.effective)

@@ -514,8 +514,16 @@ impl<'a> Catalog<'a> {
             .unwrap_or(Value::Null))
     }
 
-    /// wbgetentities in batches of 50, sorted like S7.
     fn entities(&self, ids: &[String]) -> Result<HashMap<String, Value>, MetaError> {
+        self.fetch_entities(ids, &[("props", "labels|aliases|claims|sitelinks".into())])
+    }
+
+    /// wbgetentities in batches of 50, sorted like S7; `what` narrows the answer.
+    fn fetch_entities(
+        &self,
+        ids: &[String],
+        what: &[(&str, String)],
+    ) -> Result<HashMap<String, Value>, MetaError> {
         let sorted: Vec<String> = ids
             .iter()
             .cloned()
@@ -524,7 +532,7 @@ impl<'a> Catalog<'a> {
             .collect();
         let mut out = HashMap::new();
         for batch in sorted.chunks(50) {
-            self.entity_batch(batch, &mut out)?;
+            self.entity_batch(batch, what, &mut out)?;
         }
         Ok(out)
     }
@@ -535,18 +543,17 @@ impl<'a> Catalog<'a> {
     fn entity_batch(
         &self,
         batch: &[String],
+        what: &[(&str, String)],
         out: &mut HashMap<String, Value>,
     ) -> Result<(), MetaError> {
-        let body = match self.wd(&[
-            ("action", "wbgetentities".into()),
-            ("ids", batch.join("|")),
-            ("props", "labels|aliases|claims|sitelinks".into()),
-        ]) {
+        let mut params = vec![("action", "wbgetentities".into()), ("ids", batch.join("|"))];
+        params.extend_from_slice(what);
+        let body = match self.wd(&params) {
             Ok(body) => body,
             Err(MetaError::TooLarge) if batch.len() > 1 => {
                 let (a, b) = batch.split_at(batch.len() / 2);
-                self.entity_batch(a, out)?;
-                return self.entity_batch(b, out);
+                self.entity_batch(a, what, out)?;
+                return self.entity_batch(b, what, out);
             }
             Err(MetaError::TooLarge) => return Ok(()),
             Err(e) => return Err(e),
