@@ -97,6 +97,7 @@ h3 { font-weight: 650; font-size: 14px; line-height: 1.35; }
 .tone-positive { color: var(--sym-positive); }
 .tone-warning { color: var(--sym-warning); }
 .notice { padding: var(--sym-space-md) var(--sym-space-lg); border-radius: var(--sym-radius-md); background: var(--sym-critical-soft); font-weight: 550; }
+.notice .si { vertical-align: -4px; margin-right: var(--sym-space-xs); }
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sym-space-sm); min-height: 240px; text-align: center; }
 .empty p { max-width: 46ch; margin: 0 0 var(--sym-space-sm); color: var(--sym-ink-2); }
 .empty .si svg { width: 28px; height: 28px; }
@@ -122,8 +123,39 @@ div.card.continue:hover { border-color: var(--sym-ink-3); }
 div.card.continue > a { padding-right: 36px; text-decoration: none; }
 div.card.continue > a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 div.card.continue > form { position: absolute; top: var(--sym-space-sm); right: var(--sym-space-sm); margin: 0; }
-div.card.continue > form .btn:not(:hover, :focus-visible) { border-color: transparent; background: none; color: var(--sym-ink-3); }
 div.card.continue .card-kind { margin-top: auto; }
+/* One row that scrolls sideways instead of a stack: what is going on, people.
+   The room around the tiles keeps their focus ring whole. */
+.shelf { display: flex; gap: var(--sym-space-md); overflow-x: auto; margin: 0 -4px var(--sym-space-sm); padding: 4px 4px var(--sym-space-sm); scroll-padding-inline: 4px; scrollbar-width: thin; }
+.shelf > * { flex: 0 0 auto; }
+.shelf .card { margin: 0; min-height: 0; padding: var(--sym-space-sm); }
+.shelf .card.continue { width: 232px; }
+.still { position: relative; display: grid; place-items: center; overflow: hidden; border-radius: var(--sym-radius-md); background: var(--sym-raised); color: var(--sym-ink-3); }
+.still { aspect-ratio: 16 / 9; }
+.still img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+a.card.continue .still img { object-fit: contain; }
+/* The plate keeps the bar readable on any picture. */
+.still .done { position: absolute; inset: auto 0 0; padding: 5px var(--sym-space-sm); background: color-mix(in srgb, var(--sym-surface) 85%, transparent); }
+.still .done progress { display: block; }
+.shelf .card-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.shelf .card .card-meta { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+div.card.continue > form .btn.icon-only { background: var(--sym-raised); color: var(--sym-ink); }
+
+/* Title page: the picture across the page, below it cover, facts and Play (D121). */
+.title-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sym-space-lg); margin-bottom: var(--sym-space-lg); }
+.title-head:has(> .title-poster) { grid-template-columns: auto minmax(0, 1fr); }
+.title-backdrop { grid-column: 1 / -1; display: block; width: 100%; height: auto; max-height: 360px; object-fit: cover; object-position: 50% 40%; border-radius: var(--sym-radius-lg); background: var(--sym-raised); }
+.title-poster { display: block; width: 150px; height: auto; border-radius: var(--sym-radius-md); background: var(--sym-raised); }
+.title-info { display: flex; flex-direction: column; gap: var(--sym-space-sm); min-width: 0; }
+.title-info > p { margin: 0; }
+.title-genres { font-weight: 650; }
+.title-info .actions { margin: var(--sym-space-xs) 0; }
+ul.people { list-style: none; }
+.person { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 104px; text-align: center; }
+.person .card-title, .person .card-meta { display: block; max-width: 100%; overflow-wrap: anywhere; }
+.portrait { position: relative; display: grid; place-items: center; width: 80px; height: 80px; margin-bottom: var(--sym-space-xs); border-radius: 50%; overflow: hidden; background: var(--sym-raised); color: var(--sym-ink-3); }
+.portrait img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; }
+
 /* Cover art in its real ratio: the width and height attributes reserve the slot while the image
    loads (poster_aspect); only a cover without a known ratio keeps the 2:3 crop. No image, no slot. */
 .card-poster { display: block; width: 100%; height: auto; border-radius: var(--sym-radius-md); background: var(--sym-raised); margin-bottom: var(--sym-space-xs); }
@@ -319,6 +351,20 @@ dialog p { margin: 0 0 var(--sym-space-lg); }
   table.list.wrapping, table.list.wrapping tbody, table.list.wrapping tr, table.list.wrapping td { display: block; }
   table.list.wrapping td { border: 0; padding-block: 2px; }
   table.list.wrapping tr { padding-block: var(--sym-space-sm); border-bottom: 1px solid var(--sym-line); }
+  /* The state right under the name (#71); the rest follows with its heading. */
+  table.list.wrapping thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.list.sources tr { display: flex; flex-direction: column; }
+  table.list.sources td { order: 2; }
+  table.list.sources td:first-child, table.list.sources td:last-child { order: 1; }
+  table.list.sources td[data-label]::before { content: attr(data-label) ": "; color: var(--sym-ink-3); }
+  .shelf { margin-bottom: 0; padding-bottom: 4px; }
+  .shelf .card.continue { width: 176px; }
+  .person { width: 92px; }
+  /* The three ways out of the library fit in one row. */
+  .toolbar > .actions .btn .si { display: none; }
+  .title-head { gap: var(--sym-space-md); }
+  .title-poster { width: 96px; }
+  .title-info .btn { padding-inline: var(--sym-space-md); }
   .sidebar, .content { padding: var(--sym-space-sm) var(--sym-space-md); }
   .sidebar-foot p, .page-head p, .toolbar, .artwork-hint, .section-label { margin-block: var(--sym-space-xs); }
   .toolbar { gap: var(--sym-space-sm); }

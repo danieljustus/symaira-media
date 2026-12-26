@@ -7,6 +7,23 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+### Added
+
+- The title page in the web shows backdrop, cover, genres, running time, scores, critics, cast,
+  director, studio and the trailer like the apps (D121).
+
+### Changed
+
+- Continue watching in the web is one row with pictures instead of a stack of cards: on a phone
+  the library starts right below it.
+- Covers in the web are loaded in the size they are shown, no longer in the original.
+
+### Fixed
+
+- On phones the services page shows the state of every service right under its name (#71).
+- On phones the accounts and invitations tables stand below each other instead of scrolling sideways
+  out of reach of the keyboard.
+
 ## [0.11.1] - 2026-12-25
 
 ### Security

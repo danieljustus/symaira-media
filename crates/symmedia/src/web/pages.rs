@@ -10,6 +10,7 @@ use serde::Deserialize;
 use symmedia_domain::permissions::Permission;
 
 use super::search_controls::{self, Address};
+use super::title_page::{self, Play};
 use super::{
     Ctx, Head, Lang, Nav, PageError, bare, duration, icon, parse_id, redirect, safe_next, shell,
     time,
@@ -195,19 +196,16 @@ pub(crate) async fn library(
         (search_controls::chips(&ctx, &address, &active, &format!("{} {}", titles.len(), t.titles)))
         @if !items.is_empty() {
             h2.section-label { (t.continue_watching) }
-            div.grid {
+            div.shelf {
                 @for item in &items {
                     div.card.continue {
+                        @let done = item.progress.duration.filter(|d| *d > 0.0 && !item.up_next).map(|d| item.progress.position / d);
+                        (still(item.backdrop.as_deref().or(item.poster.as_deref()), if item.kind == "series" { "list" } else { "video" }, done))
                         a.card-title href=(format!("/watch/{}", item.progress.file_id)) { (item.title) }
-                        span.card-meta {
-                            @if let Some(label) = episode_label(&ctx, item.season, item.episode) { (label) }
-                            @if let Some(name) = &item.episode_name { " · " (name) }
+                        @if let Some(label) = episode_label(&ctx, item.season, item.episode) {
+                            span.card-meta { (label) @if let Some(name) = &item.episode_name { " · " (name) } }
                         }
-                        @if item.up_next {
-                            span.card-kind { (t.up_next) }
-                        } @else if let Some(d) = item.progress.duration.filter(|d| *d > 0.0) {
-                            progress value=(item.progress.position) max=(d) {}
-                        }
+                        @if item.up_next { span.card-kind { (t.up_next) } }
                         (api_form(&format!("/api/v1/continue/{}", item.progress.file_id), "DELETE", "reload", html! {
                             button.btn.secondary.small.icon-only type="submit" title=(t.continue_remove)
                                 aria-label=(format!("{}: {}", t.continue_remove, item.title)) { (icon("close")) }
@@ -272,7 +270,7 @@ pub(crate) async fn library(
                         @if let Some(poster) = &title.poster {
                             @let (w, h) = poster_size(title.poster_aspect);
                             img.card-poster.fixed[title.poster_aspect.is_none()]
-                                src=(poster) alt="" width=(w) height=(h) loading="lazy" decoding="async";
+                                src=(sized(poster, 640)) alt="" width=(w) height=(h) loading="lazy" decoding="async";
                         }
                         span.card-kind { (kind_label(&ctx, &title.kind)) }
                         span.card-title { (title.name) }
@@ -298,10 +296,27 @@ pub(crate) async fn library(
     ))
 }
 
+/// The scaled copy of a picture for a slot this many pixels long (twice the size on the page).
+pub(crate) fn sized(url: &str, pixels: u32) -> String {
+    format!("{url}&w={pixels}")
+}
+
+/// The 16:9 picture of a tile in a shelf with how far it is (0 to 1); without artwork the symbol
+/// of its kind.
+pub(crate) fn still(url: Option<&str>, symbol: &str, done: Option<f64>) -> Html {
+    html! {
+        div.still {
+            @if let Some(url) = url { img src=(sized(url, 640)) alt="" loading="lazy" decoding="async"; }
+            @else { (icon(symbol)) }
+            @if let Some(done) = done { div.done { progress value=(format!("{done:.3}")) max="1" {} } }
+        }
+    }
+}
+
 /// `width` and `height` attributes for a cover: the browser reserves the real ratio while the
 /// image loads (no inline style, the CSP forbids it). Clamped like the Apple app
 /// (`MainView.swift`); without a known ratio the 2:3 poster slot stays.
-fn poster_size(aspect: Option<f64>) -> (u32, u32) {
+pub(crate) fn poster_size(aspect: Option<f64>) -> (u32, u32) {
     const WIDTH: f64 = 200.0;
     let ratio = aspect
         .filter(|a| a.is_finite() && *a > 0.0)
@@ -405,7 +420,7 @@ fn file_row(
     ctx: &Ctx,
     file: &TitleFile,
     progress: Option<&Progress>,
-    primary: bool,
+    play: bool,
     replace: Option<i64>,
 ) -> Html {
     let t = ctx.t;
@@ -433,8 +448,10 @@ fn file_row(
                     progress value=(p.position) max=(d) {}
                 }
             }
-            a.btn.(if primary { "primary" } else { "secondary" }) href=(format!("/watch/{}", file.id)) {
-                (icon("play")) (if resume.is_some() { t.resume } else { t.play })
+            @if play {
+                a.btn.secondary href=(format!("/watch/{}", file.id)) {
+                    (icon("play")) (if resume.is_some() { t.resume } else { t.play })
+                }
             }
             @if has_profile {
                 @let (method, label) = if watched { ("DELETE", t.mark_unwatched) } else { ("PUT", t.mark_watched) };
@@ -530,7 +547,7 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
             .or(ordered.first())
             .map(|f| f.id)
     });
-    // A series starts it at the top: its row may be far down the page.
+    // The page starts it at the top: the row of an episode may be far down.
     let next_episode = files
         .iter()
         .find(|f| Some(f.id) == next)
@@ -634,6 +651,28 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
         .has(Permission::RequestAutoMovie)
         .then(|| crate::watch_now::open_for_title(&ctx.state, id))
         .flatten();
+    let facts = crate::title_facts::facts_at_once(
+        &ctx.state,
+        id,
+        title.wikidata_id.as_deref(),
+        &title.summary.kind,
+    )
+    .await
+    .unwrap_or_default();
+    let play = next.filter(|_| book.is_none()).map(|file| {
+        let started = progress
+            .get(&file)
+            .is_some_and(|p| !p.watched && p.position > 0.0);
+        let action = if started { t.resume } else { t.play };
+        let episode =
+            next_episode.and_then(|e| episode_label(&ctx, Some(e.season), Some(e.number)));
+        Play {
+            file,
+            label: episode.map_or_else(|| action.to_owned(), |e| format!("{action}: {e}")),
+        }
+    });
+    let mut main_first: Vec<&TitleFile> = files.iter().collect();
+    main_first.sort_by_key(|f| Some(f.id) != next);
     let de = ctx.lang == Lang::De;
     let content = html! {
         @if let Some(wish) = watch_now {
@@ -655,16 +694,7 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
         @if files.is_empty() {
             (empty("video", t.no_files_title, t.not_found_text, Some(("/", t.back_to_library))))
         }
-        @if let Some(text) = &title.overview { p.overview { (text) } }
-        @if let (Some(episode), Some(file)) = (next_episode, next) {
-            div.toolbar {
-                a.btn.primary href=(format!("/watch/{file}")) {
-                    (icon("play"))
-                    (if progress.get(&file).is_some_and(|p| !p.watched && p.position > 0.0) { t.resume } else { t.play })
-                    ": " (episode_label(&ctx, Some(episode.season), Some(episode.number)).unwrap_or_default())
-                }
-            }
-        }
+        (title_page::head(&ctx, &title, &facts, &main_first, age, play))
         @if let Some(book) = &book { (book) }
         @if title.summary.kind == "series" && ctx.has(Permission::RequestSeries) && let Some(tvmaze) = title.tvmaze_id {
             (super::wishes::series_options(&ctx, tvmaze, episodes.iter().filter(|e| !by_episode.contains_key(&e.id))
@@ -687,7 +717,7 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
                             }
                         }
                         @for file in by_episode.get(&episode.id).into_iter().flatten() {
-                            (file_row(&ctx, file, progress.get(&file.id), false, may_replace.then_some(id)))
+                            (file_row(&ctx, file, progress.get(&file.id), true, may_replace.then_some(id)))
                         }
                     }
                 }
@@ -697,7 +727,8 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
             section.card {
                 @if !seasons.is_empty() { h2.card-heading { (t.other_files) } }
                 @for file in &loose {
-                    (file_row(&ctx, file, progress.get(&file.id), Some(file.id) == next,
+                    // The one file of a film has its button at the top.
+                    (file_row(&ctx, file, progress.get(&file.id), files.len() > 1,
                         (may_replace && title.summary.kind == "movie").then_some(id)))
                 }
             }
@@ -771,6 +802,7 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
                 }
             }
         }
+        (title_page::facts(&ctx, &title, &facts, seasons.len()))
         // The plain view states the age; country systems and the override are advanced (D76).
         @if ctx.advanced() {
             section.card #age {

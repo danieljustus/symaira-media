@@ -3596,7 +3596,7 @@ mod tests {
         let (status, html) = page(&app, "/", Some(&owner)).await;
         assert_eq!(status, StatusCode::OK);
         assert!(html.contains(&format!(
-            "src=\"/api/v1/titles/1/artwork/poster?v={version}\""
+            "src=\"/api/v1/titles/1/artwork/poster?v={version}&amp;w=640\""
         )));
         assert!(html.contains("loading=\"lazy\""));
         let (_, title_page) = page(&app, "/titles/1", Some(&owner)).await;

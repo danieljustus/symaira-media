@@ -303,7 +303,7 @@ pub(crate) async fn accounts(ctx: Ctx) -> Result<Response, PageError> {
     let content = html! {
         section.card {
             h2.card-heading { (t.accounts_title) }
-            table.list {
+            table.list.wrapping {
                 thead { tr {
                     th { (t.account) } th { (t.kind) }
                     @if advanced { th { (t.rights) } }
@@ -356,7 +356,7 @@ pub(crate) async fn accounts(ctx: Ctx) -> Result<Response, PageError> {
             @if invitations.is_empty() {
                 p.caption { (t.invitations_empty) }
             } @else {
-                table.list {
+                table.list.wrapping {
                     thead { tr {
                         th { (t.invite_note) } th { (t.kind) }
                         @if advanced { th { (t.rights) } }

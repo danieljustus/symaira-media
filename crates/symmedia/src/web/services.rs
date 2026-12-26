@@ -244,7 +244,7 @@ pub(crate) async fn page(ctx: Ctx) -> Result<Response, PageError> {
         section.card {
             h2.card-heading { (s.sources_heading) }
             p.caption { (s.sources_hint) }
-            table.list {
+            table.list.wrapping.sources {
                 thead { tr { th { (s.col_service) } th { (s.col_for) } th { (s.col_without) } th { (s.col_state) } } }
                 tbody {
                     @for e in &sources {
@@ -254,8 +254,8 @@ pub(crate) async fn page(ctx: Ctx) -> Result<Response, PageError> {
                                 @if e.id == "tmdb" { a href="#tmdb" { strong { (e.name) } } } @else { strong { (e.name) } }
                                 p.caption { (if e.key.is_some() { s.key_needed } else { s.no_key_needed }) }
                             }
-                            td { (what) }
-                            td { (without) }
+                            td data-label=(s.col_for) { (what) }
+                            td data-label=(s.col_without) { (without) }
                             td { (badge(s, e)) }
                         }
                     }
@@ -320,7 +320,7 @@ pub(crate) async fn page(ctx: Ctx) -> Result<Response, PageError> {
             @if adapters.is_empty() {
                 p { (s.adapters_none) }
             } @else {
-                table.list {
+                table.list.wrapping {
                     thead { tr { th { (s.col_service) } th { (s.col_state) } th {} } }
                     tbody {
                         @for e in &adapters {

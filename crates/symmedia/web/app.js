@@ -14,6 +14,17 @@ if (navigation) {
   narrow.addEventListener("change", adapt);
 }
 
+// A portrait the source no longer has leaves the symbol behind it.
+for (const img of document.querySelectorAll("img[data-optional]")) {
+  if (img.complete && img.src && !img.naturalWidth) img.remove();
+  else img.addEventListener("error", () => img.remove(), { once: true });
+}
+
+// Browsers leave a tile alone that is half in view; the keyboard needs all of it.
+document.addEventListener("focusin", (event) => {
+  event.target.closest(".shelf > *")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+});
+
 function expand(target) {
   for (let section = target?.closest("details"); section; section = section.parentElement?.closest("details")) {
     section.open = true;

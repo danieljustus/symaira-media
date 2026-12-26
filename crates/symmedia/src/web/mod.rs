@@ -15,6 +15,7 @@ mod pages;
 mod search_controls;
 mod services;
 pub mod takeover;
+mod title_page;
 mod tonight;
 mod wishes;
 

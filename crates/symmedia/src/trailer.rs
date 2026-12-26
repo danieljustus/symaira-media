@@ -169,6 +169,27 @@ pub(crate) fn find(state: &AppState, series: bool, qid: &str) -> Option<String> 
     id
 }
 
+/// The trailer for a page that does not wait: what the cache knows, else `None` while the
+/// lookup fills the cache for the next view.
+pub(crate) fn known(state: &AppState, series: bool, qid: &str) -> Option<String> {
+    let kind = if series { "series" } else { "movie" };
+    if let Ok(Some(cached)) = state.db(|s| s.cached_trailer(kind, qid)) {
+        return cached;
+    }
+    let (state, qid) = (state.clone(), qid.to_owned());
+    tokio::task::spawn_blocking(move || find(&state, series, &qid));
+    None
+}
+
+/// The search the web and the apps open where nobody names a video (D102).
+pub(crate) fn search_url(name: &str, year: Option<i32>) -> String {
+    let year = year.map(|y| format!(" {y}")).unwrap_or_default();
+    format!(
+        "https://www.youtube.com/results?search_query={}",
+        crate::access::encode_component(&format!("{name}{year} Trailer"))
+    )
+}
+
 #[derive(Deserialize)]
 pub(crate) struct TrailerQuery {
     kind: String,

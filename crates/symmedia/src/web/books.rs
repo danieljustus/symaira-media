@@ -5,7 +5,7 @@ use axum::extract::Path;
 use axum::response::Response;
 use maud::{Html, html};
 
-use super::pages::empty;
+use super::pages::{empty, still};
 use super::{Ctx, Head, Nav, PageError, duration, icon, parse_id, shell};
 use crate::book_works::{self, WorkFormat};
 use crate::books::Format;
@@ -117,17 +117,17 @@ pub(crate) fn continue_cards(ctx: &Ctx, books: &[ContinueBook]) -> Html {
         html! {
             @if !items.is_empty() {
                 h2.section-label { (heading) }
-                div.grid {
+                div.shelf {
                     @for item in items {
                         @let link = match (format, item.progress.file_id) {
                             (Format::Ebook, Some(file)) => format!("/read/{file}"),
                             _ => format!("/listen/{}", item.title_id),
                         };
                         a.card.continue href=(link) {
+                            (still(item.poster.as_deref(), if format == Format::Ebook { "bookmark" } else { "audio" }, Some(item.progress.fraction)))
                             span.card-kind { (if format == Format::Ebook { t.ebook } else { t.audiobook }) }
                             span.card-title { (item.title) }
                             span.card-meta { (item.authors.join(", ")) }
-                            progress value=(item.progress.fraction) max="1" {}
                         }
                     }
                 }

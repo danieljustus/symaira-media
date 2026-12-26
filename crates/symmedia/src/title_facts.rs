@@ -40,6 +40,13 @@ pub(crate) struct Cached {
     pub refresh_at: i64,
 }
 
+impl Cached {
+    /// Facts cached in an older shape (no people ids, no reception) count as stale once.
+    fn fresh(&self) -> bool {
+        self.refresh_at > auth::now() && !self.facts.as_ref().is_some_and(Facts::outdated)
+    }
+}
+
 impl Store {
     pub(crate) fn title_facts(&self, title_id: i64) -> Result<Option<Cached>, StoreError> {
         let row: Option<(Option<String>, i64)> = self
@@ -284,6 +291,29 @@ pub fn run_job(state: &AppState, kind: &str, payload: &Value) -> Option<Result<V
     }
 }
 
+/// The facts for a page of the web, which cannot fill in later what the server did not send:
+/// known facts at once, stale ones are renewed for the next view. Only a title nobody looked up
+/// yet waits like [`facts_for`].
+pub(crate) async fn facts_at_once(
+    state: &AppState,
+    title_id: i64,
+    qid: Option<&str>,
+    kind: &str,
+) -> Option<Facts> {
+    let cached = state.db(|s| s.title_facts(title_id)).ok().flatten();
+    let Some(Cached {
+        facts: Some(facts), ..
+    }) = cached.as_ref()
+    else {
+        return facts_for(state, title_id, qid, kind).await;
+    };
+    if let Some(qid) = qid.filter(|_| !cached.as_ref().is_some_and(Cached::fresh)) {
+        let (worker, qid, kind) = (state.clone(), qid.to_owned(), meta_kind(kind));
+        tokio::task::spawn_blocking(move || refresh(&worker, title_id, &qid, kind));
+    }
+    Some(facts.clone()).filter(|f| !f.is_empty())
+}
+
 /// The facts of a title for its page: from the cache while fresh, else fetched (waiting at most
 /// [`PAGE_WAIT`]) and cached. `None` when nothing is known: no Wikidata id, source unreachable
 /// (also offline mode and tests), or an item without any of the facts.
@@ -295,11 +325,7 @@ pub(crate) async fn facts_for(
 ) -> Option<Facts> {
     let qid = qid?;
     let cached = state.db(|s| s.title_facts(title_id)).ok().flatten();
-    // Facts cached in an older shape (no people ids, no reception) count as stale once.
-    if let Some(c) = &cached
-        && c.refresh_at > auth::now()
-        && !c.facts.as_ref().is_some_and(Facts::outdated)
-    {
+    if let Some(c) = cached.as_ref().filter(|c| c.fresh()) {
         return c.facts.clone().filter(|f| !f.is_empty());
     }
     let kind = meta_kind(kind);
