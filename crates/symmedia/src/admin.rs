@@ -12,7 +12,7 @@ use crate::access::SESSION_COOKIE;
 use crate::accounts::{AccountKind, Caller};
 use crate::api::{self, ApiError, JsonBody};
 use crate::auth;
-use crate::invitations::{AcceptError, InvitationState};
+use crate::invitations::AcceptError;
 use crate::server::{AppState, Credentials, set_cookie, signed_in};
 
 pub const INVITATION_DEFAULT_DAYS: u32 = 7;
@@ -26,6 +26,7 @@ fn grant_error(error: GrantError) -> ApiError {
             json!({ "reason": "exceeds_own_rights", "permissions": rights })
         }
         GrantError::ExceedsOwnLibraries => json!({ "reason": "exceeds_own_libraries" }),
+        GrantError::ExceedsOwnLimits => json!({ "reason": "exceeds_own_limits" }),
     };
     ApiError::forbidden().with_details(details)
 }
@@ -43,6 +44,9 @@ fn resolve_permissions(
     permissions: Option<PermissionSet>,
 ) -> Result<PermissionSet, ApiError> {
     match (template, permissions) {
+        (_, Some(set)) if set.quotas.iter().any(|q| q.period_days == 0) => {
+            Err(ApiError::invalid("period_days must be at least 1"))
+        }
         (_, Some(set)) => Ok(set),
         (Some(Template::Owner), None) => {
             Err(ApiError::invalid("the owner template cannot be granted"))
@@ -190,9 +194,8 @@ pub(crate) async fn invitation_info(
     Path(token): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let invitation = state
-        .with_store(|s| s.invitation_by_token(&token))?
+        .with_store(|s| s.open_invitation(&token, auth::now()))?
         .map_err(ApiError::internal)?
-        .filter(|i| i.state(auth::now()) == InvitationState::Open)
         .ok_or_else(invitation_invalid)?;
     Ok(api::ok(json!({
         "kind": invitation.kind,
@@ -262,6 +265,31 @@ mod double_option {
     }
 }
 
+/// A template says what the account may do; the limits set for this person stay. Templates come
+/// with streams and quotas of their own: those of the former one go with it. Where nobody set any,
+/// with rights picked by hand too, those of the new one apply: "watch and request" without its
+/// quotas would be more than the template says.
+fn apply_template(now: &PermissionSet, template: PermissionSet) -> PermissionSet {
+    let former = Template::of(now).map(Template::permission_set);
+    let former = former.unwrap_or_default();
+    PermissionSet {
+        rights: template.rights,
+        libraries: now.libraries.clone(),
+        max_age: now.max_age,
+        streams_max: if now.streams_max == former.streams_max {
+            template.streams_max
+        } else {
+            now.streams_max
+        },
+        bitrate_remote_max_kbps: now.bitrate_remote_max_kbps,
+        quotas: if now.quotas == former.quotas {
+            template.quotas
+        } else {
+            now.quotas.clone()
+        },
+    }
+}
+
 pub(crate) async fn update_account(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
@@ -276,6 +304,9 @@ pub(crate) async fn update_account(
             .ok_or_else(ApiError::not_found)?;
         let permissions = match (body.template, body.permissions) {
             (None, None) => target.permissions.clone(),
+            (template @ Some(_), None) => {
+                apply_template(&target.permissions, resolve_permissions(template, None)?)
+            }
             (template, set) => resolve_permissions(template, set)?,
         };
         can_grant(
@@ -561,4 +592,241 @@ pub(crate) async fn update_settings(
         crate::artwork::enqueue_backfill(&state);
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use axum::Router;
+    use symmedia_domain::permissions::{Libraries, Permission, Quota, RequestKind};
+
+    use super::*;
+    use crate::server::router;
+    use crate::server::testing::*;
+
+    async fn call(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        token: Option<&str>,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        send(app, request(method, uri, token, body)).await
+    }
+
+    fn member(state: &AppState, name: &str, set: &PermissionSet) -> (i64, String) {
+        state
+            .with_store(|s| {
+                let id = s
+                    .create_account(name, AccountKind::Household, "x", set)
+                    .unwrap();
+                let token = auth::new_token().unwrap();
+                s.create_session(id, &token).unwrap();
+                (id, token)
+            })
+            .unwrap()
+    }
+
+    /// "Save rights" in the web sends only a template: it says what the account may do, the
+    /// libraries, the age and the bitrate somebody set for this person stay.
+    #[tokio::test]
+    async fn a_template_keeps_the_limits_of_the_account() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let limited = PermissionSet {
+            libraries: Libraries::Only(BTreeSet::from([1])),
+            max_age: Some(6),
+            bitrate_remote_max_kbps: Some(4000),
+            ..Template::WatchAndRequest.permission_set()
+        };
+        let (id, _) = member(&state, "Oma", &limited);
+        let uri = format!("/api/v1/accounts/{id}");
+        let stored = || {
+            state
+                .with_store(|s| s.account_by_id(id))
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .permissions
+        };
+        for template in [Template::WatchAndRequest, Template::Family] {
+            let body = json!({ "template": template });
+            let (status, answer) = call(&app, "PATCH", &uri, Some(&owner), body).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+            let expected = PermissionSet {
+                libraries: limited.libraries.clone(),
+                max_age: Some(6),
+                bitrate_remote_max_kbps: Some(4000),
+                ..template.permission_set()
+            };
+            assert_eq!(stored(), expected);
+        }
+        // Streams and requests somebody set by hand stay as well.
+        let by_hand = PermissionSet {
+            streams_max: Some(1),
+            quotas: vec![Quota {
+                kind: RequestKind::Movie,
+                count: 1,
+                period_days: 7,
+            }],
+            ..Template::WatchAndRequest.permission_set()
+        };
+        for body in [
+            json!({ "permissions": by_hand }),
+            json!({ "template": "family" }),
+        ] {
+            let (status, answer) = call(&app, "PATCH", &uri, Some(&owner), body).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+        }
+        let expected = PermissionSet {
+            rights: Template::Family.permission_set().rights,
+            ..by_hand
+        };
+        assert_eq!(stored(), expected);
+        // No limit is none that was set: the template's apply, whatever the rights were before.
+        let mut by_hand = Template::Family.permission_set();
+        by_hand.rights.remove(&Permission::Approve);
+        for body in [
+            json!({ "permissions": by_hand }),
+            json!({ "template": "watch_and_request" }),
+        ] {
+            let (status, answer) = call(&app, "PATCH", &uri, Some(&owner), body).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+        }
+        assert_eq!(stored(), Template::WatchAndRequest.permission_set());
+        // An explicit set still says everything, also that a limit goes.
+        let open = Template::Family.permission_set();
+        let body = json!({ "permissions": open });
+        let (status, _) = call(&app, "PATCH", &uri, Some(&owner), body).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(stored(), open);
+    }
+
+    /// An invitation gives away rights of its creator: without them it is worth nothing.
+    #[tokio::test]
+    async fn an_invitation_ends_with_the_rights_of_its_creator() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let invite = json!({"template": "co_admin", "kind": "household"});
+        let accounts = || state.with_store(|s| s.list_accounts()).unwrap().unwrap();
+        for (name, method, path, body) in [
+            ("Gesperrt", "POST", "/disable", json!(null)),
+            ("Weg", "DELETE", "", json!(null)),
+            (
+                "Herabgestuft",
+                "PATCH",
+                "",
+                json!({"template": "watch_only"}),
+            ),
+            ("Abgelaufen", "PATCH", "", json!({"expires_at": 1})),
+        ] {
+            let (id, token) = member(&state, name, &Template::CoAdmin.permission_set());
+            let (status, made) = call(
+                &app,
+                "POST",
+                "/api/v1/invitations",
+                Some(&token),
+                invite.clone(),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "{made}");
+            let link = format!("/api/v1/invitations/{}", made["token"].as_str().unwrap());
+            let (status, _) = call(&app, "GET", &link, None, json!(null)).await;
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "{name}: open while the creator is there"
+            );
+
+            let uri = format!("/api/v1/accounts/{id}{path}");
+            let (status, answer) = call(&app, method, &uri, Some(&owner), body).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{name}: {answer}");
+            let before = accounts().len();
+            let (status, answer) = call(&app, "GET", &link, None, json!(null)).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{name}: {answer}");
+            let body = json!({"name": format!("{name} zwei"), "password": "geheim123"});
+            let (status, answer) = call(&app, "POST", &format!("{link}/accept"), None, body).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{name}: {answer}");
+            assert_eq!(answer["error"]["code"], "invitation_invalid");
+            assert_eq!(accounts().len(), before, "{name}: no account came of it");
+        }
+    }
+
+    /// Who is limited invites within these limits only, and an invitation from before the limit
+    /// is worth nothing any more.
+    #[tokio::test]
+    async fn nobody_invites_beyond_the_own_limits() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let (id, token) = member(&state, "Verwalter", &Template::CoAdmin.permission_set());
+        let family = json!({ "template": "family" });
+        let invite =
+            async |body: Value| call(&app, "POST", "/api/v1/invitations", Some(&token), body).await;
+        let (status, open) = invite(family.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "{open}");
+        let limited = PermissionSet {
+            max_age: Some(6),
+            ..Template::CoAdmin.permission_set()
+        };
+        let uri = format!("/api/v1/accounts/{id}");
+        let body = json!({ "permissions": limited });
+        let (status, answer) = call(&app, "PATCH", &uri, Some(&owner), body).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+
+        let link = format!("/api/v1/invitations/{}", open["token"].as_str().unwrap());
+        let (status, _) = call(&app, "GET", &link, None, json!(null)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, answer) = invite(family).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(answer["error"]["details"]["reason"], "exceeds_own_limits");
+        // Nor does anybody get a quota over no days at all, which would be none.
+        let endless = PermissionSet {
+            max_age: Some(6),
+            quotas: vec![Quota {
+                kind: RequestKind::Movie,
+                count: 1,
+                period_days: 0,
+            }],
+            ..Template::Family.permission_set()
+        };
+        let (status, answer) = invite(json!({ "permissions": endless })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        let within = PermissionSet {
+            max_age: Some(6),
+            ..Template::Family.permission_set()
+        };
+        let (status, answer) = invite(json!({ "permissions": within })).await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+    }
+
+    /// D50: with remote access on, nobody gets management rights without a second factor; an
+    /// invitation from before is no way around it.
+    #[tokio::test]
+    async fn an_old_invitation_gives_no_management_rights_once_remote_access_is_on() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let mut links = Vec::new();
+        for template in ["co_admin", "watch_only"] {
+            let body = json!({ "template": template });
+            let (_, made) = call(&app, "POST", "/api/v1/invitations", Some(&owner), body).await;
+            links.push(format!(
+                "/api/v1/invitations/{}/accept",
+                made["token"].as_str().unwrap()
+            ));
+        }
+        state
+            .with_store(|s| s.set_remote_access(true))
+            .unwrap()
+            .unwrap();
+        let body = |name: &str| json!({"name": name, "password": "geheim123"});
+        let (status, answer) = call(&app, "POST", &links[0], None, body("Verwalter")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+        let (status, answer) = call(&app, "POST", &links[1], None, body("Gast")).await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+    }
 }

@@ -381,11 +381,7 @@ pub(crate) async fn discover(
         Some("book") if books => RequestKind::Book,
         _ => RequestKind::Movie,
     };
-    let may_request = ctx.has(match kind {
-        RequestKind::Movie => Permission::RequestMovie,
-        RequestKind::Series => Permission::RequestSeries,
-        RequestKind::Book => Permission::RequestBook,
-    });
+    let may_request = ctx.has(kind.right());
     let watch_now = kind == RequestKind::Movie
         && ctx.has(Permission::RequestMovie)
         && ctx.has(Permission::RequestAutoMovie)

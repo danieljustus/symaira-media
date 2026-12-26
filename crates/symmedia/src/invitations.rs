@@ -2,7 +2,7 @@
 
 use rusqlite::{ErrorCode, OptionalExtension, params};
 use serde::Serialize;
-use symmedia_domain::permissions::PermissionSet;
+use symmedia_domain::permissions::{PermissionSet, can_grant};
 
 use crate::accounts::AccountKind;
 use crate::auth;
@@ -124,8 +124,13 @@ impl Store {
         rows.map(|row| finish(row?)).collect()
     }
 
-    pub fn invitation_by_token(&self, token: &str) -> Result<Option<Invitation>, StoreError> {
-        self.conn()
+    /// The invitation behind a token while it can be accepted. It hands on rights of its creator
+    /// and ends with them: when that account is gone, cannot sign in or lost the rights itself.
+    /// With remote access on none makes an account with management rights, which would need a
+    /// second factor first (D50).
+    pub fn open_invitation(&self, token: &str, now: i64) -> Result<Option<Invitation>, StoreError> {
+        let invitation = self
+            .conn()
             .query_row(
                 &format!("SELECT {COLUMNS} FROM invitation WHERE token_hash = ?1"),
                 [auth::token_hash(token)],
@@ -133,7 +138,23 @@ impl Store {
             )
             .optional()?
             .map(finish)
-            .transpose()
+            .transpose()?
+            .filter(|i| i.state(now) == InvitationState::Open);
+        let Some(invitation) = invitation else {
+            return Ok(None);
+        };
+        let creator = match invitation.created_by {
+            Some(id) => self.account_by_id(id)?,
+            None => None,
+        };
+        let granted = creator.is_some_and(|c| {
+            c.usable_at(now) && can_grant(&c.permissions, false, &invitation.permissions).is_ok()
+        });
+        let remote = self.server_policy()?.remote_access_enabled;
+        Ok(
+            (granted && !invitation.permissions.requires_second_factor(remote))
+                .then_some(invitation),
+        )
     }
 
     /// Returns false if the invitation is unknown or no longer open.
@@ -155,16 +176,7 @@ impl Store {
         now: i64,
     ) -> Result<Result<i64, AcceptError>, StoreError> {
         let tx = self.conn().unchecked_transaction()?;
-        let invitation = tx
-            .query_row(
-                &format!("SELECT {COLUMNS} FROM invitation WHERE token_hash = ?1"),
-                [auth::token_hash(token)],
-                from_row,
-            )
-            .optional()?
-            .map(finish)
-            .transpose()?;
-        let Some(invitation) = invitation.filter(|i| i.state(now) == InvitationState::Open) else {
+        let Some(invitation) = self.open_invitation(token, now)? else {
             return Ok(Err(AcceptError::Invalid));
         };
         let account_id = match crate::accounts::insert_account(

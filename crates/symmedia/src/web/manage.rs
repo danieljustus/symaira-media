@@ -4,7 +4,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use maud::{Html, html};
 use serde::Deserialize;
-use symmedia_domain::permissions::{PermissionSet, Template};
+use symmedia_domain::permissions::Template;
 
 use super::pages::{api_form, field, library_card, library_form};
 use super::{Ctx, Head, Nav, PageError, icon, redirect, shell, time};
@@ -196,13 +196,6 @@ pub(crate) async fn libraries(ctx: Ctx) -> Result<Response, PageError> {
     ))
 }
 
-/// The template whose rights equal the account's, if any.
-fn template_of(set: &PermissionSet) -> Option<Template> {
-    Template::ALL
-        .into_iter()
-        .find(|t| t.permission_set().rights == set.rights)
-}
-
 fn template_select(ctx: &Ctx, selected: Option<Template>) -> Html {
     html! {
         select name="template" aria-label=(ctx.t.rights) {
@@ -226,7 +219,7 @@ fn kind_name(ctx: &Ctx, kind: AccountKind) -> &'static str {
 fn account_row(ctx: &Ctx, account: &AccountSummary, own_id: i64) -> Html {
     let advanced = ctx.advanced();
     let t = ctx.t;
-    let template = template_of(&account.permissions);
+    let template = Template::of(&account.permissions);
     let active = account.status == "active";
     let editable = account.kind != AccountKind::Owner && account.id != own_id;
     html! {
@@ -368,7 +361,7 @@ pub(crate) async fn accounts(ctx: Ctx) -> Result<Response, PageError> {
                             tr {
                                 td { (invitation.note.as_deref().unwrap_or("–")) }
                                 td { (kind_name(&ctx, invitation.kind)) }
-                                @if advanced { td { (template_of(&invitation.permissions).map_or(t.custom_rights, |tpl| t.template(tpl))) } }
+                                @if advanced { td { (Template::of(&invitation.permissions).map_or(t.custom_rights, |tpl| t.template(tpl))) } }
                                 td { (state_name(state)) }
                                 td { (time(invitation.expires_at)) }
                                 td {

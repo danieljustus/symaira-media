@@ -1031,6 +1031,10 @@ const DE: Texts = Texts {
             "Du kannst nur Ordner freigeben, die du selbst siehst.",
         ),
         (
+            "exceeds_own_limits",
+            "Dein Konto hat Grenzen bei Alter, Streams, Bitrate oder Wünschen. Was du vergibst, muss sie auch haben.",
+        ),
+        (
             "second_factor_missing",
             "Zuerst braucht jedes Verwaltungskonto einen zweiten Faktor.",
         ),
@@ -1596,6 +1600,10 @@ const EN: Texts = Texts {
         (
             "exceeds_own_libraries",
             "You can only share folders you can see yourself.",
+        ),
+        (
+            "exceeds_own_limits",
+            "Your account has limits for age, streams, bitrate or requests. What you grant must have them too.",
         ),
         (
             "second_factor_missing",

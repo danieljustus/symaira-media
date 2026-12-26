@@ -162,12 +162,35 @@ pub enum RequestKind {
     Book,
 }
 
+impl RequestKind {
+    /// The right to request titles of this kind.
+    pub fn right(self) -> Permission {
+        match self {
+            Self::Movie => Permission::RequestMovie,
+            Self::Series => Permission::RequestSeries,
+            Self::Book => Permission::RequestBook,
+        }
+    }
+}
+
 /// At most `count` requests of `kind` within a rolling window of `period_days`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Quota {
     pub kind: RequestKind,
     pub count: u32,
     pub period_days: u32,
+}
+
+impl Quota {
+    /// Whether it never allows more than `limit`, however the requests are spread. Over no days at
+    /// all it is no quota: every request has left the window a second later.
+    fn is_within(&self, limit: &Quota) -> bool {
+        if self.period_days == 0 {
+            return false;
+        }
+        let windows = limit.period_days.div_ceil(self.period_days).max(1);
+        self.count.saturating_mul(windows) <= limit.count
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,6 +217,23 @@ impl PermissionSet {
     pub fn requires_second_factor(&self, remote_access_enabled: bool) -> bool {
         remote_access_enabled && self.rights.iter().any(|p| p.is_management())
     }
+
+    /// Whether age, streams, bitrate and requests are limited at least as much as in `other`.
+    fn is_limited_like(&self, other: &PermissionSet) -> bool {
+        fn within<T: PartialOrd>(own: Option<T>, limit: Option<T>) -> bool {
+            limit.is_none_or(|limit| own.is_some_and(|own| own <= limit))
+        }
+        within(self.max_age, other.max_age)
+            && within(self.streams_max, other.streams_max)
+            && within(self.bitrate_remote_max_kbps, other.bitrate_remote_max_kbps)
+            && other.quotas.iter().all(|limit| {
+                !self.has(limit.kind.right())
+                    || self
+                        .quotas
+                        .iter()
+                        .any(|own| own.kind == limit.kind && own.is_within(limit))
+            })
+    }
 }
 
 /// Named presets; a set derived from a template can be edited freely afterwards (D47).
@@ -215,6 +255,13 @@ impl Template {
         Self::CoAdmin,
         Self::Owner,
     ];
+
+    /// The template with these rights, if any; limits do not matter.
+    pub fn of(set: &PermissionSet) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|t| t.permission_set().rights == set.rights)
+    }
 
     pub fn permission_set(self) -> PermissionSet {
         use Permission::*;
@@ -337,10 +384,11 @@ pub enum GrantError {
     MissingUsersManage,
     ExceedsOwnRights(Vec<Permission>),
     ExceedsOwnLibraries,
+    ExceedsOwnLimits,
 }
 
-/// A granter may only hand out what it has itself; the owner is never changed by others.
-// shortcut: limits (streams, bitrate, age) are not compared against the granter's own; add when co-admins with limits exist.
+/// A granter may only hand out what it has itself, within its own limits; the owner is never
+/// changed by others.
 pub fn can_grant(
     granter: &PermissionSet,
     target_is_owner: bool,
@@ -362,6 +410,9 @@ pub fn can_grant(
     }
     if !requested.libraries.is_subset_of(&granter.libraries) {
         return Err(GrantError::ExceedsOwnLibraries);
+    }
+    if !requested.is_limited_like(granter) {
+        return Err(GrantError::ExceedsOwnLimits);
     }
     Ok(())
 }
@@ -485,6 +536,68 @@ mod tests {
             can_grant(&co_admin, false, &Template::Family.permission_set()),
             Ok(())
         );
+    }
+
+    /// Who is limited cannot hand out more than that, one limit at a time.
+    #[test]
+    fn nobody_grants_beyond_the_own_limits() {
+        let weekly = |count, period_days| Quota {
+            kind: RequestKind::Movie,
+            count,
+            period_days,
+        };
+        let open = Template::CoAdmin.permission_set();
+        let family = Template::Family.permission_set();
+        type Limit<'a> = &'a dyn Fn(&mut PermissionSet);
+        let cases: [(Limit, Limit, Limit); 7] = [
+            (&|s| s.max_age = Some(12), &|s| s.max_age = Some(12), &|s| {
+                s.max_age = Some(16)
+            }),
+            (
+                &|s| s.streams_max = Some(2),
+                &|s| s.streams_max = Some(1),
+                &|s| s.streams_max = Some(3),
+            ),
+            (
+                &|s| s.bitrate_remote_max_kbps = Some(4000),
+                &|s| s.bitrate_remote_max_kbps = Some(4000),
+                &|s| s.bitrate_remote_max_kbps = Some(8000),
+            ),
+            (
+                &|s| s.quotas = vec![weekly(7, 7)],
+                &|s| s.quotas = vec![weekly(5, 7)],
+                &|s| s.quotas = vec![weekly(8, 7)],
+            ),
+            // One a day is seven a week; two a day is more.
+            (
+                &|s| s.quotas = vec![weekly(7, 7)],
+                &|s| s.quotas = vec![weekly(1, 1)],
+                &|s| s.quotas = vec![weekly(2, 1)],
+            ),
+            // Seven a month are seven a week at most; over no days at all it is no quota.
+            (
+                &|s| s.quotas = vec![weekly(7, 7)],
+                &|s| s.quotas = vec![weekly(7, 30)],
+                &|s| s.quotas = vec![weekly(1, 0)],
+            ),
+            // Who may not request at all needs no quota.
+            (
+                &|s| s.quotas = vec![weekly(7, 7)],
+                &|s| *s = Template::WatchOnly.permission_set(),
+                &|s| s.quotas.clear(),
+            ),
+        ];
+        for (n, (own, inside, outside)) in cases.into_iter().enumerate() {
+            let (mut granter, mut less, mut more) = (open.clone(), family.clone(), family.clone());
+            own(&mut granter);
+            inside(&mut less);
+            outside(&mut more);
+            assert_eq!(can_grant(&granter, false, &less), Ok(()), "case {n}");
+            for set in [&more, &family] {
+                let refused = Err(GrantError::ExceedsOwnLimits);
+                assert_eq!(can_grant(&granter, false, set), refused, "case {n}");
+            }
+        }
     }
 
     #[test]

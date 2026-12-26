@@ -691,11 +691,12 @@ pub fn check_quota(
 }
 
 fn rights_for(kind: RequestKind) -> (Permission, Permission) {
-    match kind {
-        RequestKind::Movie => (Permission::RequestMovie, Permission::RequestAutoMovie),
-        RequestKind::Series => (Permission::RequestSeries, Permission::RequestAutoSeries),
-        RequestKind::Book => (Permission::RequestBook, Permission::RequestAutoBook),
-    }
+    let auto = match kind {
+        RequestKind::Movie => Permission::RequestAutoMovie,
+        RequestKind::Series => Permission::RequestAutoSeries,
+        RequestKind::Book => Permission::RequestAutoBook,
+    };
+    (kind.right(), auto)
 }
 
 fn meta_error(e: MetaError) -> ApiError {

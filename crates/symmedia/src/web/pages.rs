@@ -17,7 +17,6 @@ use super::{
 };
 use crate::accounts::AccountKind;
 use crate::catalog::{TitleFile, TitleSummary};
-use crate::invitations::InvitationState;
 use crate::library::Library;
 use crate::playback::Progress;
 use crate::probe::StreamKind;
@@ -1157,10 +1156,7 @@ pub(crate) async fn login(
 
 pub(crate) async fn invite(ctx: Ctx, Path(token): Path<String>) -> Result<Response, PageError> {
     let t = ctx.t;
-    let now = crate::auth::now();
-    let invitation = ctx
-        .store(|s| s.invitation_by_token(&token))?
-        .filter(|i| i.state(now) == InvitationState::Open);
+    let invitation = ctx.store(|s| s.open_invitation(&token, crate::auth::now()))?;
     let Some(invitation) = invitation else {
         return Ok(bare(
             ctx.lang,
