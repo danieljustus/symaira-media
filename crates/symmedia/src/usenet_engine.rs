@@ -342,7 +342,7 @@ impl Job {
 /// once it took 1.4 s and the film 4.7 s to start, with 8 0.2 s and 1.4 s, the line as full
 /// (2026-12-27). Too few leave the line idle where a server limits each connection. So it is
 /// measured: halved while that costs less than a seventh of the rate, else doubled while that
-/// brings a quarter more.
+/// brings at least a quarter of what the added ones could.
 struct Pace {
     limit: usize,
     most: usize,
@@ -403,11 +403,12 @@ impl Pace {
         let here = (self.limit, rate);
         let fewer = (self.limit > FEWEST).then_some(((self.limit / 2).max(FEWEST), here));
         let more = (self.limit < self.most).then_some(((self.limit * 2).min(self.most), here));
+        let worth = |from: usize, to: usize| 1.0 + (to as f64 / from as f64 - 1.0) / 4.0;
         // Fewer first: the start of a film must not suffer from trying more.
         let next = match self.before {
             None => fewer.or(more),
             Some((last, was)) if self.limit < last && rate > was * 0.85 => fewer,
-            Some((last, was)) if self.limit > last && rate > was * 1.25 => more,
+            Some((last, was)) if self.limit > last && rate > was * worth(last, self.limit) => more,
             Some((last, was)) => {
                 let untried = self.limit < last && last == self.start && last < self.most;
                 self.limit = last;
@@ -3111,7 +3112,7 @@ mod tests {
         assert_eq!(settled(38.0, 12.0, 50), 4);
         assert_eq!(settled(6.0, 12.0, 50), 2);
         assert_eq!(settled(115.0, 10.0, 50), 16);
-        assert_eq!(settled(38.0, 1.0, 50), 32);
+        assert_eq!(settled(30.0, 1.0, 50), 32);
         assert_eq!(settled(100.0, 1.0, 50), 50);
         // Accounts with few connections.
         assert_eq!(settled(38.0, 1.0, 10), 10);
