@@ -192,6 +192,9 @@ pub struct Release {
     pub dolby_vision: bool,
     #[serde(default)]
     pub hdr10_plus: bool,
+    /// An HDR10, HDR10+ or HLG picture is named, not only Dolby Vision.
+    #[serde(default)]
+    pub hdr_base: bool,
     /// The best sound the name states.
     #[serde(default)]
     pub audio: Option<AudioFormat>,
@@ -709,6 +712,7 @@ pub fn parse(name: &str) -> Release {
         hdr: false,
         dolby_vision: false,
         hdr10_plus: false,
+        hdr_base: false,
         audio: None,
         atmos: false,
         channels: None,
@@ -800,9 +804,13 @@ pub fn parse(name: &str) -> Release {
         release.audio = release.audio.max(audio_at(&tokens, i));
         release.channels = release.channels.max(channels_at(&tokens, i));
         match t {
-            "hdr" | "hdr10" | "hlg" => release.hdr = true,
+            "hdr" | "hdr10" | "hlg" => {
+                release.hdr = true;
+                release.hdr_base = true;
+            }
             "hdr10plus" | "hdr10p" => {
                 release.hdr = true;
+                release.hdr_base = true;
                 release.hdr10_plus = true;
             }
             "atmos" => release.atmos = true,
@@ -1205,20 +1213,23 @@ mod tests {
             );
         }
 
-        for (tags, hdr, plus, vision) in [
-            ("HDR", true, false, false),
-            ("HDR10", true, false, false),
-            ("HDR10+", true, true, false),
-            ("HDR10Plus", true, true, false),
-            ("HDR10P", true, true, false),
-            ("DV.HDR10+", true, true, true),
-            ("DoVi", true, false, true),
-            ("SDR", false, false, false),
+        for (tags, hdr, plus, vision, base) in [
+            ("HDR", true, false, false, true),
+            ("HDR10", true, false, false, true),
+            ("HLG", true, false, false, true),
+            ("HDR10+", true, true, false, true),
+            ("HDR10Plus", true, true, false, true),
+            ("HDR10P", true, true, false, true),
+            ("DV.HDR10+", true, true, true, true),
+            ("DV.HDR", true, false, true, true),
+            ("DV", true, false, true, false),
+            ("DoVi", true, false, true, false),
+            ("SDR", false, false, false, false),
         ] {
             let r = parse(&format!("Beispielfilm.2020.2160p.WEB.{tags}.x265-GRP"));
             assert_eq!(
-                (r.hdr, r.hdr10_plus, r.dolby_vision),
-                (hdr, plus, vision),
+                (r.hdr, r.hdr10_plus, r.dolby_vision, r.hdr_base),
+                (hdr, plus, vision, base),
                 "{tags}"
             );
         }
@@ -1267,7 +1278,14 @@ mod tests {
     #[test]
     fn releases_stored_before_the_new_fields_still_parse() {
         let mut old = serde_json::to_value(parse("Beispielfilm.2020.1080p.WEB.h264-GRP")).unwrap();
-        for field in ["hdr10_plus", "audio", "atmos", "channels", "upscaled"] {
+        for field in [
+            "hdr10_plus",
+            "hdr_base",
+            "audio",
+            "atmos",
+            "channels",
+            "upscaled",
+        ] {
             old.as_object_mut().unwrap().remove(field).unwrap();
         }
         let r: Release = serde_json::from_value(old).unwrap();

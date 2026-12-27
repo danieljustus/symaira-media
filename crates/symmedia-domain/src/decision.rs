@@ -270,13 +270,22 @@ fn picture_and_sound(
     }
     // The HDR of an upscale is regraded from SDR, not from the source.
     if ranked.is_some_and(|h| h >= 1080) && !release.upscaled {
-        for (present, rule, points) in [
-            (release.hdr, "hdr", 25),
-            (release.hdr10_plus, "hdr10_plus", 5),
-            (release.dolby_vision, "dolby_vision", 10),
-        ] {
-            if present {
-                prefs.push(Finding::points(rule, points, &[]));
+        // Dolby Vision without an HDR10 or HLG base (profile 5) has wrong colours on SDR screens
+        // and in browsers, and the server cannot convert it. A UHD Blu-ray carries the base,
+        // whatever its name says.
+        let uhd_disc = height.is_some_and(|h| h >= 2160)
+            && (release.source == Some(Source::Remux) || release.disc_image);
+        if release.dolby_vision && !release.hdr_base && !uhd_disc {
+            prefs.push(Finding::points("dolby_vision_only", 10, &[]));
+        } else {
+            for (present, rule, points) in [
+                (release.hdr, "hdr", 25),
+                (release.hdr10_plus, "hdr10_plus", 5),
+                (release.dolby_vision, "dolby_vision", 10),
+            ] {
+                if present {
+                    prefs.push(Finding::points(rule, points, &[]));
+                }
             }
         }
     }
@@ -592,6 +601,8 @@ fn evaluate_release(
         Some(VideoCodec::Hevc) if p.prefer_hevc => {
             prefs.push(Finding::points("codec", 40, &[("codec", "hevc".into())]));
         }
+        // Few devices play AV1; for the others the server converts it, to 1080p SDR.
+        Some(VideoCodec::Av1) => prefs.push(Finding::points("av1_converted", -60, &[])),
         None => prefs.push(Finding::points("codec_unknown", -50, &[])),
         _ => {}
     }
@@ -947,6 +958,8 @@ mod tests {
     const HD_720: &str = "Beispielfilm.2020.German.DL.720p.BluRay.x264-GRP";
     const ENGLISH: &str =
         "Beispielfilm.2020.English.DV.TrueHD.Atmos.2160p.UHD.BluRay.Remux.HEVC-GRP";
+    const DV_ONLY: &str = "Beispielfilm.2020.German.DL.DDP5.1.Atmos.2160p.WEB.DV.h265-GRP";
+    const AV1_UHD: &str = "Beispielfilm.2020.German.DL.DDP5.1.Atmos.2160p.WEB.DV.HDR.AV1-GRP";
 
     fn sized(name: &str, size_mb: u64) -> Candidate {
         Candidate {
@@ -976,16 +989,18 @@ mod tests {
                 sized(REMUX_HD, 30_000),
                 sized(BLURAY_UHD, 24_000),
                 sized(REMUX_UHD, 62_000),
+                sized(DV_ONLY, 16_000),
+                sized(AV1_UHD, 16_000),
             ],
             |_| None,
         );
         let (yes, no): (Vec<_>, Vec<_>) = verdicts.into_iter().partition(Verdict::accepted);
-        (
-            yes.into_iter().map(|v| v.candidate.name).collect(),
-            no.into_iter()
-                .map(|v| (v.candidate.name, v.rejections[0].rule.clone()))
-                .collect(),
-        )
+        let mut no: Vec<_> = no
+            .into_iter()
+            .map(|v| (v.candidate.name, v.rejections[0].rule.clone()))
+            .collect();
+        no.sort();
+        (yes.into_iter().map(|v| v.candidate.name).collect(), no)
     }
 
     #[test]
@@ -995,12 +1010,16 @@ mod tests {
             hd,
             [
                 REMUX_HD, ENCODE_16, ENCODE_14, WEB_HD, ENCODE_2, HD_720, REMUX_UHD, BLURAY_UHD,
-                WEB_UHD, UPSCALE, TINY_UHD
+                WEB_UHD, UPSCALE, DV_ONLY, TINY_UHD
             ]
         );
+        // AV1 stays excluded (D29), whatever its score.
         assert_eq!(
             rejected,
-            [(ENGLISH.to_owned(), "language_missing".to_owned())]
+            [
+                (ENGLISH.to_owned(), "language_missing".to_owned()),
+                (AV1_UHD.to_owned(), "codec_excluded".to_owned())
+            ]
         );
 
         let cinema = QualityProfile {
@@ -1013,17 +1032,17 @@ mod tests {
         assert_eq!(
             uhd,
             [
-                REMUX_UHD, BLURAY_UHD, WEB_UHD, REMUX_HD, UPSCALE, ENCODE_16, ENCODE_14, WEB_HD,
-                ENCODE_2, TINY_UHD
+                REMUX_UHD, BLURAY_UHD, WEB_UHD, DV_ONLY, REMUX_HD, UPSCALE, ENCODE_16, ENCODE_14,
+                WEB_HD, ENCODE_2, TINY_UHD
             ]
         );
-        assert_eq!(rejected.len(), 2, "720p and English: {rejected:?}");
+        assert_eq!(rejected.len(), 3, "720p, AV1 and English: {rejected:?}");
 
         let (capped, rejected) = order(QualityProfile {
             max_size_mb: Some(40 * 1024),
             ..cinema
         });
-        assert_eq!(capped[..3], [BLURAY_UHD, WEB_UHD, REMUX_HD]);
+        assert_eq!(capped[..4], [BLURAY_UHD, WEB_UHD, DV_ONLY, REMUX_HD]);
         assert!(
             rejected.contains(&(REMUX_UHD.to_owned(), "size_too_large".to_owned())),
             "{rejected:?}"
@@ -1074,6 +1093,49 @@ mod tests {
             cand("Beispielfilm.2020.German.HDR.720p.WEB.x265-GRP"),
         );
         assert!(points(&v, "hdr").is_none() && points(&v, "data_rate").is_none());
+    }
+
+    /// Dolby Vision alone counts little, with an HDR10 base more than HDR10; AV1 costs 60.
+    #[test]
+    fn picture_format_and_av1() {
+        let rules = rules();
+        let target = movie("Beispielfilm", 2020);
+        let picture = |name: &str| {
+            let v = evaluate(&rules, &target, None, None, cand(name));
+            let points: i64 = v
+                .preferences
+                .iter()
+                .filter(|f| f.rule.starts_with("hdr") || f.rule.starts_with("dolby_vision"))
+                .filter_map(|f| f.points)
+                .sum();
+            points
+        };
+        for (tags, points) in [
+            ("2160p.WEB.SDR", 0),
+            ("2160p.WEB.DV", 10),
+            ("2160p.WEB.DoVi", 10),
+            ("2160p.UHD.BluRay.DV", 10),
+            ("2160p.WEB.HDR10", 25),
+            ("2160p.WEB.HLG", 25),
+            ("2160p.WEB.HDR10+", 30),
+            ("2160p.WEB.DV.HDR10", 35),
+            ("2160p.WEB.DV.HLG", 35),
+            ("2160p.WEB.DV.HDR10+", 40),
+            // A UHD Blu-ray carries the HDR10 base whatever the name says.
+            ("2160p.UHD.BluRay.DV.Remux", 35),
+            ("1080p.BluRay.DV.Remux", 10),
+        ] {
+            let name = format!("Beispielfilm.2020.German.{tags}.x265-GRP");
+            assert_eq!(picture(&name), points, "{tags}");
+        }
+
+        let score = |name: &str| evaluate(&rules, &target, None, None, sized(name, 14_000));
+        for (tags, other) in [("2160p.WEB", "h265"), ("1080p.WEB", "h264")] {
+            let plain = score(&format!("Beispielfilm.2020.German.{tags}.{other}-GRP"));
+            let av1 = score(&format!("Beispielfilm.2020.German.{tags}.AV1-GRP"));
+            assert_eq!(av1.score, plain.score - 60, "{tags}");
+            assert!(av1.preferences.iter().any(|f| f.rule == "av1_converted"));
+        }
     }
 
     /// Episodes are a quarter of a film; a season pack says nothing about one episode.

@@ -344,6 +344,14 @@ pub const DE: AcqTexts = AcqTexts {
         ("hdr", "HDR"),
         ("hdr10_plus", "HDR10+"),
         ("dolby_vision", "Dolby Vision"),
+        (
+            "dolby_vision_only",
+            "Dolby Vision ohne HDR10-Basis: falsche Farben ohne HDR",
+        ),
+        (
+            "av1_converted",
+            "Video-Codec AV1: muss für die meisten Geräte umgewandelt werden",
+        ),
         ("audio", "Ton"),
         ("atmos", "Dolby Atmos"),
         ("surround", "Raumklang"),
@@ -582,6 +590,14 @@ pub const EN: AcqTexts = AcqTexts {
         ("hdr", "HDR"),
         ("hdr10_plus", "HDR10+"),
         ("dolby_vision", "Dolby Vision"),
+        (
+            "dolby_vision_only",
+            "Dolby Vision without HDR10 base: wrong colours without HDR",
+        ),
+        (
+            "av1_converted",
+            "video codec AV1: must be converted for most devices",
+        ),
         ("audio", "sound"),
         ("atmos", "Dolby Atmos"),
         ("surround", "surround"),
