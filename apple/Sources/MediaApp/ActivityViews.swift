@@ -134,7 +134,8 @@ struct ActivityPage: View {
             let downloading = if case let .loaded(list) = requests { list.contains { $0.wantedState == "downloading" } } else { false }
             try? await Task.sleep(for: .seconds(downloading ? 5 : 30))
             guard !Task.isCancelled else { return }
-            await load()
+            // Under a title or Downloads nobody sees it; going back loads it again.
+            if model.openTitle == nil, !model.showingDownloads { await load() }
         }
     }
 

@@ -66,6 +66,14 @@ public struct MainView: View {
     }
 }
 
+extension View {
+    /// For a page with another one on top. It stays alive but out of sight, reach and VoiceOver, so
+    /// going back finds it as it was: scrolled, filtered and searched (as in the Apple TV app).
+    func covered(_ covered: Bool) -> some View {
+        opacity(covered ? 0 : 1).disabled(covered).accessibilityHidden(covered)
+    }
+}
+
 #if os(macOS)
 struct Workspace: View {
     @Environment(AppModel.self) private var model
@@ -87,16 +95,18 @@ struct Workspace: View {
                     if model.importing != nil {
                         BookImportBanner().padding([.horizontal, .top], SymairaSpacing.xLarge)
                     }
-                    Group {
-                        if let title = model.openTitle {
-                            TitlePage(titleId: title).id(title)
-                        } else if model.searching {
-                            MediaSearchPage(shelf: model.destination.shelf).id(model.destination)
-                        } else if model.destination == .home, model.showingWatchlist {
-                            WatchlistPage()
-                        } else {
-                            page
+                    ZStack(alignment: .topLeading) {
+                        let below = model.searching || (model.destination == .home && model.showingWatchlist)
+                        page.covered(below || model.openTitle != nil)
+                        Group {
+                            if model.searching {
+                                MediaSearchPage(shelf: model.destination.shelf).id(model.destination)
+                            } else if below {
+                                WatchlistPage()
+                            }
                         }
+                        .covered(model.openTitle != nil)
+                        if let title = model.openTitle { TitlePage(titleId: title).id(title) }
                     }
                     .id(model.profileRevision)
                 }
@@ -243,27 +253,29 @@ struct Workspace: View {
                             if model.importing != nil {
                                 BookImportBanner().padding([.horizontal, .top], SymairaSpacing.large)
                             }
-                            Group {
-                                if let title = model.openTitle, model.destination == destination {
-                                    TitlePage(titleId: title).id(title)
-                                } else if model.destination == destination, model.searching {
-                                    MediaSearchPage(shelf: destination.shelf).id(destination)
-                                } else if destination == .home, model.destination == .home, model.showingWatchlist {
-                                    WatchlistPage()
-                                } else if destination == .activity, model.destination == .activity, model.showingDownloads {
-                                    DownloadsPage()
-                                } else {
-                                    page(destination)
+                            ZStack(alignment: .topLeading) {
+                                let title = model.destination == destination ? model.openTitle : nil
+                                let above = overlay(destination)
+                                page(destination).covered(above != nil || title != nil)
+                                Group {
+                                    switch above {
+                                    case .search: MediaSearchPage(shelf: destination.shelf).id(destination)
+                                    case .watchlist: WatchlistPage()
+                                    case .downloads: DownloadsPage()
+                                    case nil: EmptyView()
+                                    }
                                 }
+                                .covered(title != nil)
+                                if let title { TitlePage(titleId: title).id(title) }
                             }
                             .id(model.profileRevision)
                         }
                         // Pull down to sync with the server; reaches every scroll view of the tab.
                         .refreshable { await model.refresh() }
+                        .gesture(BackSwipe(isEnabled: goesBack(destination), action: back))
                         .background(SymairaTokens.canvas)
                         .toolbar {
-                            if model.destination == destination,
-                               model.openTitle != nil || model.searching || model.showingWatchlist || model.showingDownloads {
+                            if goesBack(destination) {
                                 ToolbarItem(placement: .topBarLeading) {
                                     Button { back() } label: {
                                         Label { Text(L("Back")) } icon: { Image(symairaIcon: .back) }
@@ -339,6 +351,21 @@ struct Workspace: View {
         .sheet(isPresented: $model.showingJoinWatch) { JoinWatchSessionSheet() }
     }
 
+    /// What lies above the page of a tab and below a title.
+    private enum Overlay { case search, watchlist, downloads }
+
+    private func overlay(_ destination: AppModel.Destination) -> Overlay? {
+        guard model.destination == destination else { return nil }
+        if model.searching { return .search }
+        if destination == .home, model.showingWatchlist { return .watchlist }
+        return destination == .activity && model.showingDownloads ? .downloads : nil
+    }
+
+    private func goesBack(_ destination: AppModel.Destination) -> Bool {
+        model.destination == destination
+            && (model.openTitle != nil || model.searching || model.showingWatchlist || model.showingDownloads)
+    }
+
     /// Back from a title to the search/watchlist/downloads overlay, then back to the tab.
     private func back() {
         if model.openTitle != nil {
@@ -360,6 +387,37 @@ struct Workspace: View {
         case .books: MediaPage(shelf: .books)
         case .activity: ActivityPage()
         case .downloads: DownloadsPage()
+        }
+    }
+}
+
+/// The swipe from the left edge that goes back in every app. The system's own recognizer: only a
+/// touch that starts at the edge counts, and the pages scroll there as everywhere.
+private struct BackSwipe: UIGestureRecognizerRepresentable {
+    let isEnabled: Bool
+    let action: () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
+        let swipe = UIScreenEdgePanGestureRecognizer()
+        swipe.edges = .left
+        swipe.delegate = context.coordinator
+        return swipe
+    }
+
+    func updateUIGestureRecognizer(_ swipe: UIScreenEdgePanGestureRecognizer, context: Context) {
+        swipe.isEnabled = isEnabled
+    }
+
+    func handleUIGestureRecognizerAction(_ swipe: UIScreenEdgePanGestureRecognizer, context: Context) {
+        if swipe.state == .ended, swipe.translation(in: swipe.view).x > 60 { action() }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        /// A row that scrolls sideways waits until it is clear that this is no swipe back.
+        func gestureRecognizer(_ swipe: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer
         }
     }
 }

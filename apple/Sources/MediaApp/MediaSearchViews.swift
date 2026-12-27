@@ -20,6 +20,8 @@ struct MediaSearchPage: View {
     @State private var scope: Scope = .library
     @State private var library: SymairaPageLoadState<[TitleSummary]> = .idle
     @State private var hits: SymairaPageLoadState<Discovered> = .idle
+    /// What `library` and `hits` answer.
+    @State private var asked: SearchRequest?
     /// Chosen by the person; `options` is what the current scope makes of it.
     @State private var chosen = SearchOptions()
     @FocusState private var focused: Bool
@@ -79,11 +81,12 @@ struct MediaSearchPage: View {
                             : L("Type at least two letters of a title.")
                     )
                 } else {
+                    AwayNotice()
                     results
                 }
             }
         }
-        .task(id: SearchRequest(query: query, scope: effectiveScope, shelf: shelf, options: options)) { await search() }
+        .task(id: SearchRequest(query: query, scope: effectiveScope, shelf: shelf, options: options, token: model.reloadToken)) { await search() }
         .onAppear {
             if model.discoverSeed == nil { focused = true }
         }
@@ -147,7 +150,11 @@ struct MediaSearchPage: View {
         guard text.count >= 2 else { return }
         try? await Task.sleep(for: .milliseconds(250))
         guard !Task.isCancelled else { return }
-        library = .loading
+        // Back from a title the search is the same: what it found stays until the new answer.
+        let request = SearchRequest(query: text, scope: effectiveScope, shelf: shelf, options: options)
+        let again = request == asked
+        asked = request
+        if !again { (library, hits) = (.loading, .loading) }
         let targetShelf = shelf
         let visible = model.mediaShelves
         let options = options
@@ -161,11 +168,10 @@ struct MediaSearchPage: View {
             library = .loaded(targetShelf == nil ? Self.byKind(filtered, sorted: options.sort, areas: visible) : filtered)
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
-            library = .failed(model.message(for: error))
+            library = model.afterFailure(library, error)
         }
 
         guard effectiveScope == .alsoNew else { return }
-        hits = .loading
         // The server searches films only when no kind is given, so the search from Home asks
         // once per requestable kind (TestFlight feedback AJRkXoywzZeRuF_bdzd8weU).
         let kinds = Self.discoverKinds(shelf: targetShelf, visible: visible) { model.canRequest(shelf: $0) }
@@ -194,7 +200,7 @@ struct MediaSearchPage: View {
         }
         if let failure, found.hits.isEmpty {
             guard !(failure is CancellationError) else { return }
-            hits = .failed(model.message(for: failure))
+            hits = model.afterFailure(hits, failure)
         } else {
             hits = .loaded(found)
         }
@@ -207,6 +213,8 @@ struct MediaSearchPage: View {
         var scope: Scope
         var shelf: HomeShelf?
         var options: SearchOptions
+        /// The pages load again.
+        var token = 0
     }
 
     /// From Home a chosen order applies within each kind, in the areas' order, as "Also New"

@@ -205,6 +205,28 @@ struct AppModelTests {
         #expect(model.reachable && model.reloadToken == before + 1)
     }
 
+    /// Pages stay under a title, the search and the watchlist, so going back loads them again:
+    /// something may have been marked, wished or removed meanwhile.
+    @Test func goingBackLoadsThePageBelow() async {
+        let (model, _) = model(FakeService(rights: ["play"]))
+        await model.start()
+        var before = model.reloadToken
+        func loadedAgain() -> Bool { defer { before = model.reloadToken }; return model.reloadToken > before }
+        model.searching = true
+        model.openTitle = 1
+        model.openTitle = 2
+        #expect(!loadedAgain())
+        model.openTitle = nil
+        #expect(loadedAgain())
+        model.searching = false
+        #expect(loadedAgain())
+        model.showingWatchlist = true
+        model.showingWatchlist = false
+        #expect(loadedAgain())
+        model.openTitle = nil
+        #expect(!loadedAgain())
+    }
+
     @Test func pairingFinishesItsFirstLoadWhenTheCallerGoesAway() async {
         // The TV's sign-in view calls didPair from its own task and disappears right after.
         let service = FakeService(rights: ["play"])

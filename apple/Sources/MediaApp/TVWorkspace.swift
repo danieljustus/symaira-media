@@ -62,10 +62,11 @@ struct TVTabContent: View {
     @State private var topography = SymairaTopoModel()
 
     var body: some View {
-        let showsTitle = model.openTitle != nil && model.destination == destination
-        let showsSearch = !showsTitle && model.searching && model.destination == destination
-        let showsWatchlist = !showsTitle && !showsSearch && destination == .home && model.showingWatchlist && model.destination == destination
-        let showsOverlay = showsTitle || showsSearch || showsWatchlist
+        let isHere = model.destination == destination
+        let title = isHere ? model.openTitle : nil
+        let showsSearch = isHere && model.searching
+        let showsWatchlist = isHere && !showsSearch && destination == .home && model.showingWatchlist
+        let showsOverlay = title != nil || showsSearch || showsWatchlist
         VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
             if let notice = model.notice {
                 SymairaNotice(message: notice, tone: .warning, onDismiss: { model.notice = nil })
@@ -75,17 +76,17 @@ struct TVTabContent: View {
                     page
                 }
                 .symairaTopography(destination == .home ? topography : nil, animationEnabled: active && !showsOverlay)
-                .opacity(showsOverlay ? 0 : 1)
-                .disabled(showsOverlay)
-                .accessibilityHidden(showsOverlay)
-                if showsTitle, let title = model.openTitle {
-                    TitlePage(titleId: title).id(title)
-                } else if showsSearch {
-                    ScrollView { MediaSearchPage(shelf: destination.shelf).id(destination) }
-                } else if showsWatchlist {
-                    ScrollView { WatchlistPage() }
-                        .onExitCommand { model.showingWatchlist = false }
+                .covered(showsOverlay)
+                Group {
+                    if showsSearch {
+                        ScrollView { MediaSearchPage(shelf: destination.shelf).id(destination) }
+                    } else if showsWatchlist {
+                        ScrollView { WatchlistPage() }
+                            .onExitCommand { model.showingWatchlist = false }
+                    }
                 }
+                .covered(title != nil)
+                if let title { TitlePage(titleId: title).id(title) }
             }
             .id(model.profileRevision)
         }

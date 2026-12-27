@@ -13,6 +13,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   and shows a notification with the title; a tap opens it. No push service is involved. The app asks
   once, right after a request, and Settings has the switch. iOS decides when the app may look, so a
   notification can come hours later.
+- Back leads to where one was: lists, filters and search results on iPhone, iPad and Mac are as they
+  were left, as on the Apple TV, and there now for the search and the watchlist too. On iPhone and
+  iPad a swipe from the left edge goes back.
 
 ### Changed
 

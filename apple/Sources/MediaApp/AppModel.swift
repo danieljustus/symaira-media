@@ -106,16 +106,26 @@ public final class AppModel {
     }
     /// Title page shown over the current destination.
     public var openTitle: Int? {
-        didSet { if openTitle != oldValue { openEpisode = nil } }
+        didSet {
+            guard openTitle != oldValue else { return }
+            openEpisode = nil
+            if openTitle == nil { uncovered() }
+        }
     }
     /// Episode the open series page scrolls to ("Go to Episode").
     public var openEpisode: Int?
     /// Search page shown over Home or the active media area (D95).
-    public var searching = false
+    public var searching = false {
+        didSet { if oldValue, !searching { uncovered() } }
+    }
     /// Watchlist page opened from the Watchlist heading on Home (D95).
-    public var showingWatchlist = false
+    public var showingWatchlist = false {
+        didSet { if oldValue, !showingWatchlist { uncovered() } }
+    }
     /// iPhone and iPad: Downloads page opened from the "On This Device" row in Activity (D95).
-    public var showingDownloads = false
+    public var showingDownloads = false {
+        didSet { if oldValue, !showingDownloads { uncovered() } }
+    }
 
     /// Join Watch Session sheet state (issues #78, #79).
     public var showingJoinWatch = false
@@ -892,6 +902,10 @@ public final class AppModel {
         reloadToken += 1
         Task { await refreshAccount() }
     }
+
+    /// The page below is back as it was left; what was marked, wished or removed above it shows
+    /// there once it has loaded again.
+    private func uncovered() { reloadToken += 1 }
 
     /// Pull to refresh on iPhone and iPad: the pages load again (their tasks follow
     /// `reloadToken`), the spinner stays until account, profiles and service notices are back.
