@@ -232,6 +232,13 @@ impl Cuts {
         self.plays().get(&play).map_or(0.0, |p| p.start)
     }
 
+    /// Something is being cut right now: whatever can wait shall leave the disk alone.
+    pub(crate) fn busy(&self) -> bool {
+        let plays = self.plays();
+        let mut cuts = plays.values().flat_map(|play| play.cuts.values());
+        cuts.any(|cut| cut.grown().end.is_none())
+    }
+
     /// The playback is over.
     pub(crate) fn forget(&self, play: i64) {
         self.plays().remove(&play);
@@ -393,7 +400,9 @@ mod tests {
     async fn a_segment_is_read_while_it_grows() {
         let cuts = Cuts::default();
         let mut made = Vec::new();
+        assert!(!cuts.busy());
         let first = cuts.reader(1, 4, |cut, _| made.push(cut));
+        assert!(cuts.busy());
         let second = cuts.reader(1, 4, |_, _| unreachable!("shared"));
         let cut = made.pop().unwrap();
         let writer = tokio::spawn({
@@ -419,6 +428,7 @@ mod tests {
         }
         assert_eq!(got, [1, 1, 2, 2]);
         second.whole().await.unwrap();
+        assert!(!cuts.busy());
         assert_eq!(second.size(), Some(4));
         writer.await.unwrap();
         // Whoever comes later finds it whole; another playback cuts its own.

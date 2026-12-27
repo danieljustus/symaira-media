@@ -1268,6 +1268,17 @@ pub(crate) async fn continue_watching(
             .map_err(ApiError::internal)?,
         None => (Vec::new(), Vec::new(), Vec::new()),
     };
+    if caller.agent_key.is_none()
+        && let Some(latest) = items.first()
+    {
+        let progress = &latest.progress;
+        crate::warm::up(
+            &state,
+            &caller.effective,
+            progress.file_id,
+            progress.position,
+        );
+    }
     // Agents get no images (ADR 0006).
     let (mut items, mut books) = (items, books);
     if caller.agent_key.is_some() {
@@ -1597,7 +1608,7 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// The segment a player at this position needs.
-fn segment_at(segments: &[Segment], position: f64) -> usize {
+pub(crate) fn segment_at(segments: &[Segment], position: f64) -> usize {
     segments
         .partition_point(|s| s.start <= position)
         .saturating_sub(1)
@@ -2182,7 +2193,7 @@ fn drive_ffmpeg<T: Send + 'static>(
 #[derive(Default)]
 pub struct Rendered {
     /// Segments being cut or just cut.
-    cuts: Cuts,
+    pub(crate) cuts: Cuts,
     /// Subtitles by playback, so a segment does not look for them again.
     subtitles: Mutex<VecDeque<(i64, ChoiceCell)>>,
     /// Films whose seekable places are being read right now, by file.

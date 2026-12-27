@@ -268,6 +268,10 @@ impl Film {
                 if has(index) {
                     continue;
                 }
+                // The film's own segments come first, above all after a jump.
+                while state.rendered().cuts.busy() {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
                 let began = Instant::now();
                 if film.make(index).await.is_err() {
                     failed += 1;

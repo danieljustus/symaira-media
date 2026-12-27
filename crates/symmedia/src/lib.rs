@@ -84,6 +84,7 @@ pub mod wanted;
 #[cfg(test)]
 mod wanted_acceptance;
 mod wanted_scope;
+mod warm;
 pub mod watch;
 pub mod watch_now;
 pub mod watch_session;

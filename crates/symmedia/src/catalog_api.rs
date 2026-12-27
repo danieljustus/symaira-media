@@ -153,6 +153,17 @@ pub(crate) async fn get_title(
     let mut title = title;
     if caller.agent_key.is_some() {
         title.for_agent();
+    } else if let Some(file) = match title.summary.kind.as_str() {
+        "movie" => files.first().map(|f| f.id),
+        _ => up_next,
+    } {
+        let place = progress.iter().find(|p| p.file_id == file && !p.watched);
+        crate::warm::up(
+            &state,
+            &caller.effective,
+            file,
+            place.map_or(0.0, |p| p.position),
+        );
     }
     let age = crate::ratings::title_age(&ratings, &country);
     let formats = crate::book_works::formats(&files);
