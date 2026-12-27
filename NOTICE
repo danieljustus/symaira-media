@@ -20,4 +20,5 @@ crates/symmedia/web/vendor/.
 The built-in Usenet engine extracts RAR archives with unrar-rs (Apache-2.0 plus the unRAR
 restriction: the RAR code may not be used to build a RAR-compatible archiver). Its license text,
 which binaries must carry, is in licenses/unrar-rs-LICENSE (Docker image:
-/usr/share/doc/symmedia/licenses/). PAR2 repair uses par2-rs (Apache-2.0).
+/usr/share/doc/symmedia/licenses/). PAR2 repair uses par2-rs (Apache-2.0),
+7z archives are read with sevenz-rust2 (Apache-2.0).

@@ -40,3 +40,9 @@ Falsch, wenn Spike S1 auf Apple TV mit echten Dateien Spulfehler, Ton-Versatz od
 ## Nachtrag 2026-11-09 (D40)
 
 FFmpeg wird als LGPL-Build ohne GPL-Teile verteilt. Damit fehlen libx264 und libx265; Video-Transcode nutzt Hardware-Encoder (VideoToolbox auf macOS, VAAPI oder QSV unter Linux), sonst einen LGPL-tauglichen Software-Encoder mit geringerer Qualität. Das stärkt Remux zuerst und die Codec-Regel R37.
+
+## Nachtrag 2026-12-27 (D131, D132)
+
+- **Ton:** „Nur Audio transkodieren“ heißt nicht mehr Stereo-AAC. Zu Hause wird aus DTS, TrueHD und PCM verlustfreies FLAC mit allen Kanälen, wenn das Gerät sie ausgeben kann, sonst Dolby Digital Plus 5.1.
+- **Ein Durchlauf je Abschnitt:** ffmpeg steigt in Matroska nur an Schlüsselbildern des Index ein. Der Ton eines Abschnitts beginnt kurz davor, deshalb las ein zweiter Eingang ab dem Schlüsselbild davor. Jetzt sucht der Server den letzten Cluster 0,6 s vor dem Abschnitt, schreibt ffmpeg Kopf und Cluster in die Standardeingabe und lässt es die Bilder bis zum ersten eigenen verwerfen. Das liest höchstens etwa 1 s Film zu viel und gibt jedem Bild die Zeit aus der Quelle. Misslingt es vor den ersten Bildern, schneidet ffmpeg wie vorher selbst.
+- **Prüfung:** `segments_are_the_film` setzt einen HEVC-Film mit offenen, tief verketteten Gruppen aus einzeln geschnittenen Abschnitten zusammen und vergleicht Inhalt und Zeit jedes Bildes und Tonpakets mit der Quelle.

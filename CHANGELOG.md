@@ -9,6 +9,22 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Added
 
+- Sound as it is in the file (D131). What an Apple device cannot play itself (DTS, TrueHD, PCM)
+  used to become stereo with 192 kbit/s. At home it is lossless now, with all channels, where the
+  device can put them out, otherwise Dolby Digital Plus 5.1. Of several tracks in a language the
+  best one plays. Dolby Vision, HDR10+ and Atmos reach devices that know them. Devices say how many
+  channels they can put out with `capabilities.pcm_channels`.
+- Single episodes can be watched now, on all platforms, also of a series that is wished already; the
+  wish stays (D134). `POST /api/v1/watch-now` takes `tvmaze_id`, `season` and `episode`, and
+  `GET /api/v1/me` says `watch_now_episodes`.
+- What plays while it downloads: MP4, M4V and MOV too, single episodes, sets with a password from the
+  NZB or the release name, 7z archives, archives in archives and files without an extension (D134).
+  When a version does not play, "Watch Now" takes the next one by itself, up to six
+  (`attempt` in `GET /api/v1/watch-now/{id}`).
+- Quality profiles come with three presets, Economy, Standard and Cinema (4K up to 40 GB a film), and
+  limit the size per film or episode. On request the server replaces films below the profile's target
+  with better versions, one at a time and only with enough space; the old file goes to the trash
+  (D133). It is off until somebody switches it on. Migration `0062_quality_upgrades`.
 - Pictures over the timeline (D126): scrubbing through a film or an episode shows the scene at the
   place the remote or the finger is at, on the Apple TV, and wherever Apple's player shows them. The
   server makes them while something plays, a few KB each, and keeps them for 30 days after the last
@@ -23,6 +39,18 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Changed
 
+- Films start and jump two to three times as fast (D132). Segments are 3 s instead of 6 s, go out
+  while they are cut, and are cut ahead once for everybody. The server hands ffmpeg each one in a
+  single pass; it used to read 4 to 10 s of film too much for the sound, 25 to 60 MB in 4K. Opening
+  a title page or a title in "Continue" brings its place into memory. Subtitles come from the index of
+  the file, and pictures over the timeline wait while somebody watches.
+- "Watch Now" starts within seconds, and a jump into a part that is not there yet takes about one
+  (D135). While somebody watches the server asks for no more articles at once than the line needs,
+  asks a second time for one that is late, and starts a RAR set of any size from the heads of four
+  volumes. It looks a title up once, asks the indexers at the same time and fetches the same NZB only
+  once. A drive without space is said at once instead of never.
+- Releases are chosen by picture and sound (D133): data rate, HDR, Dolby Vision and the sound format
+  count, upscaled versions and 4K in a few GB have no advantage over 1080p any more.
 - "What shall we watch tonight?" suggests (D127). What fits the genres a profile watches and what
   critics like comes first, each title with its genre and scores; a title rated below three stars
   does not count for its genres. It used to be the newest titles, all "New in the library". On Home a
@@ -36,6 +64,14 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Fixed
 
+- HEVC films whose pictures refer deep to each other, most 4K ones, had up to three pictures at a
+  wrong time every few seconds, a small judder.
+- A jump in a film that was still downloading could hang for 90 s and go on without sound: picture
+  and sound are read at two places, and only one of them was served.
+- Archives with a password failed after the whole download although the password was in the NZB. A
+  release that no password opens ends with the first article.
+- Releases in 7z archives, in archives within archives and with names that only look like an
+  extension ended with "no video file".
 - The Apple TV's Home Screen shows titles above the app again, not just the app's image (D130). The
   rows went to a folder an Apple TV does not let apps write to; the simulator does, so no test saw
   it. They are posters now: up to three started titles, then the watchlist, "You Might Like" with the
