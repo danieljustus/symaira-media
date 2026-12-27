@@ -657,6 +657,8 @@ pub struct Wish {
     pub(crate) replacement: Option<crate::replacement::Replacement>,
     /// ISO 639-2/B; read from TVmaze on the first search of a series.
     pub original_language: Option<String>,
+    /// Made by the server to replace a film by a better version (`upgrades`).
+    pub quality_rule: bool,
 }
 
 impl Wish {
@@ -694,7 +696,7 @@ impl Wish {
 
 const WISH_COLUMNS: &str = "id, kind, name, year, imdb_id, tvmaze_id, format, authors,
     (SELECT json_extract(payload, '$.quality_height') FROM command WHERE id = wanted.command_id), scope, replacement,
-    original_language";
+    original_language, quality_rule";
 
 impl Store {
     pub fn wish_for_search(&self, wanted_id: i64) -> Result<Option<Wish>, StoreError> {
@@ -922,6 +924,7 @@ fn wish_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Wish> {
         scope: crate::wanted_scope::json_column(r, 9)?,
         replacement: crate::wanted_scope::json_column(r, 10)?,
         original_language: r.get(11)?,
+        quality_rule: r.get(12)?,
     })
 }
 
@@ -1102,6 +1105,7 @@ fn decide_and_record(
             .as_ref()
             .filter(|scope| scope.episode.is_none() && !scope.episodes.is_empty())
             .map(|scope| scope.episodes.len() as u32),
+        unattended: wish.quality_rule,
         original_language: wish.original_language.clone(),
     };
     let kind = if wish.series { "series" } else { "movie" };

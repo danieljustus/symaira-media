@@ -76,6 +76,7 @@ pub mod tools;
 pub mod torrent_engine;
 pub mod trailer;
 pub mod unrar;
+pub mod upgrades;
 pub mod usenet;
 pub mod usenet_engine;
 pub mod usenet_stream;

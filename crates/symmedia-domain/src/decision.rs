@@ -39,6 +39,9 @@ pub struct QualityProfile {
     pub prefer_hevc: bool,
     pub min_size_mb: Option<u32>,
     pub max_size_mb: Option<u32>,
+    /// Films below `upgrade_until_height` are replaced by better versions, one at a time.
+    #[serde(default)]
+    pub replace_existing: bool,
 }
 
 impl Default for QualityProfile {
@@ -53,6 +56,7 @@ impl Default for QualityProfile {
             prefer_hevc: false,
             min_size_mb: None,
             max_size_mb: None,
+            replace_existing: false,
         }
     }
 }
@@ -81,6 +85,9 @@ pub struct Target {
     /// How many episodes a season pack of the wished season holds, when the scope knows; size
     /// limits and starved 2160p then count per episode.
     pub season_episodes: Option<u32>,
+    /// The server replaces a file by itself: the new one must really be what its name says, so
+    /// upscales, starved 2160p and Dolby Vision without an HDR10 base are rejected.
+    pub unattended: bool,
     /// Original language of the title (ISO 639-2/B) when known. A release without a language
     /// tag carries it: a German production named only by its title is German, not English.
     pub original_language: Option<String>,
@@ -214,6 +221,26 @@ fn good_size_mb(height: u32, codec: Option<VideoCodec>, episode: bool) -> Option
     Some(if episode { film / 4 } else { film })
 }
 
+/// The size of a 2160p film or episode too small for real detail, with the least it should be.
+fn starved(release: &Release, size: Option<(u64, bool)>) -> Option<(u64, u64)> {
+    let (mb, episode) = size?;
+    let min = if episode {
+        UHD_MIN_EPISODE_MB
+    } else {
+        UHD_MIN_FILM_MB
+    };
+    (release.effective_height()? >= 2160 && mb < min).then_some((mb, min))
+}
+
+/// Dolby Vision without an HDR10 or HLG base (profile 5): wrong colours on SDR screens and in
+/// browsers, and the server cannot convert it. A UHD Blu-ray carries the base, whatever its name
+/// says.
+fn dolby_vision_only(release: &Release) -> bool {
+    let uhd_disc = release.effective_height().is_some_and(|h| h >= 2160)
+        && (release.source == Some(Source::Remux) || release.disc_image);
+    release.dolby_vision && !release.hdr_base && !uhd_disc
+}
+
 /// What one sees and hears, after the hard rules: resolution (an upscale or a starved 2160p is
 /// worth less than it says), data rate, HDR and sound. Every point keeps the values behind it.
 fn picture_and_sound(
@@ -232,24 +259,10 @@ fn picture_and_sound(
             ("height", h.to_string()),
             ("preferred", preferred_height.to_string()),
         ];
-        let starved = size.filter(|&(mb, episode)| {
-            h >= 2160
-                && mb
-                    < if episode {
-                        UHD_MIN_EPISODE_MB
-                    } else {
-                        UHD_MIN_FILM_MB
-                    }
-        });
         let demoted = if release.upscaled {
             prefs.push(Finding::new("upscaled", &[("height", h.to_string())]));
             Some(one_below(h))
-        } else if let Some((mb, episode)) = starved {
-            let min = if episode {
-                UHD_MIN_EPISODE_MB
-            } else {
-                UHD_MIN_FILM_MB
-            };
+        } else if let Some((mb, min)) = starved(release, size) {
             prefs.push(Finding::new(
                 "uhd_too_small",
                 &[("size_mb", mb.to_string()), ("min_mb", min.to_string())],
@@ -279,12 +292,7 @@ fn picture_and_sound(
     }
     // The HDR of an upscale is regraded from SDR, not from the source.
     if ranked.is_some_and(|h| h >= 1080) && !release.upscaled {
-        // Dolby Vision without an HDR10 or HLG base (profile 5) has wrong colours on SDR screens
-        // and in browsers, and the server cannot convert it. A UHD Blu-ray carries the base,
-        // whatever its name says.
-        let uhd_disc = height.is_some_and(|h| h >= 2160)
-            && (release.source == Some(Source::Remux) || release.disc_image);
-        if release.dolby_vision && !release.hdr_base && !uhd_disc {
+        if dolby_vision_only(release) {
             prefs.push(Finding::points("dolby_vision_only", 10, &[]));
         } else {
             for (present, rule, points) in [
@@ -574,6 +582,20 @@ fn evaluate_release(
                 }
             }
             None => to_verify.push("size".into()),
+        }
+    }
+    if target.unattended {
+        if release.upscaled {
+            no.push(Finding::new("upscaled", &[]));
+        }
+        if let Some((mb, min)) = starved(&release, item_size(target, &release, candidate.size_mb)) {
+            no.push(Finding::new(
+                "uhd_too_small",
+                &[("size_mb", mb.to_string()), ("min_mb", min.to_string())],
+            ));
+        }
+        if dolby_vision_only(&release) {
+            no.push(Finding::new("dolby_vision_only", &[]));
         }
     }
     if let Some(old) = existing {
@@ -1110,6 +1132,31 @@ mod tests {
             cand("Beispielfilm.2020.German.HDR.720p.WEB.x265-GRP"),
         );
         assert!(points(&v, "hdr").is_none() && points(&v, "data_rate").is_none());
+    }
+
+    /// A replacement the server makes by itself trashes the old file, so what only claims to
+    /// be better is not taken at all.
+    #[test]
+    fn an_unattended_replacement_takes_only_what_is_really_there() {
+        let person = movie("Beispielfilm", 2020);
+        let server = Target {
+            unattended: true,
+            ..person.clone()
+        };
+        for (name, size, rule) in [
+            (UPSCALE, 30_000, "upscaled"),
+            (TINY_UHD, 2500, "uhd_too_small"),
+            (DV_ONLY, 16_000, "dolby_vision_only"),
+        ] {
+            let v = evaluate(&rules(), &person, None, None, sized(name, size));
+            assert!(v.accepted(), "a person may wish it: {name}");
+            let v = evaluate(&rules(), &server, None, None, sized(name, size));
+            assert_eq!(rejected_by(&v), [rule], "{name}");
+        }
+        for name in [REMUX_UHD, BLURAY_UHD, WEB_UHD, REMUX_HD] {
+            let v = evaluate(&rules(), &server, None, None, sized(name, 30_000));
+            assert!(v.accepted(), "{name}: {v:?}");
+        }
     }
 
     /// Dolby Vision alone counts little, with an HDR10 base more than HDR10; AV1 costs 60.

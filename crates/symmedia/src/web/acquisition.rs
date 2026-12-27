@@ -2,6 +2,8 @@
 //! rules, edit quality and device profiles, keep the blocklist. The check is a GET form and
 //! renders on the server: it stores nothing and needs no script.
 
+use std::collections::HashSet;
+
 use axum::extract::Query;
 use axum::response::Response;
 use maud::{Html, html};
@@ -42,6 +44,9 @@ pub struct AcqTexts {
     pub preset_standard: &'static str,
     pub preset_saving: &'static str,
     pub preset_filled: &'static str,
+    pub replace_existing: &'static str,
+    pub replace_existing_hint: &'static str,
+    pub raising_quality: &'static str,
     pub min_height: &'static str,
     pub max_height: &'static str,
     pub preferred_height: &'static str,
@@ -212,6 +217,9 @@ pub const DE: AcqTexts = AcqTexts {
     preset_standard: "Standard (1080p)",
     preset_saving: "Sparsam",
     preset_filled: "Ausgefüllt, noch nicht gespeichert.",
+    replace_existing: "Vorhandene Filme nach und nach ersetzen, wenn es eine bessere Fassung gibt",
+    replace_existing_hint: "Höchstens ein Film auf einmal und nur mit genug freiem Platz über der Reserve; die alte Datei kommt in den Papierkorb.",
+    raising_quality: "Qualität anheben",
     min_height: "Mindestens",
     max_height: "Höchstens",
     preferred_height: "Bevorzugt",
@@ -464,6 +472,9 @@ pub const EN: AcqTexts = AcqTexts {
     preset_standard: "Standard (1080p)",
     preset_saving: "Economy",
     preset_filled: "Filled in, not saved yet.",
+    replace_existing: "Replace films you already have, one by one, when a better version exists",
+    replace_existing_hint: "One film at a time and only with enough free space above the reserve; the old file goes to the trash.",
+    raising_quality: "Raising quality",
     min_height: "At least",
     max_height: "At most",
     preferred_height: "Preferred",
@@ -833,6 +844,7 @@ fn check_section(ctx: &Ctx, q: &CheckQuery) -> Result<Html, PageError> {
             season: number(&q.season),
             episode: number(&q.episode),
             season_episodes: None,
+            unattended: false,
             original_language: None,
         };
         let candidates = names
@@ -966,6 +978,8 @@ fn quality_form(ctx: &Ctx, p: &NamedQualityProfile) -> Html {
             }
             label.check { input type="checkbox" name="allow_poor_dubs" checked[q.allow_poor_dubs]; span { (a.allow_poor_dubs) } }
             label.check { input type="checkbox" name="prefer_hevc" checked[q.prefer_hevc]; span { (a.prefer_hevc) } }
+            label.check { input type="checkbox" name="replace_existing" checked[q.replace_existing]; span { (a.replace_existing) } }
+            p.field-hint { (a.replace_existing_hint) }
             div.row {
                 (field(a.min_size, None, html! { input type="number" name="min_size_mb" data-type="int" min="0" value=[q.min_size_mb]; }))
                 (field(a.max_size, None, html! { input type="number" name="max_size_mb" data-type="int" min="0" value=[q.max_size_mb]; }))
@@ -1506,7 +1520,7 @@ pub(super) fn download_controls(ctx: &Ctx, id: i64, paused: bool) -> Html {
     }
 }
 
-fn queue_section(ctx: &Ctx, downloads: &[Download]) -> Html {
+fn queue_section(ctx: &Ctx, downloads: &[Download], raising: &HashSet<i64>) -> Html {
     let a = ctx.t.acq;
     html! {
         section.card #download-queue data-live-section aria-labelledby="queue-heading" {
@@ -1521,6 +1535,9 @@ fn queue_section(ctx: &Ctx, downloads: &[Download]) -> Html {
                             tr data-state=(d.state) {
                                 td {
                                     (release_name(&d.name))
+                                    @if d.wanted_id.is_some_and(|w| raising.contains(&w)) {
+                                        " " span.badge { (a.raising_quality) }
+                                    }
                                     p.caption {
                                         (d.client_name.as_deref().unwrap_or("–")) " · " time data-ts=(d.created_at) {}
                                         @if ctx.advanced() && let Some(path) = d.imported_path.as_ref().or(d.local_path.as_ref()) { br; span.code { (path) } }
@@ -1728,10 +1745,17 @@ pub(crate) async fn page(ctx: Ctx, Query(q): Query<CheckQuery>) -> Result<Respon
         ));
     }
     let check = check_section(&ctx, &q)?;
+    let raising: HashSet<i64> = ctx.store(|s| {
+        let mut stmt = s
+            .conn()
+            .prepare("SELECT id FROM wanted WHERE quality_rule = 1")?;
+        let ids = stmt.query_map([], |r| r.get(0))?;
+        Ok(ids.collect::<Result<_, _>>()?)
+    })?;
     let quality = ctx.store(|s| s.default_download_height())?;
     let de = ctx.lang == super::Lang::De;
     let content = html! {
-        (queue_section(&ctx, &downloads))
+        (queue_section(&ctx, &downloads, &raising))
         (indexers_section(&ctx, &indexers))
         @if ctx.advanced() {
             (sources_section(&ctx, &sources))
@@ -1852,6 +1876,33 @@ mod tests {
                 ),
             ]
         );
+        // The switch to replace films starts the job that does it.
+        let jobs = || -> i64 {
+            state
+                .with_store(|s| {
+                    s.conn().query_row(
+                        "SELECT COUNT(*) FROM job WHERE kind = 'quality_upgrade'",
+                        [],
+                        |r| r.get(0),
+                    )
+                })
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(jobs(), 0);
+        let mut body = json!({
+            "name": "Standard", "min_height": 720, "preferred_height": 1080, "max_height": 2160,
+            "upgrade_until_height": 1080, "forbidden_sources": [], "allow_poor_dubs": false,
+            "prefer_hevc": false,
+        });
+        body["replace_existing"] = json!(true);
+        let uri = "/api/v1/quality-profiles/1";
+        let (status, answer) = send(&app, request("PUT", uri, Some(&owner), body)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["quality_profile"]["replace_existing"], true);
+        assert_eq!(jobs(), 1);
+        let (_, html) = page(&app, "/manage/acquisition", Some(&owner)).await;
+        assert!(html.contains("name=\"replace_existing\" checked"), "{html}");
     }
 
     /// The blocklist names the rule in words and keeps hundreds of old entries folded away, so

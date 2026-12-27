@@ -1161,6 +1161,8 @@ pub async fn serve(
     crate::indexers::enqueue_rss(&state, crate::indexers::RSS_INTERVAL);
     // Wishes whose first search found nothing are searched again after a day (#91).
     crate::indexers::enqueue_research(&state, 60);
+    // Films below a profile's target are replaced one by one when it says so.
+    crate::upgrades::enqueue(&state, 60);
     crate::watch::spawn(state.clone());
     serve_router(listener, router(state), shutdown, DRAIN).await
 }

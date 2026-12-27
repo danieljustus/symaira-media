@@ -116,7 +116,8 @@ fn device_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DeviceProfile> {
 }
 
 const QUALITY_COLUMNS: &str = "id, name, min_height, max_height, preferred_height,
-    upgrade_until_height, forbidden_sources, allow_poor_dubs, prefer_hevc, min_size_mb, max_size_mb";
+    upgrade_until_height, forbidden_sources, allow_poor_dubs, prefer_hevc, min_size_mb, max_size_mb,
+    replace_existing";
 
 fn quality_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NamedQualityProfile> {
     Ok(NamedQualityProfile {
@@ -132,6 +133,7 @@ fn quality_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NamedQualityProfi
             prefer_hevc: r.get(8)?,
             min_size_mb: r.get(9)?,
             max_size_mb: r.get(10)?,
+            replace_existing: r.get(11)?,
         },
     })
 }
@@ -220,8 +222,8 @@ impl Store {
                 .execute(
                     "INSERT INTO quality_profile (name, min_height, max_height, preferred_height,
                      upgrade_until_height, forbidden_sources, allow_poor_dubs, prefer_hevc,
-                     min_size_mb, max_size_mb, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                     min_size_mb, max_size_mb, created_at, replace_existing)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                     params![
                         p.name,
                         q.min_height,
@@ -233,7 +235,8 @@ impl Store {
                         q.prefer_hevc,
                         q.min_size_mb,
                         q.max_size_mb,
-                        auth::now()
+                        auth::now(),
+                        q.replace_existing
                     ],
                 )
                 .map(|_| self.conn().last_insert_rowid())
@@ -242,8 +245,8 @@ impl Store {
                 .execute(
                     "UPDATE quality_profile SET name = ?2, min_height = ?3, max_height = ?4,
                      preferred_height = ?5, upgrade_until_height = ?6, forbidden_sources = ?7,
-                     allow_poor_dubs = ?8, prefer_hevc = ?9, min_size_mb = ?10, max_size_mb = ?11
-                     WHERE id = ?1",
+                     allow_poor_dubs = ?8, prefer_hevc = ?9, min_size_mb = ?10, max_size_mb = ?11,
+                     replace_existing = ?12 WHERE id = ?1",
                     params![
                         p.id,
                         p.name,
@@ -255,7 +258,8 @@ impl Store {
                         q.allow_poor_dubs,
                         q.prefer_hevc,
                         q.min_size_mb,
-                        q.max_size_mb
+                        q.max_size_mb,
+                        q.replace_existing
                     ],
                 )
                 .map(|n| if n == 1 { p.id } else { 0 })
@@ -344,6 +348,7 @@ impl Store {
                             season: None,
                             episode: None,
                             season_episodes: None,
+                            unattended: false,
                             original_language: r.get(3)?,
                         },
                     ))
@@ -764,6 +769,8 @@ async fn save_quality(
     {
         Ok(id) => {
             body.id = id;
+            // The switch starts the job that replaces films; without it this does nothing.
+            crate::upgrades::enqueue(&state, 60);
             Ok(body)
         }
         Err(()) => Err(taken()),

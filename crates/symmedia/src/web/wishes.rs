@@ -619,6 +619,9 @@ fn wish_row(ctx: &Ctx, w: &Wanted, download: Option<&Download>, by: bool) -> Htm
                     }
                     @if by { " · " (t.requested_by) " " (w.requested_by.as_deref().unwrap_or("–")) }
                 }
+                @if w.quality_rule {
+                    p.caption { span.badge { (t.acq.raising_quality) } }
+                }
                 @if watching {
                     p.caption {
                         span.badge { (if de { "Nur zum Schauen" } else { "Only to watch" }) } " "
