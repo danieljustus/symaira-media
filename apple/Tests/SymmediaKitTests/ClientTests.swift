@@ -130,6 +130,20 @@ struct ClientTests {
         #expect(sent["episode"] as? Int == 3)
     }
 
+    @Test func watchNowNamesAFilmOrOneEpisode() async throws {
+        let session = StubProtocol.session("watch-now") { _ in
+            (201, json(["wanted_id": 7, "state": "searching", "kept": false]))
+        }
+        let service = LiveMediaService(client: APIClient(base: server, token: "smd_x", session: session))
+        let status = try await service.watchNow(.film(wikidataId: "Q1"))
+        #expect(status.wantedId == 7 && !status.settled)
+        _ = try await service.watchNow(.episode(tvmazeId: 42, season: 2, number: 3))
+        let sent = try StubProtocol.requests("watch-now").map {
+            try #require(try JSONSerialization.jsonObject(with: $0.httpBody ?? Data()) as? [String: AnyHashable])
+        }
+        #expect(sent == [["wikidata_id": "Q1"], ["tvmaze_id": 42, "season": 2, "episode": 3]])
+    }
+
     @Test func removingATitleSendsScopeAndEpisodeAndOnlyAccountsWithTheRightMayTry() async throws {
         let session = StubProtocol.session("remove") { _ in
             (200, json(["command_id": 5, "state": "executed", "trashed": [1], "bytes": 4]))

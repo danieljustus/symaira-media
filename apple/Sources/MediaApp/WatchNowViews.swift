@@ -2,40 +2,59 @@ import SwiftUI
 import SymairaTheme
 import SymmediaKit
 
-/// "Watch Now" (D108) on the preview of a film that is not in the library: the server wishes it
+/// "Watch Now" (D108) for a film or an episode that is not in the library: the server wishes it
 /// only to watch it, fetches what is watched and removes it unless it is kept. Shows the button,
-/// then where the film stands, and opens the player once it plays.
+/// then where it stands, and opens the player once it plays.
 struct WatchNowSection: View {
-    let wikidataId: String
-    /// Closes the preview before the player opens.
-    var close: () -> Void = {}
+    let target: WatchNowTarget
+    var title = L("Watch Now")
+    /// It was pressed elsewhere: begins at once, without a button of its own.
+    var pressed = false
+    /// Closes the preview before the player opens; none on the page of the series itself.
+    var close: (() -> Void)?
+    /// It was cancelled.
+    var ended: () -> Void = {}
     @Environment(AppModel.self) private var model
     @State private var status: WatchNowStatus?
+    @State private var begun = false
     @State private var working = false
     @State private var failure: String?
+
+    private var isEpisode: Bool { if case .episode = target { true } else { false } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: SymairaSpacing.small) {
             if let status {
                 card(status)
+            } else if pressed, failure == nil {
+                HStack(spacing: SymairaSpacing.small) {
+                    ProgressView()
+                    Text(L("Looking for a suitable release…")).symairaText(.bodyEmphasized)
+                }
             } else {
-                Button(working ? L("Opening…") : L("Watch Now")) { Task { await start() } }
+                Button(working ? L("Opening…") : title) { Task { await start() } }
                     .symairaButtonStyle(.primary)
                     .disabled(working)
             }
             if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
         }
-        .task(id: status?.wantedId) { await follow() }
+        .task(id: status?.wantedId) {
+            if pressed, !begun {
+                begun = true
+                await start()
+            }
+            await follow()
+        }
     }
 
     private func card(_ status: WatchNowStatus) -> some View {
         VStack(alignment: .leading, spacing: SymairaSpacing.small) {
             HStack(spacing: SymairaSpacing.small) {
                 if !status.settled { ProgressView() }
-                Text(Self.line(status)).symairaText(.bodyEmphasized)
+                Text(Self.line(status, episode: isEpisode)).symairaText(.bodyEmphasized)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(Self.hint(status))
+            Text(Self.hint(status, episode: isEpisode))
                 .symairaText(.caption).foregroundStyle(SymairaTokens.ink2)
                 .fixedSize(horizontal: false, vertical: true)
             if Self.offersActions(status) {
@@ -55,9 +74,14 @@ struct WatchNowSection: View {
         .tvFocusStop()
     }
 
-    /// A film that was requested before stays anyway (#51).
-    static func hint(_ status: WatchNowStatus) -> String {
-        status.kept ? L("The film is requested and stays.") : L("The film stays only if you keep it on its page afterwards.")
+    /// What was requested before stays anyway (#51).
+    static func hint(_ status: WatchNowStatus, episode: Bool = false) -> String {
+        switch (status.kept, episode) {
+        case (true, false): L("The film is requested and stays.")
+        case (false, false): L("The film stays only if you keep it on its page afterwards.")
+        case (true, true): L("The episode is requested and stays.")
+        case (false, true): L("The episode stays only if you keep it on the page of the series afterwards.")
+        }
     }
 
     /// Requesting or cancelling only makes sense for a wish made just to watch the film.
@@ -65,13 +89,13 @@ struct WatchNowSection: View {
         !status.kept && (status.state == "failed" || status.state == "not_found")
     }
 
-    static func line(_ status: WatchNowStatus) -> String {
+    static func line(_ status: WatchNowStatus, episode: Bool = false) -> String {
         switch status.state {
         case "not_found" where status.kept: L("No release found yet that plays right away. The server keeps looking.")
         case "loading", "ready": L("Starting shortly…")
         case "not_found": L("No release found that plays right away.")
         case "failed": L("This release can only be played later.")
-        case "gone": L("The film was removed.")
+        case "gone": episode ? L("The episode was removed.") : L("The film was removed.")
         default: L("Looking for a suitable release…")
         }
     }
@@ -80,22 +104,25 @@ struct WatchNowSection: View {
         working = true
         defer { working = false }
         do {
-            status = try await model.call { [wikidataId] in try await $0.watchNow(wikidataId: wikidataId) }
+            failure = nil
+            status = try await model.call { [target] in try await $0.watchNow(target) }
         } catch {
             failure = model.message(for: error)
         }
     }
 
-    /// Asks every two seconds until the film plays or nothing more happens without the person.
+    /// Asks until it plays or nothing more happens without the person: at first often, because
+    /// it plays within seconds and every wait comes on top.
     private func follow() async {
         guard var current = status else { return }
+        let began = ContinuousClock.now
         while !Task.isCancelled {
             if current.state == "ready" {
                 open(current)
                 return
             }
             if current.settled { return }
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: began.duration(to: .now) < .seconds(30) ? .milliseconds(400) : .seconds(2))
             guard !Task.isCancelled,
                   let next = try? await model.call({ [id = current.wantedId] in try await $0.watchNowStatus(id: id) })
             else { continue }
@@ -106,10 +133,18 @@ struct WatchNowSection: View {
 
     private func open(_ status: WatchNowStatus) {
         guard let titleId = status.titleId else { return }
+        let profiles = model.watchingProfileIds
+        guard let close else {
+            if let fileId = status.fileId {
+                model.playing = PlayRequest(titleId: titleId, fileId: fileId, profileIds: profiles)
+            }
+            // The page now lists the file.
+            model.reload()
+            return
+        }
         close()
         model.openTitle = titleId
         guard let fileId = status.fileId else { return }
-        let profiles = model.watchingProfileIds
         // ponytail: the player waits for the preview sheet to go; a sheet still closing cannot
         // present it. Upgrade: present from the root once the sheet reports it is gone.
         Task { @MainActor in
@@ -123,7 +158,7 @@ struct WatchNowSection: View {
         defer { working = false }
         do {
             _ = try await model.call { try await $0.keepWatchNow(id: current.wantedId) }
-            close()
+            if let close { close() } else { ended() }
         } catch {
             failure = model.message(for: error)
         }
@@ -135,15 +170,18 @@ struct WatchNowSection: View {
         do {
             try await model.call { try await $0.removeWatchNow(id: current.wantedId) }
             status = nil
+            ended()
         } catch {
             failure = model.message(for: error)
         }
     }
 }
 
-/// On the title page of a film fetched only to watch it (D108): keep it, or remove it now.
+/// On the title page of a film fetched only to watch it (D108), or below such an episode: keep
+/// it, or remove it now.
 struct WatchNowKeepCard: View {
     let wantedId: Int
+    var episode = false
     /// Reloads the page after keeping, or leaves it after removing.
     var changed: (_ removed: Bool) -> Void
     @Environment(AppModel.self) private var model
@@ -152,7 +190,8 @@ struct WatchNowKeepCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SymairaSpacing.small) {
-            Text(L("Fetched only to watch it. Unless you keep it, the film is removed after a day nobody watches it."))
+            Text(episode ? L("Fetched only to watch it. Unless you keep it, the episode is removed after a day nobody watches it.")
+                : L("Fetched only to watch it. Unless you keep it, the film is removed after a day nobody watches it."))
                 .symairaText(.body).foregroundStyle(SymairaTokens.ink2)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: SymairaSpacing.small) {

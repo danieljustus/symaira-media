@@ -103,9 +103,9 @@ public protocol MediaService: Sendable {
     /// The YouTube trailer the server found for a film or series without one in Wikidata
     /// (D105, via TMDB); nil when none is known or the server is older.
     func trailer(kind: TitleKind, wikidataId: String) async throws -> Trailer?
-    /// "Watch Now" (D108): wishes a film only to watch it right away; the server fetches what
-    /// is watched and removes the film unless it is kept.
-    func watchNow(wikidataId: String) async throws -> WatchNowStatus
+    /// "Watch Now" (D108): wishes a film or an episode only to watch it right away; the server
+    /// fetches what is watched and removes it unless it is kept.
+    func watchNow(_ target: WatchNowTarget) async throws -> WatchNowStatus
     func watchNowStatus(id: Int) async throws -> WatchNowStatus
     func keepWatchNow(id: Int) async throws -> WatchNowStatus
     func removeWatchNow(id: Int) async throws
@@ -217,8 +217,8 @@ public extension MediaService {
     func requestBook(name: String, authors: [String], format: BookFormat) async throws -> WishRequest {
         throw APIError.server(status: 403, code: "forbidden", message: "not available here")
     }
-    /// Only a server can fetch a film to watch now.
-    func watchNow(wikidataId: String) async throws -> WatchNowStatus {
+    /// Only a server can fetch something to watch now.
+    func watchNow(_ target: WatchNowTarget) async throws -> WatchNowStatus {
         throw APIError.server(status: 403, code: "forbidden", message: "not available here")
     }
     func watchNowStatus(id: Int) async throws -> WatchNowStatus {
@@ -583,9 +583,18 @@ public struct LiveMediaService: MediaService {
         return answer.request
     }
 
-    public func watchNow(wikidataId: String) async throws -> WatchNowStatus {
-        struct Body: Encodable, Sendable { var wikidataId: String }
-        return try await client.send("POST", "/api/v1/watch-now", body: Body(wikidataId: wikidataId))
+    public func watchNow(_ target: WatchNowTarget) async throws -> WatchNowStatus {
+        struct Body: Encodable, Sendable {
+            var wikidataId: String?
+            var tvmazeId: Int?
+            var season: Int?
+            var episode: Int?
+        }
+        let body = switch target {
+        case let .film(id): Body(wikidataId: id)
+        case let .episode(series, season, number): Body(tvmazeId: series, season: season, episode: number)
+        }
+        return try await client.send("POST", "/api/v1/watch-now", body: body)
     }
 
     public func watchNowStatus(id: Int) async throws -> WatchNowStatus {

@@ -414,6 +414,9 @@ struct DiscoverPreview: View {
     @State private var facts: TitleFacts?
     @State private var loaded = false
     @State private var request: WishRequest?
+    /// Series: what TVmaze lists, and the episode chosen to watch now.
+    @State private var episodes: [SeriesEpisodeChoice]?
+    @State private var chosen: SeriesEpisodeChoice?
     @State private var working = false
     @State private var failure: String?
 
@@ -422,7 +425,14 @@ struct DiscoverPreview: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: SymairaSpacing.xLarge) {
                     header
-                    if let request { requestCard(request) } else { actions }
+                    if let request { requestCard(request) }
+                    // First; what is requested already plays now, too, and stays (D108).
+                    if let target = watchNow {
+                        WatchNowSection(target: target, title: hit.kind == .series ? L("Watch First Episode") : L("Watch Now"),
+                                        pressed: chosen != nil, close: { dismiss() }, ended: { chosen = nil })
+                            .id(target)
+                    }
+                    if request == nil { actions } else { seasons }
                     if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
                     if let facts {
                         TitleFactsSections(detail: .preview(hit, facts: facts), mainFile: nil)
@@ -534,16 +544,12 @@ struct DiscoverPreview: View {
             }
         } else if hit.kind != .book {
             VStack(alignment: .leading, spacing: SymairaSpacing.small) {
-                // Watch Now (D108) first; a film already wished plays early too (D99).
-                if let qid = watchNowId {
-                    WatchNowSection(wikidataId: qid) { dismiss() }
-                }
                 HStack(spacing: SymairaSpacing.medium) {
                     if hit.status == "requested" || hit.status == "wanted" {
                         StateBadge(L("Requested"), tone: .informative)
                     } else if (hit.kind == .movie && model.canRequest) || (hit.kind == .series && model.me?.permissions.has(.requestSeries) == true) {
                         Button(working ? L("Requesting…") : L("Request")) { Task { await requestTitle() } }
-                            .quietButtonStyle(primary: watchNowId == nil)
+                            .quietButtonStyle(primary: watchNow == nil)
                             .disabled(working)
                     }
                     // Next to Request, as next to Play on a title page (D105); waits for the
@@ -553,22 +559,39 @@ struct DiscoverPreview: View {
                                       wikidataId: hit.wikidataId, known: facts?.trailer)
                     }
                 }
-                if hit.kind == .series, let id = hit.tvmazeId, model.me?.permissions.has(.requestSeries) == true {
-                    SeriesWishOptions(tvmazeId: id)
-                }
+                seasons
             }
         }
     }
 
-    /// The film's Wikidata id where "Watch Now" (D108) is offered: not yet here, not waiting for
-    /// an approval, and this app and server can do it.
-    private var watchNowId: String? {
-        guard hit.kind == .movie, hit.titleId == nil, hit.status != "requested", model.canWatchNow else { return nil }
-        return hit.wikidataId
+    @ViewBuilder private var seasons: some View {
+        if hit.kind == .series, let id = hit.tvmazeId, model.me?.permissions.has(.requestSeries) == true {
+            SeriesWishOptions(tvmazeId: id, known: episodes, watch: watchNow.map { _ in { chosen = $0 } })
+        }
+    }
+
+    /// What "Watch Now" (D108) plays, where it is offered: the film, or the chosen or first
+    /// episode of the series, not yet here, not waiting for an approval, and this app and server
+    /// can do it.
+    private var watchNow: WatchNowTarget? {
+        guard hit.titleId == nil, hit.status != "requested", request?.state != "proposed" else { return nil }
+        switch hit.kind {
+        case .movie where model.canWatchNow:
+            return hit.wikidataId.map(WatchNowTarget.film)
+        case .series where model.canWatchEpisodesNow:
+            guard let id = hit.tvmazeId, let episode = chosen ?? episodes?.first(where: { $0.season > 0 }) else { return nil }
+            return .episode(tvmazeId: id, season: episode.season, number: episode.number)
+        default:
+            return nil
+        }
     }
 
     private func load() async {
-        await loadRequest()
+        async let request: Void = loadRequest()
+        if hit.kind == .series, hit.titleId == nil, model.canWatchEpisodesNow, let id = hit.tvmazeId {
+            episodes = try? await model.call { try await $0.seriesEpisodes(tvmazeId: id) }
+        }
+        await request
         if let qid = hit.wikidataId {
             facts = try? await model.call { [kind = hit.kind] in try await $0.discoverFacts(kind: kind, wikidataId: qid) }
         }
@@ -601,6 +624,8 @@ struct DiscoverPreview: View {
 struct SeriesWishOptions: View {
     let tvmazeId: Int
     var known: [SeriesEpisodeChoice]? = nil
+    /// Watches an episode now (D108) instead of requesting it, where that is possible.
+    var watch: ((SeriesEpisodeChoice) -> Void)? = nil
     @Environment(AppModel.self) private var model
     @State private var shown = false
     @State private var choices: [SeriesEpisodeChoice]?
@@ -621,8 +646,7 @@ struct SeriesWishOptions: View {
                                 Section(String(format: L("Season %lld"), Int64(season))) {
                                     choice(L("Request Missing Episodes in This Season"), season: season, episode: nil)
                                     ForEach(episodes.filter { $0.season == season }) { episode in
-                                        choice(Format.episode(season: season, number: episode.number, name: episode.name) ?? String(episode.number),
-                                               season: season, episode: episode.number)
+                                        row(episode)
                                     }
                                 }
                             }
@@ -640,6 +664,32 @@ struct SeriesWishOptions: View {
                     catch { if !Task.isCancelled { failure = model.message(for: error) } }
                 }
             }
+    }
+
+    @ViewBuilder private func row(_ episode: SeriesEpisodeChoice) -> some View {
+        let name = Format.episode(season: episode.season, number: episode.number, name: episode.name) ?? String(episode.number)
+        let request = choice(name, season: episode.season, episode: episode.number)
+        if let watch {
+            // Two buttons in one row of a list: each needs a style of its own, or a tap anywhere
+            // in the row presses both.
+            HStack(spacing: SymairaSpacing.medium) {
+                request
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    shown = false
+                    watch(episode)
+                } label: {
+                    Label { Text(L("Watch Now")) } icon: { Image(symairaIcon: .play) }
+                }
+                // gui-review: allow ICON-2 the Label's title is the accessibility label
+                .labelStyle(.iconOnly)
+            }
+            #if !os(tvOS)
+            .buttonStyle(.borderless)
+            #endif
+        } else {
+            request
+        }
     }
 
     private func choice(_ label: String, season: Int, episode: Int?) -> some View {

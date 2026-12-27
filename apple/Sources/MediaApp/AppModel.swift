@@ -554,6 +554,8 @@ public final class AppModel {
     /// Xcode and self-built apps offer it. Hidden until the check has run.
     public private(set) var appStoreBuild = true
     public var canWatchNow: Bool { !isDemo && !appStoreBuild && me?.watchNow == true }
+    /// The same for a single episode.
+    public var canWatchEpisodesNow: Bool { !isDemo && !appStoreBuild && me?.watchNowEpisodes == true }
 
     /// The server sorts and filters searches (#58, #60); older ones ignore the parameters.
     public var hasSearchFilters: Bool { me?.searchFilters == true }
