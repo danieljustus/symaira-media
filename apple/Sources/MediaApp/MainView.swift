@@ -521,7 +521,9 @@ struct HomePage: View {
             // Wishes that came and nobody started yet (D120).
             shelf(L("YOUR REQUESTS ARE HERE"), titles: arrived)
             // Without a server Tonight fails too; one notice is enough (as on iPhone, D88).
-            if case .failed = state {} else if showsVideo { TonightSection() }
+            if case .failed = state {} else if showsVideo {
+                TonightSection(above: Set(arrivals.map(\.titleId) + going), below: Set(watchlist.map(\.titleId) + unwished.map(\.id)))
+            }
             if !onWatchlist.isEmpty {
                 VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
                     Button { model.showingWatchlist = true } label: {
@@ -535,8 +537,7 @@ struct HomePage: View {
                     TVPosterShelf(items: onWatchlist.map(TVPosterShelf.Item.init(title:)))
                 }
             }
-            // A wish that came has its own row above, once per page is enough.
-            shelf(L("NEWLY ADDED"), titles: Array(newest.filter { title in !arrived.contains(title) }.prefix(10)))
+            shelf(L("NEWLY ADDED"), titles: unwished)
         }
         .padding(SymairaSpacing.xLarge)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -564,6 +565,14 @@ struct HomePage: View {
     private var recent: [TitleSummary] { Array(newest.prefix(10)) }
 
     private var arrived: [TitleSummary] { HomeShelf.arrived(arrivals, in: visible) }
+
+    /// A wish that came has its own row above, once per page is enough.
+    private var unwished: [TitleSummary] { Array(newest.filter { title in !arrived.contains(title) }.prefix(10)) }
+
+    /// Titles in the Continue row.
+    private var going: [Int] {
+        if case let .loaded(watching) = state { watching.map(\.titleId) } else { [] }
+    }
 
     /// Watchlist entries in the library, in the watchlist's order.
     private var onWatchlist: [TitleSummary] {

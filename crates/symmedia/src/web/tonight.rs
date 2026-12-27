@@ -37,6 +37,7 @@ fn reason_text(ctx: &Ctx, reason: &Reason) -> String {
             };
             format!("{} {value} / 5", t.reason_stars)
         }
+        "history" => reason.genre.clone().unwrap_or_default(),
         "new" => t.reason_new.to_owned(),
         _ => t.reason_unseen.to_owned(),
     }

@@ -181,6 +181,7 @@ struct TVPosterShelf: View {
         let icon: SymairaIcon
         var aspect: CGFloat = 2 / 3
         var kind: TitleKind? = nil
+        var scores: [Score] = []
     }
 
     let items: [Item]
@@ -193,7 +194,7 @@ struct TVPosterShelf: View {
             LazyHStack(alignment: .top, spacing: TVTile.spacing) {
                 ForEach(items) { item in
                     Button { opened = item.id; model.openTitle = item.id } label: {
-                        TVPosterLockup(poster: item.poster, name: item.name, caption: item.caption, icon: item.icon, aspect: item.aspect)
+                        TVPosterLockup(poster: item.poster, name: item.name, caption: item.caption, icon: item.icon, aspect: item.aspect, scores: item.scores)
                             .frame(width: TVTile.posterWidth)
                     }
                     .buttonStyle(.borderless)

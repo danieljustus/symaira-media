@@ -424,6 +424,57 @@ impl Store {
         Ok(())
     }
 
+    /// Genres of what the profiles (a comma list of ids) watched, keep on the watchlist or rated,
+    /// by lower-case name, with the name to show and the number of titles. What one of them rated
+    /// below three stars says nothing for its genres.
+    pub(crate) fn genre_affinity(
+        &self,
+        profiles: &str,
+    ) -> Result<HashMap<String, (String, i64)>, StoreError> {
+        let mut affinity: HashMap<String, (String, i64)> = HashMap::new();
+        let mut stmt = self.conn().prepare(&format!(
+            "SELECT g.value, COUNT(DISTINCT t.id) AS cnt
+             FROM title t
+             JOIN title_facts tf ON tf.title_id = t.id,
+                  json_each(json_extract(tf.facts, '$.genres')) g
+             WHERE tf.facts IS NOT NULL
+               AND json_type(tf.facts, '$.genres') = 'array'
+               AND typeof(g.value) = 'text'
+               AND TRIM(g.value) <> ''
+               AND (
+                   EXISTS (SELECT 1 FROM view_event v
+                           WHERE v.title_id = t.id AND v.profile_id IN ({profiles}) AND v.match_state = 'matched')
+                   OR {}
+                   OR EXISTS (SELECT 1 FROM watchlist w
+                              WHERE w.title_id = t.id AND w.profile_id IN ({profiles}))
+                   OR EXISTS (SELECT 1 FROM title_stars s
+                              WHERE s.title_id = t.id AND s.profile_id IN ({profiles}))
+               )
+               AND NOT EXISTS (SELECT 1 FROM title_stars s
+                               WHERE s.title_id = t.id AND s.profile_id IN ({profiles}) AND s.stars < 3)
+             GROUP BY LOWER(TRIM(g.value))",
+            seen_title(profiles)
+        ))?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (raw, count) = row?;
+            let key = raw.trim().to_lowercase();
+            let label = capitalize_first(&raw);
+            affinity
+                .entry(key)
+                .and_modify(|(existing, total)| {
+                    *total += count;
+                    if is_all_caps(existing) && !is_all_caps(&label) {
+                        *existing = label.clone();
+                    }
+                })
+                .or_insert((label, count));
+        }
+        Ok(affinity)
+    }
+
     fn area_for_you(
         &self,
         rights: &PermissionSet,
@@ -432,51 +483,12 @@ impl Store {
         genre_sql: &str,
         age: Option<u8>,
     ) -> Result<Vec<Suggestion>, StoreError> {
-        // 1. Collect genre affinity from the active profile's matched history and watchlist.
-        let mut affinity: HashMap<String, (String, i64)> = HashMap::new();
-        {
-            let mut stmt = self.conn().prepare(&format!(
-                "SELECT g.value, COUNT(DISTINCT t.id) AS cnt
-                 FROM title t
-                 JOIN title_facts tf ON tf.title_id = t.id,
-                      json_each(json_extract(tf.facts, '$.genres')) g
-                 WHERE tf.facts IS NOT NULL
-                   AND json_type(tf.facts, '$.genres') = 'array'
-                   AND typeof(g.value) = 'text'
-                   AND TRIM(g.value) <> ''
-                   AND (
-                       EXISTS (SELECT 1 FROM view_event v
-                               WHERE v.title_id = t.id AND v.profile_id = ?1 AND v.match_state = 'matched')
-                       OR {}
-                       OR EXISTS (SELECT 1 FROM watchlist w
-                                  WHERE w.title_id = t.id AND w.profile_id = ?1)
-                   )
-                 GROUP BY LOWER(TRIM(g.value))",
-                seen_title("?1")
-            ))?;
-            let rows = stmt.query_map([profile_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })?;
-            for row in rows {
-                let (raw, count) = row?;
-                let key = raw.trim().to_lowercase();
-                let label = capitalize_first(&raw);
-                affinity
-                    .entry(key)
-                    .and_modify(|(existing, total)| {
-                        *total += count;
-                        if is_all_caps(existing) && !is_all_caps(&label) {
-                            *existing = label.clone();
-                        }
-                    })
-                    .or_insert((label, count));
-            }
-        }
+        let affinity = self.genre_affinity(&profile_id.to_string())?;
         if affinity.is_empty() {
             return Ok(Vec::new());
         }
 
-        // 2. Unseen visible titles in this area that carry facts with genres.
+        // Unseen visible titles in this area that carry facts with genres.
         let sql = format!(
             "SELECT t.id, t.name, t.kind, t.year, t.created_at,
                     json_extract(tf.facts, '$.genres')

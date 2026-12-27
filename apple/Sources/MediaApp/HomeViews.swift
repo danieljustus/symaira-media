@@ -208,11 +208,10 @@ struct HomeFeed: View {
                 if case let .loaded(titles) = state { arrivedShelf(HomeShelf.arrived(arrived, in: visible(titles))) }
                 // Without a server Tonight fails too; one notice with its retry is enough
                 // (TestFlight feedback ACbb8gJiwCMy25csOhk49QA).
-                if case .failed = state {} else if showsVideo { TonightSection() }
+                if case .failed = state {} else if showsVideo { TonightSection(above: above, below: below) }
                 watchlistShelf
-                SymairaPageState(state: state, loading: L("Loading the library…"), retry: { Task { await load() } }) { titles in
-                    // A wish that came has its own row above, once per page is enough.
-                    let recent = Array(HomeShelf.newest(visible(titles)).filter { title in !arrived.contains { $0.titleId == title.id } }.prefix(10))
+                SymairaPageState(state: state, loading: L("Loading the library…"), retry: { Task { await load() } }) { _ in
+                    let recent = recent
                     if recent.isEmpty && watching.isEmpty && books.isEmpty && arrived.isEmpty {
                         NoTitlesYet()
                     } else if !recent.isEmpty {
@@ -232,6 +231,16 @@ struct HomeFeed: View {
         .task(id: model.reloadToken) { await load() }
         .onChange(of: model.audiobook.progressRevision) { _, _ in Task { await loadContinue() } }
         .onChange(of: model.reading) { _, open in if open == nil { Task { await loadContinue() } } }
+    }
+
+    /// What the rows around "What shall we watch tonight?" show.
+    private var above: Set<Int> { Set(watching.map(\.titleId) + arrived.map(\.titleId)) }
+    private var below: Set<Int> { Set(watchlist.map(\.titleId) + recent.map(\.id)) }
+
+    /// A wish that came has its own row above, once per page is enough.
+    private var recent: [TitleSummary] {
+        guard case let .loaded(titles) = state else { return [] }
+        return Array(HomeShelf.newest(visible(titles)).filter { title in !arrived.contains { $0.titleId == title.id } }.prefix(10))
     }
 
     /// Titles of the profile's media areas.

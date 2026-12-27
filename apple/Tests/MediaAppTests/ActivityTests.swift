@@ -144,4 +144,26 @@ import Testing
         let arrivals = [3, 9, 1].map { Arrival(titleId: $0, arrivedAt: 0) }
         #expect(HomeShelf.arrived(arrivals, in: titles).map(\.id) == [3, 1])
     }
+
+    /// Home shows a title in one row (D127): suggestions leave out what stands above and, with
+    /// enough left, what stands below; asking who watches gets everything.
+    @Test func suggestionsDoNotRepeatTheOtherRows() {
+        let all = (1...20).map { TonightCandidate(titleId: $0, name: "\($0)", kind: .movie, year: 2000, reasons: []) }
+        func shown(_ n: Int, asked: Bool = false, above: Set<Int>, below: Set<Int>) -> [Int] {
+            TonightSection.shown(Array(all.prefix(n)), asked: asked, above: above, below: below).map(\.titleId)
+        }
+        #expect(shown(20, above: [1, 2], below: [3, 4]) == Array(5...16))
+        #expect(shown(8, above: [1, 2], below: [3, 4]) == Array(3...8), "a small library keeps the rows below")
+        #expect(shown(3, above: [1, 2, 3], below: []).isEmpty, "all of them stand above")
+        #expect(shown(3, asked: true, above: [1, 2, 3], below: []) == [1, 2, 3])
+    }
+
+    @Test func aSuggestionSaysWhatTellsItApart() {
+        func why(_ reasons: [TonightReason]) -> String {
+            Format.why(TonightCandidate(titleId: 1, name: "Film", kind: .movie, year: 2013, reasons: reasons))
+        }
+        #expect(why([TonightReason(code: "history", genre: "Actionfilm"), TonightReason(code: "new")]) == "Actionfilm")
+        #expect(why([TonightReason(code: "new")]) == Format.kindAndYear(.movie, 2013), "new is every one of them")
+        #expect(why([TonightReason(code: "unseen")]) == Format.kindAndYear(.movie, 2013))
+    }
 }

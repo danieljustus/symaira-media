@@ -951,6 +951,8 @@ public struct TonightCandidate: Codable, Sendable, Hashable, Identifiable {
     public var kind: TitleKind
     public var year: Int?
     public var reasons: [TonightReason]
+    /// Review scores for the corner of the cover; older servers send none.
+    public var scores: [Score]? = nil
     public var poster: String? = nil
     public var backdrop: String? = nil
 

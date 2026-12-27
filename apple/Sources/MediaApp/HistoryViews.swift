@@ -685,6 +685,10 @@ struct AssignSheet: View {
 // MARK: - What shall we watch tonight? (R17)
 
 struct TonightSection: View {
+    /// Titles with a row of their own above this one, and those in the rows below: on Home a title
+    /// stands in one row (D127).
+    var above: Set<Int> = []
+    var below: Set<Int> = []
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var chosen: Set<Int> = []
@@ -695,7 +699,32 @@ struct TonightSection: View {
         var token: Int
     }
 
+    /// At most a shelf of candidates. Whoever picks who is watching gets the whole answer; else
+    /// what Home shows elsewhere stays out. A small library keeps what stands in the rows below.
+    static func shown(_ candidates: [TonightCandidate], asked: Bool, above: Set<Int>, below: Set<Int>) -> [TonightCandidate] {
+        let rest = asked ? candidates : candidates.filter { !above.contains($0.titleId) }
+        let fresh = asked ? rest : rest.filter { !below.contains($0.titleId) }
+        return Array((fresh.count >= 6 ? fresh : rest).prefix(12))
+    }
+
+    private func shown(_ tonight: Tonight) -> [TonightCandidate] {
+        Self.shown(tonight.candidates, asked: !chosen.isEmpty, above: above, below: below)
+    }
+
+    /// Everything to suggest stands in the rows above: no second row of the same.
+    private var repeats: Bool {
+        guard case let .loaded(tonight) = state else { return false }
+        return !tonight.candidates.isEmpty && shown(tonight).isEmpty
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
+            if !repeats { content }
+        }
+        .task(id: Key(chosen: selection, token: model.reloadToken)) { await load() }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
             // The protections only act over the TV's topography on Home (TV-1, D89).
             Text(L("WHAT SHALL WE WATCH TONIGHT?")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3).topoProtected()
@@ -719,21 +748,21 @@ struct TonightSection: View {
                         .symairaText(.caption).foregroundStyle(SymairaTokens.ink3).topoProtected()
                 } else {
                     #if os(tvOS)
-                    TVPosterShelf(items: tonight.candidates.prefix(12).map { c in
-                        TVPosterShelf.Item(id: c.titleId, poster: c.poster, name: c.name,
-                                           caption: c.reasons.first.map(Format.reason) ?? Format.kindAndYear(c.kind, c.year),
-                                           icon: c.kind == .series ? .stack : .video)
+                    TVPosterShelf(items: shown(tonight).map { c in
+                        TVPosterShelf.Item(id: c.titleId, poster: c.poster, name: c.name, caption: Format.why(c),
+                                           icon: c.kind == .series ? .stack : .video, kind: c.kind, scores: c.scores ?? [])
                     })
                     #else
                     // Posters in a row with the first reason under the name (TV app).
                     // Name and reason in full in a wider column at accessibility sizes (#18).
                     let large = dynamicTypeSize.isAccessibilitySize
                     Shelf {
-                        ForEach(tonight.candidates.prefix(12)) { c in
-                            let caption = c.reasons.first.map(Format.reason) ?? Format.kindAndYear(c.kind, c.year)
+                        ForEach(shown(tonight)) { c in
+                            let caption = Format.why(c)
                             Button { model.openTitle = c.titleId } label: {
                                 VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
                                     CoverArt(path: c.poster, aspect: 2 / 3, icon: c.kind == .series ? .stack : .video, slot: nil)
+                                        .overlay(alignment: .bottomLeading) { CoverScores(scores: c.scores ?? []) }
                                         .frame(width: ShelfTile.cover)
                                         .padding(.bottom, SymairaSpacing.xSmall)
                                     Text(c.name).symairaText(.bodyEmphasized).foregroundStyle(SymairaTokens.ink).lineLimit(large ? nil : 1)
@@ -756,7 +785,6 @@ struct TonightSection: View {
             }
             .topoProtectedUnlessLoaded(state)
         }
-        .task(id: Key(chosen: selection, token: model.reloadToken)) { await load() }
     }
 
     /// Nobody picked yet: the active profile.
@@ -847,8 +875,15 @@ extension Format {
         }
     }
 
+    /// The line under a suggested title: the reason that tells it from its neighbours. New or
+    /// unseen is every one of them, so there kind and year say more.
+    static func why(_ candidate: TonightCandidate) -> String {
+        candidate.reasons.first { !["new", "unseen"].contains($0.code) }.map(reason) ?? kindAndYear(candidate.kind, candidate.year)
+    }
+
     static func reason(_ reason: TonightReason) -> String {
         switch reason.code {
+        case "history": reason.genre ?? L("Based on your history")
         case "watchlist": String(format: L("On the watchlist of %@"), (reason.profiles ?? []).joined(separator: ", "))
         case "stars": String(format: L("Rated %@ of 5"), (reason.value ?? 0).formatted(.number.precision(.fractionLength(1))))
         case "new": L("New in the library")
