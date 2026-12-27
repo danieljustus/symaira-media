@@ -1087,6 +1087,17 @@ async fn me(
                 .has(symmedia_domain::permissions::Permission::RequestAutoMovie)
             && crate::watch_now::available(&state)
     );
+    // The same for single episodes; older servers know films only.
+    payload["watch_now_episodes"] = json!(
+        caller.agent_key.is_none()
+            && caller
+                .effective
+                .has(symmedia_domain::permissions::Permission::RequestSeries)
+            && caller
+                .effective
+                .has(symmedia_domain::permissions::Permission::RequestAutoSeries)
+            && crate::watch_now::available(&state)
+    );
     // The searches know the sort orders and filters (#58, #60); older servers ignore them, so the
     // apps offer them only then.
     payload["search_filters"] = json!(true);

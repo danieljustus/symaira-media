@@ -256,6 +256,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0064_play_sound.sql",
         include_str!("../migrations/0064_play_sound.sql"),
     ),
+    (
+        "0065_watch_wished.sql",
+        include_str!("../migrations/0065_watch_wished.sql"),
+    ),
 ];
 
 pub const DATABASE_FILE: &str = "symmedia.db";

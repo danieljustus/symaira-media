@@ -196,7 +196,8 @@ fn kind_str(kind: RequestKind) -> &'static str {
 
 const WANTED_COLUMNS: &str = "w.id, w.kind, w.name, w.year, w.wikidata_id, w.tvmaze_id, w.state,
     a.name, w.title_id, w.created_at, w.format, w.authors, w.scope, w.last_search_at,
-    w.last_search_candidates, w.last_search_accepted, w.watch_now, w.quality_rule";
+    w.last_search_candidates, w.last_search_accepted, w.watch_now AND NOT w.watch_keep,
+    w.quality_rule";
 
 fn wanted_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Wanted> {
     Ok(Wanted {
@@ -469,23 +470,51 @@ impl Store {
         if let Some(conflict) = self.wish_conflict(title)? {
             return Ok(Err(conflict));
         }
-        let payload = serde_json::to_value(title)?;
-        let command = self.propose("wanted", &payload, note, account_id, agent_key)?;
+        let command = self.propose_wish(title, note, account_id, agent_key)?;
         let wanted = if auto {
-            let id = self.insert_wanted(title, Some(account_id), command)?;
-            self.transition(
-                command,
-                "proposed",
-                "executed",
-                account_id,
-                Some(&json!({ "wanted_id": id, "auto": true })),
-            )?;
-            Some(id)
+            Some(self.approve_own_wish(title, account_id, command)?)
         } else {
             None
         };
         tx.commit()?;
         Ok(Ok((command, wanted)))
+    }
+
+    fn propose_wish(
+        &self,
+        title: &WishTitle,
+        note: &str,
+        account_id: i64,
+        agent_key: Option<i64>,
+    ) -> Result<i64, StoreError> {
+        let payload = serde_json::to_value(title)?;
+        self.propose("wanted", &payload, note, account_id, agent_key)
+    }
+
+    fn approve_own_wish(
+        &self,
+        title: &WishTitle,
+        account_id: i64,
+        command: i64,
+    ) -> Result<i64, StoreError> {
+        let id = self.insert_wanted(title, Some(account_id), command)?;
+        let result = json!({ "wanted_id": id, "auto": true });
+        self.transition(command, "proposed", "executed", account_id, Some(&result))?;
+        Ok(id)
+    }
+
+    /// Records a wish beside one that covers it too, approved by its author: an episode watched
+    /// now of a series that is wished as a whole. Returns the wanted id.
+    pub(crate) fn create_wish_beside(
+        &self,
+        title: &WishTitle,
+        account_id: i64,
+    ) -> Result<i64, StoreError> {
+        let tx = self.conn().unchecked_transaction()?;
+        let command = self.propose_wish(title, "", account_id, None)?;
+        let id = self.approve_own_wish(title, account_id, command)?;
+        tx.commit()?;
+        Ok(id)
     }
 
     /// Approves an open request: creates the wanted row, or fails it if the title arrived or
@@ -632,7 +661,8 @@ impl Store {
                      ELSE active.state END,
                 CASE WHEN active.updated_at >= unixepoch() - 30 AND NOT active.paused
                      THEN active.eta_seconds END,
-                coalesce(w.watch_now AND w.state IN ('monitored', 'downloading'), 0),
+                coalesce(w.watch_now AND NOT w.watch_keep
+                         AND w.state IN ('monitored', 'downloading'), 0),
                 coalesce(w.quality_rule, 0)
              FROM command c LEFT JOIN account a ON a.id = c.account_id
              LEFT JOIN account d ON d.id = c.decided_by
@@ -1899,6 +1929,37 @@ pub(crate) mod tests {
         }
     }
 
+    /// The built-in engine, a news server and a Usenet indexer, all out of reach.
+    fn can_watch_now(state: &AppState) {
+        state
+            .with_store(|s| {
+                s.save_usenet_server(
+                    None,
+                    &crate::usenet::ServerInput {
+                        name: "Haupt".into(),
+                        host: "127.0.0.1".into(),
+                        port: Some(9),
+                        tls: false,
+                        username: None,
+                        password: None,
+                        connections: 1,
+                        priority: 0,
+                        enabled: true,
+                    },
+                )
+                .unwrap()
+                .unwrap();
+                s.conn().execute_batch(
+                    "INSERT INTO download_client (name, kind, url, created_at, options)
+                         VALUES ('Eingebaut', 'usenet', '', 0, '{}');
+                     INSERT INTO indexer (name, protocol, url, created_at)
+                         VALUES ('Test', 'newznab', 'http://127.0.0.1:9', 0);",
+                )
+            })
+            .unwrap()
+            .unwrap();
+    }
+
     /// D108: "Jetzt schauen" needs the built-in engine, a news server and a Usenet indexer;
     /// it makes an auto wish marked `watch_now`, searches at once and a second press follows
     /// the same wish. Its page follows it.
@@ -1927,33 +1988,7 @@ pub(crate) mod tests {
         let (status, body) = press().await;
         assert_eq!(status, StatusCode::CONFLICT, "{body}");
         assert_eq!(body["error"]["code"], json!("watch_now_unavailable"));
-        state
-            .with_store(|s| {
-                s.save_usenet_server(
-                    None,
-                    &crate::usenet::ServerInput {
-                        name: "Haupt".into(),
-                        host: "127.0.0.1".into(),
-                        port: Some(9),
-                        tls: false,
-                        username: None,
-                        password: None,
-                        connections: 1,
-                        priority: 0,
-                        enabled: true,
-                    },
-                )
-                .unwrap()
-                .unwrap();
-                s.conn().execute_batch(
-                    "INSERT INTO download_client (name, kind, url, created_at, options)
-                         VALUES ('Eingebaut', 'usenet', '', 0, '{}');
-                     INSERT INTO indexer (name, protocol, url, created_at)
-                         VALUES ('Test', 'newznab', 'http://127.0.0.1:9', 0);",
-                )
-            })
-            .unwrap()
-            .unwrap();
+        can_watch_now(&state);
         let (status, body) = press().await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
         assert_eq!(body["state"], json!("searching"));
@@ -2048,13 +2083,124 @@ pub(crate) mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::CREATED);
-        let (status, _) = episode(json!({"tvmaze_id": 42, "season": 2, "episode": 1})).await;
-        assert_eq!(status, StatusCode::CONFLICT);
+        let (status, body) = episode(json!({"tvmaze_id": 42, "season": 2, "episode": 1})).await;
+        assert_eq!((status, &body["kept"]), (StatusCode::CREATED, &json!(true)));
         let (_, markup) = page(&app, "/discover?series=42", Some(&owner)).await;
         assert!(
             markup.contains("data-api=\"/api/v1/watch-now\""),
             "{markup}"
         );
+    }
+
+    /// What is wished already is watched now, too, and stays: a film through its wish, an episode
+    /// of a series wished as a whole through one beside it. When nothing plays, or it does, the
+    /// wish is an ordinary one again.
+    #[tokio::test]
+    async fn what_is_wished_already_is_watched_and_stays() {
+        use crate::server::testing::*;
+        let (_dir, state) = state();
+        let state = state.with_metadata(std::sync::Arc::new(FakeSource));
+        crate::jobs::hold(&state);
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        can_watch_now(&state);
+        let call = |method: &'static str, uri: String, body: Value| {
+            let (app, owner) = (app.clone(), owner.clone());
+            async move { send(&app, request(method, &uri, Some(&owner), body)).await }
+        };
+        let row = |id: i64| {
+            let sql = "SELECT state, watch_now, watch_keep, scope,
+                           (SELECT count(*) FROM job WHERE key = 'search:' || wanted.id
+                            AND state = 'pending')
+                       FROM wanted WHERE id = ?1";
+            type Row = (String, bool, bool, Option<String>, i64);
+            let read = |r: &rusqlite::Row<'_>| -> rusqlite::Result<Row> {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            };
+            let row = state.with_store(|s| s.conn().query_row(sql, [id], read));
+            row.unwrap().unwrap()
+        };
+        let searched = |id: i64| {
+            let sql = "UPDATE job SET state = 'done' WHERE key = 'search:' || ?1";
+            state
+                .with_store(|s| s.conn().execute(sql, [id]))
+                .unwrap()
+                .unwrap();
+            let sql = "UPDATE wanted SET last_search_at = created_at WHERE id = ?1";
+            state
+                .with_store(|s| s.conn().execute(sql, [id]))
+                .unwrap()
+                .unwrap();
+        };
+
+        let film = json!({"kind": "movie", "wikidata_id": "Q7"});
+        let (status, body) = call("POST", "/api/v1/wanted".into(), film).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let wish = 1;
+        searched(wish);
+        let watch = json!({"wikidata_id": "Q7"});
+        let (status, body) = call("POST", "/api/v1/watch-now".into(), watch.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["wanted_id"], json!(wish));
+        assert_eq!(
+            (&body["state"], &body["kept"]),
+            (&json!("searching"), &json!(true))
+        );
+        assert_eq!(row(wish), ("monitored".into(), true, true, None, 1));
+        // Pressed again it is only followed; it cannot be removed, and its page offers nothing.
+        let (_, again) = call("POST", "/api/v1/watch-now".into(), watch).await;
+        assert_eq!(again["wanted_id"], json!(wish));
+        assert_eq!(row(wish).4, 1);
+        let uri = format!("/api/v1/watch-now/{wish}");
+        let (status, body) = call("DELETE", uri.clone(), json!(null)).await;
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (StatusCode::CONFLICT, &json!("watch_now_kept"))
+        );
+        let (_, body) = call("GET", "/api/v1/requests".into(), json!(null)).await;
+        assert_eq!(body["requests"][0]["watch_now"], json!(false));
+        // Nothing plays.
+        searched(wish);
+        assert!(crate::watch_now::settle(&state, wish) && !crate::watch_now::settle(&state, wish));
+        assert_eq!(row(wish), ("monitored".into(), false, false, None, 0));
+        let (_, body) = call("GET", uri, json!(null)).await;
+        assert_eq!(
+            (&body["state"], &body["kept"]),
+            (&json!("not_found"), &json!(true))
+        );
+
+        let series = json!({"kind": "series", "tvmaze_id": 42});
+        let (status, body) = call("POST", "/api/v1/wanted".into(), series).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let episode = json!({"tvmaze_id": 42, "season": 1, "episode": 2});
+        let (status, body) = call("POST", "/api/v1/watch-now".into(), episode.clone()).await;
+        assert_eq!(
+            (status, &body["kept"]),
+            (StatusCode::CREATED, &json!(true)),
+            "{body}"
+        );
+        let beside = body["wanted_id"].as_i64().unwrap();
+        let (_, on, stays, scope, searches) = row(beside);
+        assert!(on && stays && scope.unwrap().contains(r#""episode":2"#));
+        assert_eq!((beside > 2, searches), (true, 1));
+        assert_eq!(row(2).0, "monitored", "the series is wished as before");
+        let (_, again) = call("POST", "/api/v1/watch-now".into(), episode).await;
+        assert_eq!(again["wanted_id"], json!(beside));
+        let (_, me) = call("GET", "/api/v1/me".into(), json!(null)).await;
+        assert_eq!(
+            (&me["watch_now"], &me["watch_now_episodes"]),
+            (&json!(true), &json!(true))
+        );
+
+        // An unkept one that nobody watched goes after a day, one that stays becomes ordinary.
+        let sql = "UPDATE wanted SET created_at = 0";
+        state
+            .with_store(|s| s.conn().execute(sql, []))
+            .unwrap()
+            .unwrap();
+        crate::watch_now::expire(&state);
+        let (now, on, stays, ..) = row(beside);
+        assert_eq!((now.as_str(), on, stays), ("monitored", false, false));
     }
 
     #[tokio::test]

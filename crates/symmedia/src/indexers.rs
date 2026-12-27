@@ -827,6 +827,17 @@ impl Store {
         Ok(settled)
     }
 
+    /// The episodes of a series that wishes of their own fetch right now, except wish `but`.
+    fn episodes_coming(&self, tvmaze: i64, but: i64) -> Result<Vec<(u32, u32)>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT json_extract(scope, '$.season'), json_extract(scope, '$.episode') FROM wanted
+             WHERE tvmaze_id = ?1 AND id <> ?2 AND state = 'downloading' AND replacement IS NULL
+               AND json_extract(scope, '$.episode') IS NOT NULL",
+        )?;
+        let rows = stmt.query_map(params![tvmaze, but], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Every known episode of a series as (season, number), and those that have a file.
     pub(crate) fn series_episodes_held(&self, tvmaze: i64) -> Result<EpisodesHeld, StoreError> {
         let mut stmt = self.conn().prepare(
@@ -1125,6 +1136,19 @@ fn decide_and_record(
         ),
         _ => None,
     };
+    // Somebody watches these now: another wish of the series is fetching them.
+    let coming = match wish.tvmaze {
+        Some(tvmaze) if wish.series && wish.replacement.is_none() => state
+            .with_store(|s| s.episodes_coming(tvmaze, wish.id))
+            .map_err(|e| e.message().to_owned())?
+            .map_err(|e| e.to_string())?,
+        _ => Vec::new(),
+    };
+    let comes = |name: &str| {
+        let r = release::parse(name);
+        let there = |season| r.episodes.iter().all(|&e| coming.contains(&(season, e)));
+        !r.episodes.is_empty() && r.season.is_some_and(there)
+    };
     let mut meta: HashMap<(String, String), std::collections::VecDeque<ReleaseMeta>> =
         HashMap::new();
     let candidates: Vec<Candidate> = found
@@ -1134,6 +1158,7 @@ fn decide_and_record(
             held.as_ref()
                 .is_none_or(|h| h.fills_gap(&release::parse(&c.name)))
         })
+        .filter(|(c, _)| coming.is_empty() || !comes(&c.name))
         .map(|(c, m)| {
             meta.entry((c.indexer.clone(), c.name.clone()))
                 .or_default()
@@ -2908,21 +2933,33 @@ mod tests {
             ).unwrap();
             s.save_indexer(None, &input("Series", "http://series.test", None, None)).unwrap().unwrap();
         }).unwrap();
-        search_wanted(&state, 1).unwrap();
-        let mut names: Vec<String> = state
-            .with_store(|s| s.decisions(1).unwrap())
-            .unwrap()
-            .into_iter()
-            .map(|d| d.name)
-            .collect();
-        names.sort();
+        let names = || {
+            search_wanted(&state, 1).unwrap();
+            let decisions = state.with_store(|s| s.decisions(1).unwrap()).unwrap();
+            let mut names: Vec<String> = decisions.into_iter().map(|d| d.name).collect();
+            names.sort();
+            names
+        };
         assert_eq!(
-            names,
+            names(),
             [
                 "Serie.42.S01E02.German.1080p.WEB.h264-SYMTEST",
                 "Serie.42.S02E02.German.1080p.WEB.h264-SYMTEST",
             ]
         );
+        // Nor one that a wish of its own fetches right now for somebody who watches.
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    r#"DELETE FROM release_decision;
+                       INSERT INTO wanted (kind, name, tvmaze_id, state, scope, created_at, updated_at)
+                       VALUES ('series', 'Serie 42', 42, 'downloading',
+                               '{"season":2,"episode":2,"episodes":[2]}', 0, 0);"#,
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(names(), ["Serie.42.S01E02.German.1080p.WEB.h264-SYMTEST"]);
         let wish_state: String = state
             .with_store(|s| {
                 s.conn()

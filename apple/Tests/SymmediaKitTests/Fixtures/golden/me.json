@@ -44,6 +44,7 @@
     "schema_version": 1,
     "search_filters": true,
     "watch_now": false,
+    "watch_now_episodes": false,
     "watched_marks": true
   },
   "method": "GET",

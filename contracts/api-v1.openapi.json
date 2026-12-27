@@ -699,6 +699,9 @@
           "watch_now": {
             "type": "boolean"
           },
+          "watch_now_episodes": {
+            "type": "boolean"
+          },
           "watched_marks": {
             "type": "boolean"
           }
@@ -712,6 +715,7 @@
           "schema_version",
           "search_filters",
           "watch_now",
+          "watch_now_episodes",
           "watched_marks"
         ],
         "type": "object"

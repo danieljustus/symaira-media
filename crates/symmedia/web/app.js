@@ -224,7 +224,7 @@ async function followWatchNow(card) {
         return;
       }
     }
-    await new Promise(resolve => setTimeout(resolve, 2000));
+    await new Promise(resolve => setTimeout(resolve, 500));
   }
 }
 const watchNowCard = document.querySelector("[data-watch-now]");

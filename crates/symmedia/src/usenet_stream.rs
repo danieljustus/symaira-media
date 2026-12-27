@@ -796,6 +796,7 @@ pub fn start(state: &AppState, download_id: i64, wanted: i64) {
                     let _ = log.info(format!(
                         "download {id}: playable while downloading (file {file})"
                     ));
+                    crate::watch_now::settle(&state, wanted);
                 }
                 Ok(None) => {}
                 Err(e) => {

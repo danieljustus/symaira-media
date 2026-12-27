@@ -245,6 +245,12 @@ pub fn wake(state: &AppState) {
     jobs.notify.notify_one();
 }
 
+/// Keeps the runner from starting: the jobs stay as they are queued.
+#[cfg(test)]
+pub(crate) fn hold(state: &AppState) {
+    let _ = state.jobs().started.set(());
+}
+
 async fn run(state: AppState) {
     let permits = Arc::new(Semaphore::new(WORKERS));
     loop {
@@ -312,7 +318,12 @@ async fn execute(state: &AppState, job: &Job) -> Result<Value, String> {
                     Ok(report) => {
                         // Hand the choice over; a failed handover leaves the decision for
                         // the next search and shows in the result.
-                        let handed = crate::downloads::send_chosen(&worker, wanted_id, &report.run_id);
+                        let send = || crate::downloads::send_chosen(&worker, wanted_id, &report.run_id);
+                        let mut handed = send();
+                        // Nothing to watch right away: a wish that stays takes what any wish takes.
+                        if !matches!(handed, Ok(Some(_))) && crate::watch_now::settle(&worker, wanted_id) {
+                            handed = send();
+                        }
                         // A replacement the server asked for does not wait on the list.
                         crate::upgrades::settle(&worker, wanted_id);
                         Ok(json!({ "search": report, "download": handed.as_ref().ok(), "handover_error": handed.err() }))
