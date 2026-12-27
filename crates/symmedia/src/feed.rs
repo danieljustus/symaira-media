@@ -24,8 +24,8 @@ use crate::keyframes::{
 /// find its footing (TrueHD), the encoder warms up on two packets (0.17 s of FLAC), and the sound
 /// of a picture may lie before it in the file (0.22 s at most so far).
 const EARLY: f64 = 0.6;
-/// mkvmerge ends clusters at 1.5 MB; larger ones cost a second look.
-const CLUSTER_SIZE: u64 = 1_750_000;
+/// mkvmerge ends clusters at 1.5 MB, ffmpeg at 5 MB: a film's first one tells which it is.
+const CLUSTER_SIZE: std::ops::RangeInclusive<u64> = 1_750_000..=6_000_000;
 /// More than this is not searched for clusters, the film is read from the segment before.
 const MOST: u64 = 32 << 20;
 /// Largest head that is taken; real ones have a few KB.
@@ -37,6 +37,8 @@ pub(crate) struct Head {
     bytes: Vec<u8>,
     /// Where the first cluster begins.
     clusters: u64,
+    /// Bytes a cluster of this film has at most, as far as the first one tells.
+    cluster: u64,
     /// Nanoseconds in one unit of its times.
     scale: u64,
 }
@@ -52,13 +54,13 @@ impl Head {
         r.seek(0)?;
         let (segment, end) = r.segment()?;
         let (mut parts, mut scale) = (vec![(0, ebml)], 1_000_000);
-        let (mut next, mut clusters) = (segment, None);
+        let (mut next, mut first) = (segment, None);
         r.children(end, |r, id, size, start| {
             let element = next;
             next = start.saturating_add(size);
             match id {
                 CLUSTER => {
-                    clusters = Some(element);
+                    first = Some((element, size));
                     return Ok(false);
                 }
                 INFO => {
@@ -75,7 +77,7 @@ impl Head {
             }
             Ok(true)
         })?;
-        let clusters = clusters.ok_or_else(|| invalid("no clusters"))?;
+        let (clusters, size) = first.ok_or_else(|| invalid("no clusters"))?;
         if parts.len() < 3 || parts.iter().any(|(from, to)| to - from > MAX_HEAD) {
             return Err(invalid("no usable head"));
         }
@@ -89,9 +91,11 @@ impl Head {
                 bytes.extend([0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
             }
         }
+        let (least, most) = CLUSTER_SIZE.into_inner();
         Ok(Self {
             bytes,
             clusters,
+            cluster: size.saturating_add(size / 8).clamp(least, most),
             scale,
         })
     }
@@ -107,12 +111,16 @@ impl Head {
         let span = at.pos.checked_sub(before.pos);
         let span = span.ok_or_else(|| invalid("index out of order"))?;
         let early = span as f64 / (at.time - before.time).max(0.1) * EARLY;
-        let near = early as u64 + CLUSTER_SIZE;
+        let near = early as u64 + self.cluster;
+        let mut bytes = Vec::new();
         for wanted in [near, 3 * near] {
             let back = wanted.min(span).min(MOST);
             film.seek(SeekFrom::Start(at.pos - back))?;
-            let mut bytes = Vec::with_capacity(back as usize);
-            film.by_ref().take(back).read_to_end(&mut bytes)?;
+            let mut more = Vec::with_capacity(back as usize);
+            let missing = back - bytes.len() as u64;
+            film.by_ref().take(missing).read_to_end(&mut more)?;
+            more.append(&mut bytes);
+            bytes = more;
             let clusters = clusters(&bytes, self.scale);
             let early = clusters.iter().rev().find(|c| c.time <= at.time - EARLY);
             if let Some(first) = early {
@@ -262,9 +270,10 @@ mod tests {
         let film: Vec<Vec<u8>> = (0..20).map(|i| made(10_000 + i * 200)).collect();
         let size = film[0].len();
         let whole = film.concat();
-        let head = Head {
+        let mut head = Head {
             bytes: Vec::new(),
             clusters: 0,
+            cluster: 100,
             scale: 1_000_000,
         };
         let place = |i: usize| SeekPoint {
@@ -276,11 +285,16 @@ mod tests {
             head.start(&mut film, place(before), place(at)).unwrap()
         };
         // 0.6 s are three clusters.
-        assert_eq!(start(0, 15), (12 * size as u64, film[12..15].concat()));
+        let found = (12 * size as u64, film[12..15].concat());
+        assert_eq!(start(0, 15), found);
         // In the middle of a cluster: the first whole one counts.
         assert_eq!(clusters(&whole[size + 3..], 1_000_000).len(), 18);
         assert!(clusters(&whole[..size - 1], 1_000_000).is_empty());
         // None is early enough: from the listed picture on.
         assert_eq!(start(14, 15), (14 * size as u64, Vec::new()));
+        // Clusters larger than expected take a second look.
+        head.cluster = 1;
+        let mut whole = Cursor::new(&whole);
+        assert_eq!(head.start(&mut whole, place(0), place(15)).unwrap(), found);
     }
 }
