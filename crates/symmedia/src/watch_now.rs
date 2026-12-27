@@ -287,6 +287,8 @@ pub(crate) async fn create(
             "watching now needs the built-in Usenet engine, a news server and a Usenet indexer",
         ));
     }
+    // The news server connections open while the indexers are asked.
+    crate::usenet_engine::warm(&state);
     let mut title = crate::wanted::lookup(
         &state,
         kind,

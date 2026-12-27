@@ -676,22 +676,34 @@ pub fn start(state: &AppState, download_id: i64, wanted: i64) {
         });
 }
 
+/// The window of a watched job follows the film's data rate.
+fn set_window(state: &AppState, job: i64, size: u64, duration: Option<f64>) {
+    if let Some(duration) = duration.filter(|d| *d > 0.0) {
+        usenet_engine::set_window(state, job, size as f64 / duration);
+    }
+}
+
 /// Builds the film, probes it, checks it like the import would and records the provisional
 /// row. `Ok(None)` when the download already has one.
 fn prepare(state: &AppState, download_id: i64, wanted_id: i64) -> Result<Option<i64>, Unplayable> {
-    let existing: Option<i64> = state
+    type Existing = (i64, Option<f64>);
+    let existing: Option<Existing> = state
         .with_store(|s| {
             s.conn()
                 .query_row(
-                    "SELECT id FROM media_file WHERE stream_download_id = ?1",
+                    "SELECT size, duration FROM media_file WHERE stream_download_id = ?1",
                     [download_id],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
         })
         .map_err(|e| e.message().to_owned())?
         .map_err(|e| e.to_string())?;
-    if existing.is_some() {
+    if let Some((size, duration)) = existing {
+        // Prepared before a restart: only the engine has forgotten the film's data rate.
+        if let Some(job) = job_of(state, download_id) {
+            set_window(state, job, size.max(0) as u64, duration);
+        }
         return Ok(None);
     }
     let hub = state.streams();
@@ -716,6 +728,7 @@ fn prepare(state: &AppState, download_id: i64, wanted_id: i64) -> Result<Option<
         ProbeError::Spawn(_) => Unplayable::from(e.to_string()),
         _ => Unplayable::release(e),
     })?;
+    set_window(state, job, source.size, probe.duration);
     // HLS needs the seek points; reading them through the cursor fetches only their articles.
     let points = seek_points(state, &source)
         .map_err(|e| Unplayable::release(format!("no seek index: {e}")))?;
@@ -1451,6 +1464,108 @@ mod tests {
             .enumerate()
             .map(|(i, v)| (format!("film.part{}.rar", i + 1), v))
             .collect()
+    }
+
+    /// Measures play-while-downloading against a news server with 30 ms round trip and 40
+    /// connections: `U_BENCH_DIR/{plain,encrypted}` each hold the volumes of one film (the
+    /// encrypted set with password `geheim123`). Not part of the suite; run it in release:
+    /// `cargo test --release -p symmedia --lib bench_play -- --ignored --nocapture`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "measurement: needs U_BENCH_DIR"]
+    async fn bench_play_while_downloading() {
+        let base = PathBuf::from(std::env::var("U_BENCH_DIR").expect("U_BENCH_DIR"));
+        crate::nntp::testing::ON_TIME.store(true, std::sync::atomic::Ordering::Relaxed);
+        for (set, suffix, warm) in [
+            ("plain", "", false),
+            ("encrypted", "{{geheim123}}", false),
+            ("plain", "", true),
+        ] {
+            let mut names: Vec<String> = std::fs::read_dir(base.join(set))
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            let files: Files = names
+                .iter()
+                .map(|n| (n.clone(), std::fs::read(base.join(set).join(n)).unwrap()))
+                .collect();
+            let (articles, nzb) = post_files("b", &files, 500_000);
+            let count = articles.len();
+            let setup = "INSERT INTO title (id, kind, name, year, wikidata_id, created_at, updated_at)
+                    VALUES (1, 'movie', 'Film', 2020, 'Q1', 0, 0);
+                INSERT INTO wanted (id, kind, name, year, wikidata_id, state, title_id, watch_now, created_at, updated_at)
+                    VALUES (1, 'movie', 'Film', 2020, 'Q1', 'downloading', 1, 1, unixepoch(), 0);
+                UPDATE usenet_server SET connections = 40;";
+            let env = library(articles, Duration::from_millis(30), "movie", setup, None).await;
+            let name = format!("Film.2020.German.720p.WEB{suffix}");
+            let state = env.state.clone();
+            let (to_row, size, to_read, read) = tokio::task::spawn_blocking(move || {
+                let client = state
+                    .with_store(|s| s.download_clients())
+                    .unwrap()
+                    .unwrap()
+                    .remove(0);
+                // "Jetzt schauen" was pressed a second ago (the indexers are asked meanwhile).
+                if warm {
+                    crate::usenet_engine::warm(&state);
+                    crate::nntp::testing::wait(Duration::from_secs(1));
+                }
+                let start = Instant::now();
+                let job = crate::usenet_engine::add(&state, &client, &name, &nzb).unwrap();
+                state
+                    .with_store(|s| {
+                        s.conn().execute(
+                            "INSERT INTO download (id, wanted_id, client_id, client_ref, name, protocol, state, created_at, updated_at)
+                             VALUES (1, 1, 1, ?1, ?2, 'usenet', 'downloading', 0, 0)",
+                            params![job, name],
+                        )
+                    })
+                    .unwrap()
+                    .unwrap();
+                crate::watch_now::started(&state, 1, &job, 1);
+                loop {
+                    let ready: i64 = state
+                        .with_store(|s| {
+                            s.conn().query_row(
+                                "SELECT COUNT(*) FROM media_file WHERE stream_download_id = 1",
+                                [],
+                                |r| r.get(0),
+                            )
+                        })
+                        .unwrap()
+                        .unwrap();
+                    if ready == 1 {
+                        break;
+                    }
+                    assert!(start.elapsed() < Duration::from_secs(120), "no row");
+                    crate::nntp::testing::wait(Duration::from_millis(5));
+                }
+                let to_row = start.elapsed();
+                let url = state.streams().url(&state, 1).unwrap();
+                let start = Instant::now();
+                let mut body = ureq::get(&url).call().unwrap().into_body().into_reader();
+                let mut block = vec![0u8; 1 << 16];
+                let mut size = 0u64;
+                loop {
+                    let n = body.read(&mut block).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    size += n as u64;
+                }
+                let read = start.elapsed();
+                crate::usenet_engine::shutdown(&state);
+                (to_row, size, read, size as f64 / 1e6 / read.as_secs_f64())
+            })
+            .await
+            .unwrap();
+            println!(
+                "BENCH {set} warm={warm}: {} volumes, {count} articles, row after {} ms, {size} bytes read in {} ms = {read:.1} MB/s",
+                names.len(),
+                to_row.as_millis(),
+                to_read.as_millis(),
+            );
+        }
     }
 
     /// D99 for series: a release of exactly one episode plays while it downloads. Its row

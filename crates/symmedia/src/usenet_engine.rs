@@ -18,7 +18,7 @@
 //! Plain threads, not tokio: NNTP is blocking and the engine also runs in contract tests
 //! without a runtime.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
@@ -45,6 +45,11 @@ const MAX_ATTEMPTS: u8 = 3;
 /// Articles an on-demand job fetches after the one a reader waits for (D108); about a minute
 /// of a typical film, so playback does not stall at every article.
 const AHEAD: usize = 96;
+/// Once the film is probed the window holds this much of it, at most [`WINDOW_MAX`] bytes.
+const WINDOW_SECS: f64 = 90.0;
+const WINDOW_MAX: u64 = 1 << 30;
+/// How long "watch now" keeps connections open before there is anything to fetch.
+const WARM: Duration = Duration::from_secs(60);
 /// Articles spread over the release an on-demand job asks for early, to learn whether the
 /// servers have it; with more than one in [`SAMPLE_LOSS`] missing everywhere it gives up.
 const SAMPLES: usize = 16;
@@ -108,6 +113,19 @@ struct Job {
     focus: Option<usize>,
     /// Watch now (D108): only the first article of each file and the window after the focus.
     on_demand: bool,
+    /// Articles the window holds.
+    ahead: usize,
+    /// First article of each file, and the [`SAMPLES`], in order.
+    heads: Vec<usize>,
+    samples: Vec<usize>,
+    /// Waiting articles some server has not got.
+    retried: BTreeSet<usize>,
+    /// Scan positions, so that a claim does not walk the whole job: no head before `next_head`,
+    /// no article before `next` and none in `window` waits untried; none before `open` is open.
+    next_head: usize,
+    next: usize,
+    window: std::ops::Range<usize>,
+    open: usize,
 }
 
 impl Job {
@@ -147,21 +165,160 @@ impl Job {
             })
             .collect();
         let n = pool.len().min(SAMPLES);
-        for k in 0..n {
-            self.segs[pool[(2 * k + 1) * pool.len() / (2 * n)]].sample = true;
+        self.samples = (0..n)
+            .map(|k| pool[(2 * k + 1) * pool.len() / (2 * n)])
+            .collect();
+        for &i in &self.samples {
+            self.segs[i].sample = true;
         }
     }
 
     /// Whether so many samples are on no server that the release is not worth waiting for.
     fn samples_missing(&self) -> bool {
-        let samples = || self.segs.iter().filter(|s| s.sample);
-        samples().filter(|s| s.state == SegState::Failed).count() * SAMPLE_LOSS > samples().count()
+        let failed = self
+            .samples
+            .iter()
+            .filter(|&&i| self.segs[i].state == SegState::Failed)
+            .count();
+        failed * SAMPLE_LOSS > self.samples.len()
     }
 
-    fn open_segments(&self) -> bool {
-        self.segs
-            .iter()
-            .any(|s| matches!(s.state, SegState::Pending | SegState::InFlight))
+    fn open_segments(&mut self) -> bool {
+        while self
+            .segs
+            .get(self.open)
+            .is_some_and(|s| !matches!(s.state, SegState::Pending | SegState::InFlight))
+        {
+            self.open += 1;
+        }
+        self.open < self.segs.len()
+    }
+
+    /// Whether article `i` waits and no server has refused it yet: the matter of the first
+    /// server, whoever that is.
+    fn untried(&self, i: usize) -> bool {
+        let s = &self.segs[i];
+        s.state == SegState::Pending && s.tried.is_empty()
+    }
+
+    /// Article `i` waits again: the scan positions go back to it.
+    fn waits(&mut self, i: usize) {
+        self.open = self.open.min(i);
+        if !self.segs[i].tried.is_empty() {
+            self.retried.insert(i);
+            return;
+        }
+        self.next = self.next.min(i);
+        if self.window.contains(&i) {
+            self.window.end = i;
+        }
+        if self.segs[i].head
+            && let Ok(at) = self.heads.binary_search(&i)
+        {
+            self.next_head = self.next_head.min(at);
+        }
+    }
+
+    /// The first untried article from `from` on, within the window.
+    fn untried_ahead(&mut self, from: usize, end: usize) -> Option<usize> {
+        if from < self.window.start || from > self.window.end {
+            self.window = from..from;
+        }
+        let mut at = self.window.end;
+        while at < end && !self.untried(at) {
+            at += 1;
+        }
+        self.window.end = at;
+        // The window may reach back behind `from`; what waits there is not its business.
+        (at < end).then_some(at)
+    }
+
+    /// The article for a server (`eligible` says which of the waiting ones it may take;
+    /// `first`: no server comes before it). A watched job: the article a reader waits for,
+    /// what tells whether the release is there at all, then the window behind the reader.
+    /// Any other: from where a reader waits, the first article of each file, the rest.
+    fn pick(&mut self, first: bool, eligible: impl Fn(&Seg) -> bool) -> Option<usize> {
+        let len = self.segs.len();
+        if self.on_demand
+            && let Some(f) = self
+                .focus
+                .filter(|&f| self.segs.get(f).is_some_and(&eligible))
+        {
+            return Some(f);
+        }
+        let end = |f: usize| {
+            if self.on_demand {
+                f.saturating_add(self.ahead).min(len)
+            } else {
+                len
+            }
+        };
+        let window = self.focus.filter(|&f| f < len).map(|f| (f, end(f)));
+        let ahead_of_reader = |job: &mut Self| {
+            let (from, end) = window?;
+            let fresh = if first {
+                job.untried_ahead(from, end)
+            } else {
+                None
+            };
+            let again = job.retried.range(from..end).copied();
+            fresh
+                .into_iter()
+                .chain(again.filter(|&i| eligible(&job.segs[i])).take(1))
+                .min()
+        };
+        let head = |job: &mut Self| {
+            while job
+                .heads
+                .get(job.next_head)
+                .is_some_and(|&i| !job.untried(i))
+            {
+                job.next_head += 1;
+            }
+            let fresh = job.heads.get(job.next_head).copied().filter(|_| first);
+            let again = job.retried.iter().copied();
+            fresh
+                .into_iter()
+                .chain(
+                    again
+                        .filter(|&i| job.segs[i].head && eligible(&job.segs[i]))
+                        .take(1),
+                )
+                .min()
+        };
+        if self.on_demand {
+            head(self)
+                .or_else(|| {
+                    self.samples
+                        .iter()
+                        .copied()
+                        .find(|&i| eligible(&self.segs[i]))
+                })
+                .or_else(|| ahead_of_reader(self))
+        } else {
+            ahead_of_reader(self).or_else(|| head(self)).or_else(|| {
+                while self.next < len && !self.untried(self.next) {
+                    self.next += 1;
+                }
+                let fresh = (first && self.next < len).then_some(self.next);
+                let again = self.retried.iter().copied();
+                fresh
+                    .into_iter()
+                    .chain(again.filter(|&i| eligible(&self.segs[i])).take(1))
+                    .min()
+            })
+        }
+    }
+
+    /// A reader found article `k` on disk: the window goes with it, one or two articles at a
+    /// time, so only the reader at its front moves it; one left behind, and the first reads of
+    /// each volume's header far ahead, do not.
+    fn slide(&mut self, k: usize) -> bool {
+        let moved = self.focus.is_none_or(|f| k > f && k <= f + 2);
+        if moved {
+            self.focus = Some(k);
+        }
+        moved
     }
 }
 
@@ -177,6 +334,8 @@ struct Inner {
     room: Option<(Instant, Option<u64>)>,
     /// The last claim left work undone for want of space: workers wait instead of ending.
     held_for_space: bool,
+    /// When "watch now" last asked for open connections.
+    warm: Option<Instant>,
 }
 
 impl Inner {
@@ -226,32 +385,7 @@ impl Inner {
                 self.held_for_space = true;
                 continue;
             }
-            let window = |f: usize| {
-                let end = if job.on_demand {
-                    (f + AHEAD).min(job.segs.len())
-                } else {
-                    job.segs.len()
-                };
-                job.segs.get(f..end)
-            };
-            let ahead_of_reader = || {
-                job.focus
-                    .and_then(|f| window(f)?.iter().position(&eligible).map(|i| i + f))
-            };
-            let head = || job.segs.iter().position(|s| s.head && eligible(s));
-            let pick = if job.on_demand {
-                // The article a reader waits for, what tells whether the release is there
-                // at all, then the window behind the reader.
-                job.focus
-                    .filter(|&f| job.segs.get(f).is_some_and(&eligible))
-                    .or_else(head)
-                    .or_else(|| job.segs.iter().position(|s| s.sample && eligible(s)))
-                    .or_else(ahead_of_reader)
-            } else {
-                ahead_of_reader()
-                    .or_else(head)
-                    .or_else(|| job.segs.iter().position(&eligible))
-            };
+            let pick = job.pick(ahead.is_empty(), eligible);
             if let Some(i) = pick {
                 job.segs[i].state = SegState::InFlight;
                 job.started = true;
@@ -331,10 +465,11 @@ pub fn engine(state: &AppState) -> Arc<Engine> {
             inner
                 .jobs
                 .iter_mut()
-                .filter(|(_, j)| !j.open_segments())
-                .map(|(id, j)| {
-                    j.post = true;
-                    *id
+                .filter_map(|(id, j)| {
+                    (!j.open_segments()).then(|| {
+                        j.post = true;
+                        *id
+                    })
                 })
                 .collect()
         };
@@ -443,11 +578,25 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
         started: !done.is_empty(),
         paused: false,
         on_demand: false,
+        ahead: AHEAD,
+        heads: Vec::new(),
+        samples: Vec::new(),
+        retried: BTreeSet::new(),
+        next_head: 0,
+        next: 0,
+        window: 0..0,
+        open: 0,
         passwords: parsed.passwords,
         looked: false,
         post: false,
         focus: None,
     };
+    job.heads = job
+        .files
+        .iter()
+        .filter(|f| !f.segs.is_empty())
+        .map(|f| f.segs.start)
+        .collect();
     for &(i, begin, len) in done {
         if let Some(s) = usize::try_from(i).ok().and_then(|i| job.segs.get_mut(i)) {
             s.state = SegState::Done;
@@ -525,6 +674,8 @@ fn worker(state: &AppState, engine: &Arc<Engine>, server: &UsenetServer) {
         .unwrap_or_default();
     let mut conn: Option<Conn> = None;
     let mut idle_since = Instant::now();
+    // The request to connect early that this worker has answered.
+    let mut warmed = None;
     loop {
         if engine.stop.load(Ordering::SeqCst) {
             break;
@@ -549,6 +700,14 @@ fn worker(state: &AppState, engine: &Arc<Engine>, server: &UsenetServer) {
             }
             if idle_since.elapsed() > IDLE {
                 break;
+            }
+            let warm = engine.lock().warm;
+            if warm != warmed && warm.is_some_and(|at| at.elapsed() < WARM) {
+                warmed = warm;
+                if conn.is_none() {
+                    conn = open_session(server, &password).ok();
+                    continue;
+                }
             }
             let inner = engine.lock();
             let _ = engine.work.wait_timeout(inner, Duration::from_secs(2));
@@ -756,6 +915,7 @@ fn record(
             return;
         };
         let seg = &mut job.segs[index];
+        let waited = !matches!(outcome, Fetched::Written(..));
         match outcome {
             Fetched::Written(begin, len, size) => {
                 seg.state = SegState::Done;
@@ -793,6 +953,11 @@ fn record(
                 };
             }
             Fetched::Refused(_) => seg.state = SegState::Pending,
+        }
+        if waited && job.segs[index].state == SegState::Pending {
+            job.waits(index);
+        } else {
+            job.retried.remove(&index);
         }
         if job.on_demand && job.segs[index].sample && !job.post && job.samples_missing() {
             unavailable = true;
@@ -974,10 +1139,12 @@ fn release_volumes(job: &mut Job, need: u32) -> Result<(), u32> {
             .map(|(i, _)| *i)
             .collect()
     };
-    for s in &mut job.segs {
+    for i in 0..job.segs.len() {
+        let s = &mut job.segs[i];
         if s.state == SegState::Held && chosen.contains(&s.file) {
             s.state = SegState::Pending;
             job.total += s.bytes;
+            job.waits(i);
         }
     }
     Ok(())
@@ -1319,7 +1486,10 @@ fn gone() -> std::io::Error {
 }
 
 enum Located {
+    /// Before the first article's bytes, between two or after the last: a gap.
     Ready(Span),
+    /// In article `k`, which is on disk or on no server.
+    Read(usize, Span),
     Wait(usize),
 }
 
@@ -1390,8 +1560,8 @@ fn locate(job: &Job, file: usize, offset: u64) -> std::io::Result<Located> {
             continue;
         }
         return Ok(match job.segs[k].state {
-            SegState::Done => Located::Ready(Span::Data(e - offset)),
-            SegState::Failed | SegState::Held => Located::Ready(Span::Gap(e - offset)),
+            SegState::Done => Located::Read(k, Span::Data(e - offset)),
+            SegState::Failed | SegState::Held => Located::Read(k, Span::Gap(e - offset)),
             SegState::Pending | SegState::InFlight => Located::Wait(k),
         });
     }
@@ -1420,6 +1590,18 @@ pub fn wait_span(
         };
         match locate(job, file, offset)? {
             Located::Ready(span) => return Ok(span),
+            Located::Read(k, span) => {
+                if job.on_demand && job.slide(k) {
+                    // Workers end while there is nothing to fetch; the window has moved.
+                    if inner.workers.values().all(|n| *n == 0) {
+                        drop(inner);
+                        spawn_workers(state, &engine);
+                    } else {
+                        engine.work.notify_one();
+                    }
+                }
+                return Ok(span);
+            }
             Located::Wait(k) => {
                 if asked != Some(k) {
                     asked = Some(k);
@@ -1568,6 +1750,33 @@ pub fn set_paused(state: &AppState, job_ref: &str, paused: bool) -> Result<(), S
         spawn_workers(state, &e);
     }
     Ok(())
+}
+
+/// Watch now was pressed: opens the news server connections before there is an NZB.
+pub fn warm(state: &AppState) {
+    let engine = engine(state);
+    engine.lock().warm = Some(Instant::now());
+    spawn_workers(state, &engine);
+}
+
+/// Sizes the window of a watched job by time, now that the film's data rate is known.
+pub fn set_window(state: &AppState, job_id: i64, bytes_per_second: f64) {
+    let engine = engine(state);
+    {
+        let mut inner = engine.lock();
+        let Some(job) = inner.jobs.get_mut(&job_id) else {
+            return;
+        };
+        let article = job.segs.iter().map(|s| s.bytes).sum::<u64>() / job.segs.len().max(1) as u64;
+        let bytes = ((bytes_per_second * WINDOW_SECS) as u64).min(WINDOW_MAX);
+        job.ahead = usize::try_from(bytes / article.max(1))
+            .unwrap_or(usize::MAX)
+            .max(AHEAD);
+        if !job.on_demand {
+            return;
+        }
+    }
+    spawn_workers(state, &engine);
 }
 
 /// Watch now (D108): `true` fetches only what is watched, `false` completes the job.
@@ -2476,6 +2685,100 @@ mod tests {
             );
             shutdown(&state);
         }
+    }
+
+    /// A claim goes on where the last one stopped, also over 100,000 articles, and finds what
+    /// waits again.
+    #[test]
+    fn claims_do_not_walk_the_job_again() {
+        let server = |id, priority| UsenetServer {
+            id,
+            name: format!("s{id}"),
+            host: String::new(),
+            port: 119,
+            tls: false,
+            username: None,
+            connections: 1,
+            priority,
+            enabled: true,
+            last_ok_at: None,
+            last_error: None,
+            has_password: false,
+        };
+        let segments: String = (1..=100_000)
+            .map(|n| format!(r#"<segment bytes="1000" number="{n}">{n}@t</segment>"#))
+            .collect();
+        let nzb = format!(
+            r#"<nzb><file subject="&quot;film.mkv&quot; (1/1)"><groups><group>a</group></groups><segments>{segments}</segments></file></nzb>"#
+        );
+        let mut inner = Inner {
+            servers: vec![server(1, 0), server(2, 10)],
+            ..Inner::default()
+        };
+        inner
+            .jobs
+            .insert(1, load_job("/nowhere", nzb.as_bytes(), &[]).unwrap());
+        let (first, backup) = (server(1, 0), server(2, 10));
+        let start = Instant::now();
+        for want in 0..100_000 {
+            assert_eq!(inner.claim(&first), Some((1, want)));
+        }
+        assert_eq!(inner.claim(&first), None);
+        let took = start.elapsed();
+        // A walk over the job for every claim would be 5 * 10^9 steps here.
+        assert!(took < Duration::from_secs(5), "{took:?}");
+        // The backup only gets what the first server has not got; a refused one comes back.
+        assert_eq!(inner.claim(&backup), None);
+        let job = inner.jobs.get_mut(&1).unwrap();
+        for (i, tried) in [(70_000, vec![1]), (5, vec![]), (40_000, vec![1])] {
+            job.segs[i].state = SegState::Pending;
+            job.segs[i].tried = tried;
+            job.waits(i);
+        }
+        assert_eq!(inner.claim(&backup), Some((1, 40_000)));
+        assert_eq!(inner.claim(&first), Some((1, 5)));
+        assert_eq!(inner.claim(&first), None);
+        assert_eq!(inner.claim(&backup), Some((1, 70_000)));
+    }
+
+    /// A watched job: the window behind the reader is as long as asked, goes with a reader
+    /// that reads what is on disk, and one left behind does not pull it back.
+    #[test]
+    fn the_window_goes_with_the_reader_at_its_front() {
+        let segments: String = (1..=1000)
+            .map(|n| format!(r#"<segment bytes="1000" number="{n}">{n}@t</segment>"#))
+            .collect();
+        let nzb = format!(
+            r#"<nzb><file subject="&quot;film.mkv&quot; (1/1)"><groups><group>a</group></groups><segments>{segments}</segments></file></nzb>"#
+        );
+        let mut job = load_job("/nowhere", nzb.as_bytes(), &[]).unwrap();
+        job.on_demand = true;
+        job.ahead = 10;
+        let claims = |job: &mut Job| {
+            let mut got = Vec::new();
+            while let Some(i) = job.pick(true, |s| s.state == SegState::Pending) {
+                job.segs[i].state = SegState::InFlight;
+                got.push(i);
+            }
+            got
+        };
+        assert_eq!(claims(&mut job), [0], "only the head until somebody reads");
+        assert!(job.slide(0));
+        assert_eq!(claims(&mut job), (1..10).collect::<Vec<_>>());
+        assert!(job.slide(1));
+        assert_eq!(claims(&mut job), [10]);
+        assert!(job.slide(3));
+        assert_eq!(claims(&mut job), [11, 12]);
+        // Behind, or far ahead (the header of a later volume): nothing moves.
+        for k in [0, 2, 3, 6, 500] {
+            assert!(!job.slide(k), "{k}");
+        }
+        assert!(claims(&mut job).is_empty());
+        // A reader waits far ahead, then seeks back.
+        job.focus = Some(600);
+        assert_eq!(claims(&mut job), (600..610).collect::<Vec<_>>());
+        job.focus = Some(100);
+        assert_eq!(claims(&mut job), (100..110).collect::<Vec<_>>());
     }
 
     /// D108: an on-demand job asks early for articles spread over the release and gives up
