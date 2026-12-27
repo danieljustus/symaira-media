@@ -2996,6 +2996,41 @@ mod flow {
         assert!(Arc::ptr_eq(&state.rendered().scans()[&files[2].id], &newer));
     }
 
+    /// What the server keeps for a playback is filed under its number. Deleting a film deletes its
+    /// playbacks, and the next film must not get their number: it came with the deleted film's
+    /// subtitles, and with its sound read as text.
+    #[tokio::test]
+    async fn a_film_never_gets_the_subtitles_of_a_deleted_one() {
+        let (dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let srt = "1\n00:00:01,000 --> 00:00:02,000\nHallo\n";
+        std::fs::write(dir.path().join("film1.de.srt"), srt).unwrap();
+        let store = |sql: &str| {
+            state
+                .with_store(|s| s.conn().execute_batch(sql))
+                .unwrap()
+                .unwrap();
+        };
+        store(&format!(
+            "INSERT INTO library (id, name, kind, path, created_at) VALUES (1, 'Filme', 'movie', '{}', 1);
+             INSERT INTO media_file (id, library_id, rel_path, size, mtime, container, duration, streams, scanned_at)
+                 SELECT value, 1, 'film' || value || '.mkv', 1000, 1, 'matroska', 4,
+                        '[{{\"index\": 0, \"kind\": \"video\", \"codec\": \"h264\", \"default\": true}}]', 1
+                 FROM json_each('[1, 2]');",
+            dir.path().display()
+        ));
+        for (file, subtitles) in [(1, 1), (2, 0)] {
+            let capabilities = json!({"video": ["h264"], "subtitles": "all"});
+            let body = json!({"file_id": file, "capabilities": capabilities});
+            let (status, play) = call(&app, "POST", "/api/v1/playback", &owner, body).await;
+            assert_eq!(status, StatusCode::CREATED, "{play}");
+            let offered = play["subtitles"].as_array().unwrap();
+            assert_eq!(offered.len(), subtitles, "film {file}: {offered:?}");
+            store(&format!("DELETE FROM media_file WHERE id = {file}"));
+        }
+    }
+
     /// "Continue" and "Play" follow a series (R11): on to the next episode after a finished one,
     /// one entry per series, marks by hand, and an entry removed without deleting anything.
     #[tokio::test]

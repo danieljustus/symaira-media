@@ -36,6 +36,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Fixed
 
+- After deleting a film, the next one could come with the deleted film's subtitles, and with odd
+  characters while subtitles were off. The server keeps the subtitles of a playback in memory under
+  its number, and the numbers of deleted playbacks were given out again; they no longer are. All
+  players were affected, none needs an update. Migration `0063_play_session_identity`.
 - The Apple TV's Home Screen shows titles above the app again, not just the app's image (D130). The
   rows went to a folder an Apple TV does not let apps write to; the simulator does, so no test saw
   it. They are posters now: up to three started titles, then the watchlist, "You Might Like" with the
