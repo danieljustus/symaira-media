@@ -1,8 +1,9 @@
 //! Watching a film while the built-in Usenet engine downloads it (D99).
 //!
 //! A download's film is either a plain Matroska file or the one stored member of a RAR set
-//! (read in place, D100). [`Source`] reads it at any offset: it waits for the articles there,
-//! pulls them forward in the engine's queue, and reads an article no server has as zeros. ffmpeg
+//! (read in place, D100), decrypted on the way when the set has a password the post names.
+//! [`Source`] reads it at any offset: it waits for the articles there, pulls them forward in
+//! the engine's queue, and reads an article no server has as zeros. ffmpeg
 //! and ffprobe reach it through a small HTTP service on `127.0.0.1` with a random secret in the
 //! path; Rust code (Matroska cues, direct play) reads it through [`Cursor`].
 //!
@@ -28,7 +29,7 @@ use symmedia_domain::playback::SeekPoint;
 
 use crate::auth;
 use crate::downloads::{ClientKind, Download};
-use crate::rar_layout::{self, Piece};
+use crate::rar_layout::{self, Cipher, Piece};
 use crate::server::AppState;
 use crate::store::StoreError;
 use crate::usenet_engine::{self, Span};
@@ -67,8 +68,11 @@ pub struct Source {
     /// Engine file index and name on disk of each volume (one for a plain file).
     volumes: Vec<(usize, String)>,
     pieces: Vec<Piece>,
-    /// Offset in the film where each piece starts.
+    /// Offset in the packed stream where each piece starts.
     starts: Vec<u64>,
+    /// Bytes of all pieces; for an encrypted film `size` rounded up to a cipher block.
+    packed: u64,
+    cipher: Option<Cipher>,
     pub size: u64,
     /// Name of the film file (the RAR member or the plain file).
     pub name: String,
@@ -91,6 +95,8 @@ impl Source {
             size += p.len;
         }
         Self {
+            packed: size,
+            cipher: None,
             job,
             dir,
             volumes,
@@ -119,11 +125,33 @@ impl Source {
         Ok(f)
     }
 
+    /// The film behind a cipher: its `size` is the plain one.
+    fn encrypted(mut self, cipher: Option<Cipher>, size: u64) -> Self {
+        self.cipher = cipher;
+        self.size = size;
+        self
+    }
+
     /// Reads at `offset` of the film; fewer bytes than asked at a piece or article boundary,
     /// zeros for an article no server has, `Ok(0)` at the end.
     pub fn read_at(&self, state: &AppState, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
-        if offset >= self.size || buf.is_empty() {
-            return Ok(0);
+        match &self.cipher {
+            None => self.packed_at(state, offset, buf).map(|(n, _)| n),
+            Some(c) => c.read_at(self.size, offset, buf, |at, buf| {
+                self.packed_at(state, at, buf)
+            }),
+        }
+    }
+
+    /// Reads the packed stream over the pieces; `true` when what it gave is a gap.
+    fn packed_at(
+        &self,
+        state: &AppState,
+        offset: u64,
+        buf: &mut [u8],
+    ) -> io::Result<(usize, bool)> {
+        if offset >= self.packed || buf.is_empty() {
+            return Ok((0, false));
         }
         let i = self.starts.partition_point(|&s| s <= offset) - 1;
         let piece = &self.pieces[i];
@@ -136,7 +164,7 @@ impl Source {
             Ok(Span::Gap(n)) => {
                 let n = n.min(want) as usize;
                 buf[..n].fill(0);
-                return Ok(n);
+                return Ok((n, true));
             }
             Ok(Span::End) => {
                 return Err(io::Error::new(
@@ -147,7 +175,10 @@ impl Source {
             Err(e) if e.kind() == io::ErrorKind::NotFound => want as usize,
             Err(e) => return Err(e),
         };
-        self.handle(state, piece.volume)?.read_at(&mut buf[..n], at)
+        let n = self
+            .handle(state, piece.volume)?
+            .read_at(&mut buf[..n], at)?;
+        Ok((n, false))
     }
 }
 
@@ -253,12 +284,14 @@ fn build(state: &AppState, job: i64) -> Result<Source, String> {
     if volumes.is_empty() {
         return Err("neither a Matroska file nor a RAR set".into());
     }
+    let passwords = usenet_engine::passwords(state, job);
+    let keys = rar_layout::Keys::new(&passwords);
     // RAR5 numbers its volumes; RAR4 sets go by name (an obfuscated RAR4 set fails the layout).
     if volumes
         .iter()
-        .all(|(_, _, h)| rar_layout::volume_number(h).is_some())
+        .all(|(_, _, h)| rar_layout::volume_number(h, &keys).is_some())
     {
-        volumes.sort_by_key(|(_, _, h)| rar_layout::volume_number(h));
+        volumes.sort_by_key(|(_, _, h)| rar_layout::volume_number(h, &keys));
     } else {
         volumes.sort_by(|a, b| {
             usenet_engine::volume_key(&a.1)
@@ -267,7 +300,7 @@ fn build(state: &AppState, job: i64) -> Result<Source, String> {
         });
     }
     let heads: Vec<&[u8]> = volumes.iter().map(|(_, _, h)| h.as_slice()).collect();
-    let member = rar_layout::layout(&heads)?;
+    let member = rar_layout::layout(&heads, &keys)?;
     if !is_matroska(&member.name) {
         return Err(format!("{}: not a Matroska file", member.name));
     }
@@ -281,7 +314,8 @@ fn build(state: &AppState, job: i64) -> Result<Source, String> {
         volumes.into_iter().map(|(i, n, _)| (i, n)).collect(),
         name,
         member.pieces,
-    ))
+    )
+    .encrypted(member.cipher, member.size))
 }
 
 /// The engine job of a download on the built-in Usenet engine.
@@ -665,6 +699,11 @@ mod tests {
     /// A film library, a film wish with its title, a news server holding `files` and the
     /// built-in engine downloading them for the wish.
     async fn env(files: &[(String, Vec<u8>)], delay: Duration) -> Env {
+        env_named(files, delay, "").await
+    }
+
+    /// [`env`] with something appended to the release name handed to the engine.
+    async fn env_named(files: &[(String, Vec<u8>)], delay: Duration, suffix: &str) -> Env {
         let (dir, state) = state();
         let state = state
             .with_ffprobe("ffprobe".into())
@@ -723,8 +762,8 @@ mod tests {
             .unwrap()
             .unwrap()
             .remove(0);
-        let job =
-            crate::usenet_engine::add(&state, &client, "Film.2020.German.1080p", &nzb).unwrap();
+        let name = format!("Film.2020.German.1080p{suffix}");
+        let job = crate::usenet_engine::add(&state, &client, &name, &nzb).unwrap();
         let download = state
             .with_store(|s| {
                 s.conn()
@@ -866,6 +905,52 @@ mod tests {
                 "segment {n}"
             );
         }
+    }
+
+    /// A set with encrypted headers and data plays while it downloads with the password of
+    /// its release name; the loopback service yields the film bit for bit.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_encrypted_set_plays_while_it_downloads() {
+        if !tools_present() {
+            eprintln!("SKIPPED: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        let film = std::fs::read(SAMPLE).unwrap();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rar");
+        let files: Vec<(String, Vec<u8>)> = (1..=3)
+            .map(|n| {
+                let name = format!("rar5-hp.part{n}.rar");
+                let bytes = std::fs::read(dir.join(&name)).unwrap();
+                (name, bytes)
+            })
+            .collect();
+        let env = env_named(&files, Duration::from_millis(30), "{{geheim123}}").await;
+        let (_, rel, size, stream) = streamed(&env.state, env.download).await;
+        assert_eq!(rel, "Film (2020)/Film (2020).mkv");
+        assert_eq!((size, stream), (film.len() as i64, Some(env.download)));
+        let url = env.state.streams().url(&env.state, env.download).unwrap();
+        let (whole, middle) = tokio::task::spawn_blocking(move || {
+            let get = |range: Option<&str>| {
+                let mut request = ureq::get(&url);
+                if let Some(range) = range {
+                    request = request.header("Range", range);
+                }
+                let mut out = Vec::new();
+                request
+                    .call()
+                    .unwrap()
+                    .into_body()
+                    .into_reader()
+                    .read_to_end(&mut out)
+                    .unwrap();
+                out
+            };
+            (get(None), get(Some("bytes=149999-150100")))
+        })
+        .await
+        .unwrap();
+        assert!(whole == film, "the decrypted member is the film");
+        assert!(middle == film[149_999..=150_100], "a range across a volume");
     }
 
     /// The import takes the provisional row over (same id, mark cleared); a failed download

@@ -16,7 +16,7 @@ fn broken_archive_fails_in_the_helper() {
     std::fs::write(&volume, b"Rar!\x1a\x07\x01\x00 not really an archive").unwrap();
     let out = dir.path().join("out");
     std::fs::create_dir(&out).unwrap();
-    let err = unrar::extract(helper(), &out, &[volume]).unwrap_err();
+    let err = unrar::extract(helper(), &out, &[volume], None).unwrap_err();
     assert!(err.starts_with("RAR: "), "{err}");
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
 }
@@ -97,7 +97,7 @@ fn a_stored_archive_comes_out_byte_for_byte() {
     .unwrap();
     let out = dir.path().join("out");
     std::fs::create_dir(&out).unwrap();
-    unrar::extract(helper(), &out, &[volume]).unwrap();
+    unrar::extract(helper(), &out, &[volume], None).unwrap();
     assert_eq!(std::fs::read(out.join("Film/film.mkv")).unwrap(), film);
     assert_eq!(std::fs::read(out.join("film.nfo")).unwrap(), b"nfo");
 }
@@ -108,7 +108,7 @@ fn a_missing_helper_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let volume = dir.path().join("a.rar");
     std::fs::write(&volume, b"Rar!").unwrap();
-    let err = unrar::extract(&dir.path().join("missing"), dir.path(), &[volume]).unwrap_err();
+    let err = unrar::extract(&dir.path().join("missing"), dir.path(), &[volume], None).unwrap_err();
     assert!(err.contains("extraction helper"), "{err}");
 }
 
@@ -128,7 +128,7 @@ fn multi_volume_release_of_spike_s3() {
         })
         .collect();
     let out = tempfile::tempdir().unwrap();
-    unrar::extract(helper(), out.path(), &volumes).unwrap();
+    unrar::extract(helper(), out.path(), &volumes, None).unwrap();
     let source = Path::new(&s3)
         .join("src")
         .join(name)
@@ -138,4 +138,42 @@ fn multi_volume_release_of_spike_s3() {
         std::fs::read(extracted).unwrap(),
         std::fs::read(source).unwrap()
     );
+}
+
+/// Sets RARLAB's `rar` wrote with a password (provenance in the fixtures README): the helper
+/// takes the password over its socket, names a missing or wrong one and yields the film.
+#[test]
+fn encrypted_sets_take_their_password() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let film = std::fs::read(fixtures.join("keyframes_2s.mkv")).unwrap();
+    for (set, password, len) in [
+        ("rar5-hp", "geheim123", film.len()),
+        ("rar5-p", "geheim123", 60_001),
+        ("rar5-m3", "geheim123", 60_001),
+        ("rar4-p", "Schlüssel-Ärger", 60_001),
+        ("rar4-hp", "geheim123", 60_001),
+    ] {
+        let volumes: Vec<PathBuf> = (1..)
+            .map(|n| fixtures.join(format!("rar/{set}.part{n}.rar")))
+            .take_while(|p| p.is_file())
+            .collect();
+        let out = tempfile::tempdir().unwrap();
+        let extract = |password| unrar::extract(helper(), out.path(), &volumes, password);
+        assert_eq!(
+            extract(None).unwrap_err(),
+            "encrypted archive without a password",
+            "{set}"
+        );
+        assert_eq!(
+            extract(Some("falsch")).unwrap_err(),
+            "wrong password for the archive",
+            "{set}"
+        );
+        assert!(!out.path().join("Film.mkv").exists(), "{set}");
+        extract(Some(password)).unwrap_or_else(|e| panic!("{set}: {e}"));
+        assert!(
+            std::fs::read(out.path().join("Film.mkv")).unwrap() == film[..len],
+            "{set}"
+        );
+    }
 }

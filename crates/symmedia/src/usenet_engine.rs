@@ -5,7 +5,8 @@
 //! only the rest. After the last article (phase 4): real names restored from the PAR2 set for
 //! obfuscated posts, PAR2 check and repair with par2-rs, repair volumes fetched only as far as
 //! the damage needs, RAR volumes found by name or signature and extracted with unrar-rs (D73),
-//! encrypted archives refused, archives and PAR2 files removed.
+//! with the passwords the post names, archives and PAR2 files removed. A set no password can
+//! open ends the job at the first article that shows it.
 //!
 //! Watching while downloading (D99): the first article of every file comes first (names, sizes,
 //! archive headers), a reader asks for a byte range with [`wait_span`] and the workers take the
@@ -33,7 +34,7 @@ use crate::nntp::{Conn, NntpError};
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
 use crate::usenet::{UsenetServer, open_session};
-use crate::{nzb, yenc};
+use crate::{nzb, rar_layout, yenc};
 
 /// A worker without work for this long closes its connection and ends.
 const IDLE: Duration = Duration::from_secs(60);
@@ -91,8 +92,10 @@ struct Job {
     done: u64,
     started: bool,
     paused: bool,
-    /// The NZB names a password: the archive is encrypted and refused.
-    encrypted: bool,
+    /// What may open an encrypted archive: from the NZB and the release name.
+    passwords: Vec<String>,
+    /// The head of one RAR volume has been checked against the passwords.
+    looked: bool,
     /// Post-processing runs (or is about to); no second one.
     post: bool,
     /// Article a reader waits for; the workers take this job first, from here on (D99).
@@ -116,6 +119,13 @@ impl Job {
         st.size = Some(self.total);
         st.path = Some(self.dir.to_string_lossy().into_owned());
         st
+    }
+
+    /// The password a release name carries, tried after those of the NZB.
+    fn name_password(&mut self, name: &str) {
+        if let Some(p) = nzb::split_password(name).1 {
+            nzb::add_password(&mut self.passwords, p);
+        }
     }
 
     fn open_segments(&self) -> bool {
@@ -256,9 +266,10 @@ pub fn engine(state: &AppState) -> Arc<Engine> {
                 .and_then(Result::ok)
                 .unwrap_or_default();
             let mut inner = engine.lock();
-            for (id, dir, nzb, done, paused, on_demand) in jobs {
+            for (id, name, dir, nzb, done, paused, on_demand) in jobs {
                 match load_job(&dir, &nzb, &done) {
                     Ok(mut job) => {
+                        job.name_password(&name);
                         job.paused = paused;
                         job.on_demand = on_demand;
                         inner.jobs.insert(id, job);
@@ -389,7 +400,8 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
         started: !done.is_empty(),
         paused: false,
         on_demand: false,
-        encrypted: parsed.password.is_some(),
+        passwords: parsed.passwords,
+        looked: false,
         post: false,
         focus: None,
     };
@@ -686,6 +698,8 @@ fn record(
 ) {
     let mut persist_done = None;
     let mut downloaded = false;
+    // The first article of a file, to check for an archive no password opens.
+    let mut head_of = None;
     note_server(state, engine, server.id, &outcome);
     {
         let mut inner = engine.lock();
@@ -706,6 +720,12 @@ fn record(
                 let file = &mut job.files[seg.file];
                 file.size = Some(file.size.unwrap_or(0).max(size).max(begin + len));
                 persist_done = Some((begin, len));
+                if seg.head && begin == 0 && !job.looked {
+                    head_of = file.name.as_ref().map(|n| {
+                        let len = len.min(rar_layout::HEAD as u64) as usize;
+                        (job.dir.join(n), len, job.passwords.clone())
+                    });
+                }
             }
             Fetched::NotHere => {
                 seg.tried.push(server.id);
@@ -744,6 +764,36 @@ fn record(
     }
     if downloaded {
         spawn_post(state, engine, job_id);
+    } else if let Some((path, len, passwords)) = head_of {
+        check_head(state, engine, job_id, &path, len, &passwords);
+    }
+}
+
+/// Ends a job whose archive none of its passwords can open, as soon as the head of one volume
+/// shows it, instead of after the last article. Once per job; what is not certain is left to
+/// the post-processing.
+fn check_head(
+    state: &AppState,
+    engine: &Engine,
+    job_id: i64,
+    path: &Path,
+    len: usize,
+    passwords: &[String],
+) {
+    let mut head = vec![0u8; len];
+    if File::open(path)
+        .and_then(|f| f.read_exact_at(&mut head, 0))
+        .is_err()
+        || !rar_layout::is_rar(&head)
+    {
+        return;
+    }
+    match engine.lock().jobs.get_mut(&job_id) {
+        Some(job) if !job.looked && !job.post => job.looked = true,
+        _ => return,
+    }
+    if let Some(error) = rar_layout::password_refusal(&head, &rar_layout::Keys::new(passwords)) {
+        finish(state, engine, job_id, Some(error));
     }
 }
 
@@ -954,7 +1004,7 @@ pub(crate) fn volume_key(n: &str) -> (u8, u32) {
 
 /// What the first bytes of a file say it is: PAR2 (`PAR2\0PKT`), Matroska (EBML), MP4 (`ftyp`)
 /// or AVI (`RIFF…AVI `).
-fn sniff(head: &[u8]) -> Option<&'static str> {
+pub(crate) fn sniff(head: &[u8]) -> Option<&'static str> {
     if head.starts_with(b"PAR2\0PKT") {
         Some("par2")
     } else if head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
@@ -1034,7 +1084,7 @@ fn restore_names(dir: &Path) {
 }
 
 fn post(state: &AppState, engine: &Arc<Engine>, job_id: i64) {
-    let Some((dir, missing, articles, encrypted)) = engine.lock().jobs.get(&job_id).map(|j| {
+    let Some((dir, missing, articles, passwords)) = engine.lock().jobs.get(&job_id).map(|j| {
         (
             j.dir.clone(),
             j.segs
@@ -1042,19 +1092,11 @@ fn post(state: &AppState, engine: &Arc<Engine>, job_id: i64) {
                 .filter(|s| s.state == SegState::Failed)
                 .count(),
             j.segs.len(),
-            j.encrypted,
+            j.passwords.clone(),
         )
     }) else {
         return;
     };
-    if encrypted {
-        return finish(
-            state,
-            engine,
-            job_id,
-            Some("encrypted archive (the NZB names a password)"),
-        );
-    }
     // Before the repair: its purge step removes the PAR2 files the names come from.
     name_by_content(&dir, &["par2"]);
     restore_names(&dir);
@@ -1088,7 +1130,7 @@ fn post(state: &AppState, engine: &Arc<Engine>, job_id: i64) {
     let volumes = rar_volumes(&dir);
     if !volumes.is_empty() {
         // In the helper process, never here (#51, D94).
-        if let Err(msg) = crate::unrar::extract(state.unrar(), &dir, &volumes) {
+        if let Err(msg) = extract(state, &dir, &volumes, &passwords) {
             return finish(state, engine, job_id, Some(&msg));
         }
         for v in &volumes {
@@ -1102,6 +1144,28 @@ fn post(state: &AppState, engine: &Arc<Engine>, job_id: i64) {
     // A video no PAR2 set named still reaches the import.
     name_by_content(&dir, &["mkv", "mp4", "avi"]);
     finish(state, engine, job_id, None);
+}
+
+/// Extracts with the passwords in turn until one is not wrong.
+fn extract(
+    state: &AppState,
+    dir: &Path,
+    volumes: &[PathBuf],
+    passwords: &[String],
+) -> Result<(), String> {
+    let mut result = crate::unrar::extract(
+        state.unrar(),
+        dir,
+        volumes,
+        passwords.first().map(String::as_str),
+    );
+    for password in passwords.iter().skip(1) {
+        if result.as_ref().err().map(String::as_str) != Some(rar_layout::WRONG_PASSWORD) {
+            break;
+        }
+        result = crate::unrar::extract(state.unrar(), dir, volumes, Some(password));
+    }
+    result
 }
 
 // Reading while downloading (D99) -----------------------------------------------------------
@@ -1142,6 +1206,17 @@ pub fn files(state: &AppState, job_id: i64) -> Option<(PathBuf, Vec<FileView>)> 
         })
         .collect();
     Some((job.dir.clone(), files))
+}
+
+/// The passwords of a running job.
+pub fn passwords(state: &AppState, job_id: i64) -> Vec<String> {
+    let engine = engine(state);
+    let inner = engine.lock();
+    inner
+        .jobs
+        .get(&job_id)
+        .map(|j| j.passwords.clone())
+        .unwrap_or_default()
 }
 
 /// Waits until the first article of every file but PAR2 is on disk or missing everywhere.
@@ -1360,7 +1435,7 @@ pub fn add(state: &AppState, c: &Client, name: &str, xml: &[u8]) -> Result<Strin
     if parsed.files.iter().all(nzb::File::is_repair_volume) {
         return Err("NZB has only PAR2 repair volumes".into());
     }
-    let folder = safe_name(name, 0);
+    let folder = safe_name(&nzb::split_password(name).0, 0);
     let mut dir = base.join(&folder);
     let mut n = 1;
     while dir.exists() {
@@ -1369,7 +1444,8 @@ pub fn add(state: &AppState, c: &Client, name: &str, xml: &[u8]) -> Result<Strin
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let dir_text = dir.to_string_lossy().into_owned();
-    let job = load_job(&dir_text, xml, &[])?;
+    let mut job = load_job(&dir_text, xml, &[])?;
+    job.name_password(name);
     // Load the persisted queue before adding this job, or first-use recovery could
     // start a worker on a copy that the insertion below then replaces.
     let engine = engine(state);
@@ -1480,7 +1556,7 @@ pub fn remove(
 
 // Store -------------------------------------------------------------------------------------
 
-type JobRow = (i64, String, Vec<u8>, Vec<DonePart>, bool, bool);
+type JobRow = (i64, String, String, Vec<u8>, Vec<DonePart>, bool, bool);
 /// State, folder, error and size of a finished or unknown job.
 type FinishedRow = (String, String, Option<String>, u64);
 
@@ -1496,7 +1572,7 @@ impl Store {
 
     fn unfinished_usenet_jobs(&self) -> Result<Vec<JobRow>, StoreError> {
         let mut st = self.conn().prepare(
-            "SELECT j.id, j.dir, j.nzb, EXISTS (
+            "SELECT j.id, j.name, j.dir, j.nzb, EXISTS (
                        SELECT 1 FROM download d JOIN download_client c ON c.id = d.client_id
                        WHERE c.kind = 'usenet' AND d.client_ref = CAST(j.id AS TEXT)
                          AND d.paused AND d.state IN ('queued', 'downloading')),
@@ -1507,20 +1583,27 @@ impl Store {
                          AND w.watch_now AND d.state IN ('queued', 'downloading'))
                      FROM usenet_job j WHERE j.state = 'queued' ORDER BY j.id",
         )?;
-        let jobs: Vec<(i64, String, Vec<u8>, bool, bool)> = st
+        let jobs: Vec<(i64, String, String, Vec<u8>, bool, bool)> = st
             .query_map([], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
             })?
             .collect::<Result<_, _>>()?;
         let mut parts = self
             .conn()
             .prepare("SELECT seg, begin, len FROM usenet_part WHERE job_id = ?1")?;
         jobs.into_iter()
-            .map(|(id, dir, nzb, paused, on_demand)| {
+            .map(|(id, name, dir, nzb, paused, on_demand)| {
                 let done = parts
                     .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                     .collect::<Result<_, _>>()?;
-                Ok((id, dir, nzb, done, paused, on_demand))
+                Ok((id, name, dir, nzb, done, paused, on_demand))
             })
             .collect()
     }
@@ -2238,6 +2321,103 @@ mod tests {
         );
     }
 
+    /// The volumes of a set RARLAB's `rar` wrote, as posted files.
+    fn rar_fixture(set: &str) -> Vec<(String, Vec<u8>)> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rar");
+        (1..)
+            .map_while(|n| {
+                let name = format!("{set}.part{n}.rar");
+                std::fs::read(dir.join(&name))
+                    .ok()
+                    .map(|bytes| (name, bytes))
+            })
+            .collect()
+    }
+
+    /// An encrypted set the NZB names no or a wrong password for ends at its first article,
+    /// not after the last one.
+    #[test]
+    fn a_set_no_password_opens_ends_at_its_first_article() {
+        for (set, name, error) in [
+            ("rar5-p", "Film.2026", rar_layout::NO_PASSWORD),
+            ("rar5-p", "Film.2026{{falsch}}", rar_layout::WRONG_PASSWORD),
+            ("rar5-hp", "Film.2026{{falsch}}", rar_layout::WRONG_PASSWORD),
+            ("rar4-hp", "Film.2026{{falsch}}", rar_layout::WRONG_PASSWORD),
+        ] {
+            let (articles, nzb) = post_files("e", &rar_fixture(set), 2_000);
+            let total = articles.len();
+            let (port, log) =
+                crate::nntp::testing::serve_with("u", "p", articles, Duration::from_millis(5));
+            let (_dir, state) = state();
+            add_server(&state, "Haupt", port, 0, 1);
+            let downloads = tempfile::tempdir().unwrap();
+            let id = add(&state, &client(downloads.path()), name, &nzb).unwrap();
+            let st = wait_final(&state, &id);
+            assert_eq!(
+                (st.state, st.error.as_deref()),
+                (ItemState::Failed, Some(error)),
+                "{set} {name}"
+            );
+            let asked = log.lock().unwrap().len();
+            assert!(asked <= 2, "{set}: {asked} of {total} articles fetched");
+            // The password is no part of the folder name.
+            assert_eq!(
+                PathBuf::from(st.path.unwrap()),
+                downloads.path().join("Film.2026")
+            );
+            shutdown(&state);
+        }
+    }
+
+    /// The finished download is extracted with the password of the NZB or of the release
+    /// name, whichever opens it, and also after a restart.
+    #[test]
+    fn an_encrypted_set_is_extracted_with_its_password() {
+        let Some(helper) = unrar_helper() else {
+            eprintln!("{} not built, skipping", crate::unrar::HELPER);
+            return;
+        };
+        let film = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/keyframes_2s.mkv"),
+        )
+        .unwrap();
+        for set in ["rar5-p", "rar4-p", "rar5-m3"] {
+            let (password, meta) = match set {
+                "rar4-p" => ("Schlüssel-Ärger", "falsch"),
+                _ => ("falsch", "geheim123"),
+            };
+            let (articles, nzb) = post_files("x", &rar_fixture(set), 7_000);
+            let nzb = String::from_utf8(nzb).unwrap().replace(
+                "<file ",
+                &format!(r#"<head><meta type="password">{meta}</meta></head><file "#),
+            );
+            // Only the first: the head comes once.
+            let nzb = {
+                let (head, rest) = nzb.split_once("</head>").unwrap();
+                let rest = rest.replace(
+                    &format!(r#"<head><meta type="password">{meta}</meta></head>"#),
+                    "",
+                );
+                format!("{head}</head>{rest}")
+            };
+            let port = crate::nntp::testing::serve_with("u", "p", articles, Duration::ZERO).0;
+            let (_dir, state) = state();
+            let state = state.with_unrar(helper.clone());
+            add_server(&state, "Haupt", port, 0, 2);
+            let downloads = tempfile::tempdir().unwrap();
+            let name = format!("Film.2026{{{{{password}}}}}");
+            let id = add(&state, &client(downloads.path()), &name, nzb.as_bytes()).unwrap();
+            let st = wait_final(&state, &id);
+            assert_eq!(st.state, ItemState::Completed, "{set}: {st:?}");
+            let path = PathBuf::from(st.path.unwrap());
+            assert!(
+                std::fs::read(path.join("Film.mkv")).unwrap() == film[..60_001],
+                "{set}"
+            );
+            shutdown(&state);
+        }
+    }
+
     /// CRC-32 (IEEE, as RAR and zip write it).
     fn crc32(data: &[u8]) -> u32 {
         let mut crc = 0xFFFF_FFFFu32;
@@ -2286,9 +2466,13 @@ mod tests {
     /// The extraction helper next to the test binary: a plain `cargo test` builds it with the
     /// other targets, a `--lib`-only run does not.
     fn unrar_helper() -> Option<PathBuf> {
-        let exe = std::env::current_exe().ok()?;
-        let path = exe.parent()?.parent()?.join(crate::unrar::HELPER);
-        path.is_file().then_some(path)
+        // The binary lands in the profile folder, some levels above the test executable.
+        std::env::current_exe()
+            .ok()?
+            .ancestors()
+            .skip(1)
+            .map(|dir| dir.join(crate::unrar::HELPER))
+            .find(|path| path.is_file())
     }
 
     /// #92: an obfuscated post names its volume `a1b2c3` and the video inside `d4e5f6.mkv`;
@@ -2330,7 +2514,8 @@ mod tests {
             eprintln!("{} not built, skipping", crate::unrar::HELPER);
             return;
         };
-        let video = data(3_000);
+        // Large enough for three recovery volumes.
+        let video = data(100_000);
         let files = with_par2("x.part01.rar", &rar4("d4e5f6.mkv", &video));
         let posted: Vec<(String, Vec<u8>)> = files
             .into_iter()

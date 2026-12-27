@@ -65,8 +65,8 @@ impl File {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Nzb {
     pub files: Vec<File>,
-    /// `<meta type="password">`: the archive is encrypted (rejected in phase 4).
-    pub password: Option<String>,
+    /// `<meta type="password">`, in the order given: what may open an encrypted archive.
+    pub passwords: Vec<String>,
 }
 
 impl Nzb {
@@ -76,6 +76,8 @@ impl Nzb {
 }
 
 const MAX_FILES: usize = 10_000;
+const MAX_PASSWORDS: usize = 8;
+const MAX_PASSWORD: usize = 256;
 const MAX_SEGMENTS: usize = 2_000_000;
 
 #[derive(PartialEq)]
@@ -84,6 +86,30 @@ enum In {
     Group,
     Segment,
     Password,
+}
+
+/// Adds a password to those to try: once each, bounded.
+pub fn add_password(passwords: &mut Vec<String>, password: &str) {
+    let password = password.trim();
+    if !password.is_empty()
+        && password.len() <= MAX_PASSWORD
+        && passwords.len() < MAX_PASSWORDS
+        && passwords.iter().all(|p| p != password)
+    {
+        passwords.push(password.to_owned());
+    }
+}
+
+/// A release name without the `{{password}}` posters append to it, and that password.
+pub fn split_password(name: &str) -> (String, Option<&str>) {
+    let Some((open, close)) = name.find("{{").zip(name.rfind("}}")) else {
+        return (name.to_owned(), None);
+    };
+    if close < open + 2 {
+        return (name.to_owned(), None);
+    }
+    let rest = format!("{}{}", &name[..open], &name[close + 2..]);
+    (rest.trim().to_owned(), Some(&name[open + 2..close]))
 }
 
 fn attr(e: &quick_xml::events::BytesStart<'_>, key: &str) -> Result<Option<String>, String> {
@@ -187,10 +213,7 @@ pub fn parse(xml: &[u8]) -> Result<Nzb, String> {
                     inside = In::Nothing;
                 }
                 "meta" if inside == In::Password => {
-                    let p = text.trim();
-                    if !p.is_empty() {
-                        nzb.password = Some(p.to_owned());
-                    }
+                    add_password(&mut nzb.passwords, &text);
                     inside = In::Nothing;
                 }
                 _ => {}
@@ -224,7 +247,8 @@ mod tests {
         let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE nzb PUBLIC "-//newzBin//DTD NZB 1.1//EN" "http://www.newzbin.com/DTD/nzb/nzb-1.1.dtd">
 <nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
- <head><meta type="title">Film</meta><meta type="password">geheim &amp; mehr</meta></head>
+ <head><meta type="title">Film</meta><meta type="password">geheim &amp; mehr</meta>
+   <meta type="password">zweites</meta><meta type="password">zweites</meta></head>
  <file poster="p" date="1" subject="[1/3] - &quot;Film.part1.rar&quot; yEnc (1/2)">
   <groups><group>alt.binaries.test</group></groups>
   <segments>
@@ -238,7 +262,7 @@ mod tests {
  <file subject="leer"><segments/></file>
 </nzb>"#;
         let nzb = parse(xml).unwrap();
-        assert_eq!(nzb.password.as_deref(), Some("geheim & mehr"));
+        assert_eq!(nzb.passwords, ["geheim & mehr", "zweites"]);
         assert_eq!(nzb.files.len(), 2, "empty files are dropped");
         let f = &nzb.files[0];
         assert_eq!(f.name(), "Film.part1.rar");
@@ -278,6 +302,24 @@ mod tests {
         let nzb = parse(xml).unwrap();
         assert_eq!(nzb.files[0].name(), "Sintel.mkv");
         assert_eq!(nzb.files[0].segments.len(), 2);
+    }
+
+    #[test]
+    fn a_password_in_the_release_name_is_split_off() {
+        assert_eq!(
+            split_password("Film.2026.1080p{{ge{}heim}}"),
+            ("Film.2026.1080p".to_owned(), Some("ge{}heim"))
+        );
+        for plain in ["Film.2026", "Film{{", "}}{{x", "Film}"] {
+            assert_eq!(split_password(plain), (plain.to_owned(), None));
+        }
+        let mut all = Vec::new();
+        for p in ["a", " a ", "", "b", &"x".repeat(MAX_PASSWORD + 1)] {
+            add_password(&mut all, p);
+        }
+        assert_eq!(all, ["a", "b"]);
+        (0..20).for_each(|i| add_password(&mut all, &i.to_string()));
+        assert_eq!(all.len(), MAX_PASSWORDS);
     }
 
     #[test]
