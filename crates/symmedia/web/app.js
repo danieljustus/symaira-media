@@ -290,6 +290,20 @@ document.addEventListener("submit", async (event) => {
   }
 });
 
+// Presets (quality profiles) fill their form; nothing is saved before the form's own button.
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-preset]");
+  const form = button?.form;
+  if (!form) return;
+  for (const [name, value] of Object.entries(JSON.parse(button.dataset.preset))) {
+    for (const el of form.querySelectorAll(`[name="${name}"]`)) {
+      if (el.type !== "checkbox") el.value = value;
+      else el.checked = Array.isArray(value) ? value.includes(el.value) : value;
+    }
+  }
+  show(form.querySelector(".preset-status"), button.dataset.filled, "positive");
+});
+
 // A switch that applies at once (advanced view, D76) sends its form on change.
 document.addEventListener("change", (event) => {
   if (event.target.matches("[data-autosubmit]")) event.target.form?.requestSubmit();

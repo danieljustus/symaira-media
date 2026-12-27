@@ -6,7 +6,8 @@ use axum::extract::Query;
 use axum::response::Response;
 use maud::{Html, html};
 use serde::Deserialize;
-use symmedia_domain::decision::{Candidate, Finding, Target, Verdict};
+use serde_json::{Value, json};
+use symmedia_domain::decision::{Candidate, Finding, QualityProfile, Target, Verdict};
 use symmedia_domain::release::{Source, VideoCodec};
 
 use super::pages::{api_form, field};
@@ -36,6 +37,11 @@ pub struct AcqTexts {
     pub points: &'static str,
     pub verify: &'static str,
     pub quality_heading: &'static str,
+    pub presets: &'static str,
+    pub preset_cinema: &'static str,
+    pub preset_standard: &'static str,
+    pub preset_saving: &'static str,
+    pub preset_filled: &'static str,
     pub min_height: &'static str,
     pub max_height: &'static str,
     pub preferred_height: &'static str,
@@ -201,6 +207,11 @@ pub const DE: AcqTexts = AcqTexts {
     points: "Punkte",
     verify: "Beim Import geprüft",
     quality_heading: "Qualitätsprofile",
+    presets: "Vorlagen",
+    preset_cinema: "Kino (4K, HDR)",
+    preset_standard: "Standard (1080p)",
+    preset_saving: "Sparsam",
+    preset_filled: "Ausgefüllt, noch nicht gespeichert.",
     min_height: "Mindestens",
     max_height: "Höchstens",
     preferred_height: "Bevorzugt",
@@ -448,6 +459,11 @@ pub const EN: AcqTexts = AcqTexts {
     points: "points",
     verify: "Checked on import",
     quality_heading: "Quality profiles",
+    presets: "Presets",
+    preset_cinema: "Cinema (4K, HDR)",
+    preset_standard: "Standard (1080p)",
+    preset_saving: "Economy",
+    preset_filled: "Filled in, not saved yet.",
     min_height: "At least",
     max_height: "At most",
     preferred_height: "Preferred",
@@ -876,6 +892,44 @@ fn check_section(ctx: &Ctx, q: &CheckQuery) -> Result<Html, PageError> {
     })
 }
 
+/// The quality presets of the editor: the fields each one fills. Nothing is saved until the
+/// form is; fields a preset does not name stay as they are.
+fn quality_presets(a: &AcqTexts) -> [(&'static str, Value); 3] {
+    let fill = |min: u32, preferred: u32, max: u32, prefer_hevc: bool, max_size_mb: Value| {
+        json!({
+            "min_height": min,
+            "preferred_height": preferred,
+            "max_height": max,
+            "upgrade_until_height": preferred,
+            "prefer_hevc": prefer_hevc,
+            "min_size_mb": "",
+            "max_size_mb": max_size_mb,
+        })
+    };
+    let d = QualityProfile::default();
+    let mut standard = fill(
+        d.min_height,
+        d.preferred_height,
+        d.max_height,
+        d.prefer_hevc,
+        json!(""),
+    );
+    // "Standard" is what a new server has, exclusions included.
+    standard["forbidden_sources"] = json!(d.forbidden_sources);
+    standard["allow_poor_dubs"] = json!(d.allow_poor_dubs);
+    [
+        (
+            a.preset_cinema,
+            fill(1080, 2160, 2160, false, json!(40 * 1024)),
+        ),
+        (a.preset_standard, standard),
+        (
+            a.preset_saving,
+            fill(720, 1080, 1080, true, json!(6 * 1024)),
+        ),
+    ]
+}
+
 fn quality_form(ctx: &Ctx, p: &NamedQualityProfile) -> Html {
     let a = ctx.t.acq;
     let q = &p.profile;
@@ -885,6 +939,14 @@ fn quality_form(ctx: &Ctx, p: &NamedQualityProfile) -> Html {
         "saved",
         html! {
             (field(ctx.t.name, None, html! { input type="text" name="name" value=(p.name) maxlength="80" required; }))
+            div.row role="group" aria-label=(a.presets) {
+                span.caption { (a.presets) }
+                @for (label, values) in quality_presets(a) {
+                    button.btn.secondary.small type="button" data-preset=(values.to_string())
+                        data-filled=(a.preset_filled) { (label) }
+                }
+            }
+            p.caption.preset-status role="status" aria-live="polite" {}
             div.row {
                 (field(a.min_height, None, height_select("min_height", q.min_height)))
                 (field(a.preferred_height, None, height_select("preferred_height", q.preferred_height)))
@@ -1715,6 +1777,82 @@ mod tests {
 
     use crate::server::router;
     use crate::server::testing::*;
+
+    /// The presets fill the form of a profile; what they fill in is what the server accepts,
+    /// and only "Speichern" sends it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn quality_presets_are_buttons_that_fill_a_saveable_profile() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let (status, html) = page(&app, "/manage/acquisition", Some(&owner)).await;
+        assert_eq!(status, StatusCode::OK);
+        for label in ["Cinema (4K, HDR)", "Standard (1080p)", "Economy"] {
+            assert!(html.contains(label), "{label}");
+        }
+        assert!(html.contains("type=\"button\" data-preset="), "{html}");
+        let presets = super::quality_presets(&super::DE);
+        let mut saved = Vec::new();
+        for (_, values) in presets {
+            let mut body = json!({ "name": "Standard" });
+            // app.js leaves empty number fields out of what it sends.
+            for (field, value) in values.as_object().unwrap() {
+                if value != "" {
+                    body[field] = value.clone();
+                }
+            }
+            for field in ["forbidden_sources", "allow_poor_dubs"] {
+                if body.get(field).is_none() {
+                    body[field] = if field == "forbidden_sources" {
+                        json!([])
+                    } else {
+                        json!(false)
+                    };
+                }
+            }
+            let uri = "/api/v1/quality-profiles/1";
+            let (status, answer) = send(&app, request("PUT", uri, Some(&owner), body)).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            let p = &answer["quality_profile"];
+            saved.push((
+                p["min_height"].clone(),
+                p["preferred_height"].clone(),
+                p["max_height"].clone(),
+                p["upgrade_until_height"].clone(),
+                p["prefer_hevc"].clone(),
+                p["max_size_mb"].clone(),
+            ));
+        }
+        assert_eq!(
+            saved,
+            [
+                (
+                    json!(1080),
+                    json!(2160),
+                    json!(2160),
+                    json!(2160),
+                    json!(false),
+                    json!(40960)
+                ),
+                (
+                    json!(720),
+                    json!(1080),
+                    json!(2160),
+                    json!(1080),
+                    json!(false),
+                    Value::Null
+                ),
+                (
+                    json!(720),
+                    json!(1080),
+                    json!(1080),
+                    json!(1080),
+                    json!(true),
+                    json!(6144)
+                ),
+            ]
+        );
+    }
 
     /// The blocklist names the rule in words and keeps hundreds of old entries folded away, so
     /// the setup page stays short (UI review: a 45,000 px blocklist).
