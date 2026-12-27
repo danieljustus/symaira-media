@@ -107,6 +107,46 @@ impl Source {
     }
 }
 
+/// The sound format a name states, ordered from worst to best. A claim, like every tag: it may
+/// describe the original track only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioFormat {
+    /// MP3 or AAC.
+    Aac,
+    /// Dolby Digital (AC-3).
+    Ac3,
+    Dts,
+    /// Dolby Digital Plus (E-AC-3).
+    Eac3,
+    /// DTS-HD High Resolution, or "DTS-HD" without a word on which one.
+    DtsHd,
+    /// DTS-HD Master Audio, DTS:X, TrueHD, FLAC, PCM.
+    Lossless,
+}
+
+impl AudioFormat {
+    pub const ALL: [AudioFormat; 6] = [
+        Self::Aac,
+        Self::Ac3,
+        Self::Dts,
+        Self::Eac3,
+        Self::DtsHd,
+        Self::Lossless,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Aac => "aac",
+            Self::Ac3 => "ac3",
+            Self::Dts => "dts",
+            Self::Eac3 => "eac3",
+            Self::DtsHd => "dts_hd",
+            Self::Lossless => "lossless",
+        }
+    }
+}
+
 /// A dub made from the cinema sound (line) or a microphone (mic); poor quality.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -150,6 +190,19 @@ pub struct Release {
     pub video: Option<VideoCodec>,
     pub hdr: bool,
     pub dolby_vision: bool,
+    #[serde(default)]
+    pub hdr10_plus: bool,
+    /// The best sound the name states.
+    #[serde(default)]
+    pub audio: Option<AudioFormat>,
+    #[serde(default)]
+    pub atmos: bool,
+    /// Channels when stated: 2 (2.0), 6 (5.1) or 8 (7.1).
+    #[serde(default)]
+    pub channels: Option<u8>,
+    /// Scaled up from a lower resolution, so the stated one is not real.
+    #[serde(default)]
+    pub upscaled: bool,
     /// Audio languages, ISO 639-2/B.
     pub languages: Vec<String>,
     pub language_evidence: LanguageEvidence,
@@ -294,6 +347,88 @@ fn year(token: &str) -> Option<i32> {
     (1900..=2099).contains(&y).then_some(y)
 }
 
+/// A sound tag of one word, with the channels when they are glued to it ("DDP51", or the "DD5"
+/// that the separators leave of "DD5.1"; then the count is 0 and the next word completes it).
+fn audio_tag(token: &str) -> Option<(AudioFormat, Option<u8>)> {
+    use AudioFormat::{Aac, Ac3, Dts, DtsHd, Eac3, Lossless};
+    // "DTS" spellings carry no channel count. A trailing "d" is the German scene's "dubbed".
+    let exact = match token {
+        "dts" | "dtsd" => Some(Dts),
+        "dtshd" | "dtshdd" | "dtshdhr" | "dtshdhra" | "dtshr" => Some(DtsHd),
+        "dtsma" | "dtsmad" | "dtshdma" | "dtshdmad" | "dtshdmaster" | "dtsx" | "dts:x"
+        | "truehd" | "truehdd" | "flac" | "pcm" | "lpcm" => Some(Lossless),
+        "mp3" => Some(Aac),
+        _ => None,
+    };
+    if let Some(format) = exact {
+        return Some((format, None));
+    }
+    [
+        ("eac3d", Eac3),
+        ("eac3", Eac3),
+        ("ddplus", Eac3),
+        ("ddp", Eac3),
+        ("dd", Ac3),
+        ("ac3d", Ac3),
+        ("ac3", Ac3),
+        ("aac", Aac),
+    ]
+    .into_iter()
+    .find_map(|(prefix, format)| {
+        let channels = match token.strip_prefix(prefix)? {
+            "" => None,
+            "2" | "5" | "7" => Some(0),
+            "20" => Some(2),
+            "51" => Some(6),
+            "71" => Some(8),
+            _ => return None,
+        };
+        Some((format, channels))
+    })
+}
+
+/// The sound that starts at `i`, also where the separators split it: "AC-3", "E-AC-3",
+/// "DTS.HD.MA", "DTS-X".
+fn audio_at(tokens: &[&str], i: usize) -> Option<AudioFormat> {
+    let next = |n: usize| tokens.get(i + n).copied().unwrap_or("");
+    let master = |n: usize| matches!(next(n), "ma" | "master" | "x");
+    match tokens[i] {
+        "ac" if next(1) == "3" => Some(if i > 0 && tokens[i - 1] == "e" {
+            AudioFormat::Eac3
+        } else {
+            AudioFormat::Ac3
+        }),
+        "dts" if next(1) == "hd" => Some(if master(2) {
+            AudioFormat::Lossless
+        } else {
+            AudioFormat::DtsHd
+        }),
+        "dts" | "dtshd" if master(1) => Some(AudioFormat::Lossless),
+        t => audio_tag(t).map(|(format, _)| format),
+    }
+}
+
+/// The channel count stated at `i`: "5.1", "7.1", "2.0" (split in two), "DDP5.1" or "6CH".
+fn channels_at(tokens: &[&str], i: usize) -> Option<u8> {
+    let t = tokens[i];
+    let split = |major: &str| match (major, tokens.get(i + 1).copied()) {
+        ("2", Some("0")) => Some(2),
+        ("5", Some("1")) => Some(6),
+        ("7", Some("1")) => Some(8),
+        _ => None,
+    };
+    match t {
+        "2ch" => Some(2),
+        "6ch" => Some(6),
+        "8ch" => Some(8),
+        "2" | "5" | "7" => split(t),
+        _ => match audio_tag(t)? {
+            (_, Some(0)) => split(&t[t.len() - 1..]),
+            (_, channels) => channels,
+        },
+    }
+}
+
 /// `s01e02`, `s01e02e03`, `s01` and `1x02`.
 fn season_episode(token: &str) -> Option<(u32, Vec<u32>)> {
     if let Some(rest) = token.strip_prefix('s') {
@@ -361,15 +496,13 @@ fn is_tag(token: &str) -> bool {
         || year(token).is_some()
         || season_episode(token).is_some()
         || absolute_episode(token).is_some()
+        || audio_tag(token).is_some()
         || matches!(
             token,
             "dl" | "ml"
                 | "multi"
                 | "dubbed"
                 | "subbed"
-                | "ac3"
-                | "ac3d"
-                | "dts"
                 | "doku"
                 | "uncut"
                 | "proper"
@@ -391,14 +524,7 @@ fn is_tag(token: &str) -> bool {
                 | "remastered"
                 | "unrated"
                 | "retail"
-                | "dtshd"
-                | "ddp"
-                | "dd"
-                | "aac"
-                | "eac3"
-                | "truehd"
                 | "atmos"
-                | "flac"
                 | "dual"
                 | "10bit"
                 | "hq"
@@ -412,6 +538,10 @@ fn is_tag(token: &str) -> bool {
                 | "hlg"
                 | "dovi"
                 | "hdr10plus"
+                | "hdr10p"
+                | "upscale"
+                | "upscaled"
+                | "regraded"
         )
 }
 
@@ -470,7 +600,12 @@ pub fn parse(name: &str) -> Release {
                         .iter()
                         .any(|t| w.eq_ignore_ascii_case(t))
                 });
+        // "AC-3" or "DTS-X" at the very end of a name is the sound, not a group.
+        let before = base[..i].to_ascii_lowercase();
+        let split_audio =
+            (lower == "3" && before.ends_with("ac")) || (lower == "x" && before.ends_with("dts"));
         if !tail.is_empty()
+            && !split_audio
             && !split_3d
             && tail.len() <= 32
             && !tail.contains(['.', ' ', '_'])
@@ -493,10 +628,14 @@ pub fn parse(name: &str) -> Release {
             .collect()
     };
 
+    // Sound tags the separators split ("AC-3", "E-AC-3", "7.1") are tags as a whole.
+    let sound = |i: usize| {
+        i < tokens.len() && (audio_at(&tokens, i).is_some() || channels_at(&tokens, i).is_some())
+    };
     let next_is_tag = |i: usize| {
-        tokens
-            .get(i + 1)
-            .is_none_or(|next| is_tag(next) || tag_3d(&tokens, i + 1))
+        tokens.get(i + 1).is_none_or(|next| {
+            is_tag(next) || tag_3d(&tokens, i + 1) || sound(i + 1) || (*next == "e" && sound(i + 2))
+        })
     };
     // In a fansub name the first bare number after the title is the absolute episode.
     let bare_episode = |i: usize| {
@@ -569,6 +708,11 @@ pub fn parse(name: &str) -> Release {
         video: None,
         hdr: false,
         dolby_vision: false,
+        hdr10_plus: false,
+        audio: None,
+        atmos: false,
+        channels: None,
+        upscaled: false,
         languages: Vec::new(),
         language_evidence: LanguageEvidence::Assumed,
         dual_language: false,
@@ -653,8 +797,16 @@ pub fn parse(name: &str) -> Release {
         {
             release.video = Some(c);
         }
+        release.audio = release.audio.max(audio_at(&tokens, i));
+        release.channels = release.channels.max(channels_at(&tokens, i));
         match t {
-            "hdr" | "hdr10" | "hdr10plus" | "hlg" => release.hdr = true,
+            "hdr" | "hdr10" | "hlg" => release.hdr = true,
+            "hdr10plus" | "hdr10p" => {
+                release.hdr = true;
+                release.hdr10_plus = true;
+            }
+            "atmos" => release.atmos = true,
+            "upscale" | "upscaled" => release.upscaled = true,
             "dv" | "dovi" | "dolbyvision" => {
                 release.hdr = true;
                 release.dolby_vision = true;
@@ -980,6 +1132,151 @@ mod tests {
             let r = parse(&format!("Harbor.Lights.{tag}.German.1080p.BluRay.x264-GRP"));
             assert!(r.is_3d(&["Harbor Lights".into()]), "{tag}");
             assert!(!r.is_3d(&[format!("Harbor Lights {tag}")]), "{tag}");
+        }
+    }
+
+    #[test]
+    fn sound_picture_and_upscale_tags() {
+        use AudioFormat::{Aac, Ac3, Dts, DtsHd, Eac3, Lossless};
+        // tags -> (audio, atmos, channels)
+        for (tags, audio, atmos, channels) in [
+            ("AAC", Some(Aac), false, None),
+            ("AAC2.0", Some(Aac), false, Some(2)),
+            ("MP3", Some(Aac), false, None),
+            ("AC3", Some(Ac3), false, None),
+            ("AC-3", Some(Ac3), false, None),
+            ("AC.3.7.1", Some(Ac3), false, Some(8)),
+            ("AC3D", Some(Ac3), false, None),
+            ("DD51", Some(Ac3), false, Some(6)),
+            ("DD.5.1", Some(Ac3), false, Some(6)),
+            ("DTS", Some(Dts), false, None),
+            ("DTSD", Some(Dts), false, None),
+            ("DL.DTS.5.1", Some(Dts), false, Some(6)),
+            ("DDP51", Some(Eac3), false, Some(6)),
+            ("DDP5.1.Atmos", Some(Eac3), true, Some(6)),
+            ("DD+5.1", Some(Eac3), false, Some(6)),
+            ("EAC3", Some(Eac3), false, None),
+            ("EAC3D", Some(Eac3), false, None),
+            ("E-AC-3", Some(Eac3), false, None),
+            ("DTSHD", Some(DtsHd), false, None),
+            ("DTS-HD.HRA", Some(DtsHd), false, None),
+            ("DTS-HD.MA.5.1", Some(Lossless), false, Some(6)),
+            ("DTS.HD.MA.7.1", Some(Lossless), false, Some(8)),
+            ("DTSHD.MA", Some(Lossless), false, None),
+            ("DTSMA", Some(Lossless), false, None),
+            ("DTS-X", Some(Lossless), false, None),
+            ("DTS:X.7.1", Some(Lossless), false, Some(8)),
+            ("TrueHD.7.1.Atmos", Some(Lossless), true, Some(8)),
+            ("FLAC.2.0", Some(Lossless), false, Some(2)),
+            ("LPCM", Some(Lossless), false, None),
+            ("PCM", Some(Lossless), false, None),
+            // The best of several.
+            ("AC3.DL.TrueHD", Some(Lossless), false, None),
+            ("6CH", None, false, Some(6)),
+            ("7.1", None, false, Some(8)),
+            ("DL", None, false, None),
+        ] {
+            for name in [
+                format!("Beispielfilm.2020.German.{tags}.1080p.BluRay.x264-GRP"),
+                format!("Beispielfilm.2020.1080p.BluRay.German.{tags}.x264-GRP"),
+            ] {
+                let r = parse(&name);
+                assert_eq!(
+                    (r.audio, r.atmos, r.channels),
+                    (audio, atmos, channels),
+                    "{name}"
+                );
+                assert_eq!(r.title, "Beispielfilm", "{name}");
+                assert_eq!(r.languages, ["ger"], "{name}");
+            }
+        }
+        // A split tag at the very end is not taken for a release group.
+        for (tags, audio) in [("AC-3", Ac3), ("E-AC-3", Eac3), ("DTS-X", Lossless)] {
+            let r = parse(&format!("Beispielfilm.2020.German.1080p.BluRay.{tags}"));
+            assert_eq!((r.audio, r.group.as_deref()), (Some(audio), None), "{tags}");
+        }
+        // Glued or split sound tags keep a language before them a tag, also without a year.
+        for tags in ["DD51", "DDP5.1", "DD+5.1", "DTSD", "EAC3D"] {
+            let r = parse(&format!("Beispielfilm.German.{tags}.1080p.WEB.h264-GRP"));
+            assert_eq!(
+                (r.title.as_str(), r.language_evidence),
+                ("Beispielfilm", LanguageEvidence::Tagged),
+                "{tags}"
+            );
+        }
+
+        for (tags, hdr, plus, vision) in [
+            ("HDR", true, false, false),
+            ("HDR10", true, false, false),
+            ("HDR10+", true, true, false),
+            ("HDR10Plus", true, true, false),
+            ("HDR10P", true, true, false),
+            ("DV.HDR10+", true, true, true),
+            ("DoVi", true, false, true),
+            ("SDR", false, false, false),
+        ] {
+            let r = parse(&format!("Beispielfilm.2020.2160p.WEB.{tags}.x265-GRP"));
+            assert_eq!(
+                (r.hdr, r.hdr10_plus, r.dolby_vision),
+                (hdr, plus, vision),
+                "{tags}"
+            );
+        }
+
+        for (tags, upscaled) in [
+            ("UPSCALE", true),
+            ("UPSCALED", true),
+            ("Upscaled", true),
+            ("AI.UPSCALE", true),
+            ("UPSCALE+REGRADED", true),
+            ("REGRADED", false),
+            ("UHD.BluRay", false),
+        ] {
+            let r = parse(&format!(
+                "Beispielfilm.2020.German.DL.2160p.{tags}.x265-GRP"
+            ));
+            assert_eq!(r.upscaled, upscaled, "{tags}");
+            assert_eq!(r.height, Some(2160), "{tags}");
+            assert_eq!(r.title, "Beispielfilm", "{tags}");
+        }
+    }
+
+    /// The new tags are also ordinary words; alone they stay part of the title.
+    #[test]
+    fn sound_words_in_titles_stay_title_words() {
+        for (name, title) in [
+            ("Upscale.Living.2019.1080p.WEB.h264-GRP", "Upscale Living"),
+            (
+                "Master.and.Atmos.Ma.2019.1080p.WEB.h264-GRP",
+                "Master and Atmos Ma",
+            ),
+            ("Die.DD.Bande.German.1080p.WEB.h264-GRP", "Die DD Bande"),
+            ("Ocean's 5 1 2001 1080p BluRay x264-GRP", "Ocean's 5 1"),
+        ] {
+            let r = parse(name);
+            assert_eq!(r.title, title, "{name}");
+            assert_eq!(
+                (r.audio, r.atmos, r.channels, r.upscaled),
+                (None, false, None, false),
+                "{name}"
+            );
+        }
+    }
+
+    /// Decisions stored before these fields existed still parse.
+    #[test]
+    fn releases_stored_before_the_new_fields_still_parse() {
+        let mut old = serde_json::to_value(parse("Beispielfilm.2020.1080p.WEB.h264-GRP")).unwrap();
+        for field in ["hdr10_plus", "audio", "atmos", "channels", "upscaled"] {
+            old.as_object_mut().unwrap().remove(field).unwrap();
+        }
+        let r: Release = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            (r.audio, r.channels, r.atmos, r.upscaled, r.hdr10_plus),
+            (None, None, false, false, false)
+        );
+        for f in AudioFormat::ALL {
+            assert_eq!(serde_json::to_value(f).unwrap(), f.as_str());
         }
     }
 
