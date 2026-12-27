@@ -375,7 +375,7 @@ fn backup_before_migration(conn: &Connection, data_dir: &Path) -> Result<(), Sto
             .join(crate::backup::timestamp_name(&format!(
                 "pre-migration-{last}"
             )));
-        crate::backup::snapshot(conn, &out)
+        crate::backup::write_archive(conn, &out, applied)
             .map_err(|e| StoreError::PreMigrationBackup(e.to_string()))?;
     }
     Ok(())
@@ -410,6 +410,15 @@ mod tests {
             .collect();
         assert_eq!(backups.len(), 1);
         assert!(backups[0].starts_with("pre-migration-"), "{backups:?}");
+        // The previous version takes it back with `symmedia restore`.
+        let archive = dir.path().join("backups").join(&backups[0]);
+        let manifest: i64 = rusqlite::Connection::open(&archive)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM backup_manifest", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(manifest, 3);
+        let saved = crate::backup::inspect(&archive).unwrap();
+        assert_eq!(saved.migrations.len(), known_migrations().len() - 1);
         // Opening again with nothing pending writes no further backup.
         drop(store);
         let store = Store::open(dir.path()).unwrap();

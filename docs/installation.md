@@ -83,6 +83,12 @@ docker compose -f deploy/compose.yaml pull   # bzw. neues Image laden oder bauen
 docker compose -f deploy/compose.yaml up -d
 ```
 
+Zurück zur vorigen Version, zum Beispiel weil etwas nicht läuft: Server stoppen, in `deploy/compose.yaml` das vorige Image eintragen, mit ihm die Sicherung von vor dem Update einspielen und starten. Was seit dem Update dazukam (Stände, Wünsche), ist dann nicht dabei. Ohne Datenbankänderung gibt es keine solche Sicherung, dann genügt das vorige Image.
+
+```sh
+docker compose -f deploy/compose.yaml run --rm symmedia restore /data/backups/pre-migration-<stand>-<zeit>.db
+```
+
 ## Untertitel
 
 Der Player bietet jede Textspur einer Datei an, dazu jede `.srt`- oder `.vtt`-Datei, die neben dem Video liegt und dessen Namen trägt: `Film (2010).de.srt`, mit Zusatz `Film (2010).de.forced.srt` (nur fremdsprachige Stellen und Schilder) oder `Film (2010).en.sdh.srt` (für Hörgeschädigte). Ohne Sprachkürzel heißt die Spur „Untertitel“. Versteht das Profil die Sprache des Tons, erscheinen nur die erzwungenen von selbst, sonst die in seiner ersten Sprache, die es gibt. Untertitel aus Bildern (Blu-ray, DVD) zeigt der Player nicht; eine passende `.srt` daneben hilft.

@@ -59,6 +59,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   the second plays, at its own place, and the sleep timer's "end of chapter" follows a chapter
   picked by hand.
 - A download cancelled while the server prepares it no longer goes on unseen.
+- The backup the server makes before an update goes back in with `symmedia restore`, with the
+  previous version too, and so does the database a restore puts aside. Both were refused with "not
+  a Symaira Media backup". The installation guide says how to go back to the previous version.
 
 ## [0.12.0] - 2026-12-26
 

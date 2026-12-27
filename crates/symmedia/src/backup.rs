@@ -82,7 +82,7 @@ pub fn lock_data_dir(data_dir: &Path) -> Result<DataDirLock, BackupError> {
 }
 
 /// Snapshot of `conn` into a new file at `out` (must not exist).
-pub(crate) fn snapshot(conn: &Connection, out: &Path) -> Result<(), BackupError> {
+fn snapshot(conn: &Connection, out: &Path) -> Result<(), BackupError> {
     if out.exists() {
         return Err(BackupError::Io(format!("{} already exists", out.display())));
     }
@@ -100,39 +100,59 @@ pub(crate) fn timestamp_name(prefix: &str) -> String {
     format!("{prefix}-{}.db", crate::auth::now())
 }
 
+/// Writes the database behind `conn` as a backup archive to a new file at `out`.
+pub(crate) fn write_archive(
+    conn: &Connection,
+    out: &Path,
+    migrations: Vec<String>,
+) -> Result<BackupInfo, BackupError> {
+    snapshot(conn, out)?;
+    let archive = Connection::open(out)?;
+    let info = BackupInfo {
+        format_version: FORMAT_VERSION,
+        created_at: crate::auth::now(),
+        app_version: env!("CARGO_PKG_VERSION").to_owned(),
+        migrations,
+    };
+    archive.execute_batch(
+        "CREATE TABLE backup_manifest (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;",
+    )?;
+    for (key, value) in [
+        ("format_version", info.format_version.to_string()),
+        ("created_at", info.created_at.to_string()),
+        ("app_version", info.app_version.clone()),
+    ] {
+        archive.execute(
+            "INSERT INTO backup_manifest (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )?;
+    }
+    Ok(info)
+}
+
 impl Store {
     /// Writes a backup archive to `out` while the server keeps running.
     pub fn backup_to(&self, out: &Path) -> Result<BackupInfo, BackupError> {
-        snapshot(self.conn(), out)?;
-        let archive = Connection::open(out)?;
-        let info = BackupInfo {
-            format_version: FORMAT_VERSION,
-            created_at: crate::auth::now(),
-            app_version: env!("CARGO_PKG_VERSION").to_owned(),
-            migrations: self.applied_migrations()?,
-        };
-        archive.execute_batch(
-            "CREATE TABLE backup_manifest (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;",
-        )?;
-        for (key, value) in [
-            ("format_version", info.format_version.to_string()),
-            ("created_at", info.created_at.to_string()),
-            ("app_version", info.app_version.clone()),
-        ] {
-            archive.execute(
-                "INSERT INTO backup_manifest (key, value) VALUES (?1, ?2)",
-                params![key, value],
-            )?;
-        }
-        Ok(info)
+        write_archive(self.conn(), out, self.applied_migrations()?)
     }
 }
 
-/// Reads and checks an archive without changing anything.
+/// Reads and checks an archive without changing anything. A database a restore put aside has no
+/// manifest, nor has what servers up to 0.12.0 saved before an update: archives all the same.
 pub fn inspect(archive: &Path) -> Result<BackupInfo, BackupError> {
     let conn = Connection::open_with_flags(archive, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|_| BackupError::NotABackup)?;
+    let has_manifest: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'backup_manifest')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|_| BackupError::NotABackup)?;
     let get = |key: &str| -> Result<Option<String>, BackupError> {
+        if !has_manifest {
+            return Ok(None);
+        }
         conn.query_row(
             "SELECT value FROM backup_manifest WHERE key = ?1",
             [key],
@@ -143,6 +163,7 @@ pub fn inspect(archive: &Path) -> Result<BackupInfo, BackupError> {
     };
     let format_version: i64 = get("format_version")?
         .and_then(|v| v.parse().ok())
+        .or((!has_manifest).then_some(FORMAT_VERSION))
         .ok_or(BackupError::NotABackup)?;
     if format_version > FORMAT_VERSION {
         return Err(BackupError::NewerFormat(format_version));
@@ -154,6 +175,9 @@ pub fn inspect(archive: &Path) -> Result<BackupInfo, BackupError> {
         let rows = stmt.query_map([], |r| r.get(0))?;
         rows.collect::<Result<_, _>>()?
     };
+    if migrations.is_empty() {
+        return Err(BackupError::NotABackup);
+    }
     let known = known_migrations();
     let unknown: Vec<String> = migrations
         .iter()
@@ -196,8 +220,11 @@ pub fn restore(
 
     let staging = data_dir.join(format!("{DATABASE_FILE}.restoring"));
     let _ = fs::remove_file(&staging);
-    fs::copy(archive, &staging).map_err(|e| io("cannot copy", archive, e))?;
-    Connection::open(&staging)?.execute_batch("DROP TABLE backup_manifest;")?;
+    // Not a copy of the file: the last writes of a server that crashed are still in its WAL.
+    let from = Connection::open_with_flags(archive, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    snapshot(&from, &staging)?;
+    drop(from);
+    Connection::open(&staging)?.execute_batch("DROP TABLE IF EXISTS backup_manifest;")?;
 
     let previous = if data_dir.join(DATABASE_FILE).exists() {
         let aside = data_dir
@@ -349,6 +376,33 @@ mod tests {
         assert_eq!(manifest, None);
         // The key file is not in the archive.
         assert!(!target.path().join(crate::secrets::KEY_FILE).exists());
+    }
+
+    /// The database a restore puts aside goes back in the same way, also the one of a server that
+    /// crashed: its last writes are only in the WAL.
+    #[test]
+    fn a_restore_can_be_taken_back() {
+        let (source, crashed) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let media = tempfile::tempdir().unwrap();
+        let store = seeded(source.path(), media.path());
+        let archive = crashed.path().join("b.db");
+        store.backup_to(&archive).unwrap();
+        store
+            .create_account("Neu", AccountKind::Guest, "h", &PermissionSet::default())
+            .unwrap();
+        for suffix in ["", "-wal"] {
+            let name = format!("{DATABASE_FILE}{suffix}");
+            fs::copy(source.path().join(&name), crashed.path().join(&name)).unwrap();
+        }
+        let key = KeySource::File(source.path().join(crate::secrets::KEY_FILE));
+        let there = || {
+            let store = Store::open_with_key(crashed.path(), &key).unwrap();
+            store.account_by_name("Neu").unwrap().is_some()
+        };
+        let aside = restore(&archive, crashed.path(), &key).unwrap().previous;
+        assert!(!there(), "from before the account");
+        restore(&aside.unwrap(), crashed.path(), &key).unwrap();
+        assert!(there());
     }
 
     #[test]
