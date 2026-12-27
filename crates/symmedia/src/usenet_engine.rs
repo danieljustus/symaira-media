@@ -115,9 +115,15 @@ struct Job {
     on_demand: bool,
     /// Articles the window holds.
     ahead: usize,
-    /// First article of each file, and the [`SAMPLES`], in order.
+    /// The files that are the volumes of one RAR set, in order, when their names say so.
+    set: Vec<usize>,
+    /// First article of each file; the first `urgent` of them tell where the film lies.
     heads: Vec<usize>,
+    urgent: usize,
+    /// The [`SAMPLES`], in order.
     samples: Vec<usize>,
+    /// Articles a reader waits for without those behind them: heads of further volumes.
+    alone: Vec<usize>,
     /// Waiting articles some server has not got.
     retried: BTreeSet<usize>,
     /// Scan positions, so that a claim does not walk the whole job: no head before `next_head`,
@@ -213,7 +219,7 @@ impl Job {
             self.window.end = i;
         }
         if self.segs[i].head
-            && let Ok(at) = self.heads.binary_search(&i)
+            && let Some(at) = self.heads.iter().position(|&h| h == i)
         {
             self.next_head = self.next_head.min(at);
         }
@@ -235,10 +241,15 @@ impl Job {
 
     /// The article for a server (`eligible` says which of the waiting ones it may take;
     /// `first`: no server comes before it). A watched job: the article a reader waits for,
-    /// what tells whether the release is there at all, then the window behind the reader.
-    /// Any other: from where a reader waits, the first article of each file, the rest.
+    /// what tells whether the release is there at all and where the film lies, then the window
+    /// behind the reader and the other first articles. Any other: from where a reader waits,
+    /// the first article of each file, the rest.
     fn pick(&mut self, first: bool, eligible: impl Fn(&Seg) -> bool) -> Option<usize> {
         let len = self.segs.len();
+        let mut alone = self.alone.iter().copied();
+        if let Some(i) = alone.find(|&i| self.segs.get(i).is_some_and(&eligible)) {
+            return Some(i);
+        }
         if self.on_demand
             && let Some(f) = self
                 .focus
@@ -267,15 +278,11 @@ impl Job {
                 .chain(again.filter(|&i| eligible(&job.segs[i])).take(1))
                 .min()
         };
-        let head = |job: &mut Self| {
-            while job
-                .heads
-                .get(job.next_head)
-                .is_some_and(|&i| !job.untried(i))
-            {
+        let head = |job: &mut Self, among: usize| {
+            while job.next_head < among && !job.untried(job.heads[job.next_head]) {
                 job.next_head += 1;
             }
-            let fresh = job.heads.get(job.next_head).copied().filter(|_| first);
+            let fresh = (first && job.next_head < among).then(|| job.heads[job.next_head]);
             let again = job.retried.iter().copied();
             fresh
                 .into_iter()
@@ -286,8 +293,9 @@ impl Job {
                 )
                 .min()
         };
+        let heads = self.heads.len();
         if self.on_demand {
-            head(self)
+            head(self, self.urgent)
                 .or_else(|| {
                     self.samples
                         .iter()
@@ -295,18 +303,21 @@ impl Job {
                         .find(|&i| eligible(&self.segs[i]))
                 })
                 .or_else(|| ahead_of_reader(self))
+                .or_else(|| head(self, heads))
         } else {
-            ahead_of_reader(self).or_else(|| head(self)).or_else(|| {
-                while self.next < len && !self.untried(self.next) {
-                    self.next += 1;
-                }
-                let fresh = (first && self.next < len).then_some(self.next);
-                let again = self.retried.iter().copied();
-                fresh
-                    .into_iter()
-                    .chain(again.filter(|&i| eligible(&self.segs[i])).take(1))
-                    .min()
-            })
+            ahead_of_reader(self)
+                .or_else(|| head(self, heads))
+                .or_else(|| {
+                    while self.next < len && !self.untried(self.next) {
+                        self.next += 1;
+                    }
+                    let fresh = (first && self.next < len).then_some(self.next);
+                    let again = self.retried.iter().copied();
+                    fresh
+                        .into_iter()
+                        .chain(again.filter(|&i| eligible(&self.segs[i])).take(1))
+                        .min()
+                })
         }
     }
 
@@ -360,7 +371,7 @@ impl Inner {
         // Watched jobs first, then the oldest; within a job: from where a reader waits, then
         // the first article of each file, then the rest in order.
         let mut order: Vec<i64> = self.jobs.keys().copied().collect();
-        order.sort_by_key(|id| self.jobs[id].focus.is_none());
+        order.sort_by_key(|id| self.jobs[id].focus.is_none() && self.jobs[id].alone.is_empty());
         let mut room = self.room.and_then(|(_, r)| r);
         self.held_for_space = false;
         for job_id in order {
@@ -579,8 +590,11 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
         paused: false,
         on_demand: false,
         ahead: AHEAD,
+        set: Vec::new(),
         heads: Vec::new(),
+        urgent: 0,
         samples: Vec::new(),
+        alone: Vec::new(),
         retried: BTreeSet::new(),
         next_head: 0,
         next: 0,
@@ -591,12 +605,23 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
         post: false,
         focus: None,
     };
-    job.heads = job
-        .files
+    job.set = numbered_set(&job.files, &job.segs);
+    let telling = rar_layout::telling(job.set.len());
+    let telling: Vec<usize> = telling.into_iter().map(|at| job.set[at]).collect();
+    let others = (0..job.files.len()).filter(|i| !telling.contains(i));
+    job.heads = telling
         .iter()
-        .filter(|f| !f.segs.is_empty())
-        .map(|f| f.segs.start)
+        .copied()
+        .chain(others)
+        .map(|i| job.files[i].segs.clone())
+        .filter(|segs| !segs.is_empty())
+        .map(|segs| segs.start)
         .collect();
+    job.urgent = if telling.is_empty() {
+        job.heads.len()
+    } else {
+        telling.len()
+    };
     for &(i, begin, len) in done {
         if let Some(s) = usize::try_from(i).ok().and_then(|i| job.segs.get_mut(i)) {
             s.state = SegState::Done;
@@ -958,6 +983,7 @@ fn record(
             job.waits(index);
         } else {
             job.retried.remove(&index);
+            job.alone.retain(|&i| i != index);
         }
         if job.on_demand && job.segs[index].sample && !job.post && job.samples_missing() {
             unavailable = true;
@@ -1204,6 +1230,54 @@ fn rar_volumes(dir: &Path) -> Vec<PathBuf> {
     names.into_iter().map(|n| dir.join(n)).collect()
 }
 
+/// Set and place of a RAR volume by its name, counted from 0: `x.part01.rar` …, or `x.rar`,
+/// `x.r00` … `x.r99`, `x.s00` …
+fn numbered(name: &str) -> Option<(String, usize)> {
+    let l = name.to_ascii_lowercase();
+    let (stem, ext) = l.rsplit_once('.')?;
+    if ext == "rar" {
+        let part = stem.rsplit_once(".part").and_then(|(set, number)| {
+            let at = number.parse::<usize>().ok()?.checked_sub(1)?;
+            Some((format!("{set}.part"), at))
+        });
+        return Some(part.unwrap_or_else(|| (stem.to_owned(), 0)));
+    }
+    let [letter @ b'r'..=b'z', tens @ b'0'..=b'9', ones @ b'0'..=b'9'] = ext.as_bytes() else {
+        return None;
+    };
+    let digits = [letter - b'r', tens - b'0', ones - b'0'];
+    let at = digits.iter().fold(0, |n, d| n * 10 + usize::from(*d));
+    Some((stem.to_owned(), at + 1))
+}
+
+/// The files that are the volumes of one RAR set, in order, when their names number them
+/// without a gap and they hold most of the post; else none.
+fn numbered_set(files: &[JobFile], segs: &[Seg]) -> Vec<usize> {
+    let mut sets: HashMap<String, (u64, Vec<(usize, usize)>)> = HashMap::new();
+    let mut total = 0;
+    for (i, f) in files.iter().enumerate() {
+        let of_file = &segs[f.segs.clone()];
+        if of_file.is_empty() || f.nzb_name.to_ascii_lowercase().ends_with(".par2") {
+            continue;
+        }
+        let bytes: u64 = of_file.iter().map(|s| s.bytes).sum();
+        total += bytes;
+        if let Some((set, at)) = numbered(&f.nzb_name).filter(|_| f.name.is_some()) {
+            let set = sets.entry(set).or_default();
+            set.0 += bytes;
+            set.1.push((at, i));
+        }
+    }
+    let Some((_, mut volumes)) = sets.into_values().find(|(bytes, _)| *bytes > total / 2) else {
+        return Vec::new();
+    };
+    volumes.sort_unstable();
+    if volumes.iter().enumerate().any(|(i, (at, _))| i != *at) {
+        return Vec::new();
+    }
+    volumes.into_iter().map(|(_, file)| file).collect()
+}
+
 /// Position of a RAR volume by its name: `x.part01.rar` ..., or `x.rar`, `x.r00` ...; names
 /// without a number sort last.
 pub(crate) fn volume_key(n: &str) -> (u8, u32) {
@@ -1440,8 +1514,23 @@ pub fn passwords(state: &AppState, job_id: i64) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Waits until the first article of every file but PAR2 is on disk or missing everywhere.
-pub fn wait_heads(state: &AppState, job_id: i64, timeout: Duration) -> std::io::Result<()> {
+/// The files of a running job that are the volumes of one RAR set, in order, when their names
+/// say so; else none.
+pub fn volumes(state: &AppState, job_id: i64) -> Vec<usize> {
+    let engine = engine(state);
+    let inner = engine.lock();
+    let job = inner.jobs.get(&job_id);
+    job.map(|j| j.set.clone()).unwrap_or_default()
+}
+
+/// Waits until the first article of every file but PAR2, or of the files `only` names, is on
+/// disk or missing everywhere.
+pub fn wait_heads(
+    state: &AppState,
+    job_id: i64,
+    only: Option<&[usize]>,
+    timeout: Duration,
+) -> std::io::Result<()> {
     let engine = engine(state);
     let deadline = Instant::now() + timeout;
     let mut inner = engine.lock();
@@ -1449,11 +1538,13 @@ pub fn wait_heads(state: &AppState, job_id: i64, timeout: Duration) -> std::io::
         let Some(job) = inner.jobs.get(&job_id) else {
             return Err(gone());
         };
-        let open = job.files.iter().any(|f| {
-            !f.nzb_name.to_ascii_lowercase().ends_with(".par2")
-                && f.segs.clone().next().is_some_and(|i| {
-                    matches!(job.segs[i].state, SegState::Pending | SegState::InFlight)
-                })
+        let open = job.files.iter().enumerate().any(|(n, f)| {
+            only.map_or_else(
+                || !f.nzb_name.to_ascii_lowercase().ends_with(".par2"),
+                |only| only.contains(&n),
+            ) && f.segs.clone().next().is_some_and(|i| {
+                matches!(job.segs[i].state, SegState::Pending | SegState::InFlight)
+            })
         });
         if !open {
             return Ok(());
@@ -1514,21 +1605,21 @@ fn locate(job: &Job, file: usize, offset: u64) -> std::io::Result<Located> {
     if range.is_empty() {
         return Ok(Located::Ready(Span::End));
     }
-    let first = &job.segs[range.start];
-    // Size and article length come with the first article.
+    // Size and article length come with the first article that is on any server.
+    let missing = |k: &usize| matches!(job.segs[*k].state, SegState::Failed | SegState::Held);
+    let Some(known) = range.clone().find(|k| !missing(k)) else {
+        return Err(std::io::Error::other("no article of the file is there"));
+    };
+    let first = &job.segs[known];
     let Some(size) = f.size.filter(|_| first.state == SegState::Done) else {
-        return match first.state {
-            SegState::Failed | SegState::Held => Err(std::io::Error::other(
-                "the first article of the file is missing",
-            )),
-            _ => Ok(Located::Wait(range.start)),
-        };
+        return Ok(Located::Wait(known));
     };
     if offset >= size {
         return Ok(Located::Ready(Span::End));
     }
-    let part = match first.begin {
-        Some(_) if first.len > 0 => first.len,
+    let part = match (first.begin, (known - range.start) as u64) {
+        (Some(_), 0) if first.len > 0 => first.len,
+        (Some(begin), before) if begin > 0 && before > 0 => begin / before,
         _ => size.div_ceil(range.len() as u64),
     }
     .max(1);
@@ -1569,13 +1660,15 @@ fn locate(job: &Job, file: usize, offset: u64) -> std::io::Result<Located> {
 }
 
 /// Waits until the byte at `offset` of `file` is on disk (or known to be missing) and pulls the
-/// articles from there on to the front of the queue meanwhile. `NotFound` once the engine no
-/// longer holds the job: then everything is on disk, read the files directly.
+/// articles from there on to the front of the queue meanwhile, or just the one that holds it
+/// (`alone`). `NotFound` once the engine no longer holds the job: then everything is on disk,
+/// read the files directly.
 pub fn wait_span(
     state: &AppState,
     job_id: i64,
     file: usize,
     offset: u64,
+    alone: bool,
     timeout: Duration,
 ) -> std::io::Result<Span> {
     let engine = engine(state);
@@ -1591,7 +1684,7 @@ pub fn wait_span(
         match locate(job, file, offset)? {
             Located::Ready(span) => return Ok(span),
             Located::Read(k, span) => {
-                if job.on_demand && job.slide(k) {
+                if job.on_demand && !alone && job.slide(k) {
                     // Workers end while there is nothing to fetch; the window has moved.
                     if inner.workers.values().all(|n| *n == 0) {
                         drop(inner);
@@ -1605,7 +1698,11 @@ pub fn wait_span(
             Located::Wait(k) => {
                 if asked != Some(k) {
                     asked = Some(k);
-                    job.focus = Some(k);
+                    if alone {
+                        job.alone.push(k);
+                    } else {
+                        job.focus = Some(k);
+                    }
                     // Workers of an on-demand job end while nobody watches; bring them back.
                     if job.on_demand && inner.workers.values().all(|n| *n == 0) {
                         drop(inner);
@@ -2215,7 +2312,7 @@ mod tests {
         let id = add(&state, &client(downloads.path()), "Film.2026", &nzb).unwrap();
         let job: i64 = id.parse().unwrap();
 
-        wait_heads(&state, job, Duration::from_secs(30)).unwrap();
+        wait_heads(&state, job, None, Duration::from_secs(30)).unwrap();
         let heads: Vec<String> = log.lock().unwrap().iter().take(2).cloned().collect();
         assert_eq!(heads, ["r-0-0@test", "r-1-0@test"], "first articles first");
         let (_, views) = files(&state, job).unwrap();
@@ -2223,7 +2320,7 @@ mod tests {
         assert_eq!(views[0].name.as_deref(), Some("Film.mkv"));
 
         let at = 21 * 7_000 + 100;
-        let span = wait_span(&state, job, 0, at, Duration::from_secs(30)).unwrap();
+        let span = wait_span(&state, job, 0, at, false, Duration::from_secs(30)).unwrap();
         assert_eq!(span, Span::Data(6_900));
         let order = log.lock().unwrap().clone();
         let pos = |id: &str| order.iter().position(|x| x == id);
@@ -2239,10 +2336,18 @@ mod tests {
             .unwrap();
         assert!(buf == original[at as usize..at as usize + 6_900]);
 
-        let span = wait_span(&state, job, 0, 3 * 7_000 + 5, Duration::from_secs(30)).unwrap();
+        let span = wait_span(
+            &state,
+            job,
+            0,
+            3 * 7_000 + 5,
+            false,
+            Duration::from_secs(30),
+        )
+        .unwrap();
         assert_eq!(span, Span::Gap(6_995));
         assert_eq!(
-            wait_span(&state, job, 0, 210_000, Duration::from_secs(1)).unwrap(),
+            wait_span(&state, job, 0, 210_000, false, Duration::from_secs(1)).unwrap(),
             Span::End
         );
     }
@@ -2779,6 +2884,80 @@ mod tests {
         assert_eq!(claims(&mut job), (600..610).collect::<Vec<_>>());
         job.focus = Some(100);
         assert_eq!(claims(&mut job), (100..110).collect::<Vec<_>>());
+    }
+
+    /// The names of a post tell which files are the volumes of its RAR set, whatever order the
+    /// NZB has them in; a gap, a doubled number or a set that is not most of the post is none.
+    #[test]
+    fn names_number_the_volumes_of_a_set() {
+        let set = |names: &[&str]| {
+            let files: Vec<_> = names
+                .iter()
+                .map(|n| {
+                    (
+                        (*n).to_owned(),
+                        data(if n.contains("small") { 10 } else { 200 }),
+                    )
+                })
+                .collect();
+            let (_, nzb) = post_files("n", &files, 100);
+            load_job("/nowhere", &nzb, &[]).unwrap().set
+        };
+        assert_eq!(
+            set(&[
+                "Film.part2.rar",
+                "film.nfo",
+                "Film.part3.rar",
+                "Film.part1.rar"
+            ]),
+            [3, 0, 2]
+        );
+        assert_eq!(
+            set(&["f.r00", "f.rar", "f.r01", "f.vol0+1.par2", "small.rar"]),
+            [1, 0, 2]
+        );
+        assert!(set(&["f.part1.rar", "f.part3.rar"]).is_empty());
+        assert!(set(&["f.part1.rar", "f.part01.rar"]).is_empty());
+        assert!(set(&["a.rar", "b.mkv", "c.mkv"]).is_empty());
+        assert!(set(&["a1b2c3", "d4e5f6"]).is_empty());
+        assert_eq!(numbered("x.s07"), Some(("x".into(), 108)));
+        assert_eq!(numbered("x.part0.rar"), Some(("x.part0".into(), 0)));
+        assert_eq!(numbered("x.mkv"), None);
+    }
+
+    /// The heads that tell where the film lies come first, those of the other volumes only
+    /// after the window of the reader; a head somebody waits for by itself brings nothing along.
+    #[test]
+    fn a_numbered_set_starts_from_a_few_heads() {
+        let files: Vec<_> = (1..=200)
+            .map(|n| (format!("Film.part{n:03}.rar"), data(300)))
+            .collect();
+        let (_, nzb) = post_files("n", &files, 100);
+        let mut job = load_job("/nowhere", &nzb, &[]).unwrap();
+        job.on_demand = true;
+        job.ahead = 5;
+        let claims = |job: &mut Job, n: usize| -> Vec<usize> {
+            std::iter::from_fn(|| {
+                let i = job.pick(true, |s| s.state == SegState::Pending)?;
+                job.segs[i].state = SegState::InFlight;
+                Some(i)
+            })
+            .take(n)
+            .collect()
+        };
+        // Three articles per volume.
+        assert_eq!(claims(&mut job, 4), [0, 3, 3 * 128, 3 * 199]);
+        job.focus = Some(1);
+        assert_eq!(claims(&mut job, 6), [1, 2, 4, 5, 6, 9]);
+        job.focus = Some(301);
+        job.alone = vec![300];
+        assert_eq!(claims(&mut job, 6), [300, 301, 302, 303, 304, 305]);
+        // A head no server had at first comes back to its place.
+        job.segs[3].state = SegState::Pending;
+        job.waits(3);
+        assert_eq!(claims(&mut job, 2), [3, 12]);
+        // Of the heads also 6, 9 and 303 went with the windows: 9 are gone.
+        assert_eq!(claims(&mut job, 1_000).len(), 200 - 9);
     }
 
     /// D108: an on-demand job asks early for articles spread over the release and gives up

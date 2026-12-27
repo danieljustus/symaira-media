@@ -138,15 +138,15 @@ impl Cipher {
 }
 
 /// The passwords a post names, with the keys derived from them for one set.
-pub struct Keys<'a> {
-    passwords: &'a [String],
+pub struct Keys {
+    passwords: Vec<String>,
     cache: KdfCache,
 }
 
-impl<'a> Keys<'a> {
-    pub fn new(passwords: &'a [String]) -> Self {
+impl Keys {
+    pub fn new(passwords: &[String]) -> Self {
         Self {
-            passwords,
+            passwords: passwords.to_vec(),
             cache: KdfCache::new(),
         }
     }
@@ -182,9 +182,8 @@ pub fn password_refusal(head: &[u8], keys: &Keys) -> Option<&'static str> {
     }
 }
 
-/// The member of a set from the heads of its volumes in order (each up to [`HEAD`] bytes).
-pub fn layout(heads: &[&[u8]], keys: &Keys) -> Result<Member, String> {
-    let head = heads.first().ok_or("no volumes")?;
+/// The member as the first volume of a set starts it.
+fn opening(head: &[u8], keys: &Keys) -> Result<Entry, String> {
     let first = entry(head, keys)?;
     if first.split_before {
         return Err("the first volume continues an earlier one".into());
@@ -195,6 +194,58 @@ pub fn layout(heads: &[&[u8]], keys: &Keys) -> Result<Member, String> {
     if !first.stored {
         return Err("compressed archive".into());
     }
+    Ok(first)
+}
+
+/// Places in a set of `n` volumes whose heads tell where the member lies in all of them. RAR
+/// cuts volumes of one size, so each is like the one before it; only the first and the last
+/// differ, and from 128 on RAR5 writes the volume number in two bytes.
+pub fn telling(n: usize) -> Vec<usize> {
+    let inner = [0, 1, 128].into_iter().filter(|i| i + 1 < n);
+    inner.chain(n.checked_sub(1)).collect()
+}
+
+/// [`layout`] of a set of `n` volumes from the heads of the [`telling`] ones, so that playing
+/// does not wait for the heads of hundreds (up to 677 were seen, 490 MB of first articles). The
+/// size of the member proves it: the parts have to add up to it exactly. `None` when they do
+/// not or the set names no size: then every head is needed. An error says that the first volume
+/// already rules the set out. [`continues`] checks the others as they come.
+pub fn expect(n: usize, heads: &[&[u8]], keys: &Keys) -> Result<Option<Member>, String> {
+    let at = telling(n);
+    let first = opening(heads.first().ok_or("no volumes")?, keys)?;
+    let in_place = |(i, head): (&usize, &&[u8])| {
+        volume_number(head, keys).is_none_or(|number| number == *i as u64)
+    };
+    if first.unpacked.is_none() || at.len() != heads.len() || !at.iter().zip(heads).all(in_place) {
+        return Ok(None);
+    }
+    let like: Vec<&[u8]> = (0..n)
+        .map(|i| heads[at.partition_point(|&t| t <= i) - 1])
+        .collect();
+    Ok(layout(&like, keys).ok())
+}
+
+/// Whether the head of volume `i` holds what [`expect`] assumed of it.
+pub fn continues(member: &Member, i: usize, head: &[u8], keys: &Keys) -> Result<(), String> {
+    let e = entry(head, keys)?;
+    let as_expected = member
+        .pieces
+        .get(i)
+        .is_some_and(|p| (p.offset, p.len) == (e.data_offset, e.data_len))
+        && e.split_before == (i > 0)
+        && e.stored
+        && e.name == member.name
+        && e.ciphers.is_empty() == member.cipher.is_none()
+        && volume_number(head, keys).is_none_or(|number| number == i as u64);
+    as_expected
+        .then_some(())
+        .ok_or_else(|| format!("volume {} is not like the others", i + 1))
+}
+
+/// The member of a set from the heads of its volumes in order (each up to [`HEAD`] bytes).
+pub fn layout(heads: &[&[u8]], keys: &Keys) -> Result<Member, String> {
+    let head = heads.first().ok_or("no volumes")?;
+    let first = opening(head, keys)?;
     let encrypted = !first.ciphers.is_empty();
     let mut pieces = vec![Piece {
         volume: 0,
@@ -607,7 +658,7 @@ fn rar5_open(head: &[u8], keys: &Keys) -> Result<(usize, Option<[u8; 32]>), Stri
         .ok_or_else(short)?;
     // Whether the IV and one block are there at all, before blaming a password.
     array_at::<32>(head, pos)?;
-    for password in keys.passwords {
+    for password in &keys.passwords {
         let found = check_member_password(&keys.cache, password, &salt, count, check.as_ref());
         if found == PasswordCheck::Wrong {
             continue;
@@ -645,7 +696,7 @@ fn rar5_ciphers(record: &[u8], keys: &Keys) -> Result<(Vec<Cipher>, bool), Strin
         return Err(NO_PASSWORD.into());
     }
     let mut ciphers = Vec::new();
-    for password in keys.passwords {
+    for password in &keys.passwords {
         let found = check_member_password(&keys.cache, password, &salt, count, check.as_ref());
         if found == PasswordCheck::Wrong {
             continue;
@@ -953,6 +1004,62 @@ mod tests {
                 volumes[p.volume][p.offset as usize..(p.offset + p.len) as usize].to_vec()
             })
             .collect()
+    }
+
+    /// The heads of the volumes that tell the layout of the whole set.
+    fn few(volumes: &[Vec<u8>]) -> Vec<&[u8]> {
+        let all = heads(volumes);
+        telling(all.len()).into_iter().map(|i| all[i]).collect()
+    }
+
+    #[test]
+    fn a_few_heads_tell_where_a_whole_set_lies() {
+        assert!(telling(0).is_empty());
+        assert_eq!(telling(1), [0]);
+        assert_eq!(telling(3), [0, 1, 2]);
+        assert_eq!(telling(129), [0, 1, 128]);
+        assert_eq!(telling(677), [0, 1, 128, 676]);
+        let video = data(140 * 50 - 7);
+        let none = Keys::new(&[]);
+        for mut set in [
+            rar4_set("a.mkv", &video, 50),
+            rar5_set("a.mkv", &video, 50, 0, false),
+        ] {
+            let all = plain(&heads(&set)).unwrap();
+            assert_eq!((set.len(), few(&set).len()), (140, 4));
+            let member = expect(140, &few(&set), &none).unwrap().unwrap();
+            assert_eq!(member, all);
+            assert_eq!(read(&set, &member), video);
+            for (i, head) in heads(&set).iter().enumerate() {
+                continues(&member, i, head, &none).unwrap();
+            }
+            // Heads of a set with one volume more or less, or of another order, prove nothing.
+            assert_eq!(expect(139, &few(&set), &none), Ok(None));
+            assert_eq!(expect(141, &few(&set), &none), Ok(None));
+            let mut swapped = few(&set);
+            swapped.swap(1, 2);
+            let same = expect(140, &swapped, &none).unwrap();
+            assert!(
+                same.is_none() || is_rar4(&set[0]),
+                "RAR5 numbers its volumes"
+            );
+            // A volume that is not like the others is found when its head comes.
+            let other = rar4_set("b.mkv", &video, 50).swap_remove(7);
+            assert!(continues(&member, 7, &other, &none).is_err());
+            assert!(continues(&member, 7, &set[8][..20], &none).is_err());
+            set[7] = set[139].clone();
+            assert!(continues(&member, 7, &set[7], &none).is_err());
+        }
+        // What the first volume rules out needs no other.
+        let packed = rar5_set("a.mkv", &video, 50, 3, false);
+        assert_eq!(
+            expect(140, &few(&packed), &none).unwrap_err(),
+            "compressed archive"
+        );
+    }
+
+    fn is_rar4(volume: &[u8]) -> bool {
+        volume.starts_with(RAR4_MAGIC)
     }
 
     /// The reference reader agrees: the test sets are real RAR archives.

@@ -20,6 +20,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -30,14 +31,14 @@ use symmedia_domain::playback::SeekPoint;
 use crate::auth;
 use crate::downloads::{ClientKind, Download};
 use crate::probe::ProbeError;
-use crate::rar_layout::{self, Cipher, Piece};
+use crate::rar_layout::{self, Cipher, Keys, Member, Piece};
 use crate::server::AppState;
 use crate::store::StoreError;
 use crate::usenet_engine::{self, Span};
 
 /// How long one read waits for its articles before it gives up.
 const READ_WAIT: Duration = Duration::from_secs(90);
-/// How long preparing waits for the first article of every file.
+/// How long preparing waits for the first articles.
 const HEADS_WAIT: Duration = Duration::from_secs(15 * 60);
 /// Largest request head the loopback service reads.
 const MAX_HEAD: usize = 8 << 10;
@@ -111,8 +112,18 @@ pub struct Source {
     /// content has when the post's name says nothing.
     pub name: String,
     pub container: Container,
+    /// Set while some volumes are only assumed to be like the others.
+    assumed: Option<Assumed>,
     /// Open volumes. They keep working after post-processing renames or removes the files.
     handles: Mutex<HashMap<usize, Arc<File>>>,
+}
+
+/// A set opened from the heads of a few volumes ([`rar_layout::expect`]): the others are
+/// checked when the first read reaches them.
+struct Assumed {
+    member: Member,
+    keys: Keys,
+    seen: Vec<AtomicBool>,
 }
 
 impl Source {
@@ -140,6 +151,7 @@ impl Source {
             size,
             name,
             container: Container::Matroska,
+            assumed: None,
             handles: Mutex::default(),
         }
     }
@@ -190,31 +202,84 @@ impl Source {
             return Ok((0, false));
         }
         let i = self.starts.partition_point(|&s| s <= offset) - 1;
+        self.look_at(state, i)?;
         let piece = &self.pieces[i];
         let within = offset - self.starts[i];
+        let want = (buf.len() as u64).min(piece.len - within) as usize;
         let at = piece.offset + within;
-        let want = (buf.len() as u64).min(piece.len - within);
-        let file = self.volumes[piece.volume].0;
-        let n = match usenet_engine::wait_span(state, self.job, file, at, READ_WAIT) {
+        match self.volume_at(state, piece.volume, at, false, &mut buf[..want])? {
+            (0, _) => Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "volume shorter than its archive header says",
+            )),
+            read => Ok(read),
+        }
+    }
+
+    /// Reads one volume as it lies on disk; `true` when what it gave is a gap, no bytes at its
+    /// end. `alone`: only this article is wanted, not those behind it.
+    fn volume_at(
+        &self,
+        state: &AppState,
+        volume: usize,
+        at: u64,
+        alone: bool,
+        buf: &mut [u8],
+    ) -> io::Result<(usize, bool)> {
+        let want = buf.len() as u64;
+        let file = self.volumes[volume].0;
+        let n = match usenet_engine::wait_span(state, self.job, file, at, alone, READ_WAIT) {
             Ok(Span::Data(n)) => n.min(want) as usize,
             Ok(Span::Gap(n)) => {
                 let n = n.min(want) as usize;
                 buf[..n].fill(0);
                 return Ok((n, true));
             }
-            Ok(Span::End) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "volume shorter than its archive header says",
-                ));
-            }
+            Ok(Span::End) => return Ok((0, false)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => want as usize,
             Err(e) => return Err(e),
         };
-        let n = self
-            .handle(state, piece.volume)?
-            .read_at(&mut buf[..n], at)?;
+        let n = self.handle(state, volume)?.read_at(&mut buf[..n], at)?;
         Ok((n, false))
+    }
+
+    /// Before the first read in a volume that is only assumed: its head has to be as expected,
+    /// so a volume in the wrong place never yields wrong bytes. When no server has the head,
+    /// the rest of the volume still lies where its size says.
+    fn look_at(&self, state: &AppState, i: usize) -> io::Result<()> {
+        let unseen = |a: &&Assumed| !a.seen[i].load(Ordering::Relaxed);
+        let Some(assumed) = self.assumed.as_ref().filter(unseen) else {
+            return Ok(());
+        };
+        let mut head = vec![0u8; rar_layout::HEAD];
+        let mut have = 0;
+        while have < head.len() {
+            let volume = self.pieces[i].volume;
+            match self.volume_at(state, volume, have as u64, true, &mut head[have..])? {
+                (0, _) | (_, true) => break,
+                (n, false) => have += n,
+            }
+        }
+        if have > 0 {
+            rar_layout::continues(&assumed.member, i, &head[..have], &assumed.keys)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        }
+        assumed.seen[i].store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// The first `len` bytes, fewer when the film is shorter.
+    fn first(&self, state: &AppState, len: u64) -> io::Result<Vec<u8>> {
+        let mut head = vec![0u8; len as usize];
+        let mut have = 0;
+        while have < head.len() {
+            match self.read_at(state, have as u64, &mut head[have..])? {
+                0 => break,
+                n => have += n,
+            }
+        }
+        head.truncate(have);
+        Ok(head)
     }
 }
 
@@ -311,19 +376,63 @@ impl Container {
     }
 }
 
-/// The first `len` bytes of a source.
-fn first_bytes(state: &AppState, source: Source, len: u64) -> io::Result<Vec<u8>> {
-    let mut head = Vec::with_capacity(len as usize);
-    Cursor::new(state, Arc::new(source))
-        .take(len)
-        .read_to_end(&mut head)?;
-    Ok(head)
+/// One file of a job, or its first `len` bytes.
+fn plain(job: i64, dir: &Path, file: usize, name: &str, len: u64) -> Source {
+    let piece = Piece {
+        volume: 0,
+        offset: 0,
+        len,
+    };
+    let volumes = vec![(file, name.to_owned())];
+    Source::new(job, dir.to_owned(), volumes, name.to_owned(), vec![piece])
+}
+
+/// The files whose heads tell where the film lies in a RAR set whose names number its volumes;
+/// `None`: the heads of all files are needed.
+fn telling(state: &AppState, job: i64) -> Option<Vec<usize>> {
+    let volumes = usenet_engine::volumes(state, job);
+    let few = rar_layout::telling(volumes.len());
+    (few.len() < volumes.len()).then(|| few.into_iter().map(|i| volumes[i]).collect())
+}
+
+/// The film of a RAR set from the [`telling`] heads, so that the start does not wait for those
+/// of hundreds of volumes; `None` when they do not tell.
+fn build_early(state: &AppState, job: i64) -> Result<Option<Source>, String> {
+    let Some(few) = telling(state, job) else {
+        return Ok(None);
+    };
+    usenet_engine::wait_heads(state, job, Some(&few), HEADS_WAIT).map_err(|e| e.to_string())?;
+    let (dir, files) =
+        usenet_engine::files(state, job).ok_or("the download is no longer running")?;
+    let mut heads = Vec::new();
+    for i in few {
+        let f = &files[i];
+        let (Some(name), Some(size), true) = (&f.name, f.size, f.head_done) else {
+            return Ok(None);
+        };
+        let len = size.min(rar_layout::HEAD as u64);
+        let head = plain(job, &dir, i, name, len).first(state, len);
+        heads.push(head.map_err(|e| format!("{name}: {e}"))?);
+    }
+    let volumes: Vec<(usize, String)> = usenet_engine::volumes(state, job)
+        .into_iter()
+        .filter_map(|i| Some((i, files[i].name.clone()?)))
+        .collect();
+    let keys = Keys::new(&usenet_engine::passwords(state, job));
+    let heads: Vec<&[u8]> = heads.iter().map(Vec::as_slice).collect();
+    let Some(member) = rar_layout::expect(volumes.len(), &heads, &keys)? else {
+        return Ok(None);
+    };
+    member_film(state, job, dir, volumes, member, Some(keys)).map(Some)
 }
 
 /// The film of a running job: a plain Matroska or MP4 file, or the stored member of its RAR
 /// set.
 fn build(state: &AppState, job: i64) -> Result<Source, String> {
-    usenet_engine::wait_heads(state, job, HEADS_WAIT).map_err(|e| e.to_string())?;
+    if let Some(source) = build_early(state, job)? {
+        return Ok(source);
+    }
+    usenet_engine::wait_heads(state, job, None, HEADS_WAIT).map_err(|e| e.to_string())?;
     let (dir, files) =
         usenet_engine::files(state, job).ok_or("the download is no longer running")?;
     let total: u64 = files
@@ -338,27 +447,13 @@ fn build(state: &AppState, job: i64) -> Result<Source, String> {
         .filter_map(|(i, f)| Some((i, f.name.clone()?, f.size?)))
         .collect();
     let main = |size: u64| size as f64 >= total as f64 * MAIN_SHARE;
-    let plain = |i: usize, name: &str, len: u64| {
-        let piece = Piece {
-            volume: 0,
-            offset: 0,
-            len,
-        };
-        Source::new(
-            job,
-            dir.clone(),
-            vec![(i, name.to_owned())],
-            name.to_owned(),
-            vec![piece],
-        )
-    };
     if let Some((i, name, size, container)) = ready
         .iter()
         .filter_map(|(i, n, s)| Some((*i, n, *s, Container::by_name(n)??)))
         .filter(|(_, _, s, _)| main(*s))
         .max_by_key(|(_, _, s, _)| *s)
     {
-        let mut source = plain(i, name, size);
+        let mut source = plain(job, &dir, i, name, size);
         source.container = container;
         return Ok(source);
     }
@@ -367,8 +462,8 @@ fn build(state: &AppState, job: i64) -> Result<Source, String> {
     let mut unnamed: Option<(u64, usize, &str, Container)> = None;
     for (i, name, size) in &ready {
         let len = (*size).min(rar_layout::HEAD as u64);
-        let head =
-            first_bytes(state, plain(*i, name, len), len).map_err(|e| format!("{name}: {e}"))?;
+        let head = plain(job, &dir, *i, name, len).first(state, len);
+        let head = head.map_err(|e| format!("{name}: {e}"))?;
         if rar_layout::is_rar(&head) {
             volumes.push((*i, name.clone(), head));
         } else if Container::by_name(name).is_none()
@@ -382,7 +477,7 @@ fn build(state: &AppState, job: i64) -> Result<Source, String> {
     if volumes.is_empty()
         && let Some((size, i, name, container)) = unnamed
     {
-        let mut source = plain(i, name, size);
+        let mut source = plain(job, &dir, i, name, size);
         source.name = format!("{name}.{}", container.extension());
         source.container = container;
         return Ok(source);
@@ -390,8 +485,7 @@ fn build(state: &AppState, job: i64) -> Result<Source, String> {
     if volumes.is_empty() {
         return Err("neither a Matroska or MP4 file nor a RAR set".into());
     }
-    let passwords = usenet_engine::passwords(state, job);
-    let keys = rar_layout::Keys::new(&passwords);
+    let keys = Keys::new(&usenet_engine::passwords(state, job));
     // RAR5 numbers its volumes; RAR4 sets go by name (an obfuscated RAR4 set fails the layout).
     if volumes
         .iter()
@@ -407,6 +501,20 @@ fn build(state: &AppState, job: i64) -> Result<Source, String> {
     }
     let heads: Vec<&[u8]> = volumes.iter().map(|(_, _, h)| h.as_slice()).collect();
     let member = rar_layout::layout(&heads, &keys)?;
+    let volumes = volumes.into_iter().map(|(i, n, _)| (i, n)).collect();
+    member_film(state, job, dir, volumes, member, None)
+}
+
+/// The film of a RAR set whose layout is known; with `assumed`, the keys to check the volumes
+/// nobody has looked at yet.
+fn member_film(
+    state: &AppState,
+    job: i64,
+    dir: PathBuf,
+    volumes: Vec<(usize, String)>,
+    member: Member,
+    assumed: Option<Keys>,
+) -> Result<Source, String> {
     let named = Container::by_name(&member.name);
     if named == Some(None) {
         return Err(format!("{}: not a Matroska or MP4 file", member.name));
@@ -415,23 +523,22 @@ fn build(state: &AppState, job: i64) -> Result<Source, String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .ok_or("the member has no name")?;
-    let volumes: Vec<(usize, String)> = volumes.into_iter().map(|(i, n, _)| (i, n)).collect();
-    let film = |name: String| {
-        Source::new(
-            job,
-            dir.clone(),
-            volumes.clone(),
-            name,
-            member.pieces.clone(),
-        )
-        .encrypted(member.cipher.clone(), member.size)
-    };
-    let mut source = film(name.clone());
+    let count = volumes.len();
+    let mut source = Source::new(job, dir, volumes, name.clone(), member.pieces.clone())
+        .encrypted(member.cipher.clone(), member.size);
+    source.assumed = assumed.map(|keys| {
+        let few = rar_layout::telling(count);
+        Assumed {
+            member,
+            keys,
+            seen: (0..count).map(|i| few.contains(&i).into()).collect(),
+        }
+    });
     match named.flatten() {
         Some(container) => source.container = container,
         None => {
-            let head = first_bytes(state, film(name.clone()), MAGIC as u64)
-                .map_err(|e| format!("{name}: {e}"))?;
+            let head = source.first(state, MAGIC as u64);
+            let head = head.map_err(|e| format!("{name}: {e}"))?;
             let container = Container::by_content(&head)
                 .ok_or_else(|| format!("{name}: not a Matroska or MP4 file"))?;
             source.name = format!("{name}.{}", container.extension());
@@ -709,7 +816,8 @@ fn prepare(state: &AppState, download_id: i64, wanted_id: i64) -> Result<Option<
     let hub = state.streams();
     // Heads that never come are the server's matter (offline, paused), not the release's.
     let job = job_of(state, download_id).ok_or("not a download of the built-in engine")?;
-    usenet_engine::wait_heads(state, job, HEADS_WAIT).map_err(|e| e.to_string())?;
+    let few = telling(state, job);
+    usenet_engine::wait_heads(state, job, few.as_deref(), HEADS_WAIT).map_err(|e| e.to_string())?;
     let source = hub
         .source(state, download_id)
         .map_err(Unplayable::release)?;
@@ -878,13 +986,15 @@ mod tests {
 
     /// [`env`] with something appended to the release name handed to the engine.
     async fn env_named(files: &[(String, Vec<u8>)], delay: Duration, suffix: &str) -> Env {
-        let film = "INSERT INTO title (id, kind, name, year, wikidata_id, created_at, updated_at)
-                        VALUES (1, 'movie', 'Film', 2020, 'Q1', 0, 0);
-                    INSERT INTO wanted (id, kind, name, year, wikidata_id, state, title_id, created_at, updated_at)
-                        VALUES (1, 'movie', 'Film', 2020, 'Q1', 'downloading', 1, 0, 0);";
         let name = format!("Film.2020.German.1080p{suffix}");
-        env_for(files, delay, &name, "movie", film).await
+        env_for(files, delay, &name, "movie", FILM).await
     }
+
+    /// The film and the wish for it.
+    const FILM: &str = "INSERT INTO title (id, kind, name, year, wikidata_id, created_at, updated_at)
+            VALUES (1, 'movie', 'Film', 2020, 'Q1', 0, 0);
+        INSERT INTO wanted (id, kind, name, year, wikidata_id, state, title_id, created_at, updated_at)
+            VALUES (1, 'movie', 'Film', 2020, 'Q1', 'downloading', 1, 0, 0);";
 
     /// A library of `kind`, the title and wish of `setup` (both id 1), and the engine
     /// downloading the release `name` for the wish.
@@ -896,6 +1006,18 @@ mod tests {
         setup: &str,
     ) -> Env {
         let (articles, nzb) = post_files("s", files, 20_000);
+        env_of(articles, &nzb, delay, name, kind, setup).await
+    }
+
+    /// [`env_for`] with the articles the server has and the NZB of the post.
+    async fn env_of(
+        articles: Vec<(String, Vec<u8>)>,
+        nzb: &[u8],
+        delay: Duration,
+        name: &str,
+        kind: &str,
+        setup: &str,
+    ) -> Env {
         let mut env = library(articles, delay, kind, setup, None).await;
         let state = &env.state;
         let client = state
@@ -903,7 +1025,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .remove(0);
-        let job = crate::usenet_engine::add(state, &client, name, &nzb).unwrap();
+        let job = crate::usenet_engine::add(state, &client, name, nzb).unwrap();
         env.download = state
             .with_store(|s| {
                 s.conn()
@@ -1139,6 +1261,74 @@ mod tests {
                 "segment {n}"
             );
         }
+    }
+
+    /// The film's bytes from the loopback service, as far as it gives them.
+    async fn served(env: &Env) -> Vec<u8> {
+        let url = env.state.streams().url(&env.state, env.download).unwrap();
+        tokio::task::spawn_blocking(move || {
+            let mut out = Vec::new();
+            let mut body = ureq::get(&url).call().unwrap().into_body().into_reader();
+            let _ = body.read_to_end(&mut out);
+            out
+        })
+        .await
+        .unwrap()
+    }
+
+    /// A set of many volumes plays from the heads of four of them. The others are looked at
+    /// when the film gets there: a head no server has is a gap in the film, and a volume that
+    /// is not like the others ends it there instead of giving wrong bytes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_large_set_plays_from_a_few_heads() {
+        if !tools_present() {
+            eprintln!("SKIPPED: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        let film = std::fs::read(SAMPLE).unwrap();
+        let name = "Film.2020.German.1080p.mkv";
+        let mut volumes = crate::rar_layout::testing::rar4_set(name, &film, 50_000);
+        let set = |volumes: &[Vec<u8>]| -> Files {
+            let named = volumes.iter().enumerate();
+            named
+                .map(|(i, v)| (format!("film.part{:02}.rar", i + 1), v.clone()))
+                .collect()
+        };
+        let headers = volumes[4].len() - 50_000 - 7;
+        // Volume 5 begins 200,000 bytes into the film; its first article has 20,000.
+        let missing = 200_000..220_000 - headers;
+        let env = env_without(&set(&volumes), "s-4-0@test").await;
+        let (_, rel, size, _) = streamed(&env.state, env.download).await;
+        assert_eq!(
+            (rel.as_str(), size),
+            ("Film (2020)/Film (2020).mkv", film.len() as i64)
+        );
+        let mut expected = film.clone();
+        expected[missing].fill(0);
+        assert!(served(&env).await == expected);
+
+        // The right size and the right place in the names, but another set.
+        let other =
+            crate::rar_layout::testing::rar4_set("Film.2020.German.1080p.avi", &film, 50_000);
+        volumes[4] = other[4].clone();
+        let env = env_without(&set(&volumes), "none").await;
+        streamed(&env.state, env.download).await;
+        assert!(served(&env).await == film[..200_000]);
+    }
+
+    /// [`env`] with one article on no server.
+    async fn env_without(files: &[(String, Vec<u8>)], missing: &str) -> Env {
+        let (mut articles, nzb) = post_files("s", files, 20_000);
+        articles.retain(|(id, _)| id != missing);
+        env_of(
+            articles,
+            &nzb,
+            Duration::from_millis(30),
+            "Film.2020.German.1080p",
+            "movie",
+            FILM,
+        )
+        .await
     }
 
     /// A set with encrypted headers and data plays while it downloads with the password of
