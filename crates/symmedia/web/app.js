@@ -101,7 +101,7 @@ function state(name) {
 // Collects named fields as JSON. data-type: int, float, list, names (people, separated by
 // semicolons), set, upper, json, ref (Wikidata Q-id or TVmaze number), clearable (sent even when
 // empty, so the server can clear it).
-// data-option puts the field into the nested `options` object.
+// data-option puts the field into the nested `options` object, data-in="x" into `x`.
 function payload(form) {
   // Path map: two visible fields become one JSON entry.
   const map = form.querySelector("[data-path-map]");
@@ -114,7 +114,8 @@ function payload(form) {
   for (const el of form.elements) {
     if (!el.name || el.disabled || el.dataset.skip !== undefined || el.closest("[hidden]")) continue;
     const type = el.dataset.type;
-    const target = el.dataset.option !== undefined ? (body.options ??= {}) : body;
+    const group = el.dataset.option !== undefined ? "options" : el.dataset.in;
+    const target = group ? (body[group] ??= {}) : body;
     if (el.type === "checkbox") {
       // data-type="set": checked values of all boxes with this name, as a list.
       if (type === "set") {

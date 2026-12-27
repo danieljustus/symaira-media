@@ -402,6 +402,10 @@ fn api_routes() -> Router<AppState> {
             "/api/v1/titles/{key}/stars",
             axum::routing::put(crate::history::put_stars).delete(crate::history::delete_stars),
         )
+        .route(
+            "/api/v1/titles/{key}/review",
+            axum::routing::put(crate::reviews::put_review),
+        )
         .route("/api/v1/watchlist", get(crate::history::get_watchlist))
         .route("/api/v1/tonight", get(crate::tonight::get_tonight))
         .route("/api/v1/areas/{key}", get(crate::areas::get_area))

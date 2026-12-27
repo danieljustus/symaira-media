@@ -219,6 +219,7 @@ private struct StubWatchService: MediaService {
     func markSeen(titleId: Int?, kind: TitleKind?, wikidataId: String?, tvmazeId: Int?) async throws -> Int { 0 }
     func unmarkSeen(titleId: Int) async throws {}
     func setStars(titleId: Int, stars: Double?) async throws {}
+    func setReview(titleId: Int, review: Review) async throws {}
     func watchlist() async throws -> [WatchlistItem] { [] }
     func setWatchlist(titleId: Int, listed: Bool) async throws {}
     func tonight(profileIds: [Int], kind: TitleKind?) async throws -> Tonight { Tonight(profiles: [], maxAge: nil, candidates: []) }

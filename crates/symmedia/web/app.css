@@ -304,6 +304,7 @@ textarea {
   border: 1px solid var(--sym-line); border-radius: var(--sym-radius-md);
   background: var(--sym-raised); color: var(--sym-ink); font: 12.5px/1.5 var(--sym-font-mono); resize: vertical;
 }
+textarea[name="note"] { font: inherit; }
 code.release-name { font-family: var(--sym-font-mono); font-size: 12px; overflow-wrap: break-word; }
 #check-result td:first-child { width: 42%; }
 ul.reasons { margin: 0; }

@@ -79,6 +79,7 @@ pub(crate) async fn get_title(
         ratings,
         country,
         marks,
+        review,
         wish_formats,
         household,
         up_next,
@@ -113,6 +114,13 @@ pub(crate) async fn get_title(
             }
             None => (None, false, false, None),
         };
+        // The own words about it (D129), private to the profile and so not for agents.
+        let review = match caller.profile {
+            Some(p) if caller.agent_key.is_none() => {
+                Some(s.review(p, id).map_err(ApiError::internal)?)
+            }
+            _ => None,
+        };
         // What the household saw and how it rated (#1, D101): not for guests or agents.
         let household = match caller.profile {
             Some(p)
@@ -145,6 +153,7 @@ pub(crate) async fn get_title(
             ratings,
             country,
             marks,
+            review,
             wish_formats,
             household,
             up_next,
@@ -186,6 +195,10 @@ pub(crate) async fn get_title(
     if let Some((at, sources)) = marks.3 {
         body["last_watched_at"] = json!(at);
         body["watched_sources"] = json!(sources);
+    }
+    if let Some(review) = review {
+        let audiobook = title.summary.formats.iter().any(|f| f == "audiobook");
+        body["review"] = review.json(crate::reviews::aspects(&title.summary.kind, audiobook));
     }
     // The episode "Play" starts, so web and apps agree on it.
     if let Some(file) = up_next {

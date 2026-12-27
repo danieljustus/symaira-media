@@ -345,6 +345,7 @@ public final class AppModel {
         public var rating: Double?
         /// 0.5, or 1 for servers before half stars.
         public var step: Double
+        public var review: Review?
         public var id: Int { titleId }
     }
 
@@ -362,7 +363,7 @@ public final class AppModel {
               let file = detail.files.first(where: { $0.id == request.fileId }),
               detail.progress(for: file)?.watched == true else { return }
         ratingPrompt = RatingPrompt(titleId: detail.title.id, name: detail.title.name, rating: detail.myRating,
-                                    step: detail.starStep == 0.5 ? 0.5 : 1)
+                                    step: detail.starStep == 0.5 ? 0.5 : 1, review: detail.review)
     }
 
     /// A removal picked from a long press, waiting for the confirmation (D85).

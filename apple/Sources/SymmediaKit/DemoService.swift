@@ -162,6 +162,7 @@ public final class DemoService: MediaService, @unchecked Sendable {
     /// Per profile id: titles marked "seen elsewhere".
     private var manual: [Int: Set<Int>] = [:]
     private var stars: [Int: [Int: Double]]
+    private var reviews: [Int: [Int: Review]] = [:]
     private var listed: [Int: [Int: Int]]
     /// Per profile id: whether the other profile sees what it watched and rated (#1, D101).
     private var shareViews: [Int: Bool]
@@ -317,6 +318,7 @@ public final class DemoService: MediaService, @unchecked Sendable {
                               wikidataId: film.wikidataId, imdbId: nil, tvmazeId: nil, fileCount: 1)
             return TitleDetail(title: title, episodes: [], files: [file], progress: progress[film.id].map { [$0] } ?? [], age: DemoCatalog.longTexts ? 12 : nil,
                                stars: whole(stars[activeProfileId]?[film.id]), rating: stars[activeProfileId]?[film.id], starStep: 0.5,
+                               review: review(film.id, offered: ["story", "acting", "picture", "sound"]),
                                onWatchlist: listed[activeProfileId]?[film.id] != nil,
                                seenElsewhere: manual[activeProfileId]?.contains(film.id) == true,
                                lastWatchedAt: lastSeen(film.id)?.at, watchedSources: lastSeen(film.id)?.sources,
@@ -357,6 +359,7 @@ public final class DemoService: MediaService, @unchecked Sendable {
                           fileCount: files.count, authors: b.authors, poster: b.cover, posterAspect: 2.0 / 3.0, overview: b.overview)
         return TitleDetail(title: title, episodes: [], files: files, formats: [ebook, audiobook], progress: [], age: nil,
                            stars: whole(stars[activeProfileId]?[b.id]), rating: stars[activeProfileId]?[b.id], starStep: 0.5,
+                           review: review(b.id, offered: ["story", "characters", "style", "narration"]),
                            onWatchlist: listed[activeProfileId]?[b.id] != nil,
                            seenElsewhere: manual[activeProfileId]?.contains(b.id) == true,
                            facts: TitleFacts(writtenBy: b.authors.map { CastMember(name: $0) }))
@@ -575,6 +578,20 @@ public final class DemoService: MediaService, @unchecked Sendable {
             } else {
                 stars[activeProfileId]?[titleId] = nil
             }
+        }
+    }
+
+    private func review(_ id: Int, offered: [String]) -> Review {
+        reviews[activeProfileId]?[id] ?? Review(offered: offered)
+    }
+
+    public func setReview(titleId: Int, review: Review) async throws {
+        try locked {
+            try known(titleId)
+            guard review.aspects.values.allSatisfy({ (0.5...5).contains($0) && ($0 * 2).rounded() == $0 * 2 }) else {
+                throw APIError.server(status: 400, code: "invalid", message: "stars must be 0.5 to 5 in steps of 0.5")
+            }
+            reviews[activeProfileId, default: [:]][titleId] = review.isEmpty ? nil : review
         }
     }
 

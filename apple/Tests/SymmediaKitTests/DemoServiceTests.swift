@@ -231,6 +231,15 @@ struct DemoServiceTests {
         await #expect(throws: APIError.self) { try await demo.setStars(titleId: 3, stars: 0) }
         try await demo.setStars(titleId: 3, stars: nil)
         #expect(try await demo.title(id: 3).stars == nil)
+        // The impression (D129) belongs to the profile, and an empty one leaves nothing.
+        var review = try #require(try await demo.title(id: 3).review)
+        #expect(review.isEmpty && review.offered == ["story", "acting", "picture", "sound"])
+        review.note = "Laut"
+        review.aspects["sound"] = 4.5
+        try await demo.setReview(titleId: 3, review: review)
+        #expect(try await demo.title(id: 3).review == review)
+        try await demo.setReview(titleId: 3, review: Review(offered: []))
+        #expect(try await demo.title(id: 3).review?.isEmpty == true)
 
         // Watching Sintel to the end is one view and takes it off tonight's list.
         try await demo.saveProgress(fileId: 3, position: 20, duration: 20)

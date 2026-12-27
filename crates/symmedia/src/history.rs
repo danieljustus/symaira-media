@@ -452,7 +452,7 @@ fn in_library_sql(rights: &PermissionSet) -> String {
 }
 
 /// A visible title of the request path, else 404 (hidden titles look like unknown ones).
-fn visible_title(state: &AppState, caller: &Caller, key: &str) -> Result<i64, ApiError> {
+pub(crate) fn visible_title(state: &AppState, caller: &Caller, key: &str) -> Result<i64, ApiError> {
     let id = api::parse_id(key)?;
     let visible = state
         .with_store(|s| s.title_visible(id, &caller.effective))?

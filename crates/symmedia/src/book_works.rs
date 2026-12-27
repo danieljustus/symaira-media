@@ -365,6 +365,7 @@ impl Store {
             "UPDATE media_file SET title_id = ?2 WHERE title_id = ?1",
             "UPDATE view_event SET title_id = ?2 WHERE title_id = ?1",
             "UPDATE OR IGNORE title_stars SET title_id = ?2 WHERE title_id = ?1",
+            "UPDATE OR IGNORE title_review SET title_id = ?2 WHERE title_id = ?1",
             "UPDATE OR IGNORE watchlist SET title_id = ?2 WHERE title_id = ?1",
             "UPDATE OR IGNORE book_progress SET title_id = ?2 WHERE title_id = ?1",
             "UPDATE book_annotation SET title_id = ?2 WHERE title_id = ?1",

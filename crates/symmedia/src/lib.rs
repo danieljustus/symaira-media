@@ -59,6 +59,7 @@ pub mod reading;
 pub mod remove;
 mod replacement;
 pub mod retention;
+pub mod reviews;
 pub mod rules;
 pub mod search_filter;
 pub mod secrets;

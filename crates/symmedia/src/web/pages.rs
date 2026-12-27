@@ -9,6 +9,7 @@ use maud::{Html, html};
 use serde::Deserialize;
 use symmedia_domain::permissions::Permission;
 
+use super::i18n::Texts;
 use super::search_controls::{self, Address};
 use super::title_page::{self, Play};
 use super::{
@@ -20,6 +21,7 @@ use crate::catalog::{TitleFile, TitleSummary};
 use crate::library::Library;
 use crate::playback::Progress;
 use crate::probe::StreamKind;
+use crate::reviews::{self, Review};
 use crate::search_filter::TitleFilter;
 
 /// Form with a status line; app.js sends it as JSON to `api` (D18).
@@ -430,6 +432,50 @@ fn subtitle_languages(ctx: &Ctx, file: &TitleFile) -> String {
     names.join(", ")
 }
 
+/// More than stars (D129): stars per aspect and a note, folded away until there is something.
+fn review_form(ctx: &Ctx, title: &TitleSummary, review: &Review) -> Html {
+    let t = ctx.t;
+    let audiobook = title.formats.iter().any(|f| f == "audiobook");
+    html! {
+        details open[!review.is_empty()] {
+            summary { (t.review_heading) }
+            (api_form(&format!("/api/v1/titles/{}/review", title.id), "PUT", "reload", html! {
+                div.row {
+                    @for aspect in reviews::aspects(&title.kind, audiobook) {
+                        (field(aspect_label(t, aspect), None, html! {
+                            select name=(aspect) data-in="aspects" data-type="float" {
+                                option value="" { "–" }
+                                @for half in 1..=10i32 {
+                                    @let stars = f64::from(half) / 2.0;
+                                    option value=(stars) selected[review.aspects.get(*aspect) == Some(&stars)] {
+                                        (super::history::stars_text(ctx, stars)) " ★"
+                                    }
+                                }
+                            }
+                        }))
+                    }
+                }
+                (field(t.review_note, Some(t.review_private), html! {
+                    textarea name="note" rows="4" maxlength=(reviews::MAX_NOTE) data-type="clearable" { (review.note) }
+                }))
+                button.btn.secondary.small type="submit" { (t.review_save) }
+            }))
+        }
+    }
+}
+
+fn aspect_label(t: &Texts, aspect: &str) -> &'static str {
+    match aspect {
+        "story" => t.aspect_story,
+        "acting" => t.aspect_acting,
+        "picture" => t.aspect_picture,
+        "sound" => t.aspect_sound,
+        "characters" => t.aspect_characters,
+        "style" => t.aspect_style,
+        _ => t.aspect_narration,
+    }
+}
+
 /// Labels of the stored ratings; a rating from another country than the server's names its
 /// country, so "no rating known" next to a foreign "0+" is no contradiction.
 fn rating_labels(ratings: &[crate::ratings::Rating], country: &str) -> Vec<String> {
@@ -545,6 +591,10 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
             Some(ctx.store(|s| Ok((s.title_marks(p, id)?, s.has_manual_view(p, id)?)))?)
         }
         _ => None,
+    };
+    let review = match (profile, title.is_some()) {
+        (Some(p), true) => ctx.store(|s| s.review(p, id))?,
+        _ => Review::default(),
     };
     // What the household saw and how it rated (#1, D101): not for guests.
     let household = match (profile, title.is_some(), ctx.caller.as_ref()) {
@@ -805,6 +855,7 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
                         button.btn.secondary.small type="submit" { (t.stars_save) }
                     }
                 }))
+                (review_form(&ctx, &title.summary, &review))
                 div.toolbar {
                     @if stars.is_some() {
                         (api_form(&format!("/api/v1/titles/{id}/stars"), "DELETE", "reload", html! {
