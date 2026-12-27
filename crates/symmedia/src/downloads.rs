@@ -1518,7 +1518,13 @@ pub fn enqueue_poll(state: &AppState, delay: i64) {
             [run_at],
         )?;
         if moved == 0 {
-            s.enqueue_job("downloads", &format!("downloads:{run_at}"), &json!({}), run_at)?;
+            // Never the key of a poll that runs now: it may have looked already.
+            let key: String = s.conn().query_row(
+                "SELECT 'downloads:' || (coalesce(max(id), 0) + 1) FROM job",
+                [],
+                |r| r.get(0),
+            )?;
+            s.enqueue_job("downloads", &key, &json!({}), run_at)?;
         }
         Ok(())
     });

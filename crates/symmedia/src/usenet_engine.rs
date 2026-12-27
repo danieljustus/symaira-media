@@ -18,7 +18,7 @@
 //! Plain threads, not tokio: NNTP is blocking and the engine also runs in contract tests
 //! without a runtime.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
@@ -62,6 +62,13 @@ const PACE: usize = 8;
 const FEWEST: usize = 2;
 /// How long a measured pace holds.
 const PACE_HOLDS: Duration = Duration::from_secs(600);
+/// A request somebody waits for is late after this many times the usual time of an article, but
+/// not before [`LATE_MIN`]; after [`LATE_UNKNOWN`] while the usual time is not known.
+const LATE: u32 = 3;
+const LATE_MIN: Duration = Duration::from_millis(250);
+const LATE_UNKNOWN: Duration = Duration::from_secs(1);
+/// Connections kept beside those that fetch while somebody watches: for second requests.
+const SPARE: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SegState {
@@ -81,6 +88,9 @@ struct Seg {
     bytes: u64,
     message_id: String,
     state: SegState,
+    /// Requests for it on their way (two when the first was late) and when the last one began.
+    flights: u8,
+    since: Option<Instant>,
     /// Servers that do not have it.
     tried: Vec<i64>,
     attempts: u8,
@@ -218,14 +228,48 @@ impl Job {
     }
 
     fn open_segments(&mut self) -> bool {
-        while self
-            .segs
-            .get(self.open)
-            .is_some_and(|s| !matches!(s.state, SegState::Pending | SegState::InFlight))
-        {
+        // A second request still on its way writes, too.
+        let open =
+            |s: &Seg| matches!(s.state, SegState::Pending | SegState::InFlight) || s.flights > 0;
+        while self.segs.get(self.open).is_some_and(|s| !open(s)) {
             self.open += 1;
         }
         self.open < self.segs.len()
+    }
+
+    /// Whether somebody watches it now.
+    fn watched(&self) -> bool {
+        !self.paused && self.read.is_some_and(|at| at.elapsed() < WATCHED)
+    }
+
+    /// Article `i` goes to a worker.
+    fn request(&mut self, i: usize) {
+        let s = &mut self.segs[i];
+        s.state = SegState::InFlight;
+        s.flights += 1;
+        s.since = Some(Instant::now());
+    }
+
+    /// The articles a film waits for: what a reader wants next and, before there is one, what
+    /// tells where the film lies.
+    fn awaited(&self) -> impl Iterator<Item = usize> + '_ {
+        let next = self.focus.map_or(0..0, |f| f..self.segs.len().min(f + 2));
+        let telling = if self.on_demand { self.urgent } else { 0 };
+        let heads = self.heads.iter().take(telling);
+        self.alone.iter().chain(heads).copied().chain(next)
+    }
+
+    /// The requests among them that `may` (says for an article whether this server is the one
+    /// to ask) be made once more, with how long they have been under way.
+    fn single<'a>(
+        &'a self,
+        may: &'a impl Fn(&Seg) -> bool,
+    ) -> impl Iterator<Item = (usize, Duration)> + 'a {
+        self.awaited().filter_map(move |i| {
+            let s = &self.segs[i];
+            let once = s.state == SegState::InFlight && s.flights == 1 && may(s);
+            once.then(|| s.since.map(|at| (i, at.elapsed()))).flatten()
+        })
     }
 
     /// Whether article `i` waits and no server has refused it yet: the matter of the first
@@ -374,6 +418,8 @@ struct Pace {
     since: Instant,
     bytes: u64,
     settled: Option<Instant>,
+    /// How long the last articles took.
+    times: VecDeque<Duration>,
 }
 
 impl Pace {
@@ -389,7 +435,26 @@ impl Pace {
             since: Instant::now(),
             bytes: 0,
             settled: None,
+            times: VecDeque::new(),
         }
+    }
+
+    /// An article took this long.
+    fn took(&mut self, time: Duration) {
+        self.times.push_back(time);
+        if self.times.len() > 15 {
+            self.times.pop_front();
+        }
+    }
+
+    /// When a request is late: the median says what is usual, whatever the slow ones took.
+    fn late(&self) -> Duration {
+        let mut times: Vec<_> = self.times.iter().copied().collect();
+        if times.len() < 3 {
+            return LATE_UNKNOWN;
+        }
+        times.sort_unstable();
+        (times[times.len() / 2] * LATE).max(LATE_MIN)
     }
 
     /// An article came while there was more to fetch than the limit allows.
@@ -399,8 +464,9 @@ impl Pace {
                 return;
             }
             let (most, busy, limit) = (self.most, self.busy, self.limit);
+            let times = std::mem::take(&mut self.times);
             *self = Self::new(most);
-            (self.busy, self.limit, self.start) = (busy, limit, limit);
+            (self.busy, self.limit, self.start, self.times) = (busy, limit, limit, times);
         }
         self.articles += 1;
         // The first ones still began under the last limit.
@@ -448,14 +514,16 @@ struct Task {
     ask: bool,
 }
 
-/// Whether the server may take an article: it waits, was not tried there, and every server
-/// that comes before it (`ahead`) has said it does not have it.
+/// Whether the server is the one to ask for an article: it was not tried there, and every
+/// server that comes before it (`ahead`) has said it does not have it.
+fn its_turn(server: i64, ahead: &[i64]) -> impl Fn(&Seg) -> bool + '_ {
+    move |s| !s.tried.contains(&server) && ahead.iter().all(|a| s.tried.contains(a))
+}
+
+/// Whether the server may take an article: it waits, and it is [`its_turn`].
 fn eligible(server: i64, ahead: &[i64]) -> impl Fn(&Seg) -> bool + '_ {
-    move |s| {
-        s.state == SegState::Pending
-            && !s.tried.contains(&server)
-            && ahead.iter().all(|a| s.tried.contains(a))
-    }
+    let its_turn = its_turn(server, ahead);
+    move |s| s.state == SegState::Pending && its_turn(s)
 }
 
 #[derive(Default)]
@@ -491,13 +559,13 @@ impl Inner {
     }
 
     fn watched(&self) -> bool {
-        let reading = |j: &Job| !j.paused && j.read.is_some_and(|at| at.elapsed() < WATCHED);
-        self.jobs.values().any(reading)
+        self.jobs.values().any(Job::watched)
     }
 
     /// The next task of a worker of this server, `busy` when it has just fetched an article.
     /// Samples first: asking costs no line. While somebody watches, no more workers fetch than
-    /// the [`Pace`] says, and always the same ones, whose connections are up to speed.
+    /// the [`Pace`] says, and always the same ones, whose connections are up to speed; only a
+    /// late article is asked for once more beside them.
     fn take(&mut self, server: &UsenetServer, busy: &mut bool) -> Option<Task> {
         let watched = self.watched();
         let resting = self.resting(server.id);
@@ -521,8 +589,13 @@ impl Inner {
                 ask: true,
             });
         }
-        if full {
-            return None;
+        let late = self.overdue(server);
+        if late.is_some() || full {
+            return late.map(|(job, seg)| Task {
+                job,
+                seg,
+                ask: false,
+            });
         }
         let claimed = self.claim(server);
         let pace = self.pace.get_mut(&server.id)?;
@@ -540,12 +613,53 @@ impl Inner {
         })
     }
 
-    /// Whether fewer workers of this server run than may fetch now.
+    /// An article a film waits for whose request is late: now and then one takes seconds
+    /// instead of a tenth (9 of 100 took over one, 2026-12-27), and a start waits for nine.
+    /// Whichever answer comes first counts.
+    fn overdue(&mut self, server: &UsenetServer) -> Option<(i64, usize)> {
+        let late = self.pace.get(&server.id)?.late();
+        let ahead = self.ahead(server);
+        let may = its_turn(server.id, &ahead);
+        let mut watched = self.jobs.iter_mut().filter(|(_, job)| job.watched());
+        watched.find_map(|(id, job)| {
+            let (i, _) = job.single(&may).find(|(_, time)| *time >= late)?;
+            job.request(i);
+            Some((*id, i))
+        })
+    }
+
+    /// How long a worker of this server may wait for news: until the next request is late.
+    fn nap(&self, server: &UsenetServer) -> Duration {
+        const LONGEST: Duration = Duration::from_secs(2);
+        let Some(pace) = self
+            .pace
+            .get(&server.id)
+            .filter(|_| !self.resting(server.id))
+        else {
+            return LONGEST;
+        };
+        let late = pace.late();
+        let ahead = self.ahead(server);
+        let may = its_turn(server.id, &ahead);
+        let watched = self.jobs.values().filter(|job| job.watched());
+        let left = watched.flat_map(|job| job.single(&may).map(|(_, t)| late.saturating_sub(t)));
+        left.min().unwrap_or(LONGEST).min(LONGEST)
+    }
+
+    /// How many workers of this server have something to do while somebody watches.
+    fn useful(&self, server: &UsenetServer) -> Option<usize> {
+        let pace = self.pace.get(&server.id).filter(|_| self.watched())?;
+        Some((pace.limit + SPARE).min(server.connections as usize))
+    }
+
+    fn running(&self, server: &UsenetServer) -> usize {
+        self.workers.get(&server.id).copied().unwrap_or(0)
+    }
+
+    /// Whether fewer workers of this server run than have something to do.
     fn short_of(&self, server: &UsenetServer) -> bool {
-        let running = self.workers.get(&server.id).copied().unwrap_or(0);
-        let pace = self.pace.get(&server.id).filter(|_| self.watched());
         let most = server.connections as usize;
-        running < pace.map_or(most, |p| p.limit.min(most))
+        self.running(server) < self.useful(server).unwrap_or(most)
     }
 
     /// The next of the [`SAMPLES`] to ask this server for.
@@ -558,7 +672,7 @@ impl Inner {
             .find_map(|(id, job)| {
                 let waits = |&&i: &&usize| !job.segs[i].known && eligible(&job.segs[i]);
                 let i = *job.samples.iter().find(waits)?;
-                job.segs[i].state = SegState::InFlight;
+                job.request(i);
                 Some((*id, i))
             })
     }
@@ -597,7 +711,7 @@ impl Inner {
             }
             let pick = job.pick(ahead.is_empty(), &eligible);
             if let Some(i) = pick {
-                job.segs[i].state = SegState::InFlight;
+                job.request(i);
                 job.started = true;
                 if !begun {
                     room = room.map(|r| r.saturating_sub(need));
@@ -769,6 +883,8 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
                 } else {
                     SegState::Pending
                 },
+                flights: 0,
+                since: None,
                 tried: Vec::new(),
                 attempts: 0,
                 head: n == 0,
@@ -929,7 +1045,8 @@ fn worker(state: &AppState, engine: &Arc<Engine>, server: &UsenetServer) {
             if inner.held_for_space {
                 idle_since = Instant::now();
             }
-            if idle_since.elapsed() > IDLE {
+            let useful = inner.useful(server).unwrap_or(0);
+            if idle_since.elapsed() > IDLE && inner.running(server) > useful {
                 break;
             }
             let warm = inner.warm;
@@ -941,7 +1058,8 @@ fn worker(state: &AppState, engine: &Arc<Engine>, server: &UsenetServer) {
                     continue;
                 }
             }
-            let _ = engine.work.wait_timeout(inner, Duration::from_secs(2));
+            let nap = inner.nap(server);
+            let _ = engine.work.wait_timeout(inner, nap);
             continue;
         };
         let job = &inner.jobs[&task.job];
@@ -1164,8 +1282,12 @@ fn record(
             return;
         };
         let seg = &mut job.segs[index];
-        let waited = !matches!(outcome, Fetched::Written(..));
+        let alone = seg.flights < 2;
+        seg.flights = seg.flights.saturating_sub(1);
+        let time = seg.since.map(|at| at.elapsed());
         match outcome {
+            // The other request for it was faster.
+            _ if seg.state == SegState::Done => {}
             Fetched::Written(begin, len, size) => {
                 seg.state = SegState::Done;
                 seg.begin = Some(begin);
@@ -1207,11 +1329,18 @@ fn record(
             }
             Fetched::Refused(_) => seg.state = SegState::Pending,
         }
-        if waited && job.segs[index].state == SegState::Pending {
-            job.waits(index);
-        } else {
-            job.retried.remove(&index);
-            job.alone.retain(|&i| i != index);
+        // The other request may still bring it.
+        if seg.flights > 0 && seg.state != SegState::Done {
+            seg.state = SegState::InFlight;
+        }
+        let came = alone && persist_done.is_some();
+        match seg.state {
+            SegState::Pending => job.waits(index),
+            SegState::InFlight => {}
+            _ => {
+                job.retried.remove(&index);
+                job.alone.retain(|&i| i != index);
+            }
         }
         if job.on_demand && job.segs[index].sample && !job.post && job.samples_missing() {
             unavailable = true;
@@ -1221,6 +1350,11 @@ fn record(
             for f in &mut job.files {
                 f.handle = None;
             }
+        }
+        if let Some(time) = time.filter(|_| came)
+            && let Some(pace) = inner.pace.get_mut(&server.id)
+        {
+            pace.took(time);
         }
     }
     engine.work.notify_all();
@@ -2489,6 +2623,23 @@ mod tests {
         (0..len).map(|i| (i * 7 + i / 251) as u8).collect()
     }
 
+    fn server(id: i64, connections: u32) -> UsenetServer {
+        UsenetServer {
+            id,
+            name: format!("s{id}"),
+            host: "h".into(),
+            port: 119,
+            tls: false,
+            username: None,
+            connections,
+            priority: 0,
+            enabled: true,
+            last_error: None,
+            last_ok_at: None,
+            has_password: false,
+        }
+    }
+
     fn client(dir: &Path) -> Client {
         Client {
             id: 1,
@@ -2521,20 +2672,7 @@ mod tests {
         begun.started = true;
         inner.jobs.insert(1, load_job("/tmp/y", &big, &[]).unwrap());
         inner.jobs.insert(2, begun);
-        let server = UsenetServer {
-            id: 9,
-            name: "n".into(),
-            host: "h".into(),
-            port: 119,
-            tls: false,
-            username: None,
-            connections: 1,
-            priority: 0,
-            enabled: true,
-            last_error: None,
-            last_ok_at: None,
-            has_password: false,
-        };
+        let server = server(9, 1);
         let big_total = inner.jobs[&1].total;
         // Room for the begun job, not for the new one and its unpacked copy.
         inner.room = Some((Instant::now(), Some(big_total)));
@@ -3191,18 +3329,8 @@ mod tests {
     #[test]
     fn claims_do_not_walk_the_job_again() {
         let server = |id, priority| UsenetServer {
-            id,
-            name: format!("s{id}"),
-            host: String::new(),
-            port: 119,
-            tls: false,
-            username: None,
-            connections: 1,
             priority,
-            enabled: true,
-            last_ok_at: None,
-            last_error: None,
-            has_password: false,
+            ..server(id, 1)
         };
         let segments: String = (1..=100_000)
             .map(|n| format!(r#"<segment bytes="1000" number="{n}">{n}@t</segment>"#))
@@ -3281,6 +3409,72 @@ mod tests {
         assert_eq!(claims(&mut job), (100..110).collect::<Vec<_>>());
     }
 
+    /// A request a film waits for that takes too long is made once more by an idle worker, even
+    /// past the pace; the first answer counts, the other changes nothing.
+    #[test]
+    fn a_late_article_is_asked_for_twice() {
+        let (_dir, state) = state();
+        let engine = engine(&state);
+        let (_, nzb) = post("t", "Film.mkv", &data(20_000), 1_000);
+        let mut job = load_job("/nowhere", &nzb, &[]).unwrap();
+        job.watch();
+        job.read = Some(Instant::now());
+        job.segs.iter_mut().for_each(|s| s.known = true);
+        let total = job.segs[0].bytes;
+        engine.lock().jobs.insert(1, job);
+        let server = server(9, 50);
+        engine.lock().servers = vec![server.clone()];
+        let take = |busy: &mut bool| engine.lock().take(&server, busy);
+        let back = |i: usize, by: Duration| {
+            let mut inner = engine.lock();
+            let s = &mut inner.jobs.get_mut(&1).unwrap().segs[i];
+            s.since = s.since.and_then(|at| at.checked_sub(by));
+        };
+        let (mut one, mut two, mut three) = (false, false, false);
+        let first = take(&mut one).unwrap();
+        assert_eq!(
+            (first.seg, take(&mut two).unwrap().seg),
+            (0, 19),
+            "both ends"
+        );
+        assert_eq!(take(&mut three), None, "nobody reads yet");
+        // How long an article takes is not known yet: a second.
+        assert!(engine.lock().nap(&server) > Duration::from_millis(900));
+        back(0, Duration::from_millis(1_100));
+        let again = take(&mut three).unwrap();
+        assert_eq!((again, three), (first, false), "beside the pace");
+        assert_eq!(take(&mut false), None, "twice is enough");
+        let written = || Fetched::Written(0, 1_000, 20_000);
+        record(&state, &engine, &server, again, written());
+        let done = |i: usize| {
+            let inner = engine.lock();
+            let job = &inner.jobs[&1];
+            (job.segs[i].state, job.segs[i].flights, job.done)
+        };
+        assert_eq!(done(0), (SegState::Done, 1, total));
+        record(&state, &engine, &server, first, written());
+        assert_eq!(done(0), (SegState::Done, 0, total), "counted once");
+
+        // One answer without the article leaves it to the other; then it is on no server.
+        back(19, Duration::from_millis(1_100));
+        let last = take(&mut three).unwrap();
+        assert_eq!(last.seg, 19);
+        record(&state, &engine, &server, last, Fetched::NotHere);
+        assert_eq!(done(19).0, SegState::InFlight);
+        record(&state, &engine, &server, last, Fetched::Again);
+        assert_eq!(done(19).0, SegState::Failed);
+
+        // With what is usual known, late is three times that.
+        let mut pace = Pace::new(50);
+        for ms in [100, 4_000, 120] {
+            assert_eq!(pace.late(), LATE_UNKNOWN);
+            pace.took(Duration::from_millis(ms));
+        }
+        assert_eq!(pace.late(), Duration::from_millis(360));
+        (0..20).for_each(|_| pace.took(Duration::from_millis(20)));
+        assert_eq!(pace.late(), LATE_MIN);
+    }
+
     /// The film's files come first and in order, whatever the NZB does: what a reader needs next
     /// lies behind what it reads, and nothing of a sample behind the end of the film. The store
     /// knows the articles by their place in the NZB, so that a restart finds them again.
@@ -3357,20 +3551,7 @@ mod tests {
         job.pick_samples();
         let mut inner = Inner::default();
         inner.jobs.insert(1, job);
-        let server = UsenetServer {
-            id: 9,
-            name: "n".into(),
-            host: "h".into(),
-            port: 119,
-            tls: false,
-            username: None,
-            connections: 50,
-            priority: 0,
-            enabled: true,
-            last_error: None,
-            last_ok_at: None,
-            has_password: false,
-        };
+        let server = server(9, 50);
         let mut busy = [false; 50];
         let tasks: Vec<_> = busy
             .iter_mut()

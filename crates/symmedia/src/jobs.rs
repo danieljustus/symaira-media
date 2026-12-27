@@ -233,15 +233,15 @@ pub fn enqueue(state: &AppState, kind: &str, key: &str, payload: &Value, at: i64
     }
 }
 
-/// Starts the runner if needed (only inside a tokio runtime) and tells it to look for work.
+/// Starts the runner if needed (only inside a tokio runtime) and tells it to look for work,
+/// from any thread: the download engines have their own.
 pub fn wake(state: &AppState) {
     let jobs = state.jobs();
-    if tokio::runtime::Handle::try_current().is_err() {
-        return;
+    if tokio::runtime::Handle::try_current().is_ok() {
+        jobs.started.get_or_init(|| {
+            tokio::spawn(run(state.clone()));
+        });
     }
-    jobs.started.get_or_init(|| {
-        tokio::spawn(run(state.clone()));
-    });
     jobs.notify.notify_one();
 }
 
