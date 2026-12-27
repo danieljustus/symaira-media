@@ -246,7 +246,10 @@ impl Conn {
 pub(crate) mod testing {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
-    use std::sync::{Arc, Mutex};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock, mpsc};
+    use std::thread::Thread;
+    use std::time::{Duration, Instant};
 
     /// A tiny NNTP server for tests: greeting, AUTHINFO with one account, DATE, BODY from a map.
     pub fn serve(
@@ -261,8 +264,49 @@ pub(crate) mod testing {
         serve_with(user, password, articles, std::time::Duration::ZERO).0
     }
 
-    /// `serve` with a pause before every BODY answer; returns the port and the log of BODY
-    /// requests (message ids, in order).
+    /// Set by a measurement: waits end on time. Operating system timers are stretched for a
+    /// background process (30 ms become 130 ms on macOS), so one clock thread spins and wakes
+    /// whoever is due instead.
+    pub static ON_TIME: AtomicBool = AtomicBool::new(false);
+
+    /// Waits `delay`.
+    pub fn wait(delay: Duration) {
+        if delay.is_zero() || !ON_TIME.load(Ordering::Relaxed) {
+            return std::thread::sleep(delay);
+        }
+        static CLOCK: OnceLock<mpsc::Sender<(Instant, Thread)>> = OnceLock::new();
+        let clock = CLOCK.get_or_init(|| {
+            let (send, due) = mpsc::channel::<(Instant, Thread)>();
+            std::thread::spawn(move || {
+                let mut waiting: Vec<(Instant, Thread)> = Vec::new();
+                loop {
+                    if waiting.is_empty() {
+                        let Ok(next) = due.recv() else { return };
+                        waiting.push(next);
+                    }
+                    waiting.extend(due.try_iter());
+                    let now = Instant::now();
+                    waiting.retain(|(at, thread)| {
+                        let early = *at > now;
+                        if !early {
+                            thread.unpark();
+                        }
+                        early
+                    });
+                    std::hint::spin_loop();
+                }
+            });
+            send
+        });
+        let at = Instant::now() + delay;
+        let _ = clock.send((at, std::thread::current()));
+        while Instant::now() < at {
+            std::thread::park();
+        }
+    }
+
+    /// `serve` with a pause before the greeting and every answer (the round trip); returns the
+    /// port and the log of BODY requests (message ids, in order).
     pub fn serve_with(
         user: &'static str,
         password: &'static str,
@@ -312,6 +356,7 @@ pub(crate) mod testing {
                     let mut w = stream.try_clone().unwrap();
                     let mut r = BufReader::new(stream);
                     let mut authed = user.is_empty();
+                    wait(delay);
                     let _ = w.write_all(b"200 test server ready\r\n");
                     let mut line = String::new();
                     while r.read_line(&mut line).unwrap_or(0) > 0 {
@@ -337,7 +382,6 @@ pub(crate) mod testing {
                             l.strip_prefix("BODY <").and_then(|x| x.strip_suffix('>'))
                         {
                             requests.lock().unwrap().push(id.to_owned());
-                            std::thread::sleep(delay);
                             match articles.iter().find(|(i, _)| i == id) {
                                 Some((_, body)) => {
                                     let mut out = b"222 0 body\r\n".to_vec();
@@ -359,6 +403,7 @@ pub(crate) mod testing {
                         } else {
                             b"500 unknown\r\n".to_vec()
                         };
+                        wait(delay);
                         if w.write_all(&reply).is_err() {
                             return;
                         }

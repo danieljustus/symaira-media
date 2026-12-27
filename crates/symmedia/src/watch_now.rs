@@ -1,8 +1,8 @@
-//! Watch now (D108): a film that is not in the library yet plays within about a minute, without
-//! keeping it. "Jetzt schauen" makes a film wish marked `watch_now`, searches at once and hands
-//! only Usenet releases to the built-in engine, which fetches the first article of each file
-//! and then what the player reads (an on-demand job). The film plays through the provisional
-//! row of D99. "Behalten" clears the mark: the job completes and imports like any wish.
+//! Watch now (D108): a film or an episode that is not in the library yet plays within about a
+//! minute, without keeping it. "Jetzt schauen" makes a wish marked `watch_now` (a film, or one
+//! episode of a series), searches at once and hands only Usenet releases to the built-in
+//! engine, which fetches the first article of each file and then what the player reads (an
+//! on-demand job). It plays through the provisional row of D99. "Behalten" clears the mark: the job completes and imports like any wish.
 //! "Entfernen", or a day without anyone watching, stops the download and deletes what it
 //! fetched.
 
@@ -25,6 +25,128 @@ use crate::wanted::Conflict;
 
 /// An unkept film goes this long after its wish and the last playback, whichever is later.
 const KEEP_UNWATCHED: i64 = 24 * 3600;
+/// Versions one watch-now wish tries at most.
+pub const MAX_ATTEMPTS: i64 = 6;
+
+/// SQL over `release_decision`: a release this watch-now wish has not tried and may still try
+/// (`?1` the wish).
+pub(crate) fn untried() -> String {
+    format!(
+        "NOT EXISTS (SELECT 1 FROM download x WHERE x.wanted_id = ?1
+             AND x.name = release_decision.name)
+         AND (SELECT COUNT(*) FROM download x WHERE x.wanted_id = ?1) < {MAX_ATTEMPTS}"
+    )
+}
+
+/// [`next_version_held`] under the hand-over lock.
+pub fn next_version(state: &AppState, download_id: i64, reason: &str) -> bool {
+    let Ok(_guard) = state.handover.lock() else {
+        return false;
+    };
+    next_version_held(state, download_id, reason)
+}
+
+/// The version a watch-now download runs cannot play: it goes with its files, and the next
+/// best accepted release of the same search run that was not tried goes to the engine.
+/// Nothing is blocked, a normal wish may still take it. With no version left the download
+/// stays failed with `reason`. `false` when the download is not one of an unkept watch-now
+/// wish; the caller holds the hand-over lock.
+pub(crate) fn next_version_held(state: &AppState, download_id: i64, reason: &str) -> bool {
+    let download = state
+        .with_store(|s| s.download(download_id))
+        .ok()
+        .and_then(Result::ok)
+        .flatten();
+    let Some(d) = download else { return false };
+    let Some(wanted) = d.wanted_id.filter(|w| is_watch_now(state, *w)) else {
+        return false;
+    };
+    // A download that finished meanwhile still imports and may play then.
+    if !matches!(d.state.as_str(), "queued" | "downloading" | "failed") {
+        return true;
+    }
+    let candidates = state
+        .with_store(|s| -> Result<Option<Vec<i64>>, StoreError> {
+            // Only the latest download of an open wish moves on: one failure counts once.
+            let current: bool = s.conn().query_row(
+                "SELECT EXISTS (SELECT 1 FROM wanted WHERE id = ?1
+                     AND state IN ('monitored', 'downloading'))
+                 AND NOT EXISTS (SELECT 1 FROM download WHERE wanted_id = ?1 AND id > ?2)",
+                [wanted, d.id],
+                |r| r.get(0),
+            )?;
+            if !current {
+                return Ok(None);
+            }
+            let mut st = s.conn().prepare(&format!(
+                "SELECT id FROM release_decision WHERE wanted_id = ?1
+                 AND run_id = (SELECT run_id FROM release_decision WHERE id = ?2)
+                 AND outcome IN ('chosen', 'accepted') AND protocol = 'newznab'
+                 AND grabbed_at IS NULL AND {}
+                 ORDER BY score DESC, id",
+                untried()
+            ))?;
+            let ids = st
+                .query_map(params![wanted, d.decision_id], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            Ok(Some(ids))
+        })
+        .ok()
+        .and_then(Result::ok)
+        .flatten();
+    let Some(candidates) = candidates else {
+        return true;
+    };
+    let log = symaira_core_log::default_logger();
+    if d.state != "failed" {
+        crate::downloads::discard_transfer(state, &d);
+    }
+    // The wish stays "downloading" while the next version is on its way.
+    let _ = state.with_store(|s| -> Result<(), StoreError> {
+        s.conn().execute(
+            "UPDATE download SET state = 'failed', error = ?2, paused = 0, eta_seconds = NULL,
+             updated_at = ?3, finished_at = ?3 WHERE id = ?1",
+            params![d.id, reason, auth::now()],
+        )?;
+        s.conn().execute(
+            "UPDATE wanted SET state = 'downloading', updated_at = ?2
+             WHERE id = ?1 AND state = 'monitored'",
+            params![wanted, auth::now()],
+        )?;
+        Ok(())
+    });
+    crate::usenet_stream::sweep(state);
+    for decision in candidates {
+        match crate::downloads::hand_over(state, decision, false) {
+            Ok(next) => {
+                let _ = log.info(format!(
+                    "watch now {wanted}: download {} cannot play ({reason}); next version is download {next}",
+                    d.id
+                ));
+                return true;
+            }
+            Err(e) => {
+                let _ = log.info(format!("watch now {wanted}: decision {decision}: {e}"));
+            }
+        }
+    }
+    let _ = state.with_store(|s| {
+        s.conn().execute(
+            "UPDATE wanted SET state = 'monitored', updated_at = ?2
+             WHERE id = ?1 AND state = 'downloading'",
+            params![wanted, auth::now()],
+        )
+    });
+    let _ = log.info(format!(
+        "watch now {wanted}: no version left to play: {reason}"
+    ));
+    crate::status::emit(
+        state,
+        "download",
+        json!({ "id": d.id, "name": d.name, "state": "failed", "wanted_id": wanted }),
+    );
+    true
+}
 
 /// Whether this server can watch now: the built-in Usenet engine is the Usenet client used
 /// first, a news server and a Usenet indexer are enabled.
@@ -69,13 +191,36 @@ pub fn is_watch_now(state: &AppState, wanted_id: i64) -> bool {
         .unwrap_or(false)
 }
 
-/// The unkept watch-now wish of a title, for its page: "keep" or "remove".
+/// The unkept watch-now wishes of single episodes of a series: episode and wish.
+pub fn open_episodes(state: &AppState, title_id: i64) -> Vec<(i64, i64)> {
+    state
+        .with_store(|s| -> Result<Vec<(i64, i64)>, StoreError> {
+            let mut st = s.conn().prepare(
+                "SELECT e.id, w.id FROM title t
+                 JOIN wanted w ON w.tvmaze_id = t.tvmaze_id AND w.kind = 'series'
+                 JOIN episode e ON e.title_id = t.id
+                     AND e.season = json_extract(w.scope, '$.season')
+                     AND e.number = json_extract(w.scope, '$.episode')
+                 WHERE t.id = ?1 AND w.watch_now AND w.state IN ('monitored', 'downloading')
+                 ORDER BY w.id",
+            )?;
+            let rows = st
+                .query_map([title_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            Ok(rows)
+        })
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default()
+}
+
+/// The unkept watch-now wish of a film, for its page: "keep" or "remove".
 pub fn open_for_title(state: &AppState, title_id: i64) -> Option<i64> {
     state
         .with_store(|s| {
             s.conn()
                 .query_row(
-                    "SELECT id FROM wanted WHERE title_id = ?1 AND watch_now
+                    "SELECT id FROM wanted WHERE title_id = ?1 AND watch_now AND kind = 'movie'
                      AND state IN ('monitored', 'downloading') ORDER BY id DESC LIMIT 1",
                     [title_id],
                     |r| r.get(0),
@@ -87,7 +232,7 @@ pub fn open_for_title(state: &AppState, title_id: i64) -> Option<i64> {
         .flatten()
 }
 
-/// After the hand-over of a watch-now wish: fetch only what is watched and prepare the film now
+/// After the hand-over of a watch-now wish: fetch only what is watched and prepare it now
 /// rather than at the next download poll.
 pub fn started(state: &AppState, download_id: i64, client_ref: &str, wanted_id: i64) {
     if let Err(e) = crate::usenet_engine::set_on_demand(state, client_ref, true) {
@@ -99,22 +244,42 @@ pub fn started(state: &AppState, download_id: i64, client_ref: &str, wanted_id: 
 
 #[derive(Deserialize)]
 pub(crate) struct WatchNow {
-    wikidata_id: String,
+    /// Named like a wish (`POST /api/v1/wanted`); without it, `tvmaze_id` says a series.
+    kind: Option<RequestKind>,
+    wikidata_id: Option<String>,
+    tvmaze_id: Option<i64>,
+    season: Option<u32>,
+    episode: Option<u32>,
 }
 
-/// `POST /api/v1/watch-now`: wishes a film to watch it now; answers with the wish to follow.
-/// A film already wished is followed as it is (it plays early under D99 too).
+/// The wishes watch now can follow: films and single episodes.
+pub(crate) const FOLLOWABLE: &str =
+    "(kind = 'movie' OR (kind = 'series' AND json_extract(scope, '$.episode') IS NOT NULL))";
+
+/// `POST /api/v1/watch-now`: wishes a film or one episode to watch it now; answers with the
+/// wish to follow. One already wished is followed as it is (it plays early under D99 too); an
+/// episode that only a wider wish covers (a season, the series) is a conflict.
 pub(crate) async fn create(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     JsonBody(body): JsonBody<WatchNow>,
 ) -> Result<Response, ApiError> {
-    // People only, with the right to wish films without approval: watching cannot wait.
-    if caller.agent_key.is_some()
-        || !caller.effective.has(Permission::RequestMovie)
-        || !caller.effective.has(Permission::RequestAutoMovie)
-    {
+    let kind = body.kind.unwrap_or(match body.tvmaze_id {
+        Some(_) => RequestKind::Series,
+        None => RequestKind::Movie,
+    });
+    if kind == RequestKind::Book {
+        return Err(ApiError::invalid("only films and episodes play right away"));
+    }
+    // People only, with the right to wish it without approval: watching cannot wait.
+    let (right, auto) = crate::wanted::rights_for(kind);
+    if caller.agent_key.is_some() || !caller.effective.has(right) || !caller.effective.has(auto) {
         return Err(ApiError::forbidden());
+    }
+    if kind == RequestKind::Series && (body.season.is_none() || body.episode.is_none()) {
+        return Err(ApiError::invalid(
+            "watching a series now takes one episode: season and episode",
+        ));
     }
     if !available(&state) {
         return Err(ApiError::conflict(
@@ -122,26 +287,24 @@ pub(crate) async fn create(
             "watching now needs the built-in Usenet engine, a news server and a Usenet indexer",
         ));
     }
-    let title = crate::wanted::lookup(
+    // The news server connections open while the indexers are asked.
+    crate::usenet_engine::warm(&state);
+    let mut title = crate::wanted::lookup(
         &state,
-        RequestKind::Movie,
-        Some(body.wikidata_id),
+        kind,
+        body.wikidata_id,
+        body.tvmaze_id,
         None,
-        None,
-        None,
-        None,
+        body.season,
+        body.episode,
     )
     .await?;
     let account = caller.account.id;
     let created = state.with_store(|s| -> Result<(i64, bool), ApiError> {
-        if let Err(next_at) = crate::wanted::check_quota(
-            s,
-            &caller.effective,
-            account,
-            RequestKind::Movie,
-            auth::now(),
-        )
-        .map_err(ApiError::internal)?
+        crate::wanted::bind_series_library(s, &mut title, &caller.effective.libraries)?;
+        if let Err(next_at) =
+            crate::wanted::check_quota(s, &caller.effective, account, kind, auth::now())
+                .map_err(ApiError::internal)?
         {
             return Err(crate::wanted::quota_reached(next_at));
         }
@@ -160,9 +323,24 @@ pub(crate) async fn create(
                 let id: Option<i64> = s
                     .conn()
                     .query_row(
-                        "SELECT id FROM wanted WHERE wikidata_id = ?1 AND kind = 'movie'
-                         AND state IN ('monitored', 'downloading') ORDER BY id DESC LIMIT 1",
-                        [&title.wikidata_id],
+                        "SELECT id FROM wanted WHERE state IN ('monitored', 'downloading')
+                         AND replacement IS NULL
+                         AND ((?1 = 'movie' AND kind = 'movie' AND wikidata_id = ?2)
+                           OR (?1 = 'series' AND kind = 'series' AND tvmaze_id = ?3
+                               AND json_extract(scope, '$.season') = ?4
+                               AND json_extract(scope, '$.episode') = ?5))
+                         ORDER BY id DESC LIMIT 1",
+                        params![
+                            if kind == RequestKind::Series {
+                                "series"
+                            } else {
+                                "movie"
+                            },
+                            title.wikidata_id,
+                            title.tvmaze_id,
+                            body.season,
+                            body.episode
+                        ],
                         |r| r.get(0),
                     )
                     .optional()
@@ -188,7 +366,8 @@ pub(crate) async fn create(
 
 /// Where a watch-now wish stands:
 /// `searching` → `not_found` or `loading` → `ready` (with `file_id`) or `failed` (`reason`);
-/// `gone` once it was removed or ended without the film. `kept` says whether it stays.
+/// `gone` once it was removed or ended without the film. `kept` says whether it stays,
+/// `attempt` which version this is (from 1).
 pub fn status_of(state: &AppState, wanted_id: i64) -> Result<Option<Value>, ApiError> {
     // The search records its time before it hands the release over: "not found" only once
     // its job is through.
@@ -197,11 +376,13 @@ pub fn status_of(state: &AppState, wanted_id: i64) -> Result<Option<Value>, ApiE
         .with_store(|s| {
             s.conn()
                 .query_row(
-                    "SELECT state, watch_now, title_id,
-                        coalesce(last_search_at >= created_at, 0) AND NOT EXISTS (
-                            SELECT 1 FROM job WHERE kind = 'search' AND key = ?2
-                            AND state IN ('pending', 'leased'))
-                     FROM wanted WHERE id = ?1 AND kind = 'movie'",
+                    &format!(
+                        "SELECT state, watch_now, title_id,
+                            coalesce(last_search_at >= created_at, 0) AND NOT EXISTS (
+                                SELECT 1 FROM job WHERE kind = 'search' AND key = ?2
+                                AND state IN ('pending', 'leased'))
+                         FROM wanted WHERE id = ?1 AND {FOLLOWABLE}"
+                    ),
                     params![wanted_id, crate::indexers::search_key(wanted_id)],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
@@ -218,7 +399,7 @@ pub fn status_of(state: &AppState, wanted_id: i64) -> Result<Option<Value>, ApiE
                 .query_row(
                     "SELECT d.id, d.progress, f.id, f.title_id FROM download d
                      LEFT JOIN media_file f ON f.stream_download_id = d.id
-                     WHERE d.wanted_id = ?1 AND d.state IN ('queued', 'downloading')
+                     WHERE d.wanted_id = ?1 AND d.state IN ('queued', 'downloading', 'completed')
                      ORDER BY d.id DESC LIMIT 1",
                     [wanted_id],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -226,11 +407,31 @@ pub fn status_of(state: &AppState, wanted_id: i64) -> Result<Option<Value>, ApiE
                 .optional()
         })?
         .map_err(|e| ApiError::internal(StoreError::from(e)))?;
+    // How many versions there were, and how the last one ended.
+    type Versions = (i64, Option<String>, Option<String>);
+    let (attempts, last, error): Versions = state
+        .with_store(|s| {
+            s.conn().query_row(
+                "SELECT COUNT(*),
+                     (SELECT state FROM download WHERE wanted_id = ?1 ORDER BY id DESC LIMIT 1),
+                     (SELECT error FROM download WHERE wanted_id = ?1 ORDER BY id DESC LIMIT 1)
+                 FROM download WHERE wanted_id = ?1",
+                [wanted_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+        })?
+        .map_err(|e| ApiError::internal(StoreError::from(e)))?;
     let mut out = json!({ "wanted_id": wanted_id, "kept": !watch_now, "title_id": title_id });
+    out["attempt"] = json!(attempts.max(1));
     let stage = match (wish.as_str(), active) {
         ("cancelled", _) => "gone",
-        // Imported: the film is in the library now.
-        ("available", _) => "ready",
+        // Imported: it is in the library now; an episode names its file.
+        ("available", _) => {
+            if let Some(file) = episode_file(state, wanted_id)? {
+                out["file_id"] = json!(file);
+            }
+            "ready"
+        }
         (_, Some((download, progress, file, file_title))) => {
             out["download_id"] = json!(download);
             out["progress"] = json!(progress);
@@ -247,11 +448,38 @@ pub fn status_of(state: &AppState, wanted_id: i64) -> Result<Option<Value>, ApiE
                 "loading"
             }
         }
+        // Between two versions, or about to import.
+        ("downloading", None) if watch_now => "loading",
+        _ if watch_now && last.as_deref() == Some("failed") => {
+            out["reason"] = json!(error);
+            "failed"
+        }
         _ if searched => "not_found",
         _ => "searching",
     };
     out["state"] = json!(stage);
     Ok(Some(out))
+}
+
+/// The library file of a single-episode wish.
+fn episode_file(state: &AppState, wanted_id: i64) -> Result<Option<i64>, ApiError> {
+    state
+        .with_store(|s| {
+            s.conn()
+                .query_row(
+                    "SELECT f.id FROM wanted w
+                     JOIN title t ON t.tvmaze_id = w.tvmaze_id
+                     JOIN episode e ON e.title_id = t.id
+                         AND e.season = json_extract(w.scope, '$.season')
+                         AND e.number = json_extract(w.scope, '$.episode')
+                     JOIN media_file f ON f.episode_id = e.id AND f.stream_download_id IS NULL
+                     WHERE w.id = ?1 ORDER BY f.id LIMIT 1",
+                    [wanted_id],
+                    |r| r.get(0),
+                )
+                .optional()
+        })?
+        .map_err(|e| ApiError::internal(StoreError::from(e)))
 }
 
 fn wish_owner(state: &AppState, wanted_id: i64) -> Result<Option<Option<i64>>, ApiError> {
@@ -312,6 +540,10 @@ pub(crate) async fn keep(
             Ok(refs)
         })?
         .map_err(ApiError::internal)?;
+    // Nothing on its way (no version played): search for it like any wish.
+    if refs.is_empty() {
+        crate::indexers::enqueue_search(&state, id);
+    }
     for r in refs {
         let _ = crate::usenet_engine::set_on_demand(&state, &r, false);
     }
@@ -345,6 +577,18 @@ pub(crate) async fn remove(
 
 /// Stops the downloads of an unkept watch-now wish with their files and closes the wish.
 fn discard(state: &AppState, wanted_id: i64) -> Result<(), ApiError> {
+    // Closed first: from here on no further version is taken. One that is being handed over
+    // right now is listed once it has the lock back.
+    state
+        .with_store(|s| {
+            s.conn().execute(
+                "UPDATE wanted SET state = 'cancelled', updated_at = ?2
+                 WHERE id = ?1 AND watch_now AND state IN ('monitored', 'downloading')",
+                params![wanted_id, auth::now()],
+            )
+        })?
+        .map_err(|e| ApiError::internal(StoreError::from(e)))?;
+    drop(state.handover.lock().map_err(ApiError::internal)?);
     let downloads: Vec<i64> = state
         .with_store(|s| -> Result<Vec<i64>, StoreError> {
             let mut st = s.conn().prepare(
@@ -359,15 +603,6 @@ fn discard(state: &AppState, wanted_id: i64) -> Result<(), ApiError> {
     for d in downloads {
         crate::downloads::stop(state, d, true, "cancelled")?;
     }
-    state
-        .with_store(|s| {
-            s.conn().execute(
-                "UPDATE wanted SET state = 'cancelled', updated_at = ?2
-                 WHERE id = ?1 AND watch_now AND state IN ('monitored', 'downloading')",
-                params![wanted_id, auth::now()],
-            )
-        })?
-        .map_err(|e| ApiError::internal(StoreError::from(e)))?;
     Ok(())
 }
 

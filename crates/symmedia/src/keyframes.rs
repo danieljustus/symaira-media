@@ -433,7 +433,13 @@ fn read_cues<R: Read + Seek>(
 /// the packets. A packet scan reads the whole film for the same answer, over a minute on a hard
 /// disk. What ffmpeg would read differently is an error: fragments, cuts, open-GOP lists.
 pub fn mp4_keyframes(path: &Path) -> io::Result<Vec<SeekPoint>> {
-    mp4_points(&mp4_index(File::open(path)?)?).map_err(|e| invalid(&e))
+    mp4_keyframes_in(File::open(path)?)
+}
+
+/// [`mp4_keyframes`] from any source, such as a film that is still downloading (D99). Only
+/// the box headers and the index are read.
+pub fn mp4_keyframes_in(source: impl Read + Seek) -> io::Result<Vec<SeekPoint>> {
+    mp4_points(&mp4_index(source)?).map_err(|e| invalid(&e))
 }
 
 /// Content of the `moov` box, which lies before or after the pictures.

@@ -203,6 +203,10 @@ pub(super) fn series_options<'a>(
         seasons.entry(season).or_default().push((number, name));
     }
     let de = ctx.lang == super::Lang::De;
+    // Watch now (D108) for one episode, next to asking for it.
+    let watch_now = ctx.has(Permission::RequestSeries)
+        && ctx.has(Permission::RequestAutoSeries)
+        && crate::watch_now::available(&ctx.state);
     html! {
         @if !seasons.is_empty() {
             section.card {
@@ -210,6 +214,22 @@ pub(super) fn series_options<'a>(
                 @for (season, episodes) in seasons {
                     details {
                         summary { (ctx.t.season) " " (season) }
+                        @if watch_now {
+                            (api_form("/api/v1/watch-now", "POST", "/watch-now/{wanted_id}", html! {
+                                input type="hidden" name="kind" value="series";
+                                input type="hidden" name="tvmaze_id" value=(tvmaze) data-type="int";
+                                input type="hidden" name="season" value=(season) data-type="int";
+                                label {
+                                    (if de { "Folge" } else { "Episode" })
+                                    select name="episode" data-type="int" {
+                                        @for (number, name) in &episodes {
+                                            option value=(number) { (number) @if let Some(name) = name { ". " (name) } }
+                                        }
+                                    }
+                                }
+                                button.btn.secondary type="submit" { (icon("play")) (watch_now_label(ctx)) }
+                            }))
+                        }
                         (api_form("/api/v1/wanted", "POST", "/requests", html! {
                             input type="hidden" name="kind" value="series";
                             input type="hidden" name="tvmaze_id" value=(tvmaze) data-type="int";
@@ -801,16 +821,23 @@ pub(crate) async fn watch_now(
 ) -> Result<Response, PageError> {
     let id = super::parse_id(&ctx, &key)?;
     let de = ctx.lang == super::Lang::De;
-    let name: Option<String> = ctx.store(|s| {
+    let wish: Option<(String, bool)> = ctx.store(|s| {
         Ok(s.conn()
             .query_row(
-                "SELECT name FROM wanted WHERE id = ?1 AND kind = 'movie'",
+                &format!(
+                    "SELECT name || CASE kind WHEN 'series' THEN
+                        printf(' S%02dE%02d', json_extract(scope, '$.season'),
+                            json_extract(scope, '$.episode'))
+                     ELSE '' END, kind = 'series'
+                     FROM wanted WHERE id = ?1 AND {}",
+                    crate::watch_now::FOLLOWABLE
+                ),
                 [id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?)
     })?;
-    let name = name.ok_or_else(|| ctx.not_found())?;
+    let (name, series) = wish.ok_or_else(|| ctx.not_found())?;
     let status = crate::watch_now::status_of(&ctx.state, id)
         .map_err(|e| ctx.err(e.status(), e.code()))?
         .ok_or_else(|| ctx.not_found())?;
@@ -839,10 +866,27 @@ pub(crate) async fn watch_now(
         "Diese Version lässt sich erst später abspielen.",
         "This release can only be played later.",
     );
-    let gone = text("Der Film wurde entfernt.", "The film was removed.");
+    // Films and episodes share the page; only the noun differs.
+    let either = |film: (&'static str, &'static str), episode: (&'static str, &'static str)| {
+        let (de_text, en) = if series { episode } else { film };
+        text(de_text, en)
+    };
+    let gone = either(
+        ("Der Film wurde entfernt.", "The film was removed."),
+        ("Die Folge wurde entfernt.", "The episode was removed."),
+    );
     let now = match state {
-        "loading" if decide => text("Der Film wird vorbereitet.", "The film is being prepared."),
-        "ready" if decide => text("Der Film ist bereit.", "The film is ready."),
+        "loading" if decide => either(
+            ("Der Film wird vorbereitet.", "The film is being prepared."),
+            (
+                "Die Folge wird vorbereitet.",
+                "The episode is being prepared.",
+            ),
+        ),
+        "ready" if decide => either(
+            ("Der Film ist bereit.", "The film is ready."),
+            ("Die Folge ist bereit.", "The episode is ready."),
+        ),
         "not_found" => not_found,
         "failed" => failed,
         "gone" => gone,
@@ -859,18 +903,31 @@ pub(crate) async fn watch_now(
             h2.card-heading { (name) }
             p.watch-now-state role="status" aria-live="polite" { (now) }
             @if kept {
-                p.caption { (text("Der Film ist angefragt und bleibt.", "The film is requested and stays.")) }
+                p.caption {
+                    (either(
+                        ("Der Film ist angefragt und bleibt.", "The film is requested and stays."),
+                        ("Die Folge ist angefragt und bleibt.", "The episode is requested and stays."),
+                    ))
+                }
                 div.toolbar {
                     a.btn.secondary href="/requests" { (text("Zu den Anfragen", "Back to the requests")) }
                 }
             } @else {
                 p.caption {
                     @if decide {
-                        (text("Er wird nach einem Tag entfernt, wenn niemand ihn behält.",
-                              "It is removed after a day unless somebody keeps it."))
+                        (either(
+                            ("Er wird nach einem Tag entfernt, wenn niemand ihn behält.",
+                             "It is removed after a day unless somebody keeps it."),
+                            ("Sie wird nach einem Tag entfernt, wenn niemand sie behält.",
+                             "It is removed after a day unless somebody keeps it."),
+                        ))
                     } @else {
-                        (text("Der Film bleibt nur, wenn du ihn danach auf seiner Seite behältst.",
-                              "The film stays only if you keep it on its page afterwards."))
+                        (either(
+                            ("Der Film bleibt nur, wenn du ihn danach auf seiner Seite behältst.",
+                             "The film stays only if you keep it on its page afterwards."),
+                            ("Die Folge bleibt nur, wenn du sie danach auf der Seite der Serie behältst.",
+                             "The episode stays only if you keep it on the series page afterwards."),
+                        ))
                     }
                 }
                 div.toolbar.watch-now-actions hidden[!decide] {

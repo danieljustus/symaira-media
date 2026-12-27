@@ -46,7 +46,7 @@ impl SeriesScope {
         let mut stmt = store.conn().prepare(
             "SELECT DISTINCT e.number FROM episode e JOIN title t ON t.id = e.title_id
              JOIN media_file f ON f.episode_id = e.id WHERE t.tvmaze_id = ?1 AND e.season = ?2
-             AND f.library_id = ?3",
+             AND f.library_id = ?3 AND f.stream_download_id IS NULL",
         )?;
         let present = stmt
             .query_map(params![tvmaze, self.season, library], |r| {

@@ -771,6 +771,7 @@ impl Store {
     pub fn settle_present_wishes(&self) -> Result<usize, StoreError> {
         const HELD: &str = "FROM title t JOIN media_file f ON f.title_id = t.id
              WHERE (t.wikidata_id = wanted.wikidata_id OR t.tvmaze_id = wanted.tvmaze_id)
+               AND f.stream_download_id IS NULL
                AND (wanted.format IS NULL OR json_extract(f.book, '$.format') = wanted.format)";
         let now = auth::now();
         let mut settled = self.conn().execute(
@@ -829,7 +830,8 @@ impl Store {
     /// Every known episode of a series as (season, number), and those that have a file.
     pub(crate) fn series_episodes_held(&self, tvmaze: i64) -> Result<EpisodesHeld, StoreError> {
         let mut stmt = self.conn().prepare(
-            "SELECT e.season, e.number, EXISTS (SELECT 1 FROM media_file f WHERE f.episode_id = e.id),
+            "SELECT e.season, e.number, EXISTS (SELECT 1 FROM media_file f WHERE f.episode_id = e.id
+                    AND f.stream_download_id IS NULL),
                 coalesce(e.airdate <= date('now'), 0)
              FROM episode e JOIN title t ON t.id = e.title_id WHERE t.tvmaze_id = ?1
              ORDER BY e.season, e.number",
@@ -837,7 +839,8 @@ impl Store {
         let mut held = EpisodesHeld {
             unplaced: self.conn().query_row(
                 "SELECT EXISTS (SELECT 1 FROM media_file f JOIN title t ON t.id = f.title_id
-                 WHERE t.tvmaze_id = ?1 AND f.episode_id IS NULL)",
+                 WHERE t.tvmaze_id = ?1 AND f.episode_id IS NULL
+                   AND f.stream_download_id IS NULL)",
                 [tvmaze],
                 |r| r.get(0),
             )?,
@@ -1192,6 +1195,81 @@ fn decide_and_record(
     Ok((accepted, chosen))
 }
 
+/// One indexer's answer to a wish: what happened and what it offers.
+fn ask(
+    state: &AppState,
+    ix: &Indexer,
+    wish: &Wish,
+    torrent_on: bool,
+) -> (IndexerRun, Vec<(Candidate, ReleaseMeta)>) {
+    let run = |outcome, reason, until, items| IndexerRun {
+        indexer_id: ix.id,
+        name: ix.name.clone(),
+        outcome,
+        reason,
+        until,
+        items,
+    };
+    if ix.protocol == Protocol::Torznab && !torrent_on {
+        let skipped = run("skipped", Some("torrent_disabled".into()), None, 0);
+        return (skipped, Vec::new());
+    }
+    let result = caps(state, ix, false).and_then(|caps| {
+        let fetch = |id: Option<&(&'static str, String)>| {
+            let mut id_search = false;
+            let items = call(
+                state,
+                ix.id,
+                false,
+                |ix, key| {
+                    let (r, by_id) = search_request(ix, key, &caps, wish, id);
+                    id_search = by_id;
+                    r
+                },
+                |reply| newznab::parse_items(&reply.body),
+            )?;
+            Ok::<_, CallError>((items, id_search))
+        };
+        // An indexer can offer an id parameter yet not know the title under it (one answered
+        // `tvmazeid` for a German series with nothing, `imdbid` with season 1 under its
+        // English title); the next id and finally the name still find it.
+        for id in &id_params(&caps, wish) {
+            let (items, by_id) = fetch(Some(id))?;
+            if !items.is_empty() {
+                return Ok((items, by_id));
+            }
+        }
+        fetch(None)
+    });
+    match result {
+        Ok((items, by_id)) => {
+            let key = state
+                .with_store(|s| s.indexer_key(ix.id))
+                .ok()
+                .and_then(Result::ok)
+                .flatten();
+            let found = items
+                .iter()
+                .map(|item| {
+                    // An id search counts as a match unless the item names another id.
+                    let id_match = by_id
+                        && match (&wish.imdb, &item.imdb, wish.tvmaze, item.tvmaze) {
+                            (Some(a), Some(b), _, _) => a == b,
+                            (_, _, Some(a), Some(b)) => a == b,
+                            _ => true,
+                        };
+                    candidate(ix, key.as_deref(), item, id_match)
+                })
+                .collect();
+            (run("ok", None, None, items.len()), found)
+        }
+        Err(e) => {
+            let (outcome, reason, until) = e.report();
+            (run(outcome, Some(reason), until, 0), Vec::new())
+        }
+    }
+}
+
 /// Searches every enabled indexer for one wish. Blocking: run inside `spawn_blocking`.
 pub fn search_wanted(state: &AppState, wanted_id: i64) -> Result<SearchReport, String> {
     let (wish, indexers) = state
@@ -1208,85 +1286,25 @@ pub fn search_wanted(state: &AppState, wanted_id: i64) -> Result<SearchReport, S
         .ok()
         .and_then(Result::ok)
         .unwrap_or(false);
+    // All at the same time, each within its own limits and pauses; the answers keep the
+    // indexers' order.
+    let answers: Vec<(IndexerRun, Vec<(Candidate, ReleaseMeta)>)> = std::thread::scope(|scope| {
+        let wish = &wish;
+        let asked: Vec<_> = indexers
+            .iter()
+            .filter(|i| i.enabled)
+            .map(|ix| scope.spawn(move || ask(state, ix, wish, torrent_on)))
+            .collect();
+        asked
+            .into_iter()
+            .map(|t| t.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            .collect()
+    });
     let mut runs = Vec::new();
     let mut found = Vec::new();
-    for ix in indexers.iter().filter(|i| i.enabled) {
-        if ix.protocol == Protocol::Torznab && !torrent_on {
-            runs.push(IndexerRun {
-                indexer_id: ix.id,
-                name: ix.name.clone(),
-                outcome: "skipped",
-                reason: Some("torrent_disabled".into()),
-                until: None,
-                items: 0,
-            });
-            continue;
-        }
-        let result = caps(state, ix, false).and_then(|caps| {
-            let fetch = |id: Option<&(&'static str, String)>| {
-                let mut id_search = false;
-                let items = call(
-                    state,
-                    ix.id,
-                    false,
-                    |ix, key| {
-                        let (r, by_id) = search_request(ix, key, &caps, &wish, id);
-                        id_search = by_id;
-                        r
-                    },
-                    |reply| newznab::parse_items(&reply.body),
-                )?;
-                Ok::<_, CallError>((items, id_search))
-            };
-            // An indexer can offer an id parameter yet not know the title under it (one answered
-            // `tvmazeid` for a German series with nothing, `imdbid` with season 1 under its
-            // English title); the next id and finally the name still find it.
-            for id in &id_params(&caps, &wish) {
-                let (items, by_id) = fetch(Some(id))?;
-                if !items.is_empty() {
-                    return Ok((items, by_id));
-                }
-            }
-            fetch(None)
-        });
-        match result {
-            Ok((items, by_id)) => {
-                let key = state
-                    .with_store(|s| s.indexer_key(ix.id))
-                    .ok()
-                    .and_then(Result::ok)
-                    .flatten();
-                runs.push(IndexerRun {
-                    indexer_id: ix.id,
-                    name: ix.name.clone(),
-                    outcome: "ok",
-                    reason: None,
-                    until: None,
-                    items: items.len(),
-                });
-                for item in &items {
-                    // An id search counts as a match unless the item names another id.
-                    let id_match = by_id
-                        && match (&wish.imdb, &item.imdb, wish.tvmaze, item.tvmaze) {
-                            (Some(a), Some(b), _, _) => a == b,
-                            (_, _, Some(a), Some(b)) => a == b,
-                            _ => true,
-                        };
-                    found.push(candidate(ix, key.as_deref(), item, id_match));
-                }
-            }
-            Err(e) => {
-                let (outcome, reason, until) = e.report();
-                runs.push(IndexerRun {
-                    indexer_id: ix.id,
-                    name: ix.name.clone(),
-                    outcome,
-                    reason: Some(reason),
-                    until,
-                    items: 0,
-                });
-            }
-        }
+    for (run, hits) in answers {
+        runs.push(run);
+        found.extend(hits);
     }
     // Book wishes also ask the operator's direct sources (D93); audiobooks stay with the indexers.
     let mut direct = Vec::new();
@@ -2158,6 +2176,44 @@ mod tests {
             Some("limit reached (500: Request limit reached)")
         );
         assert_eq!(r.indexers[0].until, Some(next_day(auth::now())));
+    }
+
+    /// The indexers are asked at the same time; the report keeps their order.
+    #[test]
+    fn indexers_are_asked_at_the_same_time() {
+        struct Slow {
+            fake: FakeIndexer,
+            open: AtomicUsize,
+            most: AtomicUsize,
+        }
+        impl Net for Slow {
+            fn send(&self, r: Request) -> Result<Reply, NetError> {
+                let open = self.open.fetch_add(1, Ordering::SeqCst) + 1;
+                self.most.fetch_max(open, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                let reply = self.fake.send(r);
+                self.open.fetch_sub(1, Ordering::SeqCst);
+                reply
+            }
+        }
+        let net = Arc::new(Slow {
+            fake: FakeIndexer::new(100, false),
+            open: AtomicUsize::new(0),
+            most: AtomicUsize::new(0),
+        });
+        let (_dir, state) = setup(net.clone());
+        for name in ["A", "B", "C"] {
+            let url = format!("http://{name}.idx.test");
+            state
+                .with_store(|s| s.save_indexer(None, &input(name, &url, None, None)))
+                .unwrap()
+                .unwrap()
+                .unwrap();
+        }
+        let report = search_wanted(&state, 1).unwrap();
+        let names: Vec<&str> = report.indexers.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["A", "B", "C"]);
+        assert_eq!(net.most.load(Ordering::SeqCst), 3);
     }
 
     /// Answers searches with HTTP 403 while `refuse` is above zero and `t=caps` with

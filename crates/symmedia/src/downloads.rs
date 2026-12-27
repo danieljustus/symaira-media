@@ -1288,7 +1288,12 @@ pub fn send_decision_override(state: &AppState, decision_id: i64) -> Result<i64,
     hand_over(state, decision_id, true)
 }
 
-fn hand_over(state: &AppState, decision_id: i64, override_rules: bool) -> Result<i64, String> {
+/// The hand-over itself; the caller holds the hand-over lock.
+pub(crate) fn hand_over(
+    state: &AppState,
+    decision_id: i64,
+    override_rules: bool,
+) -> Result<i64, String> {
     let (wanted_id, protocol, clients, torrent_on) = state
         .with_store(|s| -> Result<_, StoreError> {
             type Decision = (Option<i64>, Option<String>, Option<i64>, String, String);
@@ -1438,15 +1443,17 @@ pub fn send_chosen(state: &AppState, wanted_id: i64, run_id: &str) -> Result<Opt
             if s.wish_for_search(wanted_id)?.is_none() || s.active_download_for(wanted_id)? {
                 return Ok((Vec::<Row>::new(), false));
             }
-            // Watch now (D108) streams from the built-in Usenet engine only.
-            let mut st = s.conn().prepare(
+            // Watch now (D108) streams from the built-in Usenet engine only, and does not
+            // take again what would not play.
+            let mut st = s.conn().prepare(&format!(
                 "SELECT id, season, episodes FROM release_decision
                  WHERE wanted_id = ?1 AND run_id = ?2 AND outcome IN ('chosen', 'accepted')
                  AND grabbed_at IS NULL
-                 AND (protocol = 'newznab' OR NOT EXISTS
-                      (SELECT 1 FROM wanted WHERE id = ?1 AND watch_now))
+                 AND (NOT EXISTS (SELECT 1 FROM wanted WHERE id = ?1 AND watch_now)
+                      OR (protocol = 'newznab' AND {}))
                  ORDER BY outcome = 'chosen' DESC, score DESC, id",
-            )?;
+                crate::watch_now::untried()
+            ))?;
             let rows = st
                 .query_map(params![wanted_id, run_id], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -1524,7 +1531,7 @@ fn estimate_remaining(before: f64, after: f64, elapsed: i64) -> Option<i64> {
 /// Asks every client about its active downloads and records progress, completion and failure.
 /// A failure removes the item, blocks the release and searches again. Blocking.
 pub fn poll(state: &AppState) -> Result<Value, String> {
-    let _guard = state.handover.lock().map_err(|e| e.to_string())?;
+    let guard = state.handover.lock().map_err(|e| e.to_string())?;
     let (active, clients) = state
         .with_store(|s| -> Result<_, StoreError> {
             Ok((
@@ -1622,6 +1629,8 @@ pub fn poll(state: &AppState) -> Result<Value, String> {
             summary.push(json!({"download": d.id, "state": new_state, "progress": st.progress}));
         }
     }
+    // Expiring stops downloads, which takes the hand-over lock itself.
+    drop(guard);
     crate::watch_now::expire(state);
     crate::usenet_stream::sweep(state);
     let still_active = state
@@ -1635,13 +1644,32 @@ pub fn poll(state: &AppState) -> Result<Value, String> {
     Ok(json!({ "polled": summary }))
 }
 
-/// Removes a failed item with its files, blocks the release and searches again.
+/// Removes the running transfer of a download with its files, unless another download uses it.
+pub(crate) fn discard_transfer(state: &AppState, d: &Download) {
+    if let Ok(Some((client, secret))) = control_client(state, d)
+        && matches!(
+            state.with_store(|s| s.transfer_in_use(client.id, &d.client_ref, Some(d.id))),
+            Ok(Ok(false))
+        )
+        && let Err(e) = client_remove(state, &client, &secret, &d.client_ref, true)
+    {
+        let _ =
+            symaira_core_log::default_logger().warn(format!("download {}: not removed: {e}", d.id));
+    }
+}
+
+/// Removes a failed item with its files, blocks the release and searches again. A watch-now
+/// wish takes the next version of the same search instead, and nothing is blocked. The caller
+/// holds the hand-over lock.
 fn fail_download(state: &AppState, d: &Download, client: &Client, secret: &str, reason: &str) {
     if matches!(
         state.with_store(|s| s.transfer_in_use(client.id, &d.client_ref, Some(d.id))),
         Ok(Ok(false))
     ) {
         let _ = client_remove(state, client, secret, &d.client_ref, true);
+    }
+    if crate::watch_now::next_version_held(state, d.id, reason) {
+        return;
     }
     let _ = state.with_store(|s| -> Result<(), StoreError> {
         s.block_release(&d.name, d.wanted_id, &format!("download failed: {reason}"), None, None)?;

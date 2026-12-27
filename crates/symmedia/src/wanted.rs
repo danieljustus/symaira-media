@@ -258,7 +258,7 @@ impl Store {
             Some(scope) => scope.missing(self, mz)?.is_empty(),
             None => self.conn().query_row(
                 "SELECT EXISTS (SELECT 1 FROM title t JOIN media_file f ON f.title_id = t.id
-                 WHERE (t.wikidata_id = ?1 OR t.tvmaze_id = ?2)
+                 WHERE (t.wikidata_id = ?1 OR t.tvmaze_id = ?2) AND f.stream_download_id IS NULL
                    AND (?3 = '' OR json_extract(f.book, '$.format') = ?3))",
                 params![wd, mz, fmt],
                 |r| r.get(0),
@@ -704,7 +704,7 @@ pub fn check_quota(
     Ok(Ok(()))
 }
 
-fn rights_for(kind: RequestKind) -> (Permission, Permission) {
+pub(crate) fn rights_for(kind: RequestKind) -> (Permission, Permission) {
     let auto = match kind {
         RequestKind::Movie => Permission::RequestAutoMovie,
         RequestKind::Series => Permission::RequestAutoSeries,
@@ -946,7 +946,7 @@ fn set_request_quality(
     Ok(())
 }
 
-fn bind_series_library(
+pub(crate) fn bind_series_library(
     s: &Store,
     title: &mut WishTitle,
     libraries: &Libraries,
@@ -2021,6 +2021,40 @@ pub(crate) mod tests {
         let path = format!("/api/v1/watch-now/{}", body["wanted_id"]);
         let (status, _) = from_app("DELETE", path, json!(null)).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
+
+        // One episode, named like a wish; a second press follows it, its page names it.
+        let episode = |body: Value| from_app("POST", "/api/v1/watch-now".into(), body);
+        let second = json!({"kind": "series", "tvmaze_id": 42, "season": 1, "episode": 2});
+        let (status, body) = episode(second.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let id = body["wanted_id"].clone();
+        let (_, again) = episode(json!({"tvmaze_id": 42, "season": 1, "episode": 2})).await;
+        assert_eq!(again["wanted_id"], id);
+        let (status, _) = episode(json!({"tvmaze_id": 42, "season": 1})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "a whole season");
+        let (status, body) = from_app("GET", format!("/api/v1/watch-now/{id}"), json!(null)).await;
+        assert_eq!(
+            (status, &body["state"]),
+            (StatusCode::OK, &json!("searching"))
+        );
+        let (status, markup) = page(&app, &format!("/watch-now/{id}"), Some(&owner)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(markup.contains("Serie 42 S01E02"), "{markup}");
+        // A season wish covers its episodes.
+        let (status, _) = from_app(
+            "POST",
+            "/api/v1/wanted".into(),
+            json!({"kind": "series", "tvmaze_id": 42, "season": 2}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (status, _) = episode(json!({"tvmaze_id": 42, "season": 2, "episode": 1})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let (_, markup) = page(&app, "/discover?series=42", Some(&owner)).await;
+        assert!(
+            markup.contains("data-api=\"/api/v1/watch-now\""),
+            "{markup}"
+        );
     }
 
     #[tokio::test]

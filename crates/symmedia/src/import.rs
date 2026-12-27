@@ -34,6 +34,7 @@ use crate::probe::{self, Probe, StreamKind};
 use crate::retention::{self, Origin};
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
+use crate::usenet_stream::Unplayable;
 
 const PART_SUFFIX: &str = ".symmedia-part";
 
@@ -336,7 +337,7 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
                         .conn()
                         .query_row(
                             "SELECT EXISTS (SELECT 1 FROM media_file WHERE episode_id = ?1
-                             AND library_id = ?2)",
+                             AND library_id = ?2 AND stream_download_id IS NULL)",
                             params![episode_id, library.id],
                             |r| r.get(0),
                         )
@@ -488,26 +489,59 @@ fn library_for(
     Ok((library, rules))
 }
 
-/// Where a film that plays while it downloads will land, checked like its import (D99): same
-/// library, rules and path, so the import later takes the provisional row over. Films only.
+/// The place of a film or episode that plays while it downloads.
+pub(crate) struct StreamTarget {
+    pub library_id: i64,
+    pub rel: String,
+    pub title_id: i64,
+    pub episode_id: Option<i64>,
+}
+
+/// Where a film or a single episode that plays while it downloads will land, checked like its
+/// import (D99): same library, rules and path, so the import later takes the provisional row
+/// over. An episode only from a `release` that names exactly it; season packs, books and
+/// quality replacements wait for the import.
 pub(crate) fn stream_target(
     state: &AppState,
     wanted_id: i64,
+    release: &str,
     member: &Path,
     probe: &Probe,
-) -> Result<(i64, String, i64), String> {
+) -> Result<StreamTarget, Unplayable> {
     let wish = state
         .with_store(|s| wish_by_id(s, wanted_id))
         .map_err(store_err)?
         .map_err(|e| e.to_string())?
         .ok_or("the wish is gone")?;
-    if wish.kind != LibraryKind::Movie
-        || wish.format.is_some()
-        || wish.scope.is_some()
-        || wish.replacement.is_some()
-    {
-        return Err("only new films play while they download".into());
+    let only =
+        || Unplayable::release("only new films and single episodes play while they download");
+    if wish.format.is_some() || wish.replacement.is_some() {
+        return Err(only());
     }
+    let episode = match wish.kind {
+        LibraryKind::Movie if wish.scope.is_none() => None,
+        LibraryKind::Series => {
+            let parsed = symmedia_domain::release::parse(release);
+            let (Some(season), &[number]) = (parsed.season, &parsed.episodes[..]) else {
+                return Err(only());
+            };
+            // What the file name says must not contradict it, as at the import.
+            let own = symmedia_domain::release::parse(
+                member.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+            );
+            if wish
+                .scope
+                .as_ref()
+                .is_some_and(|s| s.season != season || !s.episodes.contains(&number))
+                || !(own.episodes.is_empty()
+                    || (own.season == Some(season) && own.episodes == [number]))
+            {
+                return Err(Unplayable::release("not the wished episode"));
+            }
+            Some((season, number))
+        }
+        _ => return Err(only()),
+    };
     let (library, rules) = library_for(state, &wish)?;
     let mut findings = check::check(&rules, &tracks(probe));
     if let Some(expected) = wish.quality_height
@@ -516,13 +550,45 @@ pub(crate) fn stream_target(
         findings.push(finding("resolution", &[("expected", expected.to_string())]));
     }
     if !findings.is_empty() {
-        return Err(summary(&findings));
+        return Err(Unplayable::release(summary(&findings)));
     }
     let title_id = match wish.title_id {
         Some(t) => t,
         None => ensure_title(state, &wish)?,
     };
-    Ok((library.id, target_rel(&wish, None, member), title_id))
+    let episode_id = match episode {
+        Some((season, number)) => {
+            let (id, present) = state
+                .with_store(|s| -> Result<(i64, bool), String> {
+                    let id = s
+                        .episode_id(title_id, season, number)
+                        .map_err(|e| e.to_string())?
+                        .ok_or("the episode is not in the catalog")?;
+                    let present = s
+                        .conn()
+                        .query_row(
+                            "SELECT EXISTS (SELECT 1 FROM media_file WHERE episode_id = ?1
+                             AND library_id = ?2 AND stream_download_id IS NULL)",
+                            params![id, library.id],
+                            |r| r.get(0),
+                        )
+                        .map_err(|e| e.to_string())?;
+                    Ok((id, present))
+                })
+                .map_err(store_err)??;
+            if present {
+                return Err("the episode is already in the library".into());
+            }
+            Some(id)
+        }
+        None => None,
+    };
+    Ok(StreamTarget {
+        library_id: library.id,
+        rel: target_rel(&wish, episode, member),
+        title_id,
+        episode_id,
+    })
 }
 
 fn matches_quality(probe: &Probe, expected: u32) -> bool {
@@ -1080,12 +1146,14 @@ fn place(
                 Some((season, number)) => s.episode_id(title_id, season, number)?,
                 None => None,
             };
+            // The provisional row at the target (D99) is no older file: it is taken over.
             let mut stmt = s.conn().prepare(
                 "SELECT id, rel_path FROM media_file WHERE library_id = ?1 AND title_id = ?2
-                 AND (?3 IS NULL OR episode_id = ?3) AND (?3 IS NOT NULL OR episode_id IS NULL)",
+                 AND (?3 IS NULL OR episode_id = ?3) AND (?3 IS NOT NULL OR episode_id IS NULL)
+                 AND NOT (stream_download_id IS NOT NULL AND rel_path = ?4)",
             )?;
             let mut old: Vec<(i64, String)> = stmt
-                .query_map(params![library.id, title_id, episode_id], |r| {
+                .query_map(params![library.id, title_id, episode_id, rel], |r| {
                     Ok((r.get(0)?, r.get(1)?))
                 })?
                 .collect::<Result<_, _>>()?;
