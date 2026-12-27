@@ -59,16 +59,20 @@ const WATCHED: Duration = Duration::from_secs(30);
 /// Articles fetched at the same time from a server for somebody who watches, before the
 /// [`Pace`] is measured, and at least.
 const PACE: usize = 8;
-const FEWEST: usize = 2;
-/// How long a measured pace holds.
-const PACE_HOLDS: Duration = Duration::from_secs(600);
+const FEWEST: usize = 3;
+/// How long a measured pace holds: slow articles can spoil a measurement.
+const PACE_HOLDS: Duration = Duration::from_secs(60);
 /// A request somebody waits for is late after this many times the usual time of an article, but
 /// not before [`LATE_MIN`]; after [`LATE_UNKNOWN`] while the usual time is not known.
 const LATE: u32 = 3;
 const LATE_MIN: Duration = Duration::from_millis(250);
 const LATE_UNKNOWN: Duration = Duration::from_secs(1);
-/// Connections kept beside those that fetch while somebody watches: for second requests.
-const SPARE: usize = 2;
+/// So many of the next articles for a reader are asked for a second time when they are late,
+/// and the first of them at once, whatever the [`Pace`] says.
+const SOON: usize = 8;
+const NEXT: usize = 4;
+/// Connections kept beside those that fetch while somebody watches, for both.
+const SPARE: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SegState {
@@ -148,8 +152,9 @@ struct Job {
     urgent: usize,
     /// The [`SAMPLES`], in order.
     samples: Vec<usize>,
-    /// Articles a reader waits for without those behind them: heads of further volumes.
-    alone: Vec<usize>,
+    /// Articles readers wait for right now, and whether they want those behind them, too; not
+    /// so for a look at the head of a further volume.
+    asked: Vec<(usize, bool)>,
     /// Waiting articles some server has not got.
     retried: BTreeSet<usize>,
     /// Scan positions, so that a claim does not walk the whole job: no head before `next_head`,
@@ -250,13 +255,29 @@ impl Job {
         s.since = Some(Instant::now());
     }
 
-    /// The articles a film waits for: what a reader wants next and, before there is one, what
-    /// tells where the film lies.
-    fn awaited(&self) -> impl Iterator<Item = usize> + '_ {
-        let next = self.focus.map_or(0..0, |f| f..self.segs.len().min(f + 2));
+    /// The articles a film waits for: what readers wait for now, what tells where the film
+    /// lies, and the next `n` in the window.
+    fn awaited(&self, n: usize) -> impl Iterator<Item = usize> + '_ {
+        let next = self.focus.map_or(0..0, |f| f..self.segs.len().min(f + n));
         let telling = if self.on_demand { self.urgent } else { 0 };
-        let heads = self.heads.iter().take(telling);
-        self.alone.iter().chain(heads).copied().chain(next)
+        let heads = self.heads.iter().take(telling).copied();
+        let asked = self.asked.iter().map(|(i, _)| *i);
+        asked.chain(heads).chain(next)
+    }
+
+    /// A reader waits for article `k`, which comes next. When it wants those behind it, too
+    /// (`on`), the window begins there, or with another reader who waits a little before it:
+    /// ffmpeg reads the sound a second ahead of the picture through a connection of its own, and
+    /// while only the last one who asked counted, the other waited until it gave up, 90 s
+    /// (2026-12-27).
+    fn wait_for(&mut self, k: usize, on: bool) {
+        let near = k.saturating_sub(self.ahead / 8)..k;
+        let others = self.asked.iter().filter(|(i, on)| *on && near.contains(i));
+        let from = others.map(|(i, _)| *i).min().unwrap_or(k);
+        self.asked.push((k, on));
+        if on {
+            self.focus = Some(from);
+        }
     }
 
     /// The requests among them that `may` (says for an article whether this server is the one
@@ -265,7 +286,7 @@ impl Job {
         &'a self,
         may: &'a impl Fn(&Seg) -> bool,
     ) -> impl Iterator<Item = (usize, Duration)> + 'a {
-        self.awaited().filter_map(move |i| {
+        self.awaited(SOON).filter_map(move |i| {
             let s = &self.segs[i];
             let once = s.state == SegState::InFlight && s.flights == 1 && may(s);
             once.then(|| s.since.map(|at| (i, at.elapsed()))).flatten()
@@ -315,8 +336,8 @@ impl Job {
     /// articles. Any other: from where a reader waits, the first article of each file, the rest.
     fn pick(&mut self, first: bool, eligible: impl Fn(&Seg) -> bool) -> Option<usize> {
         let len = self.segs.len();
-        let mut alone = self.alone.iter().copied();
-        if let Some(i) = alone.find(|&i| self.segs.get(i).is_some_and(&eligible)) {
+        let mut asked = self.asked.iter().map(|(i, _)| *i);
+        if let Some(i) = asked.find(|&i| self.segs.get(i).is_some_and(&eligible)) {
             return Some(i);
         }
         if self.on_demand
@@ -387,11 +408,14 @@ impl Job {
         }
     }
 
-    /// A reader found article `k` on disk: the window goes with it, one or two articles at a
-    /// time, so only the reader at its front moves it; one left behind, and the first reads of
-    /// each volume's header far ahead, do not.
+    /// A reader found article `k` on disk: the window goes with it when all before it has been
+    /// asked for, so nobody who is a little behind loses anything. A reader left behind, and the
+    /// first reads of each volume's header far ahead, do not move it.
     fn slide(&mut self, k: usize) -> bool {
-        let moved = self.focus.is_none_or(|f| k > f && k <= f + 2);
+        let moved = self.focus.is_none_or(|f| {
+            let seamless = self.window.contains(&f) && self.window.contains(&k);
+            k > f && (k <= f + 2 || seamless)
+        });
         if moved {
             self.focus = Some(k);
         }
@@ -564,8 +588,9 @@ impl Inner {
 
     /// The next task of a worker of this server, `busy` when it has just fetched an article.
     /// Samples first: asking costs no line. While somebody watches, no more workers fetch than
-    /// the [`Pace`] says, and always the same ones, whose connections are up to speed; only a
-    /// late article is asked for once more beside them.
+    /// the [`Pace`] says, and always the same ones, whose connections are up to speed. Beside
+    /// them go only the articles a film waits for: one that is late once more, one that nobody
+    /// has asked for at once, or it would wait for a worker held up by a slow article.
     fn take(&mut self, server: &UsenetServer, busy: &mut bool) -> Option<Task> {
         let watched = self.watched();
         let resting = self.resting(server.id);
@@ -589,24 +614,19 @@ impl Inner {
                 ask: true,
             });
         }
-        let late = self.overdue(server);
-        if late.is_some() || full {
-            return late.map(|(job, seg)| Task {
-                job,
-                seg,
-                ask: false,
-            });
+        let mut next = self.overdue(server);
+        if next.is_none() {
+            next = self.claim(server, full);
+            let pace = self.pace.get_mut(&server.id)?;
+            if next.is_some() && !full {
+                pace.busy += 1;
+                *busy = true;
+            } else if next.is_none() && !full {
+                // Nothing to fetch says nothing about the line.
+                pace.articles = 0;
+            }
         }
-        let claimed = self.claim(server);
-        let pace = self.pace.get_mut(&server.id)?;
-        if claimed.is_some() {
-            pace.busy += 1;
-            *busy = true;
-        } else {
-            // Nothing to fetch says nothing about the line.
-            pace.articles = 0;
-        }
-        claimed.map(|(job, seg)| Task {
+        next.map(|(job, seg)| Task {
             job,
             seg,
             ask: false,
@@ -677,14 +697,15 @@ impl Inner {
             })
     }
 
-    /// The next article this server may fetch.
-    fn claim(&mut self, server: &UsenetServer) -> Option<(i64, usize)> {
+    /// The next article this server may fetch; when the pace is `full` only what a film waits
+    /// for.
+    fn claim(&mut self, server: &UsenetServer, full: bool) -> Option<(i64, usize)> {
         let ahead = self.ahead(server);
         let eligible = eligible(server.id, &ahead);
         // Watched jobs first, then the oldest; within a job: from where a reader waits, then
         // the first article of each file, then the rest in order.
         let mut order: Vec<i64> = self.jobs.keys().copied().collect();
-        order.sort_by_key(|id| self.jobs[id].focus.is_none() && self.jobs[id].alone.is_empty());
+        order.sort_by_key(|id| self.jobs[id].focus.is_none() && self.jobs[id].asked.is_empty());
         let mut room = self.room.and_then(|(_, r)| r);
         self.held_for_space = false;
         for job_id in order {
@@ -709,7 +730,12 @@ impl Inner {
                 self.held_for_space = true;
                 continue;
             }
-            let pick = job.pick(ahead.is_empty(), &eligible);
+            let pick = if full {
+                let mut awaited = job.awaited(NEXT).filter(|_| job.watched());
+                awaited.find(|&i| eligible(&job.segs[i]))
+            } else {
+                job.pick(ahead.is_empty(), &eligible)
+            };
             if let Some(i) = pick {
                 job.request(i);
                 job.started = true;
@@ -926,7 +952,7 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
         heads: Vec::new(),
         urgent: 0,
         samples: Vec::new(),
-        alone: Vec::new(),
+        asked: Vec::new(),
         retried: BTreeSet::new(),
         next_head: 0,
         next: 0,
@@ -1339,7 +1365,7 @@ fn record(
             SegState::InFlight => {}
             _ => {
                 job.retried.remove(&index);
-                job.alone.retain(|&i| i != index);
+                job.asked.retain(|(i, _)| *i != index);
             }
         }
         if job.on_demand && job.segs[index].sample && !job.post && job.samples_missing() {
@@ -2128,8 +2154,8 @@ pub fn wait_span(
     let engine = engine(state);
     let deadline = Instant::now() + timeout;
     let mut inner = engine.lock();
-    // Set the focus once per article: a reader the player left behind (it seeked away) must
-    // not pull the queue back while it still waits.
+    // Once per article: a reader the player left behind (it seeked away) must not pull the
+    // window back while it still waits.
     let mut asked = None;
     loop {
         let Some(job) = inner.jobs.get_mut(&job_id) else {
@@ -2153,11 +2179,7 @@ pub fn wait_span(
             Located::Wait(k) => {
                 if asked != Some(k) {
                     asked = Some(k);
-                    if alone {
-                        job.alone.push(k);
-                    } else {
-                        job.focus = Some(k);
-                    }
+                    job.wait_for(k, !alone);
                     // Workers of an on-demand job end while nobody watches; bring them back.
                     if job.on_demand && inner.workers.values().all(|n| *n == 0) {
                         drop(inner);
@@ -2676,15 +2698,15 @@ mod tests {
         let big_total = inner.jobs[&1].total;
         // Room for the begun job, not for the new one and its unpacked copy.
         inner.room = Some((Instant::now(), Some(big_total)));
-        assert_eq!(inner.claim(&server).map(|(j, _)| j), Some(2));
+        assert_eq!(inner.claim(&server, false).map(|(j, _)| j), Some(2));
         assert!(inner.held_for_space);
         // Enough room: the new job starts and takes its share.
         inner.room = Some((Instant::now(), Some(big_total * 3)));
-        assert_eq!(inner.claim(&server).map(|(j, _)| j), Some(1));
+        assert_eq!(inner.claim(&server, false).map(|(j, _)| j), Some(1));
         assert_eq!(inner.room.and_then(|(_, r)| r), Some(big_total));
         // At the reserve nothing goes on.
         inner.room = Some((Instant::now(), Some(0)));
-        assert_eq!(inner.claim(&server), None);
+        assert_eq!(inner.claim(&server, false), None);
         assert!(inner.held_for_space);
     }
 
@@ -2718,20 +2740,20 @@ mod tests {
             has_password: false,
         };
         let mut claimed = Vec::new();
-        while let Some((_, i)) = inner.claim(&server) {
+        while let Some((_, i)) = inner.claim(&server, false) {
             claimed.push(i);
         }
         // And the last one of the film, where its index is.
         assert_eq!(claimed, [0, 299, 300]);
         inner.jobs.get_mut(&1).unwrap().focus = Some(100);
         claimed.clear();
-        while let Some((_, i)) = inner.claim(&server) {
+        while let Some((_, i)) = inner.claim(&server, false) {
             claimed.push(i);
         }
         assert_eq!(claimed, (100..100 + AHEAD).collect::<Vec<_>>());
         // Kept: the rest follows.
         inner.jobs.get_mut(&1).unwrap().on_demand = false;
-        let rest = std::iter::from_fn(|| inner.claim(&server)).count();
+        let rest = std::iter::from_fn(|| inner.claim(&server, false)).count();
         assert_eq!(rest, total - 3 - AHEAD);
     }
 
@@ -3349,24 +3371,24 @@ mod tests {
         let start = Instant::now();
         // Both ends of the film come first.
         for want in [0, 99_999].into_iter().chain(1..99_999) {
-            assert_eq!(inner.claim(&first), Some((1, want)));
+            assert_eq!(inner.claim(&first, false), Some((1, want)));
         }
-        assert_eq!(inner.claim(&first), None);
+        assert_eq!(inner.claim(&first, false), None);
         let took = start.elapsed();
         // A walk over the job for every claim would be 5 * 10^9 steps here.
         assert!(took < Duration::from_secs(5), "{took:?}");
         // The backup only gets what the first server has not got; a refused one comes back.
-        assert_eq!(inner.claim(&backup), None);
+        assert_eq!(inner.claim(&backup, false), None);
         let job = inner.jobs.get_mut(&1).unwrap();
         for (i, tried) in [(70_000, vec![1]), (5, vec![]), (40_000, vec![1])] {
             job.segs[i].state = SegState::Pending;
             job.segs[i].tried = tried;
             job.waits(i);
         }
-        assert_eq!(inner.claim(&backup), Some((1, 40_000)));
-        assert_eq!(inner.claim(&first), Some((1, 5)));
-        assert_eq!(inner.claim(&first), None);
-        assert_eq!(inner.claim(&backup), Some((1, 70_000)));
+        assert_eq!(inner.claim(&backup, false), Some((1, 40_000)));
+        assert_eq!(inner.claim(&first, false), Some((1, 5)));
+        assert_eq!(inner.claim(&first, false), None);
+        assert_eq!(inner.claim(&backup, false), Some((1, 70_000)));
     }
 
     /// A watched job: the window behind the reader is as long as asked, goes with a reader
@@ -3398,15 +3420,89 @@ mod tests {
         assert!(job.slide(3));
         assert_eq!(claims(&mut job), [11, 12]);
         // Behind, or far ahead (the header of a later volume): nothing moves.
-        for k in [0, 2, 3, 6, 500] {
+        for k in [0, 2, 3, 13, 500] {
             assert!(!job.slide(k), "{k}");
         }
         assert!(claims(&mut job).is_empty());
+        // Another reader further on, with all before it on its way.
+        assert!(job.slide(6));
+        assert_eq!(claims(&mut job), [13, 14, 15]);
         // A reader waits far ahead, then seeks back.
         job.focus = Some(600);
         assert_eq!(claims(&mut job), (600..610).collect::<Vec<_>>());
         job.focus = Some(100);
         assert_eq!(claims(&mut job), (100..110).collect::<Vec<_>>());
+    }
+
+    /// ffmpeg reads picture and sound at two places of the film, a second apart: whoever asks
+    /// last, both get what they wait for, and the window begins with the one behind. A reader
+    /// far away begins a new one.
+    #[test]
+    fn two_readers_close_together_share_the_window() {
+        let (_, nzb) = post("w", "Film.mkv", &data(900_000), 1_000);
+        let mut job = load_job("/nowhere", &nzb, &[]).unwrap();
+        job.on_demand = true;
+        job.ahead = 200;
+        let claims = |job: &mut Job, n: usize| -> Vec<usize> {
+            let next = || {
+                let i = job.pick(true, |s| s.state == SegState::Pending)?;
+                job.segs[i].state = SegState::InFlight;
+                Some(i)
+            };
+            std::iter::from_fn(next).take(n).collect()
+        };
+        assert_eq!(claims(&mut job, 2), [0, 899], "both ends");
+        for (first, second) in [(500, 508), (708, 700)] {
+            job.asked.clear();
+            job.wait_for(first, true);
+            job.wait_for(second, true);
+            let behind = first.min(second);
+            assert_eq!(job.focus, Some(behind));
+            assert_eq!(claims(&mut job, 4), [first, second, behind + 1, behind + 2]);
+        }
+        // The window goes on with either of them, and never back.
+        assert_eq!(claims(&mut job, 20).len(), 20);
+        assert!(job.slide(705) && job.slide(715) && !job.slide(712));
+        assert!(!job.slide(760), "nobody has asked for all before it");
+        // A look at one place moves nothing; a jump does, also a short one.
+        job.asked.clear();
+        job.wait_for(300, false);
+        assert_eq!(job.focus, Some(715));
+        job.wait_for(310, true);
+        assert_eq!(job.focus, Some(310));
+        job.wait_for(336, true);
+        assert_eq!(job.focus, Some(336), "too far apart to share");
+    }
+
+    /// With all workers of the pace at slow articles, what a film waits for goes beside them.
+    #[test]
+    fn what_a_film_waits_for_passes_the_pace() {
+        let (_dir, state) = state();
+        let engine = engine(&state);
+        let (_, nzb) = post("p", "Film.mkv", &data(400_000), 1_000);
+        let mut job = load_job("/nowhere", &nzb, &[]).unwrap();
+        job.watch();
+        job.read = Some(Instant::now());
+        job.segs.iter_mut().for_each(|s| s.known = true);
+        job.focus = Some(10);
+        engine.lock().jobs.insert(1, job);
+        let server = server(9, 50);
+        engine.lock().servers = vec![server.clone()];
+        let take = || {
+            let mut busy = false;
+            let task = engine.lock().take(&server, &mut busy);
+            task.map(|t| (t.seg, busy))
+        };
+        let taken: Vec<_> = std::iter::from_fn(take).collect();
+        let window = [10, 0, 399, 11, 12, 13, 14, 15].map(|i| (i, true));
+        assert_eq!(
+            taken, window,
+            "the pace, and all that is awaited is on its way"
+        );
+        // A jump: the next articles there, no more.
+        engine.lock().jobs.get_mut(&1).unwrap().wait_for(200, true);
+        let taken: Vec<_> = std::iter::from_fn(take).collect();
+        assert_eq!(taken, [200, 201, 202, 203].map(|i| (i, false)));
     }
 
     /// A request a film waits for that takes too long is made once more by an idle worker, even
@@ -3524,19 +3620,21 @@ mod tests {
                 let rate = line.min(each * pace.limit as f64);
                 now += Duration::from_secs_f64(1.0 / rate);
                 pace.landed(1_000_000, now);
+                if pace.settled.is_some() {
+                    return pace.limit;
+                }
             }
-            assert!(pace.settled.is_some());
-            pace.limit
+            panic!("never settled");
         };
         // A home line, a slow one, a gigabit; then servers that limit each connection.
-        assert_eq!(settled(38.0, 12.0, 50), 4);
-        assert_eq!(settled(6.0, 12.0, 50), 2);
+        assert_eq!(settled(38.0, 12.0, 50), FEWEST);
+        assert_eq!(settled(6.0, 12.0, 50), FEWEST);
         assert_eq!(settled(115.0, 10.0, 50), 16);
         assert_eq!(settled(30.0, 1.0, 50), 32);
         assert_eq!(settled(100.0, 1.0, 50), 50);
         // Accounts with few connections.
         assert_eq!(settled(38.0, 1.0, 10), 10);
-        assert_eq!(settled(38.0, 38.0, 3), 2);
+        assert_eq!(settled(38.0, 38.0, 2), 2);
         assert_eq!(settled(38.0, 38.0, 1), 1);
     }
 
@@ -3636,7 +3734,7 @@ mod tests {
         job.focus = Some(1);
         assert_eq!(claims(&mut job, 6), [1, 2, 4, 5, 6, 9]);
         job.focus = Some(301);
-        job.alone = vec![300];
+        job.asked = vec![(300, false)];
         assert_eq!(claims(&mut job, 6), [300, 301, 302, 303, 304, 305]);
         // A head whose connection broke comes back to its place.
         job.segs[3].state = SegState::Pending;

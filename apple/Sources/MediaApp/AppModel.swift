@@ -1201,6 +1201,7 @@ public final class AppModel {
         case "request_quota_reached": L("You have used all your requests for now.")
         case "already_requested", "already_wanted": L("This title was already requested.")
         case "already_present": L("This title is already in the library.")
+        case "no_space": L("The server has no space left. Ask the server owner to make room.")
         case "too_many_attempts": L("Too many wrong codes. Wait five minutes and create a new code in the web interface.")
         case "pairing_code_invalid": L("The code is wrong, used or expired. Create a new one in the web interface.")
         case "second_factor_required": L("Enter the code from your authenticator app.")

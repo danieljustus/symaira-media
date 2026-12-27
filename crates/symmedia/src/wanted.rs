@@ -4,6 +4,9 @@
 //! acquisition watch for the title. Every wish counts against the account's quota (rolling
 //! window) unless it was rejected.
 
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -17,7 +20,7 @@ use symmedia_domain::permissions::{Libraries, Permission, PermissionSet, Request
 use crate::accounts::Caller;
 use crate::api::{self, ApiError, JsonBody};
 use crate::auth;
-use crate::metadata::{Catalog, DISCOVER_LIMIT, Kind, MetaError, TitleInfo};
+use crate::metadata::{Catalog, DISCOVER_LIMIT, EpisodeInfo, Kind, MetaError, TitleInfo};
 use crate::replacement::Replacement;
 use crate::search_filter::{DiscoverFilter, DiscoverInput};
 use crate::server::AppState;
@@ -790,6 +793,99 @@ fn manual_book(
     })
 }
 
+/// What the open sources said about a title a moment ago, by language and id. Whoever presses
+/// "watch now" has just looked at the title, and the start waits for every question asked twice:
+/// a series takes four, half a second apart.
+#[derive(Default)]
+pub(crate) struct Looked {
+    films: Recent<WishTitle>,
+    series: Recent<(TitleInfo, Vec<EpisodeInfo>)>,
+}
+
+struct Recent<T>(VecDeque<(Instant, String, T)>);
+
+impl<T> Default for Recent<T> {
+    fn default() -> Self {
+        Self(VecDeque::new())
+    }
+}
+
+impl<T: Clone> Recent<T> {
+    const HOLDS: Duration = Duration::from_secs(15 * 60);
+    const MOST: usize = 100;
+
+    fn get(&self, key: &str) -> Option<T> {
+        let mut found = self.0.iter().rev().filter(|(_, k, _)| k == key);
+        let (at, _, value) = found.next()?;
+        (at.elapsed() < Self::HOLDS).then(|| value.clone())
+    }
+
+    fn keep(&mut self, key: String, value: T) {
+        self.0.retain(|(_, k, _)| *k != key);
+        self.0.push_back((Instant::now(), key, value));
+        if self.0.len() > Self::MOST {
+            self.0.pop_front();
+        }
+    }
+}
+
+/// Details and episodes of a series, from memory when somebody has just looked at it.
+fn series_details(
+    state: &AppState,
+    language: &str,
+    id: i64,
+) -> Result<(TitleInfo, Vec<EpisodeInfo>), ApiError> {
+    let key = format!("{language} {id}");
+    let kept = state.looked().series.get(&key);
+    if let Some(details) = kept {
+        return Ok(details);
+    }
+    let details = Catalog::new(state.metadata(), language)
+        .series_details(id)
+        .map_err(meta_error)?
+        .ok_or_else(ApiError::not_found)?;
+    state.looked().series.keep(key, details.clone());
+    Ok(details)
+}
+
+impl Store {
+    /// An episode the library lists, with or without a file: no source has to be asked for it.
+    fn listed_episode(
+        &self,
+        tvmaze: i64,
+        season: u32,
+        episode: u32,
+    ) -> Result<Option<WishTitle>, StoreError> {
+        let title = self.conn().query_row(
+            "SELECT t.name, t.year, t.wikidata_id, t.imdb_id FROM title t
+             JOIN episode e ON e.title_id = t.id AND e.season = ?2 AND e.number = ?3
+             WHERE t.kind = 'series' AND t.tvmaze_id = ?1",
+            params![tvmaze, season, episode],
+            |r| {
+                Ok(WishTitle {
+                    kind: RequestKind::Series,
+                    name: r.get(0)?,
+                    year: r.get(1)?,
+                    wikidata_id: r.get(2)?,
+                    tvmaze_id: Some(tvmaze),
+                    imdb_id: r.get(3)?,
+                    format: None,
+                    authors: Vec::new(),
+                    quality_height: None,
+                    scope: Some(SeriesScope {
+                        season,
+                        episode: Some(episode),
+                        episodes: vec![episode],
+                        library_id: None,
+                    }),
+                    replacement: None,
+                })
+            },
+        );
+        Ok(title.optional()?)
+    }
+}
+
 /// Looks the title up at its source; blocking network calls run off the async workers.
 pub(crate) async fn lookup(
     state: &AppState,
@@ -842,13 +938,21 @@ pub(crate) async fn lookup(
                 if !valid_qid(&qid) {
                     return Err(ApiError::invalid("wikidata_id must look like Q123"));
                 }
+                let kept = state.looked().films.get(&format!("{language} {qid}"));
+                if let Some(title) = kept {
+                    return Ok(title);
+                }
                 catalog.movie_details(&qid).map_err(meta_error)?
             }
             (RequestKind::Series, _, Some(id)) if id > 0 => {
-                let (info, choices) = catalog
-                    .series_details(id)
-                    .map_err(meta_error)?
-                    .ok_or_else(ApiError::not_found)?;
+                if let (Some(season), Some(episode)) = (season, episode)
+                    && let Some(title) = state
+                        .with_store(|s| s.listed_episode(id, season, episode))?
+                        .map_err(ApiError::internal)?
+                {
+                    return Ok(title);
+                }
+                let (info, choices) = series_details(&state, &language, id)?;
                 let mut title = WishTitle::from_info(kind, info);
                 if let Some(season) = season {
                     let mut episodes: Vec<_> = choices
@@ -892,7 +996,7 @@ pub(crate) async fn lookup(
 pub(crate) async fn series_choices(
     state: &AppState,
     id: i64,
-) -> Result<(TitleInfo, Vec<crate::metadata::EpisodeInfo>), ApiError> {
+) -> Result<(TitleInfo, Vec<EpisodeInfo>), ApiError> {
     if id <= 0 {
         return Err(ApiError::not_found());
     }
@@ -900,14 +1004,9 @@ pub(crate) async fn series_choices(
         .with_store(|s| s.language())?
         .map_err(ApiError::internal)?;
     let worker = state.clone();
-    tokio::task::spawn_blocking(move || {
-        Catalog::new(worker.metadata(), &language)
-            .series_details(id)
-            .map_err(meta_error)?
-            .ok_or_else(ApiError::not_found)
-    })
-    .await
-    .map_err(ApiError::internal)?
+    tokio::task::spawn_blocking(move || series_details(&worker, &language, id))
+        .await
+        .map_err(ApiError::internal)?
 }
 
 pub(crate) async fn series_episodes(
@@ -1431,6 +1530,7 @@ fn annotate(
     tmdb: bool,
 ) -> Result<Vec<DiscoverHit>, ApiError> {
     state.with_store(|s| -> Result<Vec<DiscoverHit>, ApiError> {
+        let language = s.language().map_err(ApiError::internal)?;
         found
             .into_iter()
             .map(|f| {
@@ -1452,6 +1552,12 @@ fn annotate(
                     scope: None,
                     replacement: None,
                 };
+                if let (RequestKind::Movie, Some(qid)) = (kind, &f.wikidata_id) {
+                    let mut film = title.clone();
+                    film.imdb_id = f.extra.imdb_id.clone();
+                    let key = format!("{language} {qid}");
+                    state.looked().films.keep(key, film);
+                }
                 let (status, formats) = if kind == RequestKind::Book {
                     let formats = s.formats_of(&title).map_err(ApiError::internal)?;
                     let all_taken = formats.iter().all(|f| f.status.is_some());
@@ -2201,6 +2307,105 @@ pub(crate) mod tests {
         crate::watch_now::expire(&state);
         let (now, on, stays, ..) = row(beside);
         assert_eq!((now.as_str(), on, stays), ("monitored", false, false));
+    }
+
+    /// What the page has just asked is not asked again by the press, a listed episode needs no
+    /// question at all, and a drive without space says so instead of letting anyone wait.
+    #[tokio::test]
+    async fn watching_now_asks_the_sources_once() {
+        use crate::server::testing::*;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Counting(FakeSource, AtomicUsize);
+        impl crate::metadata::Http for Counting {
+            fn get_json(
+                &self,
+                url: &str,
+                params: &[(&str, String)],
+            ) -> Result<Option<Value>, MetaError> {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                self.0.get_json(url, params)
+            }
+        }
+        let (dir, state) = state();
+        let source = std::sync::Arc::new(Counting(FakeSource, AtomicUsize::new(0)));
+        let state = state.with_metadata(source.clone());
+        crate::jobs::hold(&state);
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        can_watch_now(&state);
+        let asked = || source.1.swap(0, Ordering::SeqCst);
+        let call = |method: &'static str, uri: &'static str, body: Value| {
+            let (app, owner) = (app.clone(), owner.clone());
+            async move { send(&app, request(method, uri, Some(&owner), body)).await }
+        };
+        let watch = |body: Value| call("POST", "/api/v1/watch-now", body);
+
+        let page = "/api/v1/series/42/episodes";
+        let (status, body) = call("GET", page, json!(null)).await;
+        assert_eq!(
+            (status, body["episodes"].as_array().unwrap().len()),
+            (StatusCode::OK, 3)
+        );
+        assert_eq!(asked(), 3);
+        let (status, body) = watch(json!({"tvmaze_id": 42, "season": 2, "episode": 1})).await;
+        assert_eq!((status, asked()), (StatusCode::CREATED, 0), "{body}");
+        let sql = "INSERT INTO title (id, kind, name, tvmaze_id, created_at, updated_at)
+                       VALUES (9, 'series', 'Eigene Serie', 77, 0, 0);
+                   INSERT INTO episode (title_id, season, number) VALUES (9, 3, 4);";
+        state
+            .with_store(|s| s.conn().execute_batch(sql))
+            .unwrap()
+            .unwrap();
+        let (status, body) = watch(json!({"tvmaze_id": 77, "season": 3, "episode": 4})).await;
+        assert_eq!((status, asked()), (StatusCode::CREATED, 0), "{body}");
+        let sql = "SELECT name || ' ' || scope FROM wanted WHERE tvmaze_id = 77";
+        let wish = state.with_store(|s| s.conn().query_row(sql, [], |r| r.get::<_, String>(0)));
+        let scope = r#"{"season":3,"episode":4,"episodes":[4]}"#;
+        assert_eq!(wish.unwrap().unwrap(), format!("Eigene Serie {scope}"));
+
+        // A film comes from the search that found it.
+        let film = WishTitle {
+            kind: RequestKind::Movie,
+            name: "Aus der Suche".into(),
+            year: Some(2020),
+            wikidata_id: Some("Q8".into()),
+            tvmaze_id: None,
+            imdb_id: Some("tt1".into()),
+            format: None,
+            authors: Vec::new(),
+            quality_height: None,
+            scope: None,
+            replacement: None,
+        };
+        state.looked().films.keep("en Q8".into(), film.clone());
+        let found = lookup(
+            &state,
+            RequestKind::Movie,
+            Some("Q8".into()),
+            None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!((found.await.unwrap(), asked()), (film, 0));
+
+        let sql = "UPDATE download_client SET options = json_object('download_dir', ?1)";
+        let folder = dir.path().to_string_lossy().into_owned();
+        state
+            .with_store(|s| s.conn().execute(sql, [folder]))
+            .unwrap()
+            .unwrap();
+        let reserve = |gb: &str| {
+            let set = |s: &mut Store| s.set_setting(crate::storage::RESERVE_SETTING, gb);
+            state.with_store(set).unwrap().unwrap();
+        };
+        reserve("100000");
+        let (status, body) = watch(json!({"wikidata_id": "Q7"})).await;
+        let code = &body["error"]["code"];
+        assert_eq!((status, code), (StatusCode::CONFLICT, &json!("no_space")));
+        reserve("0");
+        let (status, _) = watch(json!({"wikidata_id": "Q7"})).await;
+        assert_eq!(status, StatusCode::CREATED);
     }
 
     #[tokio::test]

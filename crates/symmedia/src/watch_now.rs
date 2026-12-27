@@ -178,6 +178,21 @@ pub fn available(state: &AppState) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether the drive for downloads is down to its reserve (D104): nothing would come, and
+/// whoever waits would never learn why.
+fn full(state: &AppState) -> bool {
+    let read = |s: &mut Store| -> Result<bool, StoreError> {
+        let reserve = s.disk_reserve_bytes()?;
+        let mut engines = s.download_clients()?.into_iter();
+        let engine = engines.find(|c| c.enabled && c.kind == ClientKind::Usenet);
+        let free = engine
+            .and_then(|c| c.options.download_dir)
+            .and_then(|dir| crate::storage::free_bytes(dir.as_ref()));
+        Ok(free.is_some_and(|free| free <= reserve))
+    };
+    matches!(state.with_store(read), Ok(Ok(true)))
+}
+
 /// Whether somebody waits to watch a wish now.
 pub fn is_watch_now(state: &AppState, wanted_id: i64) -> bool {
     marks(state, wanted_id).0
@@ -326,6 +341,12 @@ pub(crate) async fn create(
         return Err(ApiError::conflict(
             "watch_now_unavailable",
             "watching now needs the built-in Usenet engine, a news server and a Usenet indexer",
+        ));
+    }
+    if full(&state) {
+        return Err(ApiError::conflict(
+            "no_space",
+            "the drive for downloads has no space above the reserve",
         ));
     }
     // The news server connections open while the indexers are asked.

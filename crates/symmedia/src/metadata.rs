@@ -420,6 +420,8 @@ pub struct Extra {
     pub scores: Vec<Score>,
     pub ratings: Vec<crate::ratings::Rating>,
     pub openlibrary_id: Option<String>,
+    /// Films: for a wish made from the hit, never shown.
+    pub imdb_id: Option<String>,
     /// Original language (ISO 639-1; several for a film shot in several); empty when unknown.
     pub languages: Vec<&'static str>,
     /// Sitelinks in Wikidata or the TVmaze weight; comparable within one kind only.
@@ -894,6 +896,7 @@ impl<'a> Catalog<'a> {
                                 scores: review_scores(e),
                                 ratings: crate::ratings::from_entity(e),
                                 languages: languages_of(e, "P364"),
+                                imdb_id: imdb_of(e),
                                 ..Extra::default()
                             },
                         },
@@ -1192,10 +1195,7 @@ impl<'a> Catalog<'a> {
             year: years_of(e).first().copied(),
             wikidata_id: Some(qid.to_owned()),
             tvmaze_id: None,
-            imdb_id: claim_vals(e, "P345")
-                .first()
-                .and_then(|v| v.as_str())
-                .map(str::to_owned),
+            imdb_id: imdb_of(e),
             sources: vec![
                 ("name", "wikidata"),
                 ("year", "wikidata"),
@@ -1628,6 +1628,11 @@ fn classes(e: &Value) -> BTreeSet<String> {
         .iter()
         .filter_map(|v| v["id"].as_str().map(str::to_owned))
         .collect()
+}
+
+fn imdb_of(e: &Value) -> Option<String> {
+    let ids = claim_vals(e, "P345");
+    ids.first().and_then(|v| v.as_str()).map(str::to_owned)
 }
 
 fn sitelinks(e: &Value) -> u32 {

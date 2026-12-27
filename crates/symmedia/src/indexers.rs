@@ -1367,8 +1367,9 @@ pub fn search_wanted(state: &AppState, wanted_id: i64) -> Result<SearchReport, S
     })
 }
 
-/// Reads a series' original language from TVmaze once and keeps it on the wish. Without it (no
-/// TVmaze id, source unreachable, a language without a code here) untagged releases stay English.
+/// Reads a series' original language from TVmaze once, or from another wish for the series, and
+/// keeps it on the wish. Without it (no TVmaze id, source unreachable, a language without a code
+/// here) untagged releases stay English.
 /// ponytail: movies have no source yet; Wikidata P364 would give theirs.
 fn fill_original_language(state: &AppState, wish: &mut Wish) {
     if wish.original_language.is_some() || !wish.series || wish.book.is_some() {
@@ -1377,14 +1378,18 @@ fn fill_original_language(state: &AppState, wish: &mut Wish) {
     let Some(id) = wish.tvmaze else {
         return;
     };
-    let url = format!("{}/shows/{id}", crate::metadata::TVMAZE_API);
-    let Ok(Some(show)) = state.metadata().get_json(&url, &[]) else {
-        return;
-    };
-    let Some(code) = show["language"]
-        .as_str()
-        .and_then(symmedia_domain::release::language_code)
-    else {
+    let known = state.with_store(|s| {
+        let sql = "SELECT max(original_language) FROM wanted WHERE tvmaze_id = ?1";
+        s.conn().query_row(sql, [id], |r| r.get(0))
+    });
+    let known: Option<String> = known.ok().and_then(Result::ok).flatten();
+    let code = known.or_else(|| {
+        let url = format!("{}/shows/{id}", crate::metadata::TVMAZE_API);
+        let show = state.metadata().get_json(&url, &[]).ok()??;
+        let code = symmedia_domain::release::language_code(show["language"].as_str()?)?;
+        Some(code.to_owned())
+    });
+    let Some(code) = code else {
         return;
     };
     let _ = state.with_store(|s| {
@@ -1393,7 +1398,7 @@ fn fill_original_language(state: &AppState, wish: &mut Wish) {
             params![wish.id, code],
         )
     });
-    wish.original_language = Some(code.to_owned());
+    wish.original_language = Some(code);
 }
 
 /// Latest releases of every enabled indexer, matched against the monitored wishes.

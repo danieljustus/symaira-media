@@ -71,6 +71,8 @@ pub struct AppState {
     indexer_refusals: Arc<Mutex<std::collections::HashMap<i64, u32>>>,
     /// NZB files fetched last, so that none is asked for twice.
     pub(crate) taken: Arc<Mutex<crate::indexers::Taken>>,
+    /// Titles somebody has just looked at.
+    looked: Arc<Mutex<crate::wanted::Looked>>,
 }
 
 impl AppState {
@@ -102,7 +104,12 @@ impl AppState {
             eapi: Arc::default(),
             indexer_refusals: Arc::default(),
             taken: Arc::default(),
+            looked: Arc::default(),
         }
+    }
+
+    pub(crate) fn looked(&self) -> std::sync::MutexGuard<'_, crate::wanted::Looked> {
+        self.looked.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn indexer_refusals(&self) -> &Mutex<std::collections::HashMap<i64, u32>> {

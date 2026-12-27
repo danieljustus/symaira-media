@@ -931,8 +931,10 @@ fn quality_presets(a: &AcqTexts) -> [(&'static str, Value); 3] {
     standard["allow_poor_dubs"] = json!(d.allow_poor_dubs);
     [
         (
+            // From 720p on: a title that exists in nothing better still comes, and is replaced
+            // once something better does.
             a.preset_cinema,
-            fill(1080, 2160, 2160, false, json!(40 * 1024)),
+            fill(720, 2160, 2160, false, json!(40 * 1024)),
         ),
         (a.preset_standard, standard),
         (
@@ -1851,7 +1853,7 @@ mod tests {
             saved,
             [
                 (
-                    json!(1080),
+                    json!(720),
                     json!(2160),
                     json!(2160),
                     json!(2160),

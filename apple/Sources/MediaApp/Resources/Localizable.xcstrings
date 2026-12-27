@@ -6221,6 +6221,16 @@
         }
       }
     },
+    "The server has no space left. Ask the server owner to make room.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf dem Server ist kein Platz mehr frei. Bitte den Eigentümer, Platz zu schaffen."
+          }
+        }
+      }
+    },
     "The server is converting as many streams as it can. Try again in a moment.": {
       "localizations": {
         "de": {

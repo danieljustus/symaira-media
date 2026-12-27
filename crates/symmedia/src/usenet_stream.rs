@@ -663,6 +663,16 @@ fn serve(state: &AppState) -> io::Result<(u16, String)> {
     Ok((port, secret))
 }
 
+/// Whether the other end of a connection has closed it.
+fn left(conn: &TcpStream) -> bool {
+    use rustix::net::{RecvFlags, recv};
+    let look = RecvFlags::PEEK | RecvFlags::DONTWAIT;
+    match recv(conn, &mut [0u8; 1], look) {
+        Ok((_, n)) => n == 0,
+        Err(e) => e != rustix::io::Errno::AGAIN && e != rustix::io::Errno::INTR,
+    }
+}
+
 /// One request: `GET` or `HEAD /<secret>/<download id>` with an optional byte range.
 fn answer(state: &AppState, secret: &str, conn: TcpStream) -> io::Result<()> {
     conn.set_read_timeout(Some(Duration::from_secs(30)))?;
@@ -751,12 +761,16 @@ fn answer(state: &AppState, secret: &str, conn: TcpStream) -> io::Result<()> {
     let mut buf = vec![0u8; BLOCK];
     let mut pos = start;
     while pos <= end && len > 0 {
+        // The player went away: it seeked elsewhere. Whoever reads on here takes the line from
+        // the new place.
+        if left(&out) {
+            break;
+        }
         let want = ((end + 1 - pos) as usize).min(BLOCK);
         let n = source.read_at(state, pos, false, &mut buf[..want])?;
         if n == 0 {
             break;
         }
-        // The player went away (it seeked elsewhere) when this fails.
         out.write_all(&buf[..n])?;
         pos += n as u64;
     }
