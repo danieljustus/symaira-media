@@ -29,6 +29,8 @@ pub const WRONG_PASSWORD: &str = "wrong password for the archive";
 const MAX_KDF_LG2: u8 = 20;
 /// AES block size.
 const BLOCK: usize = 16;
+/// Most one decrypting read takes at once.
+const MAX_READ: u64 = 1 << 20;
 
 const RAR4_MAGIC: &[u8] = b"Rar!\x1a\x07\x00";
 const RAR5_MAGIC: &[u8] = b"Rar!\x1a\x07\x01\x00";
@@ -93,7 +95,7 @@ impl Cipher {
         let lead = if start == 0 { 0 } else { BLOCK };
         let from = start - lead as u64;
         let end = offset
-            .saturating_add(buf.len() as u64)
+            .saturating_add((buf.len() as u64).min(MAX_READ))
             .min(size)
             .next_multiple_of(block);
         let mut data = vec![0u8; (end - from) as usize];

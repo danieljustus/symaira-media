@@ -1,11 +1,11 @@
 //! Watching a film while the built-in Usenet engine downloads it (D99).
 //!
-//! A download's film is either a plain Matroska file or the one stored member of a RAR set
-//! (read in place, D100), decrypted on the way when the set has a password the post names.
+//! A download's film is either a plain Matroska or MP4 file or the one stored member of a RAR
+//! set (read in place, D100), decrypted on the way when the set has a password the post names.
 //! [`Source`] reads it at any offset: it waits for the articles there, pulls them forward in
 //! the engine's queue, and reads an article no server has as zeros. ffmpeg
 //! and ffprobe reach it through a small HTTP service on `127.0.0.1` with a random secret in the
-//! path; Rust code (Matroska cues, direct play) reads it through [`Cursor`].
+//! path; Rust code (seek points, direct play) reads it through [`Cursor`].
 //!
 //! Once the first articles are in, [`consider`] probes the film, checks it against the rules
 //! its import will apply and records a provisional `media_file` row at the path the import will
@@ -74,8 +74,10 @@ pub struct Source {
     packed: u64,
     cipher: Option<Cipher>,
     pub size: u64,
-    /// Name of the film file (the RAR member or the plain file).
+    /// Name of the film file (the RAR member or the plain file), with the extension its
+    /// content has when the post's name says nothing.
     pub name: String,
+    pub container: Container,
     /// Open volumes. They keep working after post-processing renames or removes the files.
     handles: Mutex<HashMap<usize, Arc<File>>>,
 }
@@ -104,6 +106,7 @@ impl Source {
             starts,
             size,
             name,
+            container: Container::Matroska,
             handles: Mutex::default(),
         }
     }
@@ -220,11 +223,72 @@ impl Seek for Cursor {
     }
 }
 
-fn is_matroska(name: &str) -> bool {
-    name.to_ascii_lowercase().ends_with(".mkv")
+/// The containers that play while they download: their index says where to seek.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Container {
+    Matroska,
+    /// MP4, M4V and MOV.
+    Mp4,
 }
 
-/// The film of a running job: a plain Matroska file, or the stored member of its RAR set.
+/// Bytes at the start of a file that tell its container.
+const MAGIC: usize = 12;
+
+impl Container {
+    /// What a name says: `None` nothing (no extension, as obfuscated posts name their
+    /// files), `Some(None)` another kind of file.
+    fn by_name(name: &str) -> Option<Option<Self>> {
+        let ext = Path::new(name)
+            .extension()?
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        Some(match ext.as_str() {
+            "mkv" => Some(Self::Matroska),
+            "mp4" | "m4v" | "mov" => Some(Self::Mp4),
+            _ => None,
+        })
+    }
+
+    /// What the first bytes say: EBML, or one of the boxes an MP4 or QuickTime file starts
+    /// with.
+    fn by_content(head: &[u8]) -> Option<Self> {
+        if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+            return Some(Self::Matroska);
+        }
+        let kind = head.get(4..8)?;
+        [b"ftyp", b"moov", b"mdat", b"wide"]
+            .iter()
+            .any(|k| kind == *k)
+            .then_some(Self::Mp4)
+    }
+
+    /// The extension a file without one gets, as the post-processing names it.
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Matroska => "mkv",
+            Self::Mp4 => "mp4",
+        }
+    }
+
+    fn mime(self) -> &'static str {
+        match self {
+            Self::Matroska => "video/x-matroska",
+            Self::Mp4 => "video/mp4",
+        }
+    }
+}
+
+/// The first `len` bytes of a source.
+fn first_bytes(state: &AppState, source: Source, len: u64) -> io::Result<Vec<u8>> {
+    let mut head = Vec::with_capacity(len as usize);
+    Cursor::new(state, Arc::new(source))
+        .take(len)
+        .read_to_end(&mut head)?;
+    Ok(head)
+}
+
+/// The film of a running job: a plain Matroska or MP4 file, or the stored member of its RAR
+/// set.
 fn build(state: &AppState, job: i64) -> Result<Source, String> {
     usenet_engine::wait_heads(state, job, HEADS_WAIT).map_err(|e| e.to_string())?;
     let (dir, files) =
@@ -240,49 +304,58 @@ fn build(state: &AppState, job: i64) -> Result<Source, String> {
         .filter(|(_, f)| !f.par2 && f.head_done)
         .filter_map(|(i, f)| Some((i, f.name.clone()?, f.size?)))
         .collect();
-    if let Some((i, name, size)) = ready
-        .iter()
-        .filter(|(_, n, s)| is_matroska(n) && *s as f64 >= total as f64 * MAIN_SHARE)
-        .max_by_key(|(_, _, s)| *s)
-    {
+    let main = |size: u64| size as f64 >= total as f64 * MAIN_SHARE;
+    let plain = |i: usize, name: &str, len: u64| {
         let piece = Piece {
             volume: 0,
             offset: 0,
-            len: *size,
+            len,
         };
-        return Ok(Source::new(
+        Source::new(
             job,
-            dir,
-            vec![(*i, name.clone())],
-            name.clone(),
+            dir.clone(),
+            vec![(i, name.to_owned())],
+            name.to_owned(),
             vec![piece],
-        ));
+        )
+    };
+    if let Some((i, name, size, container)) = ready
+        .iter()
+        .filter_map(|(i, n, s)| Some((*i, n, *s, Container::by_name(n)??)))
+        .filter(|(_, _, s, _)| main(*s))
+        .max_by_key(|(_, _, s, _)| *s)
+    {
+        let mut source = plain(i, name, size);
+        source.container = container;
+        return Ok(source);
     }
     // The head of every file, read through a one-piece source each.
     let mut volumes = Vec::new();
+    let mut unnamed: Option<(u64, usize, &str, Container)> = None;
     for (i, name, size) in &ready {
         let len = (*size).min(rar_layout::HEAD as u64);
-        let one = Source::new(
-            job,
-            dir.clone(),
-            vec![(*i, name.clone())],
-            name.clone(),
-            vec![Piece {
-                volume: 0,
-                offset: 0,
-                len,
-            }],
-        );
-        let mut head = Vec::with_capacity(len as usize);
-        Cursor::new(state, Arc::new(one))
-            .read_to_end(&mut head)
-            .map_err(|e| format!("{name}: {e}"))?;
+        let head =
+            first_bytes(state, plain(*i, name, len), len).map_err(|e| format!("{name}: {e}"))?;
         if rar_layout::is_rar(&head) {
             volumes.push((*i, name.clone(), head));
+        } else if Container::by_name(name).is_none()
+            && main(*size)
+            && unnamed.is_none_or(|(s, ..)| s < *size)
+            && let Some(container) = Container::by_content(&head)
+        {
+            unnamed = Some((*size, *i, name, container));
         }
     }
+    if volumes.is_empty()
+        && let Some((size, i, name, container)) = unnamed
+    {
+        let mut source = plain(i, name, size);
+        source.name = format!("{name}.{}", container.extension());
+        source.container = container;
+        return Ok(source);
+    }
     if volumes.is_empty() {
-        return Err("neither a Matroska file nor a RAR set".into());
+        return Err("neither a Matroska or MP4 file nor a RAR set".into());
     }
     let passwords = usenet_engine::passwords(state, job);
     let keys = rar_layout::Keys::new(&passwords);
@@ -301,21 +374,38 @@ fn build(state: &AppState, job: i64) -> Result<Source, String> {
     }
     let heads: Vec<&[u8]> = volumes.iter().map(|(_, _, h)| h.as_slice()).collect();
     let member = rar_layout::layout(&heads, &keys)?;
-    if !is_matroska(&member.name) {
-        return Err(format!("{}: not a Matroska file", member.name));
+    let named = Container::by_name(&member.name);
+    if named == Some(None) {
+        return Err(format!("{}: not a Matroska or MP4 file", member.name));
     }
     let name = Path::new(&member.name.replace('\\', "/"))
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .ok_or("the member has no name")?;
-    Ok(Source::new(
-        job,
-        dir,
-        volumes.into_iter().map(|(i, n, _)| (i, n)).collect(),
-        name,
-        member.pieces,
-    )
-    .encrypted(member.cipher, member.size))
+    let volumes: Vec<(usize, String)> = volumes.into_iter().map(|(i, n, _)| (i, n)).collect();
+    let film = |name: String| {
+        Source::new(
+            job,
+            dir.clone(),
+            volumes.clone(),
+            name,
+            member.pieces.clone(),
+        )
+        .encrypted(member.cipher.clone(), member.size)
+    };
+    let mut source = film(name.clone());
+    match named.flatten() {
+        Some(container) => source.container = container,
+        None => {
+            let head = first_bytes(state, film(name.clone()), MAGIC as u64)
+                .map_err(|e| format!("{name}: {e}"))?;
+            let container = Container::by_content(&head)
+                .ok_or_else(|| format!("{name}: not a Matroska or MP4 file"))?;
+            source.name = format!("{name}.{}", container.extension());
+            source.container = container;
+        }
+    }
+    Ok(source)
 }
 
 /// The engine job of a download on the built-in Usenet engine.
@@ -471,8 +561,9 @@ fn answer(state: &AppState, secret: &str, conn: TcpStream) -> io::Result<()> {
     } else {
         "200 OK"
     };
+    let mime = source.container.mime();
     let mut response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: video/x-matroska\r\nAccept-Ranges: bytes\r\nContent-Length: {len}\r\nConnection: close\r\n"
+        "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Length: {len}\r\nConnection: close\r\n"
     );
     if partial {
         response.push_str(&format!("Content-Range: bytes {start}-{end}/{size}\r\n"));
@@ -562,16 +653,19 @@ fn prepare(state: &AppState, download_id: i64, wanted_id: i64) -> Result<Option<
     }
     let hub = state.streams();
     let source = hub.source(state, download_id)?;
-    let mut magic = [0u8; 4];
+    let mut magic = [0u8; MAGIC];
     Cursor::new(state, source.clone())
         .read_exact(&mut magic)
         .map_err(|e| e.to_string())?;
-    if magic != [0x1A, 0x45, 0xDF, 0xA3] {
-        return Err(format!("{}: not a Matroska file", source.name));
+    if Container::by_content(&magic) != Some(source.container) {
+        return Err(format!(
+            "{}: not a {:?} file",
+            source.name, source.container
+        ));
     }
     let url = hub.url(state, download_id).map_err(|e| e.to_string())?;
     let probe = crate::probe::run(state.ffprobe(), Path::new(&url)).map_err(|e| e.to_string())?;
-    // HLS needs the cues; reading them through the cursor fetches only their articles.
+    // HLS needs the seek points; reading them through the cursor fetches only their articles.
     let points = seek_points(state, &source).map_err(|e| format!("no seek index: {e}"))?;
     let (library_id, rel, title_id) =
         crate::import::stream_target(state, wanted_id, Path::new(&source.name), &probe)?;
@@ -628,11 +722,15 @@ fn prepare(state: &AppState, download_id: i64, wanted_id: i64) -> Result<Option<
     Ok(Some(file))
 }
 
-/// Cue points of a download's film, read through the cursor.
+/// Seek points of a download's film from its index, read through the cursor.
 pub fn seek_points(state: &AppState, source: &Arc<Source>) -> io::Result<Vec<SeekPoint>> {
-    let points = crate::keyframes::matroska_cues_in(Cursor::new(state, source.clone()))?;
+    let cursor = Cursor::new(state, source.clone());
+    let points = match source.container {
+        Container::Matroska => crate::keyframes::matroska_cues_in(cursor)?,
+        Container::Mp4 => crate::keyframes::mp4_keyframes_in(cursor)?,
+    };
     if points.is_empty() {
-        return Err(io::Error::other("the file has no cues"));
+        return Err(io::Error::other("the file has no seek points"));
     }
     Ok(points)
 }
@@ -951,6 +1049,99 @@ mod tests {
         .unwrap();
         assert!(whole == film, "the decrypted member is the film");
         assert!(middle == film[149_999..=150_100], "a range across a volume");
+    }
+
+    /// MP4 with its index at the end plays early too: plain under a name that says nothing,
+    /// and as the member of a RAR set; the import takes the row over under the same path.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn mp4_films_play_while_they_download() {
+        if !tools_present() {
+            eprintln!("SKIPPED: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        let film = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/keyframes_2s.mp4"),
+        )
+        .unwrap();
+        let rar =
+            crate::rar_layout::testing::rar4_set("Film.2020.German.1080p.m4v", &film, 100_000)
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| (format!("film.part{:02}.rar", i + 1), v))
+                .collect();
+        for (files, rel_path) in [
+            (
+                vec![("a1b2c3".to_owned(), film.clone())],
+                "Film (2020)/Film (2020).mp4",
+            ),
+            (rar, "Film (2020)/Film (2020).m4v"),
+        ] {
+            let env = env(&files, Duration::from_millis(30)).await;
+            let (file, rel, size, _) = streamed(&env.state, env.download).await;
+            assert_eq!((rel.as_str(), size), (rel_path, film.len() as i64));
+            let url = env.state.streams().url(&env.state, env.download).unwrap();
+            let (mime, bytes) = tokio::task::spawn_blocking(move || {
+                let response = ureq::get(&url).call().unwrap();
+                let mime = response.headers()["content-type"]
+                    .to_str()
+                    .unwrap()
+                    .to_owned();
+                let mut out = Vec::new();
+                response
+                    .into_body()
+                    .into_reader()
+                    .read_to_end(&mut out)
+                    .unwrap();
+                (mime, out)
+            })
+            .await
+            .unwrap();
+            assert_eq!(mime, "video/mp4");
+            assert!(bytes == film);
+            let points: i64 = env
+                .state
+                .with_store(|s| {
+                    s.conn().query_row(
+                        "SELECT json_array_length(points) FROM seek_index WHERE file_id = ?1",
+                        [file],
+                        |r| r.get(0),
+                    )
+                })
+                .unwrap()
+                .unwrap();
+            assert!(points > 1, "{points} seek points");
+
+            // A player that takes MP4 gets the file itself; one that does not gets segments
+            // ffmpeg cuts from the loopback stream.
+            for containers in [json!(["mp4"]), json!([])] {
+                let (status, play) = send(
+                    &env.app,
+                    request(
+                        "POST",
+                        "/api/v1/playback",
+                        Some(&env.owner),
+                        json!({"file_id": file, "capabilities": {"video": ["h264"],
+                            "audio": ["aac"], "containers": containers}}),
+                    ),
+                )
+                .await;
+                assert_eq!(status, StatusCode::CREATED, "{play}");
+                let url = play["url"].as_str().unwrap();
+                if !url.ends_with("master.m3u8") {
+                    let (status, body) = get(&env.app, url).await;
+                    assert_eq!(status, StatusCode::OK, "{rel_path}");
+                    assert!(body == film, "{rel_path}: direct play");
+                    continue;
+                }
+                let base = url.trim_end_matches("master.m3u8");
+                let (status, segment) = get(&env.app, &format!("{base}1.m4s")).await;
+                assert_eq!(
+                    (status, &segment[4..8]),
+                    (StatusCode::OK, &b"moof"[..]),
+                    "{rel_path}"
+                );
+            }
+        }
     }
 
     /// The import takes the provisional row over (same id, mark cleared); a failed download
