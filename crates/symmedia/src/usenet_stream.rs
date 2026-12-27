@@ -590,7 +590,7 @@ fn answer(state: &AppState, secret: &str, conn: TcpStream) -> io::Result<()> {
 
 // Provisional library rows -------------------------------------------------------------------
 
-/// Called by the download poll for each running download: a film wish on the built-in Usenet
+/// Called by the download poll for each running download: a wish on the built-in Usenet
 /// engine gets prepared once per server run, in its own thread.
 pub fn consider(state: &AppState, d: &Download, kind: ClientKind) {
     if kind != ClientKind::Usenet
@@ -667,8 +667,18 @@ fn prepare(state: &AppState, download_id: i64, wanted_id: i64) -> Result<Option<
     let probe = crate::probe::run(state.ffprobe(), Path::new(&url)).map_err(|e| e.to_string())?;
     // HLS needs the seek points; reading them through the cursor fetches only their articles.
     let points = seek_points(state, &source).map_err(|e| format!("no seek index: {e}"))?;
-    let (library_id, rel, title_id) =
-        crate::import::stream_target(state, wanted_id, Path::new(&source.name), &probe)?;
+    let release = state
+        .with_store(|s| s.download(download_id))
+        .map_err(|e| e.message().to_owned())?
+        .map_err(|e| e.to_string())?
+        .ok_or("the download is gone")?
+        .name;
+    let crate::import::StreamTarget {
+        library_id,
+        rel,
+        title_id,
+        episode_id,
+    } = crate::import::stream_target(state, wanted_id, &release, Path::new(&source.name), &probe)?;
     let now = auth::now();
     let file = state
         .with_store(|s| -> Result<Option<i64>, StoreError> {
@@ -699,7 +709,7 @@ fn prepare(state: &AppState, download_id: i64, wanted_id: i64) -> Result<Option<
                 ],
             )?;
             let id = s.conn().last_insert_rowid();
-            s.assign_file(id, title_id, None, "stream")?;
+            s.assign_file(id, title_id, episode_id, "stream")?;
             s.conn().execute(
                 "INSERT INTO seek_index (file_id, size, mtime, points, created_at) VALUES (?1, ?2, ?3, ?4, ?3)
                  ON CONFLICT (file_id) DO UPDATE SET size = excluded.size, mtime = excluded.mtime,
@@ -802,6 +812,23 @@ mod tests {
 
     /// [`env`] with something appended to the release name handed to the engine.
     async fn env_named(files: &[(String, Vec<u8>)], delay: Duration, suffix: &str) -> Env {
+        let film = "INSERT INTO title (id, kind, name, year, wikidata_id, created_at, updated_at)
+                        VALUES (1, 'movie', 'Film', 2020, 'Q1', 0, 0);
+                    INSERT INTO wanted (id, kind, name, year, wikidata_id, state, title_id, created_at, updated_at)
+                        VALUES (1, 'movie', 'Film', 2020, 'Q1', 'downloading', 1, 0, 0);";
+        let name = format!("Film.2020.German.1080p{suffix}");
+        env_for(files, delay, &name, "movie", film).await
+    }
+
+    /// A library of `kind`, the title and wish of `setup` (both id 1), and the engine
+    /// downloading the release `name` for the wish.
+    async fn env_for(
+        files: &[(String, Vec<u8>)],
+        delay: Duration,
+        name: &str,
+        kind: &str,
+        setup: &str,
+    ) -> Env {
         let (dir, state) = state();
         let state = state
             .with_ffprobe("ffprobe".into())
@@ -816,7 +843,7 @@ mod tests {
                 "POST",
                 "/api/v1/libraries",
                 Some(&owner),
-                json!({"name": "Filme", "kind": "movie", "path": media.path(), "preferred_languages": ["ger"]}),
+                json!({"name": "Filme", "kind": kind, "path": media.path(), "preferred_languages": ["ger"]}),
             ),
         )
         .await;
@@ -845,10 +872,7 @@ mod tests {
                 s.conn()
                     .execute_batch(&format!(
                         "UPDATE quality_profile SET min_height = 0;
-                         INSERT INTO title (id, kind, name, year, wikidata_id, created_at, updated_at)
-                             VALUES (1, 'movie', 'Film', 2020, 'Q1', 0, 0);
-                         INSERT INTO wanted (id, kind, name, year, wikidata_id, state, title_id, created_at, updated_at)
-                             VALUES (1, 'movie', 'Film', 2020, 'Q1', 'downloading', 1, 0, 0);
+                         {setup}
                          INSERT INTO download_client (id, name, kind, url, created_at, options)
                              VALUES (1, 'Eingebaut', 'usenet', '', 0, '{options}');"
                     ))
@@ -860,15 +884,14 @@ mod tests {
             .unwrap()
             .unwrap()
             .remove(0);
-        let name = format!("Film.2020.German.1080p{suffix}");
-        let job = crate::usenet_engine::add(&state, &client, &name, &nzb).unwrap();
+        let job = crate::usenet_engine::add(&state, &client, name, &nzb).unwrap();
         let download = state
             .with_store(|s| {
                 s.conn()
                     .execute(
                         "INSERT INTO download (wanted_id, client_id, client_ref, name, protocol, state, created_at, updated_at)
-                         VALUES (1, 1, ?1, 'Film.2020.German.1080p', 'usenet', 'downloading', 0, 0)",
-                        [&job],
+                         VALUES (1, 1, ?1, ?2, 'usenet', 'downloading', 0, 0)",
+                        params![job, name],
                     )
                     .unwrap();
                 s.conn().last_insert_rowid()
@@ -928,6 +951,36 @@ mod tests {
             .to_bytes()
             .to_vec();
         (status, body)
+    }
+
+    /// Waits for the engine to finish the download, then imports it.
+    fn complete_and_import(state: &AppState, download: i64) -> serde_json::Value {
+        let job = state
+            .with_store(|s| s.download(download))
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .client_ref;
+        let path = loop {
+            let item = crate::usenet_engine::status(state, std::slice::from_ref(&job))
+                .unwrap()
+                .remove(&job)
+                .unwrap();
+            if item.state == crate::downloads::ItemState::Completed {
+                break item.path;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        state
+            .with_store(|s| {
+                s.conn().execute(
+                    "UPDATE download SET state = 'completed', local_path = ?2 WHERE id = ?1",
+                    params![download, path],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        crate::import::run(state, download).unwrap()
     }
 
     /// D99 end to end: a RAR4 set of a real Matroska film on a slow news server becomes a
@@ -1144,6 +1197,111 @@ mod tests {
         }
     }
 
+    /// D99 for series: a release of exactly one episode plays while it downloads. Its row
+    /// does not count as present, so the import takes it over (same id, progress kept), for a
+    /// wished episode and for a subscribed series alike.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_single_episode_plays_while_it_downloads() {
+        if !tools_present() {
+            eprintln!("SKIPPED: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        let film = std::fs::read(SAMPLE).unwrap();
+        let files = vec![("a1b2c3.mkv".to_owned(), film.clone())];
+        for scope in [r#"'{"season":1,"episode":2,"episodes":[2]}'"#, "NULL"] {
+            let setup = format!(
+                "INSERT INTO title (id, kind, name, tvmaze_id, created_at, updated_at)
+                     VALUES (1, 'series', 'Serie', 9, 0, 0);
+                 INSERT INTO episode (id, title_id, season, number, airdate)
+                     VALUES (1, 1, 1, 1, '2020-01-01'), (2, 1, 1, 2, '2020-01-08');
+                 INSERT INTO wanted (id, kind, name, tvmaze_id, state, title_id, scope, watch_now, created_at, updated_at)
+                     VALUES (1, 'series', 'Serie', 9, 'downloading', 1, {scope}, {scope} IS NOT NULL, 0, 0);"
+            );
+            let env = env_for(
+                &files,
+                Duration::from_millis(30),
+                "Serie.S01E02.German.1080p.WEB",
+                "series",
+                &setup,
+            )
+            .await;
+            let (state, download) = (env.state.clone(), env.download);
+            let (file, rel, _, stream) = streamed(&state, download).await;
+            assert_eq!(rel, "Serie/Staffel 01/Serie - S01E02.mkv");
+            assert_eq!(stream, Some(download));
+            state
+                .with_store(|s| {
+                    let episode: i64 = s.conn().query_row(
+                        "SELECT episode_id FROM media_file WHERE id = ?1",
+                        [file],
+                        |r| r.get(0),
+                    )?;
+                    assert_eq!(episode, 2);
+                    // Nothing counts it as here yet.
+                    let held = s.series_episodes_held(9).unwrap();
+                    let release = symmedia_domain::release::parse("Serie.S01E02.German.1080p.WEB");
+                    assert!(held.fills_gap(&release));
+                    let scope = crate::wanted_scope::SeriesScope {
+                        season: 1,
+                        episode: Some(2),
+                        episodes: vec![2],
+                        library_id: None,
+                    };
+                    assert_eq!(scope.missing(s, Some(9)).unwrap(), [2]);
+                    s.conn().execute(
+                        "INSERT INTO progress (profile_id, file_id, position, updated_at)
+                         SELECT id, ?1, 7, 1 FROM profile LIMIT 1",
+                        [file],
+                    )
+                })
+                .unwrap()
+                .unwrap();
+            let (_, detail) = send(
+                &env.app,
+                request("GET", "/api/v1/titles/1", Some(&env.owner), json!(null)),
+            )
+            .await;
+            assert_eq!(detail["watch_now_id"], json!(null));
+            let wish = if scope == "NULL" {
+                json!(null)
+            } else {
+                json!(1)
+            };
+            assert_eq!(detail["episodes"][1]["watch_now_id"], wish, "{detail}");
+            assert_eq!(detail["episodes"][0]["watch_now_id"], json!(null));
+
+            let st = state.clone();
+            tokio::task::spawn_blocking(move || complete_and_import(&st, download))
+                .await
+                .unwrap();
+            let row: (i64, i64, Option<i64>, f64) = state
+                .with_store(|s| {
+                    s.conn().query_row(
+                        "SELECT f.id, f.episode_id, f.stream_download_id, p.position
+                         FROM media_file f JOIN progress p ON p.file_id = f.id",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!(row, (file, 2, None, 7.0), "{scope}");
+            assert!(std::fs::read(env.media.join(&rel)).unwrap() == film);
+            if scope != "NULL" {
+                let (_, now) = send(
+                    &env.app,
+                    request("GET", "/api/v1/watch-now/1", Some(&env.owner), json!(null)),
+                )
+                .await;
+                assert_eq!(
+                    (&now["state"], &now["file_id"]),
+                    (&json!("ready"), &json!(file)),
+                    "{now}"
+                );
+            }
+        }
+    }
+
     /// The import takes the provisional row over (same id, mark cleared); a failed download
     /// loses its row.
     #[tokio::test(flavor = "multi_thread")]
@@ -1161,36 +1319,9 @@ mod tests {
         let (file, rel, _, stream) = streamed(&state, download).await;
         assert_eq!(stream, Some(download));
         let st = state.clone();
-        let imported = tokio::task::spawn_blocking(move || {
-            let job = st
-                .with_store(|s| s.download(download))
-                .unwrap()
-                .unwrap()
-                .unwrap()
-                .client_ref;
-            let path = loop {
-                let item = crate::usenet_engine::status(&st, std::slice::from_ref(&job))
-                    .unwrap()
-                    .remove(&job)
-                    .unwrap();
-                if item.state == crate::downloads::ItemState::Completed {
-                    break item.path;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            };
-            st.with_store(|s| {
-                s.conn().execute(
-                    "UPDATE download SET state = 'completed', local_path = ?2 WHERE id = ?1",
-                    params![download, path],
-                )
-            })
-            .unwrap()
+        let imported = tokio::task::spawn_blocking(move || complete_and_import(&st, download))
+            .await
             .unwrap();
-            crate::import::run(&st, download)
-        })
-        .await
-        .unwrap()
-        .unwrap();
         assert_eq!(imported["title_id"], json!(1), "{imported}");
         let row: (i64, String, Option<i64>) = state
             .with_store(|s| {

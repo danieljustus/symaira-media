@@ -684,6 +684,11 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
         .has(Permission::RequestAutoMovie)
         .then(|| crate::watch_now::open_for_title(&ctx.state, id))
         .flatten();
+    let watched_episodes = if ctx.has(Permission::RequestAutoSeries) {
+        crate::watch_now::open_episodes(&ctx.state, id)
+    } else {
+        Vec::new()
+    };
     let facts = crate::title_facts::facts_at_once(
         &ctx.state,
         id,
@@ -751,6 +756,16 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
                         }
                         @for file in by_episode.get(&episode.id).into_iter().flatten() {
                             (file_row(&ctx, file, progress.get(&file.id), true, may_replace.then_some(id)))
+                        }
+                        @if let Some((_, wish)) = watched_episodes.iter().find(|(e, _)| *e == episode.id) {
+                            div.toolbar {
+                                (api_form(&format!("/api/v1/watch-now/{wish}/keep"), "POST", "reload", html! {
+                                    button.btn.secondary.small type="submit" { (icon("confirm")) (if de { "Behalten" } else { "Keep" }) }
+                                }))
+                                (api_form(&format!("/api/v1/watch-now/{wish}"), "DELETE", "reload", html! {
+                                    button.btn.secondary.small type="submit" { (icon("close")) (if de { "Entfernen" } else { "Remove" }) }
+                                }))
+                            }
                         }
                     }
                 }

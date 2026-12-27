@@ -7998,7 +7998,10 @@
         "tags": [
           "watch-now"
         ],
-        "x-symmedia-access": "request.auto.movie"
+        "x-symmedia-access": [
+          "request.auto.movie",
+          "request.auto.series"
+        ]
       }
     },
     "/api/v1/watch-now/{key}": {
@@ -8037,7 +8040,10 @@
         "tags": [
           "watch-now"
         ],
-        "x-symmedia-access": "request.auto.movie"
+        "x-symmedia-access": [
+          "request.auto.movie",
+          "request.auto.series"
+        ]
       },
       "get": {
         "operationId": "getWatchNowByKey",
@@ -8074,7 +8080,10 @@
         "tags": [
           "watch-now"
         ],
-        "x-symmedia-access": "request.auto.movie"
+        "x-symmedia-access": [
+          "request.auto.movie",
+          "request.auto.series"
+        ]
       }
     },
     "/api/v1/watch-now/{key}/keep": {
@@ -8116,7 +8125,10 @@
         "tags": [
           "watch-now"
         ],
-        "x-symmedia-access": "request.auto.movie"
+        "x-symmedia-access": [
+          "request.auto.movie",
+          "request.auto.series"
+        ]
       }
     },
     "/api/v1/watch-sessions": {

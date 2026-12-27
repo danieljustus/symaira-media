@@ -769,6 +769,7 @@ impl Store {
     pub fn settle_present_wishes(&self) -> Result<usize, StoreError> {
         const HELD: &str = "FROM title t JOIN media_file f ON f.title_id = t.id
              WHERE (t.wikidata_id = wanted.wikidata_id OR t.tvmaze_id = wanted.tvmaze_id)
+               AND f.stream_download_id IS NULL
                AND (wanted.format IS NULL OR json_extract(f.book, '$.format') = wanted.format)";
         let now = auth::now();
         let mut settled = self.conn().execute(
@@ -827,7 +828,8 @@ impl Store {
     /// Every known episode of a series as (season, number), and those that have a file.
     pub(crate) fn series_episodes_held(&self, tvmaze: i64) -> Result<EpisodesHeld, StoreError> {
         let mut stmt = self.conn().prepare(
-            "SELECT e.season, e.number, EXISTS (SELECT 1 FROM media_file f WHERE f.episode_id = e.id),
+            "SELECT e.season, e.number, EXISTS (SELECT 1 FROM media_file f WHERE f.episode_id = e.id
+                    AND f.stream_download_id IS NULL),
                 coalesce(e.airdate <= date('now'), 0)
              FROM episode e JOIN title t ON t.id = e.title_id WHERE t.tvmaze_id = ?1
              ORDER BY e.season, e.number",
@@ -835,7 +837,8 @@ impl Store {
         let mut held = EpisodesHeld {
             unplaced: self.conn().query_row(
                 "SELECT EXISTS (SELECT 1 FROM media_file f JOIN title t ON t.id = f.title_id
-                 WHERE t.tvmaze_id = ?1 AND f.episode_id IS NULL)",
+                 WHERE t.tvmaze_id = ?1 AND f.episode_id IS NULL
+                   AND f.stream_download_id IS NULL)",
                 [tvmaze],
                 |r| r.get(0),
             )?,
