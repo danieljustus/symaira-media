@@ -602,9 +602,11 @@ pub fn bandwidth(segments: &[Segment], file_size: u64, duration: f64) -> (u64, u
     (peak.max(average), average)
 }
 
-/// Progress counts as watched from 90 % of the runtime.
+/// Progress counts as watched from this share of the runtime.
+pub const WATCHED_SHARE: f64 = 0.9;
+
 pub fn is_watched(position: f64, duration: f64) -> bool {
-    duration > 0.0 && position >= duration * 0.9
+    duration > 0.0 && position >= duration * WATCHED_SHARE
 }
 
 #[cfg(test)]

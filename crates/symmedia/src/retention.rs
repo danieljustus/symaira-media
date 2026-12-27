@@ -16,6 +16,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use symmedia_domain::permissions::Permission;
+use symmedia_domain::playback::WATCHED_SHARE;
 use symmedia_domain::retention::{self as plan, FileFacts, Plan, Rule, Source};
 
 use crate::accounts::Caller;
@@ -315,19 +316,22 @@ impl Store {
 
     /// Movie files the rule covers with what decides about them.
     pub fn retention_facts(&self, library_id: Option<i64>) -> Result<Vec<FileFacts>, StoreError> {
-        let mut st = self.conn().prepare(
+        // `watched` stays once it is set: a position before the end is a second viewing.
+        let mut st = self.conn().prepare(&format!(
             "SELECT m.id, m.title_id, m.size, t.keep,
                 (SELECT MAX(p.updated_at) FROM progress p JOIN media_file pf ON pf.id = p.file_id
-                 WHERE pf.title_id = t.id AND p.watched = 1),
+                 WHERE pf.title_id = t.id AND p.watched = 1 AND p.updated_at >= m.added_at),
                 (SELECT MAX(fw.watched_at) FROM foreign_watched fw
                  JOIN foreign_server fs ON fs.id = fw.server_id AND fs.enabled = 1
-                 WHERE t.imdb_id IS NOT NULL AND fw.imdb_id = t.imdb_id),
+                 WHERE t.imdb_id IS NOT NULL AND fw.imdb_id = t.imdb_id
+                   AND fw.watched_at >= m.added_at),
                 EXISTS (SELECT 1 FROM progress p JOIN media_file pf ON pf.id = p.file_id
-                 WHERE pf.title_id = t.id AND p.watched = 0 AND p.position >= 10)
+                 WHERE pf.title_id = t.id AND p.position >= 10
+                   AND (p.watched = 0 OR p.position < p.duration * {WATCHED_SHARE}))
              FROM media_file m JOIN title t ON t.id = m.title_id JOIN library l ON l.id = m.library_id
              WHERE l.kind = 'movie' AND (?1 IS NULL OR l.id = ?1) AND m.episode_id IS NULL
-             ORDER BY m.id",
-        )?;
+             ORDER BY m.id"
+        ))?;
         let rows = st.query_map([library_id], |r| {
             let own: Option<i64> = r.get(4)?;
             let foreign: Option<i64> = r.get(5)?;
@@ -1110,6 +1114,119 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM media_file", [], |r| r.get(0))
             .unwrap();
         assert_eq!(files, 0);
+    }
+
+    /// Seen, started again and stopped in the middle: the film stays until somebody has seen the
+    /// end again.
+    #[test]
+    fn a_film_in_its_second_viewing_stays() {
+        let (_dir, store, _root) = cleanup_env();
+        let rule = store.retention_rule(1).unwrap().unwrap();
+        let plan_at = |position: f64| {
+            store.save_progress(1, 1, position, Some(100.0)).unwrap();
+            store
+                .conn()
+                .execute(
+                    "UPDATE progress SET updated_at = ?1",
+                    [auth::now() - 2 * 86_400],
+                )
+                .unwrap();
+            store.retention_plan(&rule).unwrap()
+        };
+        let plan = plan_at(40.0);
+        assert!(plan.selected.is_empty(), "{:?}", plan.selected);
+        assert_eq!(plan.skipped[0].reason, "in_progress");
+        assert_eq!(plan_at(95.0).selected.len(), 1);
+    }
+
+    /// A viewing counts for the copy that was there. One that comes later, because somebody
+    /// wished the film again, wants it in better quality or took it out of the trash, waits for
+    /// its own viewing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_copy_that_came_after_the_viewing_stays() {
+        let (dir, store, root) = cleanup_env();
+        store
+            .conn()
+            .execute_batch(&format!(
+                "DELETE FROM media_file;
+                 INSERT INTO foreign_server (id, name, kind, url, created_at, last_complete_at)
+                     VALUES (1, 'Plex', 'plex', 'http://plex', 0, {now});
+                 INSERT INTO foreign_watched (server_id, imdb_id, user_name, watched_at)
+                     VALUES (1, 'tt0000002', 'plex', {long_ago});",
+                now = auth::now(),
+                long_ago = auth::now() - 10 * 86_400
+            ))
+            .unwrap();
+        let state =
+            AppState::new(store).with_ffprobe(crate::server::testing::fake_ffprobe(dir.path()));
+        let library = state
+            .with_store(|s| s.library(1, &symmedia_domain::permissions::Libraries::All))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        // Scans, names the files of B and returns those the rule would take.
+        let due = async || -> Vec<String> {
+            crate::library::scan(&state, &library, state.ffprobe().to_path_buf())
+                .await
+                .unwrap();
+            state
+                .with_store(|s| {
+                    s.conn()
+                        .execute(
+                            "UPDATE media_file SET title_id = 2, match_state = 'matched' WHERE rel_path LIKE 'B%'",
+                            [],
+                        )
+                        .unwrap();
+                    let rule = s.retention_rule(1).unwrap().unwrap();
+                    let path = |p: &plan::Pick| {
+                        s.conn()
+                            .query_row(
+                                "SELECT rel_path FROM media_file WHERE id = ?1",
+                                [p.file_id],
+                                |r| r.get(0),
+                            )
+                            .unwrap()
+                    };
+                    let plan = s.retention_plan(&rule).unwrap();
+                    plan.selected.iter().map(path).collect()
+                })
+                .unwrap()
+        };
+        let old = "B (2002)/B (2002).mkv";
+        let better = "B (2002)/B (2002) 4K.mkv";
+        // There at the first scan: it was seen in Plex before this server knew the folder.
+        assert_eq!(due().await, [old]);
+        // A better version under the same name is a new copy as well.
+        std::fs::write(root.join(old), b"a better version").unwrap();
+        assert!(due().await.is_empty());
+        state
+            .with_store(|s| s.conn().execute("UPDATE media_file SET added_at = 0", []))
+            .unwrap()
+            .unwrap();
+        assert_eq!(due().await, [old]);
+        std::fs::write(root.join(better), b"4k").unwrap();
+        assert_eq!(due().await, [old]);
+        state
+            .with_store(|s| {
+                assert_eq!(run_rule(s, 1, None, "test").unwrap()["trashed"], 1);
+                let item = &s.trash_items(Some("trashed")).unwrap()[0];
+                restore(s, item.journal_id).unwrap();
+            })
+            .unwrap();
+        assert!(due().await.is_empty());
+        // Seen again since they came: both go.
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(&format!(
+                    "UPDATE media_file SET added_at = added_at - 5 * 86400;
+                     UPDATE foreign_watched SET watched_at = {};",
+                    auth::now() - 2 * 86_400
+                ))
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(due().await, [better, old]);
     }
 
     #[test]

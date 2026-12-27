@@ -557,8 +557,8 @@ fn prepare(state: &AppState, download_id: i64, wanted_id: i64) -> Result<Option<
             }
             s.conn().execute(
                 "INSERT INTO media_file (library_id, rel_path, size, mtime, container, duration, streams,
-                     scanned_at, stream_download_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?4, ?8)",
+                     scanned_at, added_at, stream_download_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?4, ?4, ?8)",
                 params![
                     library_id,
                     rel,

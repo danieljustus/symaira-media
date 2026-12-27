@@ -319,7 +319,8 @@ impl Store {
                 serde_json::to_string(&probe.streams)?,
                 None::<String>,
                 auth::now(),
-                None::<String>
+                None::<String>,
+                auth::now()
             ],
             |r| r.get(0),
         )?)
@@ -381,6 +382,13 @@ impl Store {
                 params![library_id, from, to],
             )?;
         }
+        // What the first scan finds was there before, also when somebody saw it elsewhere.
+        let first: bool = tx.query_row(
+            "SELECT last_scan_at IS NULL FROM library WHERE id = ?1",
+            [library_id],
+            |r| r.get(0),
+        )?;
+        let added = if first { 0 } else { now };
         for item in results {
             let (container, duration, streams, error) = match &item.probe {
                 Ok(p) => (
@@ -403,7 +411,8 @@ impl Store {
                     streams,
                     error,
                     now,
-                    item.book
+                    item.book,
+                    added
                 ],
             )?;
         }
@@ -422,9 +431,10 @@ impl Store {
     }
 }
 
-const UPSERT_FILE: &str = "INSERT INTO media_file (library_id, rel_path, size, mtime, container, duration, streams, probe_error, scanned_at, book)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+const UPSERT_FILE: &str = "INSERT INTO media_file (library_id, rel_path, size, mtime, container, duration, streams, probe_error, scanned_at, book, added_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
      ON CONFLICT (library_id, rel_path) DO UPDATE SET
+        added_at = iif(size = excluded.size AND mtime = excluded.mtime, added_at, excluded.added_at),
         size = excluded.size, mtime = excluded.mtime, container = excluded.container,
         duration = excluded.duration, streams = excluded.streams,
         probe_error = excluded.probe_error, scanned_at = excluded.scanned_at, book = excluded.book,
