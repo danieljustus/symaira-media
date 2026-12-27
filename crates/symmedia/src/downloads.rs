@@ -1391,7 +1391,12 @@ pub(crate) fn hand_over(
         .with_store(|s| s.client_secret(client.id))
         .map_err(|e| e.message().to_owned())?
         .map_err(|e| e.to_string())?;
-    let added = client_add(state, &client, &secret, &name, &payload);
+    let added = match &payload {
+        Payload::Nzb(nzb) if watch_now => {
+            crate::usenet_engine::add_watched(state, &client, &name, nzb)
+        }
+        payload => client_add(state, &client, &secret, &name, payload),
+    };
     let _ =
         state.with_store(|s| s.client_outcome(client.id, added.as_ref().err().map(String::as_str)));
     let client_ref = added.map_err(|e| format!("{}: {e}", client.name))?;
@@ -1420,8 +1425,9 @@ pub(crate) fn hand_over(
         .ok_or("the client transfer is already in use by another download")?;
     let _ = symaira_core_log::default_logger()
         .info(format!("download {id}: {name} handed to {}", client.name));
+    // Prepared now rather than at the next poll.
     if watch_now && let Some(w) = wanted_id {
-        crate::watch_now::started(state, id, &client_ref, w);
+        crate::usenet_stream::start(state, id, w);
     }
     crate::status::emit(
         state,

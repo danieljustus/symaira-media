@@ -232,16 +232,6 @@ pub fn open_for_title(state: &AppState, title_id: i64) -> Option<i64> {
         .flatten()
 }
 
-/// After the hand-over of a watch-now wish: fetch only what is watched and prepare it now
-/// rather than at the next download poll.
-pub fn started(state: &AppState, download_id: i64, client_ref: &str, wanted_id: i64) {
-    if let Err(e) = crate::usenet_engine::set_on_demand(state, client_ref, true) {
-        let _ = symaira_core_log::default_logger()
-            .info(format!("download {download_id}: watch now: {e}"));
-    }
-    crate::usenet_stream::start(state, download_id, wanted_id);
-}
-
 #[derive(Deserialize)]
 pub(crate) struct WatchNow {
     /// Named like a wish (`POST /api/v1/wanted`); without it, `tvmaze_id` says a series.

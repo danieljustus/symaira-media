@@ -34,7 +34,7 @@ use crate::probe::ProbeError;
 use crate::rar_layout::{self, Cipher, Keys, Member, Piece};
 use crate::server::AppState;
 use crate::store::StoreError;
-use crate::usenet_engine::{self, Span};
+use crate::usenet_engine::{self, MAIN_SHARE, Span};
 
 /// How long one read waits for its articles before it gives up.
 const READ_WAIT: Duration = Duration::from_secs(90);
@@ -44,8 +44,6 @@ const HEADS_WAIT: Duration = Duration::from_secs(15 * 60);
 const MAX_HEAD: usize = 8 << 10;
 /// Read size while serving.
 const BLOCK: usize = 256 << 10;
-/// A file at least this share of the release counts as the film, not a sample.
-const MAIN_SHARE: f64 = 0.5;
 
 /// Why a download cannot play before its import.
 pub(crate) struct Unplayable {
@@ -399,16 +397,15 @@ fn plain(job: i64, dir: &Path, file: usize, name: &str, len: u64) -> Source {
     Source::new(job, dir.to_owned(), volumes, name.to_owned(), vec![piece])
 }
 
-/// The files whose heads tell where the film lies in a RAR set whose names number its volumes;
-/// `None`: the heads of all files are needed.
+/// The files whose heads tell what and where the film is, when names and sizes say which files
+/// hold it; `None`: the heads of all files are needed.
 fn telling(state: &AppState, job: i64) -> Option<Vec<usize>> {
-    let volumes = usenet_engine::volumes(state, job);
-    let few = rar_layout::telling(volumes.len());
-    (few.len() < volumes.len()).then(|| few.into_iter().map(|i| volumes[i]).collect())
+    let film = usenet_engine::film(state, job);
+    (film > 0).then(|| rar_layout::telling(film))
 }
 
-/// The film of a RAR set from the [`telling`] heads, so that the start does not wait for those
-/// of hundreds of volumes; `None` when they do not tell.
+/// The film from the [`telling`] heads, so that the start does not wait for those of hundreds
+/// of volumes, samples and extras; `None` when they do not tell.
 fn build_early(state: &AppState, job: i64) -> Result<Option<Source>, String> {
     let Some(few) = telling(state, job) else {
         return Ok(None);
@@ -426,16 +423,38 @@ fn build_early(state: &AppState, job: i64) -> Result<Option<Source>, String> {
         let head = plain(job, &dir, i, name, len).first(state, len);
         heads.push(head.map_err(|e| format!("{name}: {e}"))?);
     }
-    let volumes: Vec<(usize, String)> = usenet_engine::volumes(state, job)
-        .into_iter()
+    let film = usenet_engine::film(state, job);
+    let volumes: Vec<(usize, String)> = (0..film)
         .filter_map(|i| Some((i, files[i].name.clone()?)))
         .collect();
+    if film == 1 && !rar_layout::is_rar(&heads[0]) {
+        let size = files[0].size.unwrap_or_default();
+        return Ok(plain_film(job, &dir, (0, &volumes[0].1, size), &heads[0]));
+    }
     let keys = Keys::new(&usenet_engine::passwords(state, job));
     let heads: Vec<&[u8]> = heads.iter().map(Vec::as_slice).collect();
     let Some(member) = rar_layout::expect(volumes.len(), &heads, &keys)? else {
         return Ok(None);
     };
     member_film(state, job, dir, volumes, member, Some(keys)).map(Some)
+}
+
+/// One file (its place, name and size) as the film: a Matroska or MP4 file by its name, or by
+/// its first bytes when the name says nothing.
+fn plain_film(
+    job: i64,
+    dir: &Path,
+    (file, name, size): (usize, &str, u64),
+    head: &[u8],
+) -> Option<Source> {
+    let named = Container::by_name(name);
+    let container = named.unwrap_or_else(|| Container::by_content(head))?;
+    let mut source = plain(job, dir, file, name, size);
+    source.container = container;
+    if named.is_none() {
+        source.name = format!("{name}.{}", container.extension());
+    }
+    Some(source)
 }
 
 /// The film of a running job: a plain Matroska or MP4 file, or the stored member of its RAR
@@ -471,7 +490,7 @@ fn build(state: &AppState, job: i64) -> Result<Source, String> {
     }
     // The head of every file, read through a one-piece source each.
     let mut volumes = Vec::new();
-    let mut unnamed: Option<(u64, usize, &str, Container)> = None;
+    let mut unnamed: Option<(u64, Source)> = None;
     for (i, name, size) in &ready {
         let len = (*size).min(rar_layout::HEAD as u64);
         let head = plain(job, &dir, *i, name, len).first(state, len);
@@ -480,22 +499,15 @@ fn build(state: &AppState, job: i64) -> Result<Source, String> {
             volumes.push((*i, name.clone(), head));
         } else if Container::by_name(name).is_none()
             && main(*size)
-            && unnamed.is_none_or(|(s, ..)| s < *size)
-            && let Some(container) = Container::by_content(&head)
+            && unnamed.as_ref().is_none_or(|(s, _)| s < size)
+            && let Some(film) = plain_film(job, &dir, (*i, name, *size), &head)
         {
-            unnamed = Some((*size, *i, name, container));
+            unnamed = Some((*size, film));
         }
     }
-    if volumes.is_empty()
-        && let Some((size, i, name, container)) = unnamed
-    {
-        let mut source = plain(job, &dir, i, name, size);
-        source.name = format!("{name}.{}", container.extension());
-        source.container = container;
-        return Ok(source);
-    }
     if volumes.is_empty() {
-        return Err("neither a Matroska or MP4 file nor a RAR set".into());
+        let film = unnamed.map(|(_, film)| film);
+        return film.ok_or_else(|| "neither a Matroska or MP4 file nor a RAR set".into());
     }
     let keys = Keys::new(&usenet_engine::passwords(state, job));
     // RAR5 numbers its volumes; RAR4 sets go by name (an obfuscated RAR4 set fails the layout).
@@ -1721,7 +1733,8 @@ mod tests {
                     crate::nntp::testing::wait(Duration::from_secs(1));
                 }
                 let start = Instant::now();
-                let job = crate::usenet_engine::add(&state, &client, &name, &nzb).unwrap();
+                let job =
+                    crate::usenet_engine::add_watched(&state, &client, &name, &nzb).unwrap();
                 state
                     .with_store(|s| {
                         s.conn().execute(
@@ -1732,7 +1745,7 @@ mod tests {
                     })
                     .unwrap()
                     .unwrap();
-                crate::watch_now::started(&state, 1, &job, 1);
+                super::start(&state, 1, 1);
                 loop {
                     let ready: i64 = state
                         .with_store(|s| {

@@ -23,14 +23,33 @@ pub struct File {
 
 impl File {
     /// The file name: the quoted part of the subject (`[1/9] - "a.rar" yEnc (1/14)`), else the
-    /// subject without the trailing `yEnc (x/y)`.
+    /// subject without the trailing `yEnc (x/y)` or `(x/y)`.
     pub fn name(&self) -> String {
         if let Some(quoted) = self.quoted_name() {
             return quoted.to_owned();
         }
         let s = self.subject.as_str();
-        let s = s.find(" yEnc").map_or(s, |at| &s[..at]);
-        s.trim().to_owned()
+        let s = s.find(" yEnc").map_or(s, |at| &s[..at]).trim();
+        let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+        let counter = |c: &str| {
+            c.split_once('/')
+                .is_some_and(|(x, y)| number(x) && number(y))
+        };
+        let bare = s.strip_suffix(')').and_then(|s| s.rsplit_once('('));
+        let name = bare.filter(|(_, c)| counter(c)).map_or(s, |(name, _)| name);
+        name.trim().to_owned()
+    }
+
+    /// The file name when the subject tells it for sure: quoted, or nothing else is in it.
+    pub fn told_name(&self) -> Option<String> {
+        let name = self.name();
+        let extension = |n: &str| {
+            n.rsplit_once('.').is_some_and(|(_, e)| {
+                (2..=4).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric())
+            })
+        };
+        let alone = !name.contains(char::is_whitespace) && extension(&name);
+        (alone || self.quoted_name().is_some()).then_some(name)
     }
 
     /// The last quoted part of the subject: posters that quote the release first name the
@@ -292,6 +311,41 @@ mod tests {
         assert_eq!(file(r#""a.rar" - "" yEnc"#).name(), "a.rar");
         assert_eq!(file(r#"x "a.rar" "unclosed yEnc"#).name(), "a.rar");
         assert_eq!(file("plain.mkv yEnc (1/2)").quoted_name(), None);
+    }
+
+    /// Without quotes a counter at the end hid the extension: the server fetched all repair
+    /// volumes of such posts and took them for data.
+    #[test]
+    fn a_name_without_quotes_ends_before_its_counter() {
+        let file = |subject: &str| File {
+            subject: subject.into(),
+            groups: Vec::new(),
+            segments: Vec::new(),
+        };
+        let told = |subject: &str| file(subject).told_name();
+        assert_eq!(
+            told("film.2010-hd.mkv (1/0)").as_deref(),
+            Some("film.2010-hd.mkv")
+        );
+        assert_eq!(told("film.mkv yEnc (1/550)").as_deref(), Some("film.mkv"));
+        assert_eq!(
+            told(r#""My film.mkv" (1/9)"#).as_deref(),
+            Some("My film.mkv")
+        );
+        assert!(file("film.mkv.vol003+004.par2 (1/0)").is_repair_volume());
+        assert!(file("film.mkv.par2 (1/0)").is_par2());
+        // Nothing sure: the yEnc header says it.
+        for unsure in [
+            "a1b2c3 (1/7)",
+            "[1/9] My film.mkv (1/7)",
+            "Film (2010)",
+            "(1/2)",
+            "",
+        ] {
+            assert_eq!(told(unsure), None, "{unsure}");
+        }
+        assert_eq!(file("Film (2010)").name(), "Film (2010)");
+        assert_eq!(file("Film (1/a)").name(), "Film (1/a)");
     }
 
     #[test]
