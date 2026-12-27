@@ -18,7 +18,7 @@ final class ArtworkCache {
     private let images = NSCache<NSString, CGImageBox>()
     /// Paths the server answered without an image; asked again after the next start.
     private var missing: Set<String> = []
-    private var running: [String: Task<CGImage?, Never>] = [:]
+    private var running: [String: Task<CGImage?, any Error>] = [:]
 
     private init() {
         images.countLimit = 400
@@ -51,26 +51,35 @@ final class ArtworkCache {
         images.object(forKey: Self.key(path, maxPixels) as NSString)?.image
     }
 
-    /// The decoded image, at most `maxPixels` on its long side; nil without one.
+    /// The decoded image, at most `maxPixels` on its long side; nil without one, or when the
+    /// server did not send it this time.
     func image(_ path: String, maxPixels: Int, service: MediaService) async -> CGImage? {
         if let hit = cached(path, maxPixels: maxPixels) { return hit }
         if missing.contains(path) { return nil }
         let key = Self.key(path, maxPixels)
-        if let task = running[key] { return await task.value }
+        if let task = running[key] { return try? await task.value }
         let request = Self.sized(path, maxPixels: maxPixels)
-        let task = Task<CGImage?, Never> {
-            guard let data = try? await service.artwork(path: request) else { return nil }
+        let task = Task<CGImage?, any Error> {
+            let data = try await service.artwork(path: request)
             return await Task.detached(priority: .userInitiated) { Self.decode(data, maxPixels: maxPixels) }.value
         }
         running[key] = task
-        let image = await task.value
-        running[key] = nil
-        if let image {
+        defer { running[key] = nil }
+        do {
+            guard let image = try await task.value else {
+                missing.insert(path)
+                return nil
+            }
             images.setObject(CGImageBox(image), forKey: key as NSString, cost: image.bytesPerRow * image.height)
-        } else if !Task.isCancelled {
-            missing.insert(path)
+            return image
+        } catch {
+            // Only "there is none" stays true; a server that was away or busy has it next time.
+            switch error as? APIError {
+            case .server(status: 404, _, _), .invalidURL: missing.insert(path)
+            default: break
+            }
+            return nil
         }
-        return image
     }
 
     /// Downsampled while decoding: a 4K backdrop never sits in memory at full size.
@@ -132,7 +141,13 @@ struct ArtworkView<Placeholder: View>: View {
                 }
             }
             .clipped()
-            .task(id: path) { await load() }
+            // A cover that did not come is asked for again when the pages reload.
+            .task(id: Request(path: path, reload: shown == nil ? model.reloadToken : nil)) { await load() }
+    }
+
+    private struct Request: Equatable {
+        var path: String?
+        var reload: Int?
     }
 
     private func load() async {

@@ -1,4 +1,5 @@
 import SwiftUI
+import SymmediaKit
 import Testing
 @testable import MediaApp
 
@@ -27,6 +28,23 @@ struct ArtworkTests {
         // The rounding shows up after a few renderings only.
         let plain = try pixels(nil)
         for _ in 0..<10 { #expect(try !differ(plain, pixels(nil))) }
+    }
+
+    /// A cover the server did not send is asked for again; only "there is none" is remembered.
+    @MainActor @Test func aCoverThatFailedOnceComesBack() async throws {
+        let pixel = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+        let service = FakeService(rights: [])
+        func ask(_ path: String) async -> Bool {
+            await ArtworkCache.shared.image(path, maxPixels: 960, service: service) != nil
+        }
+        let away = "/api/v1/titles/1/artwork/poster?v=\(UUID().uuidString)"
+        service.pictures = [.failure(.transport("down")), .success(pixel)]
+        #expect(await !ask(away))
+        #expect(await ask(away))
+        let none = "/api/v1/titles/2/artwork/poster?v=\(UUID().uuidString)"
+        #expect(await !ask(none))
+        #expect(await !ask(none))
+        #expect(service.calls.count == 3, "asked once for the one that does not exist")
     }
 
     @Test func everyKindAsksForAServerStep() {

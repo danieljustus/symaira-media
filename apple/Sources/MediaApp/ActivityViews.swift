@@ -20,6 +20,7 @@ struct ActivityPage: View {
         SymairaPage(title: L("Activity"), subtitle: wishes ? L("Your requests, what you watched, read and heard.") : L("What you watched, read and heard."),
                     scrolls: PageWidth.scrolls, maxWidth: PageWidth.standard) {
             VStack(alignment: .leading, spacing: SymairaSpacing.xLarge) {
+                AwayNotice()
                 #if os(iOS)
                 if !model.isDemo { downloadsRow }
                 #endif
@@ -144,7 +145,7 @@ struct ActivityPage: View {
             requests = .loaded(list.sorted { $0.createdAt > $1.createdAt })
         } catch {
             guard !(error is CancellationError) else { return }
-            requests = .failed(model.message(for: error))
+            requests = model.afterFailure(requests, error)
         }
         // Older servers have no activity route: the page then shows the requests only.
         activity = try? await model.call { try await $0.activity() }

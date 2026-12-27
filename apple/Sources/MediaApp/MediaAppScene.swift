@@ -530,7 +530,8 @@ struct PlayerWindow: View {
                 return
             }
             title = model.isDemo ? "\(detail.title.name) · \(L("Demo"))" : detail.title.name
-            watchedBefore = detail.progress(for: file)?.watched ?? false
+            // Also when it runs again: `watched` says only that nothing of it is left to see.
+            watchedBefore = detail.progress(for: file)?.watched == true || detail.watchedSources?.contains(HistorySource.local) == true
             let session = PlaybackSession(
                 service: service, file: file, preferredLanguages: model.preferredLanguages,
                 capabilities: .current, profileIds: initialIds, watchSessionId: request.watchSessionId

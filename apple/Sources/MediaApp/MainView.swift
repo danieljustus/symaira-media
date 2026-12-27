@@ -87,15 +87,18 @@ struct Workspace: View {
                     if model.importing != nil {
                         BookImportBanner().padding([.horizontal, .top], SymairaSpacing.xLarge)
                     }
-                    if let title = model.openTitle {
-                        TitlePage(titleId: title).id(title)
-                    } else if model.searching {
-                        MediaSearchPage(shelf: model.destination.shelf).id(model.destination)
-                    } else if model.destination == .home, model.showingWatchlist {
-                        WatchlistPage()
-                    } else {
-                        page
+                    Group {
+                        if let title = model.openTitle {
+                            TitlePage(titleId: title).id(title)
+                        } else if model.searching {
+                            MediaSearchPage(shelf: model.destination.shelf).id(model.destination)
+                        } else if model.destination == .home, model.showingWatchlist {
+                            WatchlistPage()
+                        } else {
+                            page
+                        }
                     }
+                    .id(model.profileRevision)
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if model.audiobook.item != nil {
@@ -240,17 +243,20 @@ struct Workspace: View {
                             if model.importing != nil {
                                 BookImportBanner().padding([.horizontal, .top], SymairaSpacing.large)
                             }
-                            if let title = model.openTitle, model.destination == destination {
-                                TitlePage(titleId: title).id(title)
-                            } else if model.destination == destination, model.searching {
-                                MediaSearchPage(shelf: destination.shelf).id(destination)
-                            } else if destination == .home, model.destination == .home, model.showingWatchlist {
-                                WatchlistPage()
-                            } else if destination == .activity, model.destination == .activity, model.showingDownloads {
-                                DownloadsPage()
-                            } else {
-                                page(destination)
+                            Group {
+                                if let title = model.openTitle, model.destination == destination {
+                                    TitlePage(titleId: title).id(title)
+                                } else if model.destination == destination, model.searching {
+                                    MediaSearchPage(shelf: destination.shelf).id(destination)
+                                } else if destination == .home, model.destination == .home, model.showingWatchlist {
+                                    WatchlistPage()
+                                } else if destination == .activity, model.destination == .activity, model.showingDownloads {
+                                    DownloadsPage()
+                                } else {
+                                    page(destination)
+                                }
                             }
+                            .id(model.profileRevision)
                         }
                         // Pull down to sync with the server; reaches every scroll view of the tab.
                         .refreshable { await model.refresh() }
@@ -432,6 +438,7 @@ struct HomePage: View {
                 .topoProtected()
             }
             .focusSection()
+            if case .loaded = state { AwayNotice().topoProtected() }
             ServerAttentionNotice()
                 .topoProtected()
             OpenRequestsNotice()
@@ -511,7 +518,7 @@ struct HomePage: View {
         await loadContinue()
         async let listed = model.call { try await $0.watchlist() }
         async let all = model.call { try await $0.titles(query: nil, kind: nil) }
-        watchlist = (try? await listed) ?? []
+        if let listed = try? await listed { watchlist = listed }
         if let all = try? await all {
             titles = all
             titlesLoaded = true
@@ -536,7 +543,7 @@ struct HomePage: View {
             // On a later change (audiobook progress); the first load publishes once all rows are in.
             if titlesLoaded { publishTopShelf() }
         } catch {
-            state = .failed(model.message(for: error))
+            state = model.afterFailure(state, error)
         }
     }
     #else
@@ -732,6 +739,7 @@ struct TitlePage: View {
                     .focusSection()
                 SymairaPageState(state: state, loading: L("Loading the title…"), retry: { Task { await load() } }) { detail in
                     VStack(alignment: .leading, spacing: SymairaSpacing.xLarge) {
+                        AwayNotice()
                         content(detail)
                         TitleFactsSections(detail: detail, mainFile: mainFile ?? detail.files.first)
                     }
@@ -758,6 +766,7 @@ struct TitlePage: View {
                     VStack(alignment: .leading, spacing: SymairaSpacing.large) {
                         SymairaPageState(state: state, loading: L("Loading the title…"), retry: { Task { await load() } }) { detail in
                             VStack(alignment: .leading, spacing: SymairaSpacing.xLarge) {
+                                AwayNotice()
                                 header(detail)
                                 content(detail)
                                 TitleFactsSections(detail: detail, mainFile: mainFile ?? detail.files.first)
@@ -1036,7 +1045,7 @@ struct TitlePage: View {
         do {
             state = .loaded(try await model.call { [titleId] in try await $0.title(id: titleId) })
         } catch {
-            state = .failed(model.message(for: error))
+            state = model.afterFailure(state, error)
         }
     }
 }

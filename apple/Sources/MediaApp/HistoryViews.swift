@@ -12,24 +12,28 @@ struct MarksRow: View {
     let watchable: Bool
     /// Halves where the server takes them (TestFlight feedback AGhj9WxFsw0i-28WPFZnaWA).
     let step: Double
+    /// What the server says, at first and whenever the page loads again.
+    private let loaded: Marks
     @Environment(AppModel.self) private var model
-    @State private var stars: Double?
-    @State private var listed: Bool
-    @State private var elsewhere: Bool
-    /// When the profile last saw it and where; nil when unseen or from an older server.
-    @State private var seenAt: Int?
-    @State private var sources: [String]
+    @State private var marks: Marks
     @State private var failure: String?
+
+    private struct Marks: Equatable {
+        var stars: Double?
+        var listed: Bool
+        var elsewhere: Bool
+        /// When the profile last saw it and where; nil when unseen or from an older server.
+        var seenAt: Int?
+        var sources: [String]
+    }
 
     init(detail: TitleDetail) {
         titleId = detail.title.id
         watchable = detail.title.kind != .book
         step = detail.starStep == 0.5 ? 0.5 : 1
-        _stars = State(initialValue: detail.myRating)
-        _listed = State(initialValue: detail.onWatchlist ?? false)
-        _elsewhere = State(initialValue: detail.seenElsewhere ?? false)
-        _seenAt = State(initialValue: detail.lastWatchedAt)
-        _sources = State(initialValue: detail.watchedSources ?? [])
+        loaded = Marks(stars: detail.myRating, listed: detail.onWatchlist ?? false, elsewhere: detail.seenElsewhere ?? false,
+                       seenAt: detail.lastWatchedAt, sources: detail.watchedSources ?? [])
+        _marks = State(initialValue: loaded)
     }
 
     var body: some View {
@@ -57,55 +61,56 @@ struct MarksRow: View {
             }
             if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
         }
+        .onChange(of: loaded) { _, now in marks = now }
     }
 
     private var starRow: some View {
-        StarRating(value: stars, step: step) { next in Task { await rate(next) } }
+        StarRating(value: marks.stars, step: step) { next in Task { await rate(next) } }
     }
 
     private var listButton: some View {
         Button { Task { await toggleList() } } label: {
-            Label { Text(listed ? L("On the Watchlist") : L("Add to Watchlist")) } icon: { Image(symairaIcon: .bookmark) }
+            Label { Text(marks.listed ? L("On the Watchlist") : L("Add to Watchlist")) } icon: { Image(symairaIcon: .bookmark) }
         }
         .quietButtonStyle()
-        .accessibilityAddTraits(listed ? .isSelected : [])
+        .accessibilityAddTraits(marks.listed ? .isSelected : [])
     }
 
     /// For services without a fetchable history (Disney+, cinema): counts as seen (R16). Once the
     /// profile saw the title here or at a provider, the date takes the button's place (TestFlight
     /// feedback AO_exM8RmSwZXl3K7kuTlt0); a hand-made mark keeps its button to undo it.
     @ViewBuilder private var elsewhereButton: some View {
-        if watchable, let seenAt, sources.contains(where: { $0 != HistorySource.manual }) {
-            SymairaStatusLabel(Format.seenLine(at: seenAt, sources: sources), tone: .positive)
+        if watchable, let seenAt = marks.seenAt, marks.sources.contains(where: { $0 != HistorySource.manual }) {
+            SymairaStatusLabel(Format.seenLine(at: seenAt, sources: marks.sources), tone: .positive)
         } else if watchable {
             Button { Task { await toggleElsewhere() } } label: {
                 Label {
-                    Text(elsewhere ? seenAt.map { String(format: L("Seen Elsewhere on %@"), Format.dateTime($0)) } ?? L("Seen Elsewhere")
+                    Text(marks.elsewhere ? marks.seenAt.map { String(format: L("Seen Elsewhere on %@"), Format.dateTime($0)) } ?? L("Seen Elsewhere")
                                    : L("Mark as Seen Elsewhere"))
                 } icon: { Image(symairaIcon: .confirm) }
             }
             .quietButtonStyle()
-            .accessibilityAddTraits(elsewhere ? .isSelected : [])
+            .accessibilityAddTraits(marks.elsewhere ? .isSelected : [])
             .accessibilityHint(L("For services without a fetchable history, such as Disney+ or the cinema."))
             .help(L("For services without a fetchable history, such as Disney+ or the cinema."))
         }
     }
 
     private func toggleElsewhere() async {
-        let next = !elsewhere
+        let next = !marks.elsewhere
         do {
             if next {
                 _ = try await model.call { [titleId] in try await $0.markSeen(titleId: titleId, kind: nil, wikidataId: nil, tvmazeId: nil) }
             } else {
                 try await model.call { [titleId] in try await $0.unmarkSeen(titleId: titleId) }
             }
-            elsewhere = next
+            marks.elsewhere = next
             if next {
-                if seenAt == nil { seenAt = Int(Date().timeIntervalSince1970) }
-                sources.append(HistorySource.manual)
+                if marks.seenAt == nil { marks.seenAt = Int(Date().timeIntervalSince1970) }
+                marks.sources.append(HistorySource.manual)
             } else {
-                sources.removeAll { $0 == HistorySource.manual }
-                if sources.isEmpty { seenAt = nil }
+                marks.sources.removeAll { $0 == HistorySource.manual }
+                if marks.sources.isEmpty { marks.seenAt = nil }
             }
         } catch {
             failure = model.message(for: error)
@@ -115,17 +120,17 @@ struct MarksRow: View {
     private func rate(_ next: Double?) async {
         do {
             try await model.call { [titleId] in try await $0.setStars(titleId: titleId, stars: next) }
-            stars = next
+            marks.stars = next
         } catch {
             failure = model.message(for: error)
         }
     }
 
     private func toggleList() async {
-        let next = !listed
+        let next = !marks.listed
         do {
             try await model.call { [titleId] in try await $0.setWatchlist(titleId: titleId, listed: next) }
-            listed = next
+            marks.listed = next
         } catch {
             failure = model.message(for: error)
         }
@@ -362,8 +367,10 @@ struct RatingSheet: View {
 struct WatchlistView: View {
     @Environment(AppModel.self) private var model
     @State private var state: SymairaPageLoadState<[WatchlistItem]> = .idle
+    @State private var failure: String?
 
     var body: some View {
+        if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
         SymairaPageState(state: state, loading: L("Loading the watchlist…"), retry: { Task { await load() } }) { items in
             if items.isEmpty {
                 SymairaPageEmpty(icon: .bookmark, title: L("The Watchlist Is Empty"), message: L("Put a title on the watchlist from its page."))
@@ -391,13 +398,18 @@ struct WatchlistView: View {
         do {
             state = .loaded(try await model.call { try await $0.watchlist() })
         } catch {
-            state = .failed(model.message(for: error))
+            state = model.afterFailure(state, error)
         }
     }
 
     private func remove(_ item: WatchlistItem) async {
-        try? await model.call { try await $0.setWatchlist(titleId: item.titleId, listed: false) }
-        await load()
+        do {
+            try await model.call { try await $0.setWatchlist(titleId: item.titleId, listed: false) }
+            failure = nil
+            await load()
+        } catch {
+            failure = model.message(for: error)
+        }
     }
 }
 
@@ -471,7 +483,7 @@ struct HistoryView: View {
             state = .loaded(try await model.call { try await $0.history() })
             open = (try? await model.call { try await $0.openHistory() }) ?? []
         } catch {
-            state = .failed(model.message(for: error))
+            state = model.afterFailure(state, error)
         }
     }
 
@@ -766,7 +778,7 @@ struct TonightSection: View {
             let ids = selection.sorted()
             state = .loaded(try await model.call { try await $0.tonight(profileIds: ids, kind: nil) })
         } catch {
-            state = .failed(model.message(for: error))
+            state = model.afterFailure(state, error)
         }
     }
 }

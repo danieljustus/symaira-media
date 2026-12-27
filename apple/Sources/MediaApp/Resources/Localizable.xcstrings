@@ -6081,6 +6081,16 @@
         }
       }
     },
+    "The server is not answering. This is what was loaded last; the app keeps trying.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server ist gerade nicht erreichbar. Du siehst den letzten Stand; die App versucht es weiter."
+          }
+        }
+      }
+    },
     "The server needs a look (%@). Details and keys are in the web under Services.": {
       "localizations": {
         "de": {

@@ -420,6 +420,9 @@ public final class AppModel {
     public private(set) var shelfLink: TopShelfLink?
     /// Bumped by ⌘R; pages reload when it changes.
     public private(set) var reloadToken = 0
+    /// Another profile or account uses the app. Part of the identity of every page, so nothing
+    /// the last one found, marked or was in the middle of stays on screen for the next.
+    public private(set) var profileRevision = 0
 
     public private(set) var service: MediaService?
     /// Extra settings section of the self-build app (ADR 0007); the App Store app sets nothing.
@@ -757,6 +760,7 @@ public final class AppModel {
         addressRevision += 1
         service = makeService(stored)
         // Another account on the same device starts from its own state (D109).
+        profileRevision += 1
         me = nil
         profiles = nil
         serviceProblems = []
@@ -922,10 +926,37 @@ public final class AppModel {
                 notice = L("This device was signed out on the server. Connect again to keep watching.")
             } else if error.isUnreachable {
                 reachable = false
+                waitForServer()
             } else {
                 reachable = true
             }
             throw error
+        }
+    }
+
+    /// The first pause before the app asks whether the server is back; tests shorten it.
+    @ObservationIgnored var retryPause: Duration = .seconds(5)
+    @ObservationIgnored private var waiting: Task<Void, Never>?
+    @ObservationIgnored private var lastReturn: ContinuousClock.Instant?
+
+    /// Asks now and then until the server answers again, then loads the pages: whoever looks at
+    /// them has to do nothing. One request that fails time and again while the others get through
+    /// reloads them once a minute at most.
+    private func waitForServer() {
+        guard waiting == nil, !isDemo else { return }
+        let longest = Duration.seconds(60)
+        var pause = lastReturn.map { $0.duration(to: .now) < longest } == true ? longest : retryPause
+        waiting = Task { [weak self] in
+            while (try? await Task.sleep(for: pause)) != nil, let self, phase == .connected {
+                if !reachable { _ = try? await call { try await $0.me() } }
+                if reachable {
+                    lastReturn = .now
+                    reload()
+                    break
+                }
+                pause = min(pause * 2, longest)
+            }
+            self?.waiting = nil
         }
     }
 
@@ -935,6 +966,7 @@ public final class AppModel {
         }
         watchingWith = []
         watchingWithOthers = []
+        profileRevision += 1
         reloadToken += 1
         await refreshAccount()
     }

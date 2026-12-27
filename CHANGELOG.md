@@ -41,6 +41,12 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   server reads such a film once from beginning to end; that went on for nobody when the player gave
   up, and every new try began again. Now it ends, is kept, and serves whoever asks meanwhile; the
   disk reads one such film at a time.
+- When the server stops answering, the pages of the apps keep what they had and say so, and load
+  again by themselves once it is back. "Continue" and the watchlist used to look empty, and a cover
+  that failed once stayed away until the app started again.
+- Switching the profile leaves nothing of the last one on screen: marks on a title page, search
+  results and lists start over. A title page also shows at once what was marked from a long press
+  or after the film, and taking a title off the watchlist says when it did not work.
 
 ## [0.12.0] - 2026-12-26
 

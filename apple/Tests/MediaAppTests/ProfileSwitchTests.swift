@@ -51,6 +51,21 @@ struct ProfileSwitchTests {
         #expect(service.filed == ["3: 5.0"])
     }
 
+    /// Pages take the revision as part of their identity: what one profile marked, searched or
+    /// scrolled to is not there for the next. A wrong PIN and an ordinary reload leave them alone.
+    @Test func pagesStartOverForTheNextProfile() async throws {
+        let service = FakeService(rights: ["play"])
+        let model = await connected(service)
+        let before = model.profileRevision
+        service.failure = .server(status: 403, code: "forbidden", message: "")
+        await #expect(throws: APIError.self) { try await model.switchProfile(nora, pin: "0000", password: nil) }
+        service.failure = nil
+        await model.refresh()
+        #expect(model.profileRevision == before)
+        try await model.switchProfile(nora, pin: nil, password: nil)
+        #expect(model.profileRevision == before + 1)
+    }
+
     /// The Mac keeps player and reader windows open next to the settings.
     @Test func windowsSaveBeforeTheSwitchAndCloseAfterIt() async throws {
         let service = FakeService(rights: ["play"])

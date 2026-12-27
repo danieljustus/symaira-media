@@ -87,6 +87,7 @@ struct TVTabContent: View {
                         .onExitCommand { model.showingWatchlist = false }
                 }
             }
+            .id(model.profileRevision)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(SymairaTokens.canvas.ignoresSafeArea())

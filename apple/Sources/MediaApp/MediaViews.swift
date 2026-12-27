@@ -94,6 +94,7 @@ struct MediaPage: View {
 
     @ViewBuilder private var content: some View {
         if case let .loaded(page) = state {
+            AwayNotice()
             MediaFilterBar(
                 genres: page.genres,
                 audienceInfo: page.audience,
@@ -244,7 +245,7 @@ struct MediaPage: View {
         if case .loaded = state {} else { state = .loading }
         await loadContinue()
         if model.canRequest(shelf: shelf) || model.canRequest || model.canRequestBooks {
-            requests = (try? await model.call { try await $0.requests() }) ?? []
+            if let found = try? await model.call({ try await $0.requests() }) { requests = found }
         } else {
             requests = []
         }
@@ -259,16 +260,16 @@ struct MediaPage: View {
             state = .loaded(page)
         } catch {
             guard !(error is CancellationError) else { return }
-            state = .failed(model.message(for: error))
+            state = model.afterFailure(state, error)
         }
     }
 
     private func loadContinue() async {
         switch shelf {
         case .movies, .series:
-            watching = (try? await model.call { try await $0.continueWatching() }) ?? []
+            if let found = try? await model.call({ try await $0.continueWatching() }) { watching = found }
         case .books:
-            books = (try? await model.call { try await $0.continueBooks() }) ?? []
+            if let found = try? await model.call({ try await $0.continueBooks() }) { books = found }
         }
     }
 }
@@ -425,7 +426,10 @@ struct SuggestionRow: View {
 struct WatchlistPage: View {
     var body: some View {
         SymairaPage(title: L("Watchlist"), subtitle: L("Titles you saved for later."), scrolls: PageWidth.scrolls, maxWidth: PageWidth.standard) {
-            WatchlistView()
+            VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
+                AwayNotice()
+                WatchlistView()
+            }
         }
     }
 }

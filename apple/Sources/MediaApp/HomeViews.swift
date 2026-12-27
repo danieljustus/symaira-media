@@ -201,6 +201,7 @@ struct HomeFeed: View {
                     .keyboardShortcut("f")
                     #endif
                 }
+                if case .loaded = state { AwayNotice() }
                 ServerAttentionNotice()
                 OpenRequestsNotice()
                 continueRow
@@ -307,21 +308,22 @@ struct HomeFeed: View {
     private func load() async {
         if case .loaded = state {} else { state = .loading }
         await loadContinue()
-        watchlist = (try? await model.call { try await $0.watchlist() }) ?? []
+        if let found = try? await model.call({ try await $0.watchlist() }) { watchlist = found }
         do {
             let titles = try await model.call { try await $0.titles(query: nil, kind: nil) }
             state = .loaded(titles)
         } catch {
-            state = .failed(model.message(for: error))
+            state = model.afterFailure(state, error)
         }
     }
 
+    /// Without an answer the rows stay: an empty one would say there is nothing to go on with.
     private func loadContinue() async {
-        let found = try? await model.call { try await $0.continuing() }
-        books = found?.books ?? []
-        watching = found?.watching ?? []
-        arrived = found?.arrived ?? []
-        if let found { model.sawArrivals(found.arrived) }
+        guard let found = try? await model.call({ try await $0.continuing() }) else { return }
+        books = found.books
+        watching = found.watching
+        arrived = found.arrived
+        model.sawArrivals(found.arrived)
     }
 }
 
@@ -526,6 +528,26 @@ struct OpenRequestsNotice: View {
 
     static func message(_ count: Int) -> String {
         count == 1 ? L("1 request waits for your decision.") : String(format: L("%d requests wait for your decision."), count)
+    }
+}
+
+/// Above what a page still shows while the server does not answer, so nobody takes it for news.
+struct AwayNotice: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if !model.reachable, !model.isDemo {
+            SymairaNotice(message: L("The server is not answering. This is what was loaded last; the app keeps trying."), tone: .warning)
+        }
+    }
+}
+
+extension AppModel {
+    /// What a page shows when loading it failed: what it has while the server is away (under
+    /// `AwayNotice`), else the reason with a retry.
+    func afterFailure<Content>(_ state: SymairaPageLoadState<Content>, _ error: Error) -> SymairaPageLoadState<Content> {
+        if case .loaded = state, !reachable { return state }
+        return .failed(message(for: error))
     }
 }
 

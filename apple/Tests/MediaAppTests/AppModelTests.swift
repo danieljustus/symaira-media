@@ -71,6 +71,13 @@ final class FakeService: MediaService, @unchecked Sendable {
         filed.append("\(profileList.activeProfileId ?? 0): \(locator.position ?? -1)")
     }
     func stopPlayback(_ playback: String) async throws { try record("stop") }
+    /// What `artwork` answers, one after another; then there is no image.
+    var pictures: [Result<Data, APIError>] = []
+    func artwork(path: String) async throws -> Data {
+        try record("artwork")
+        guard !pictures.isEmpty else { throw APIError.server(status: 404, code: "not_found", message: "") }
+        return try pictures.removeFirst().get()
+    }
     func discover(query: String, kind: TitleKind?) async throws -> [DiscoverHit] { try record("discover"); return [] }
     func request(kind: TitleKind, wikidataId: String?, tvmazeId: Int?, format: BookFormat?, note: String) async throws -> WishRequest {
         try record("request"); throw APIError.transport("unused")
@@ -171,6 +178,31 @@ struct AppModelTests {
         away.failure = .transport("tunnel down")
         _ = try await model.call { try await $0.titles(query: nil, kind: nil) }
         #expect(!model.outside)
+    }
+
+    /// Nobody has to pull the pages down after the server was away: the app asks now and then
+    /// and loads them once it answers, but not in a loop when one request keeps failing.
+    @Test func pagesLoadAgainOnceTheServerAnswers() async throws {
+        let service = FakeService(rights: ["play"])
+        let (model, _) = model(service)
+        await model.start()
+        model.retryPause = .milliseconds(5)
+        let ask = { _ = try? await model.call { try await $0.titles(query: nil, kind: nil) } }
+        let before = model.reloadToken
+        service.failure = .transport("down")
+        await ask()
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(!model.reachable && model.reloadToken == before)
+        service.failure = nil
+        for _ in 0..<400 where model.reloadToken == before { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.reachable && model.reloadToken == before + 1)
+
+        service.failure = .transport("down")
+        await ask()
+        service.failure = nil
+        await ask()
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(model.reachable && model.reloadToken == before + 1)
     }
 
     @Test func pairingFinishesItsFirstLoadWhenTheCallerGoesAway() async {
