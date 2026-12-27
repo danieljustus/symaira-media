@@ -7,6 +7,26 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-27
+
+### Security
+
+- Limits an owner sets for a child profile or another account did not hold everywhere
+  (GHSA-55w3-jc4x-6hh3, 0.1.0 to 0.12.0). All of it needed somebody signed in on the server:
+  - Leaving a child profile asks for the PIN or the password, but nobody counted the wrong tries.
+    Ten in a quarter of an hour now pause it for that device.
+  - Devices in a child profile are signed out when it is deleted. They used to go on with all rights
+    of the account.
+  - A template of rights keeps the libraries, age, bitrate, streams and quotas set for the account.
+    Nobody hands on more than the own limits, and an invitation ends when the account that made it
+    is disabled, deleted or limited.
+  - The right to delete ends at the libraries of the account, for trash, cleanup rules, "keep" and
+    proposals too. Approving a proposal covers the files as they were proposed and no others;
+    proposals of older versions have to be made again.
+- An e-book made for it could contact foreign servers when somebody opened it on an iPhone, iPad or
+  Mac, and show a file from outside of its folder (GHSA-9mcw-vv26-wcjf, 0.1.0 to 0.12.0). The reader
+  now stays inside the book and has no way to the network. The web reader was not affected.
+
 ### Added
 
 - iPhone and iPad tell when a request arrives (D122): the app looks at the server in the background
@@ -68,6 +88,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - Cleanup rules leave a film alone that somebody watches for the second time, and a copy that came
   after the viewing: one wished again, in better quality or taken out of the trash. They used to
   take it with the next run. Migration 0060 stores when a file arrived.
+- A Plex, Jellyfin, Emby or Audiobookshelf server that always announces one more page no longer
+  keeps the server busy for good.
 
 ## [0.12.0] - 2026-12-26
 
