@@ -573,8 +573,13 @@ pub fn plan_segments(points: &[SeekPoint], duration: f64, file_size: u64) -> Vec
 /// 6.2), so copy modes rewrite a higher level to this one and the playlist announces it.
 pub const HLS_MAX_HEVC_LEVEL: i32 = 153;
 
-/// RFC 6381 codec string for HLS `CODECS`, as spike S1 derived it.
-pub fn codec_string(codec: &str, profile: Option<&str>, level: Option<i32>) -> Option<String> {
+/// RFC 6381 codec string for HLS `CODECS`, as spike S1 derived it. `high_tier` only counts for HEVC.
+pub fn codec_string(
+    codec: &str,
+    profile: Option<&str>,
+    level: Option<i32>,
+    high_tier: bool,
+) -> Option<String> {
     match codec {
         "h264" => {
             let p = match profile {
@@ -588,9 +593,10 @@ pub fn codec_string(codec: &str, profile: Option<&str>, level: Option<i32>) -> O
         "hevc" => {
             let main10 = profile.is_some_and(|p| p.contains("10"));
             Some(format!(
-                "hvc1.{}.{}.L{}.90",
+                "hvc1.{}.{}.{}{}.90",
                 if main10 { 2 } else { 1 },
                 if main10 { 4 } else { 6 },
+                if high_tier { 'H' } else { 'L' },
                 level.unwrap_or(120).min(HLS_MAX_HEVC_LEVEL)
             ))
         }
@@ -1292,16 +1298,21 @@ mod tests {
     #[test]
     fn codec_strings_match_spike_s1() {
         assert_eq!(
-            codec_string("h264", Some("High"), Some(41)).unwrap(),
+            codec_string("h264", Some("High"), Some(41), false).unwrap(),
             "avc1.640029"
         );
         assert_eq!(
-            codec_string("hevc", Some("Main 10"), Some(150)).unwrap(),
+            codec_string("hevc", Some("Main 10"), Some(150), false).unwrap(),
             "hvc1.2.4.L150.90"
         );
-        assert_eq!(codec_string("eac3", None, None).unwrap(), "ec-3");
+        assert_eq!(codec_string("eac3", None, None, false).unwrap(), "ec-3");
         assert_eq!(
-            codec_string("hevc", Some("Main 10"), Some(186)).unwrap(),
+            codec_string("hevc", Some("Main 10"), Some(153), true).unwrap(),
+            "hvc1.2.4.H153.90",
+            "a UHD disc"
+        );
+        assert_eq!(
+            codec_string("hevc", Some("Main 10"), Some(186), false).unwrap(),
             "hvc1.2.4.L153.90"
         );
         let master = master_playlist(

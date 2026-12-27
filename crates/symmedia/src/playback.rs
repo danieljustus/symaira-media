@@ -1653,7 +1653,8 @@ fn variant(file: &PlayableFile, play: &PlayRow, segments: &[Segment]) -> Variant
         // full bitrate conservatively until encoded segment sizes can be measured.
         _ => {
             if let Some(v) = video
-                && let Some(c) = decision::codec_string(&v.codec, v.profile.as_deref(), v.level)
+                && let Some(c) =
+                    decision::codec_string(&v.codec, v.profile.as_deref(), v.level, v.high_tier)
             {
                 let (c, more) = match v.codec.as_str() {
                     "hevc" => decision::hdr_codecs(c, v.dolby_vision(), v.hdr10_plus()),
@@ -1668,7 +1669,12 @@ fn variant(file: &PlayableFile, play: &PlayRow, segments: &[Segment]) -> Variant
     match (play.sound, audio) {
         (Some(sound), Some(_)) => codecs.push(sound.codec().to_owned()),
         (None, Some(a)) => {
-            codecs.extend(decision::codec_string(&a.codec, a.profile.as_deref(), None));
+            codecs.extend(decision::codec_string(
+                &a.codec,
+                a.profile.as_deref(),
+                None,
+                false,
+            ));
         }
         (_, None) => {}
     }
@@ -2021,6 +2027,10 @@ pub fn segment_args(
             "mp4",
             "-movflags",
             "+frag_keyframe+empty_moov+default_base_moof+frag_discont+delay_moov",
+            // The first pictures leave after half a second of film, not after a whole group of
+            // them: in 4K that is 30 MB, and the init segment waits for it too.
+            "-frag_duration",
+            "500000",
             "pipe:1",
         ]
         .map(String::from)

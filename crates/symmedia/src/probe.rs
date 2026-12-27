@@ -58,6 +58,9 @@ pub struct Stream {
     /// before lack it and are probed again by the next scan (`library::file_index`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamic_hdr: Option<DynamicHdr>,
+    /// HEVC of the High tier, as on UHD discs: players compare it with what a playlist announces.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub high_tier: bool,
     /// The file marks a sound track as commentary or for people who hear or see badly.
     #[serde(default, skip_serializing_if = "is_false")]
     pub aside: bool,
@@ -291,6 +294,7 @@ pub fn parse(output: &[u8]) -> Result<Probe, ProbeError> {
             frame_rate,
             stereo,
             dynamic_hdr,
+            high_tier: false,
             aside: kind == StreamKind::Audio
                 && [
                     s.disposition.comment,
@@ -356,11 +360,8 @@ pub fn run_with_timeout(
 ) -> Result<Probe, ProbeError> {
     let args = ["-show_format", "-show_streams", "-show_chapters"];
     let mut probe = parse(&answer(ffprobe, &args, file, timeout)?)?;
-    let hdr = |s: &&mut Stream| {
-        s.dynamic_hdr.is_some()
-            && (s.dolby_vision().is_some() || s.color_transfer.as_deref() == Some("smpte2084"))
-    };
-    if let Some(video) = probe.streams.iter_mut().find(hdr) {
+    let hevc = |s: &&mut Stream| s.kind == StreamKind::Video && s.codec == "hevc";
+    if let Some(video) = probe.streams.iter_mut().find(hevc) {
         // Only the pictures themselves carry HDR10+, and only they say whether a remux kept the
         // Dolby Vision its container still names: announced without it, AVPlayer stays black.
         let stream = video.index.to_string();
@@ -369,37 +370,63 @@ pub fn run_with_timeout(
             &stream,
             "-read_intervals",
             "%+#1",
+            "-show_data",
             "-show_entries",
-            "frame_side_data=side_data_type",
+            "stream=extradata:frame_side_data=side_data_type",
         ];
         let first = answer(ffprobe, &args, file, timeout).ok();
-        let kinds = first.map(|out| picture_data(&out)).unwrap_or_default();
-        let has = |part: &str| kinds.iter().any(|k| k.contains(part));
-        video.dynamic_hdr = Some(DynamicHdr {
-            dolby_vision: video.dolby_vision().filter(|_| has("Dolby Vision")),
-            hdr10_plus: has("2094-40") || has("HDR10+"),
-        });
+        let first = first.map(|out| first_picture(&out)).unwrap_or_default();
+        let has = |part: &str| first.kinds.iter().any(|k| k.contains(part));
+        video.high_tier = first.high_tier;
+        if video.dynamic_hdr.is_some() {
+            video.dynamic_hdr = Some(DynamicHdr {
+                dolby_vision: video.dolby_vision().filter(|_| has("Dolby Vision")),
+                hdr10_plus: has("2094-40") || has("HDR10+"),
+            });
+        }
     }
     Ok(probe)
 }
 
-/// Kinds of side data in `ffprobe -show_entries frame_side_data` output.
-fn picture_data(output: &[u8]) -> Vec<String> {
+/// What the beginning of a HEVC stream says beyond the container.
+#[derive(Default)]
+struct FirstPicture {
+    /// Kinds of side data of the first picture.
+    kinds: Vec<String>,
+    high_tier: bool,
+}
+
+/// Reads `ffprobe -show_data -show_entries stream=extradata:frame_side_data` output.
+fn first_picture(output: &[u8]) -> FirstPicture {
     #[derive(Deserialize)]
-    struct Frames {
+    struct Raw {
         #[serde(default)]
         frames: Vec<Frame>,
+        #[serde(default)]
+        streams: Vec<Extra>,
     }
     #[derive(Deserialize)]
     struct Frame {
         #[serde(default)]
         side_data_list: Vec<RawSideData>,
     }
-    let frames = serde_json::from_slice::<Frames>(output).map(|f| f.frames);
-    let data = frames.unwrap_or_default().into_iter();
-    data.flat_map(|f| f.side_data_list)
-        .filter_map(|d| d.side_data_type)
-        .collect()
+    #[derive(Deserialize)]
+    struct Extra {
+        extradata: Option<String>,
+    }
+    let Ok(raw) = serde_json::from_slice::<Raw>(output) else {
+        return FirstPicture::default();
+    };
+    // A hex dump, "00000000: 0122 2000 ...": the configuration record starts with its version, the
+    // next byte holds the tier in bit 5. Parameter sets without a record start with zeros.
+    let dump = raw.streams.into_iter().find_map(|s| s.extradata);
+    let record = dump.as_deref().and_then(|d| d.split_once(": 01"));
+    let second = record.and_then(|(_, rest)| u8::from_str_radix(rest.get(..2)?, 16).ok());
+    let data = raw.frames.into_iter().flat_map(|f| f.side_data_list);
+    FirstPicture {
+        kinds: data.filter_map(|d| d.side_data_type).collect(),
+        high_tier: second.is_some_and(|b| b & 0x20 != 0),
+    }
 }
 
 fn answer(
@@ -606,12 +633,28 @@ mod tests {
             serde_json::from_str::<Vec<Stream>>(&stored).unwrap(),
             streams
         );
-        let kinds = picture_data(
-            br#"{"frames":[{"side_data_list":[{"side_data_type":"Mastering display metadata"},
-            {"side_data_type":"HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}]}]}"#,
+        // As ffprobe prints them: the configuration record of a High tier stream, one of the Main
+        // tier, and parameter sets without a record.
+        let first = |extradata: &str| {
+            first_picture(
+                serde_json::json!({"streams": [{"extradata": extradata}], "frames": [{"side_data_list": [
+                    {"side_data_type": "Mastering display metadata"},
+                    {"side_data_type": "HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}]}]})
+                .to_string()
+                .as_bytes(),
+            )
+        };
+        let high = first("\n00000000: 0122 2000 0000 9000 0000 0000 99f0 00fc  .\" ............\n");
+        assert!(high.high_tier && high.kinds.len() == 2);
+        assert!(
+            !first("\n00000000: 0102 2000 0000 9000 0000 0000 99f0 00fc  .. ............\n")
+                .high_tier
         );
-        assert_eq!(kinds.len(), 2);
-        assert!(picture_data(b"nonsense").is_empty());
+        assert!(
+            !first("\n00000000: 0000 0001 4001 0c01 ffff 2220 0000 0300  ....@.....\\\" ....\n")
+                .high_tier
+        );
+        assert!(first_picture(b"nonsense").kinds.is_empty());
     }
 
     /// The pictures have the last word: a remux that lost them keeps the container's record.
