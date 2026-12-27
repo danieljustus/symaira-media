@@ -68,6 +68,7 @@ pub mod status;
 pub mod storage;
 pub mod store;
 pub mod subtitles;
+pub mod thumbnails;
 pub mod title_facts;
 pub mod together;
 pub mod tonight;

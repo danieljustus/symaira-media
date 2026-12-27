@@ -564,6 +564,35 @@ pub fn media_playlist(segments: &[Segment]) -> String {
     })
 }
 
+/// Level 3.0 is above what a picture of [`PICTURE_WIDTH`] needs, whichever encoder wrote it.
+const PICTURE_CODEC: &str = "avc1.64001E";
+/// Width of the pictures over the timeline.
+const PICTURE_WIDTH: u32 = 480;
+
+/// Size of the pictures for a video of this size.
+pub fn picture_size(width: u32, height: u32) -> (u32, u32) {
+    let (w, h) = (u64::from(width.max(1)), u64::from(height.max(1)));
+    let high = (u64::from(PICTURE_WIDTH) * h / w).clamp(2, u64::from(PICTURE_WIDTH));
+    (PICTURE_WIDTH, high as u32 & !1)
+}
+
+/// Line of the master playlist for the pictures a player shows while somebody scrubs (D126).
+pub fn picture_stream((width, height): (u32, u32)) -> String {
+    format!(
+        "#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=200000,AVERAGE-BANDWIDTH=20000,CODECS=\"{PICTURE_CODEC}\",\
+         RESOLUTION={width}x{height},VIDEO-RANGE=SDR,URI=\"t.m3u8\"\n"
+    )
+}
+
+/// One picture per segment, the keyframe it starts with.
+pub fn picture_playlist(segments: &[Segment]) -> String {
+    vod_playlist(
+        segments,
+        "#EXT-X-I-FRAMES-ONLY\n#EXT-X-MAP:URI=\"t.mp4\"\n",
+        |i| format!("t{i}.m4s"),
+    )
+}
+
 /// Playlist of one subtitle track, cut like the video.
 pub fn subtitle_playlist(segments: &[Segment], track: u32) -> String {
     vod_playlist(segments, "", |i| format!("s{track}-{i}.vtt"))
@@ -611,6 +640,16 @@ pub fn is_watched(position: f64, duration: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pictures_keep_the_shape_of_the_film() {
+        use super::picture_size;
+        assert_eq!(picture_size(3840, 2160), (480, 270));
+        assert_eq!(picture_size(1920, 800), (480, 200));
+        assert_eq!(picture_size(1440, 1080), (480, 360));
+        assert_eq!(picture_size(1080, 1920), (480, 480));
+        assert_eq!(picture_size(0, 0), (480, 480));
+    }
+
     #[test]
     fn transcode_size_fits_the_box() {
         use super::transcode_size;

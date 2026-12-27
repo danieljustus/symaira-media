@@ -37,6 +37,7 @@ use crate::probe::{Stream, StreamKind};
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
 use crate::subtitles::{self, Choice, Part};
+use crate::thumbnails;
 
 /// A playback counts as running while its player fetched something within this window.
 pub const ACTIVE_SECS: i64 = 120;
@@ -1274,6 +1275,12 @@ pub(crate) async fn stream(
         let choice = subtitle_choice(&state, play.id, play.audio_stream, profile, &file).await?;
         return subtitle_part(&state, &file, &play, &choice, track, part).await;
     }
+    if play.mode != Mode::Direct
+        && let Some(part) = thumbnails::address(&name)
+    {
+        let segments = segments(&state, &file).await?;
+        return thumbnails::serve(&state, &file, play.video_stream, segments, part).await;
+    }
     match name.as_str() {
         "file" if play.mode == Mode::Direct => direct(&state, &file, &headers).await,
         master
@@ -1287,11 +1294,15 @@ pub(crate) async fn stream(
                     .await?
                     .listed(wanted),
             };
-            Ok(playlist(decision::master_playlist(
-                &variant(&file, &play, &segments),
-                "media.m3u8",
-                &listed,
-            )))
+            let mut master =
+                decision::master_playlist(&variant(&file, &play, &segments), "media.m3u8", &listed);
+            // Only the apps' player asks for all subtitles. A download would store every picture.
+            if wanted == Wanted::All
+                && let Some(size) = thumbnails::size(&state, &file, play.video_stream)
+            {
+                master.push_str(&decision::picture_stream(size));
+            }
+            Ok(playlist(master))
         }
         "media.m3u8" if play.mode != Mode::Direct => {
             let segments = segments(&state, &file).await?;
@@ -1328,7 +1339,7 @@ pub(crate) async fn stream(
     }
 }
 
-fn playlist(body: String) -> Response {
+pub(crate) fn playlist(body: String) -> Response {
     let mut response = body.into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -1340,7 +1351,7 @@ fn playlist(body: String) -> Response {
     response
 }
 
-fn bytes(content_type: &'static str, data: Vec<u8>) -> Response {
+pub(crate) fn bytes(content_type: &'static str, data: Vec<u8>) -> Response {
     let mut response = data.into_response();
     response
         .headers_mut()
@@ -1684,6 +1695,37 @@ fn stereo(video: Option<&Stream>) -> Stereo {
     video.and_then(|v| v.stereo).unwrap_or(Stereo::Mono)
 }
 
+/// Size of the picture one eye sees.
+pub(crate) fn eye_size(video: &Stream) -> Option<(u32, u32)> {
+    let (w, h) = video.width.zip(video.height)?;
+    Some(decision::eye_size(w, h, stereo(Some(video))))
+}
+
+/// Filters that make a flat SDR picture of `size` from any source.
+pub(crate) fn sdr_filters(video: &Stream, size: Option<(u32, u32)>, tonemap: bool) -> String {
+    // A 3D file plays its left eye (the first half of the frame) as a flat picture.
+    let eye = match stereo(Some(video)) {
+        Stereo::TopBottom => "crop=iw:ih/2:0:0,",
+        Stereo::SideBySide => "crop=iw/2:ih:0:0,",
+        Stereo::Mono => "",
+    };
+    let hdr = decision::video_range(video.color_transfer.as_deref()) != "SDR";
+    let filters = match size {
+        // HDR to SDR as in the usual zimg chain (linear light, BT.709 primaries, Hable
+        // curve), scaled in the first step: float tone mapping at 4K takes twice as long.
+        Some((w, h)) if hdr && tonemap => format!(
+            "zscale=w={w}:h={h}:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,\
+             tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv"
+        ),
+        Some((w, h)) => format!("scale={w}:{h}"),
+        None => "scale=-2:'min(ih,1080)'".to_owned(),
+    };
+    // `setparams` marks the frames BT.709: without the zscale chain they keep PQ and BT.2020, the
+    // output flags do not override that, and AVPlayer refuses PQ in a variant announced as SDR
+    // (CoreMedia -12927, M3 phase 4).
+    format!("{eye}{filters},format=yuv420p,{SDR_FRAMES},setsar=1")
+}
+
 /// ffmpeg arguments for one segment; `next` is the following segment's start (`None` for the
 /// last). Segments start on cue points: ffmpeg backs a seek off by up to 0.13 s when the video has
 /// B-frames, so copy modes seek 0.2 s past the start (still before the next cue) and land exactly
@@ -1756,28 +1798,7 @@ pub fn segment_args(
     match mode {
         Mode::VideoTranscode => {
             let kbps = video_kbps.unwrap_or(8000);
-            let packing = stereo(Some(video));
-            let size = video.width.zip(video.height).map(|(w, h)| {
-                let (w, h) = decision::eye_size(w, h, packing);
-                decision::transcode_size(w, h)
-            });
-            // A 3D file plays its left eye (the first half of the frame) as a flat picture.
-            let eye = match packing {
-                Stereo::TopBottom => "crop=iw:ih/2:0:0,",
-                Stereo::SideBySide => "crop=iw/2:ih:0:0,",
-                Stereo::Mono => "",
-            };
-            let hdr = decision::video_range(video.color_transfer.as_deref()) != "SDR";
-            let filters = match size {
-                // HDR to SDR as in the usual zimg chain (linear light, BT.709 primaries, Hable
-                // curve), scaled in the first step: float tone mapping at 4K takes twice as long.
-                Some((w, h)) if hdr && transcoding.tonemap => format!(
-                    "zscale=w={w}:h={h}:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,\
-                     tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv"
-                ),
-                Some((w, h)) => format!("scale={w}:{h}"),
-                None => "scale=-2:'min(ih,1080)'".to_owned(),
-            };
+            let size = eye_size(video).map(|(w, h)| decision::transcode_size(w, h));
             a.extend([
                 "-c:v".into(),
                 transcoding
@@ -1792,10 +1813,7 @@ pub fn segment_args(
                 "-bufsize".into(),
                 format!("{}k", kbps * 2),
                 "-vf".into(),
-                // `setparams` marks the frames BT.709: without the zscale chain they keep PQ and
-                // BT.2020, the output flags below do not override that, and AVPlayer refuses PQ in
-                // a variant announced as SDR (CoreMedia -12927, M3 phase 4).
-                format!("{eye}{filters},format=yuv420p,{SDR_FRAMES},setsar=1"),
+                sdr_filters(video, size, transcoding.tonemap),
                 "-tag:v".into(),
                 "avc1".into(),
             ]);
@@ -1925,13 +1943,33 @@ pub(crate) fn run_ffmpeg(
     cancel: &AtomicBool,
     max_bytes: u64,
 ) -> Result<Vec<u8>, String> {
+    pipe_ffmpeg(ffmpeg, args, None, cancel, max_bytes)
+}
+
+/// [`run_ffmpeg`] with `input` on its standard input.
+pub(crate) fn pipe_ffmpeg(
+    ffmpeg: &Path,
+    args: &[String],
+    input: Option<Vec<u8>>,
+    cancel: &AtomicBool,
+    max_bytes: u64,
+) -> Result<Vec<u8>, String> {
+    let stdin = if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    };
     let mut child = Command::new(ffmpeg)
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("ffmpeg could not be started: {e}"))?;
+    if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
+        // Ends with the process: a dead reader fails the write, its message says why.
+        std::thread::spawn(move || std::io::Write::write_all(&mut stdin, &input));
+    }
     let stdout = child.stdout.take().ok_or("no stdout")?;
     let stderr = child.stderr.take().ok_or("no stderr")?;
     let reader = std::thread::spawn(move || bounded_read(stdout, max_bytes));
@@ -2017,6 +2055,8 @@ pub struct Rendered {
     /// Held while a whole film is read: two at once only make a disk slower, and nobody can pile
     /// them up by asking for many and leaving.
     whole_film: tokio::sync::Mutex<()>,
+    /// Films whose pictures for the timeline are being made ahead.
+    pub(crate) pictures: thumbnails::Ahead,
 }
 
 type ChoiceCell = Arc<tokio::sync::OnceCell<Arc<Choice>>>;
@@ -2100,7 +2140,7 @@ impl Drop for LaneTurn<'_> {
 }
 
 /// Sets the flag when the request's future is dropped, so its ffmpeg gets killed.
-struct CancelOnDrop(Arc<AtomicBool>);
+pub(crate) struct CancelOnDrop(pub(crate) Arc<AtomicBool>);
 
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
@@ -2481,6 +2521,93 @@ mod flow {
             .unwrap()
             .unwrap();
         token
+    }
+
+    /// Pictures over the timeline (D126): only the apps' player gets them, each at the time of its
+    /// segment, and they are kept for the next one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pictures_for_the_timeline() {
+        let encoder = super::detect_encoder("ffmpeg".as_ref());
+        if !tools_present() || encoder.is_none() {
+            eprintln!("SKIPPED pictures_for_the_timeline: no ffmpeg with an H.264 encoder");
+            return;
+        }
+        let (_dir, state) = state();
+        let data = tempfile::tempdir().unwrap();
+        let state = state
+            .with_ffprobe("ffprobe".into())
+            .with_data_dir(data.path().to_owned())
+            .with_transcoding(super::Transcoding {
+                encoder,
+                ..Default::default()
+            });
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let media = tempfile::tempdir().unwrap();
+        std::fs::copy(SAMPLE, media.path().join("Film (2020).mkv")).unwrap();
+        let (_, created) = call(
+            &app,
+            "POST",
+            "/api/v1/libraries",
+            &owner,
+            json!({"name": "Filme", "kind": "movie", "path": media.path()}),
+        )
+        .await;
+        let library = created["id"].as_i64().unwrap();
+        crate::server::testing::scan(&app, &state, &owner, library).await;
+        let files = format!("/api/v1/libraries/{library}/files");
+        let (_, files) = call(&app, "GET", &files, &owner, json!(null)).await;
+        let file = files["files"][0]["id"].as_i64().unwrap();
+        let play = async |subtitles: &str| {
+            let device = json!({"video": ["h264"], "audio": ["aac"], "subtitles": subtitles});
+            let body = json!({"file_id": file, "capabilities": device});
+            let (_, play) = call(&app, "POST", "/api/v1/playback", &owner, body).await;
+            let url = play["url"].as_str().unwrap().to_owned();
+            let (_, master, _) = get_bytes(&app, &url).await;
+            let base = url.rsplit_once('/').unwrap().0.to_owned();
+            (base, String::from_utf8(master).unwrap())
+        };
+
+        let (_, download) = play("own").await;
+        assert!(!download.contains("I-FRAME"), "{download}");
+        let (base, master) = play("all").await;
+        assert!(master.contains("#EXT-X-I-FRAME-STREAM-INF:") && master.contains("URI=\"t.m3u8\""));
+        let (_, list, _) = get_bytes(&app, &format!("{base}/t.m3u8")).await;
+        let list = String::from_utf8(list).unwrap();
+        assert!(list.contains("#EXT-X-I-FRAMES-ONLY\n#EXT-X-MAP:URI=\"t.mp4\""));
+        assert!(
+            list.contains("\nt1.m4s\n") && !list.contains("t2.m4s"),
+            "{list}"
+        );
+        let (status, init, _) = get_bytes(&app, &format!("{base}/t.mp4")).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, picture, kind) = get_bytes(&app, &format!("{base}/t1.m4s")).await;
+        assert_eq!(
+            (status, kind.as_str()),
+            (StatusCode::OK, "video/iso.segment")
+        );
+        let whole = media.path().join("picture.mp4");
+        std::fs::write(&whole, [init, picture].concat()).unwrap();
+        let probe = std::process::Command::new("ffprobe")
+            .args(["-v", "error", "-of", "csv=p=0"])
+            .args(["-show_entries", "packet=pts_time:stream=codec_name,width"])
+            .arg(&whole)
+            .output()
+            .unwrap();
+        // The second segment starts at 6 s, everything the server cuts is 10 s later.
+        let probe = String::from_utf8_lossy(&probe.stdout).into_owned();
+        assert_eq!(
+            probe.split_whitespace().collect::<Vec<_>>(),
+            ["16.000000", "h264,480"]
+        );
+        let (status, _, _) = get_bytes(&app, &format!("{base}/t2.m4s")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let kept = std::fs::read_dir(data.path().join("thumbnails")).unwrap();
+        let kept = kept.flatten().next().unwrap().path();
+        for name in ["init.mp4", "0.m4s", "1.m4s"] {
+            assert!(kept.join(name).is_file(), "{name}");
+        }
     }
 
     /// Phase 7 with real ffmpeg on a real (generated) Matroska file: decision, own playlists,
