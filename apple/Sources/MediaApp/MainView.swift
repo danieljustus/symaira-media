@@ -874,10 +874,12 @@ struct TitlePage: View {
                 TitleLogo(path: title.logo, name: title.name)
                 // Films and series name kind and genres (TV app); books their formats and authors.
                 Text(title.kind == .book ? subtitle ?? "" : TitleFormat.genreLine(detail)).symairaText(.secondary).foregroundStyle(SymairaTokens.ink2)
-                // Play and download stack at accessibility sizes, so neither label is cut (#99).
+                // Play and download stack at accessibility sizes, so neither label is cut (#99);
+                // otherwise what does not fit beside them goes below: "Play Again", "Download" and
+                // "Trailer" are wider than an iPhone in German.
                 let actionLayout = dynamicTypeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: SymairaSpacing.small))
-                    : AnyLayout(HStackLayout(spacing: SymairaSpacing.medium))
+                    : AnyLayout(WrappingRow(spacing: SymairaSpacing.medium))
                 actionLayout { actions }
                 overviewWithMore(detail)
                 factsLine(detail)

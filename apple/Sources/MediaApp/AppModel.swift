@@ -1190,7 +1190,7 @@ public final class AppModel {
         case "forbidden": L("Your account is not allowed to do this. Ask the server owner.")
         case "device_not_allowed": L("This is managed in the web interface, not in the app.")
         case "remote_not_allowed": L("Your account may only use this server at home. Ask the server owner.")
-        case "not_found": L("This title is no longer on the server.")
+        case "not_found": L("This title is no longer on the server, or this profile may not see it.")
         case "stream_limit_reached": L("Your account is already playing as many streams as it may. Stop one first.")
         case "transcode_capacity": L("The server is converting as many streams as it can. Try again in a moment.")
         case "unsupported_media", "file_unreadable", "segment_failed": forDevice(mac: L("This file cannot be played on this Mac."), other: L("This file cannot be played on this device."))

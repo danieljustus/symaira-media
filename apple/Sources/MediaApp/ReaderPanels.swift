@@ -321,7 +321,7 @@ struct AnnotationActions: View {
             if annotation.hasNote, let note = annotation.note {
                 Text(note).symairaText(.body).foregroundStyle(SymairaTokens.ink2).lineLimit(4).frame(maxWidth: 300, alignment: .leading)
             }
-            HStack(spacing: SymairaSpacing.small) {
+            WrappingRow(spacing: SymairaSpacing.small) {
                 Button(annotation.hasNote ? L("Edit Note") : L("Add Note"), action: editNote).quietButtonStyle().fixedSize()
                 Button(L("Copy"), action: copy).quietButtonStyle().fixedSize()
                 Button(L("Remove"), role: .destructive, action: remove).quietButtonStyle().fixedSize()

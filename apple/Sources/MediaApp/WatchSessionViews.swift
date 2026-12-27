@@ -287,7 +287,7 @@ struct WatchSessionSheet: View {
                                     Text(code)
                                         .font(SymairaFont.font(size: 28, weight: 600, relativeTo: .title))
                                         .monospaced()
-                                    HStack(spacing: SymairaSpacing.small) {
+                                    WrappingRow(spacing: SymairaSpacing.small) {
                                         Button(copied ? L("Copied") : L("Copy Code")) {
                                             copyText(code)
                                             copied = true
@@ -337,7 +337,7 @@ struct WatchSessionSheet: View {
                                     Text(invite.code)
                                         .font(SymairaFont.font(size: 28, weight: 600, relativeTo: .title))
                                         .monospaced()
-                                    HStack(spacing: SymairaSpacing.small) {
+                                    WrappingRow(spacing: SymairaSpacing.small) {
                                         Button(L("Copy Code")) { copyText(invite.code) }
                                             .symairaButtonStyle(.secondary)
                                         if let url = URL(string: invite.qrContent) {

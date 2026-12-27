@@ -6481,12 +6481,12 @@
         }
       }
     },
-    "This title is no longer on the server.": {
+    "This title is no longer on the server, or this profile may not see it.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dieser Titel ist nicht mehr auf dem Server."
+            "value": "Dieser Titel ist nicht mehr auf dem Server oder für dieses Profil nicht freigegeben."
           }
         }
       }

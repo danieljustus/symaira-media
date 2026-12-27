@@ -39,7 +39,7 @@ struct WatchNowSection: View {
                 .symairaText(.caption).foregroundStyle(SymairaTokens.ink2)
                 .fixedSize(horizontal: false, vertical: true)
             if Self.offersActions(status) {
-                HStack(spacing: SymairaSpacing.small) {
+                WrappingRow(spacing: SymairaSpacing.small) {
                     Button(L("Request Instead")) { Task { await keep(status) } }
                         .symairaButtonStyle(.primary)
                         .disabled(working)

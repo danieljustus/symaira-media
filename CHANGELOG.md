@@ -62,6 +62,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - The backup the server makes before an update goes back in with `symmedia restore`, with the
   previous version too, and so does the database a restore puts aside. Both were refused with "not
   a Symaira Media backup". The installation guide says how to go back to the previous version.
+- On an iPhone the buttons of a title page, of the codes to watch together and of a tapped
+  highlight go into a second row instead of being cut ("Erneut abs…"). A title a profile may not
+  see is no longer called gone from the server.
 
 ## [0.12.0] - 2026-12-26
 
