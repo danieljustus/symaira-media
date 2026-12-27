@@ -7,6 +7,34 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+### Added
+
+- Pictures over the timeline (D126): scrubbing through a film or an episode shows the scene at the
+  place the remote or the finger is at, on the Apple TV, and wherever Apple's player shows them. The
+  server makes them while something plays, a few KB each, and keeps them for 30 days after the last
+  viewing, about 10 MB per film. The Apple TV app needs no update for it. There are none for files
+  played as they are (MP4) and for films still downloading.
+- The Apple TV shows the title, and season and episode of a series, above the timeline.
+
+### Changed
+
+- "What shall we watch tonight?" suggests (D127). What fits the genres a profile watches and what
+  critics like comes first, each title with its genre and scores; a title rated below three stars
+  does not count for its genres. It used to be the newest titles, all "New in the library". On Home a
+  title stands in one row: suggestions leave out what is under "Continue", "Your requests are here",
+  the watchlist or "Newly Added". Whoever picks who is watching gets the whole answer.
+  `GET /api/v1/tonight` answers up to 40 candidates instead of 20, with `scores` and the reason
+  `history` with a genre; `new` means the last 7 days instead of 30.
+- After a film the apps ask for stars and offer to remove it from the server, without switching that
+  on first (D128). Settings still has the switch; whoever turned it off is not asked. On the Apple TV
+  the player closes by itself at the end of a film or of the last episode.
+
+### Fixed
+
+- The audiobook player on the Apple TV was a narrow sheet with little more than the cover: play,
+  pause and the chapters lay below its edge, and the remote reached none of them. It fills the screen
+  now, with the chapters beside the buttons and the focus on play.
+
 ## [0.13.0] - 2026-12-27
 
 ### Security
