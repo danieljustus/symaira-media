@@ -11,9 +11,9 @@ struct AccountsTests {
         url: URL(string: "http://192.168.1.20:8484")!, serverId: "abc", name: "Wohnzimmer",
         token: "smd_daniel", deviceId: 1, accountName: "Daniel"
     )
-    static let irene = StoredServer(
+    static let nora = StoredServer(
         url: URL(string: "http://192.168.1.20:8484")!, serverId: "abc", name: "Wohnzimmer",
-        token: "smd_irene", deviceId: 2, accountName: "Irene"
+        token: "smd_nora", deviceId: 2, accountName: "Nora"
     )
 
     static func service(id: Int, name: String, profiles: [Profile]) -> FakeService {
@@ -28,38 +28,38 @@ struct AccountsTests {
         Profile(id: id, name: name, isChild: false, maxAge: nil, hasPin: false, languages: [])
     }
 
-    /// Daniel signed in, Irene's account joins: both stay, one service per device token.
+    /// Daniel signed in, Nora's account joins: both stay, one service per device token.
     func twoAccounts() async -> (AppModel, MemoryCredentialStore, FakeService, FakeService) {
         let first = Self.service(id: 1, name: "Daniel", profiles: [Self.adult(1, "Daniel")])
-        let second = Self.service(id: 2, name: "Irene", profiles: [Self.adult(5, "Irene"), Self.adult(6, "Sport")])
+        let second = Self.service(id: 2, name: "Nora", profiles: [Self.adult(5, "Nora"), Self.adult(6, "Sport")])
         let store = MemoryCredentialStore(Self.daniel)
         let model = AppModel(
             store: store,
-            makeService: { $0.token == "smd_irene" ? second : first },
+            makeService: { $0.token == "smd_nora" ? second : first },
             answers: { _, _ in true },
             offlineFolder: FileManager.default.temporaryDirectory.appending(path: "offline-\(UUID().uuidString)")
         )
         await model.start()
-        await model.addAccount(Self.irene)
+        await model.addAccount(Self.nora)
         await model.refreshOtherAccounts()
         return (model, store, first, second)
     }
 
     @Test func anotherAccountJoinsAndTheFirstStays() async throws {
         let (model, store, _, _) = await twoAccounts()
-        #expect(model.server?.accountName == "Irene")
-        #expect(model.profiles?.profiles.map(\.name) == ["Irene", "Sport"])
+        #expect(model.server?.accountName == "Nora")
+        #expect(model.profiles?.profiles.map(\.name) == ["Nora", "Sport"])
         #expect(model.otherAccounts.map(\.stored.accountName) == ["Daniel"])
         #expect(model.otherAccounts.first?.profiles.map(\.name) == ["Daniel"])
         #expect(model.allProfileCount == 3)
-        #expect(try store.load()?.accountName == "Irene")
+        #expect(try store.load()?.accountName == "Nora")
         #expect(try store.loadOthers().map(\.accountName) == ["Daniel"])
     }
 
     @Test func theSameAccountAgainOnlyRenewsItsPairing() async throws {
         let (model, store, _, _) = await twoAccounts()
-        var renewed = Self.irene
-        renewed.token = "smd_irene"
+        var renewed = Self.nora
+        renewed.token = "smd_nora"
         renewed.deviceId = 9
         await model.addAccount(renewed)
         #expect(model.otherAccounts.map(\.stored.accountName) == ["Daniel"])
@@ -72,9 +72,9 @@ struct AccountsTests {
         await model.activate(daniel)
         #expect(model.server?.accountName == "Daniel")
         #expect(model.profiles?.active?.name == "Daniel")
-        #expect(model.otherAccounts.map(\.stored.accountName) == ["Irene"])
+        #expect(model.otherAccounts.map(\.stored.accountName) == ["Nora"])
         #expect(try store.load()?.accountName == "Daniel")
-        #expect(try store.loadOthers().map(\.accountName) == ["Irene"])
+        #expect(try store.loadOthers().map(\.accountName) == ["Nora"])
     }
 
     @Test func signingOutLetsTheNextAccountTakeOver() async throws {
@@ -97,7 +97,7 @@ struct AccountsTests {
         await model.refreshOtherAccounts()
         #expect(model.otherAccounts.isEmpty)
         #expect(try store.loadOthers().isEmpty)
-        #expect(model.server?.accountName == "Irene")
+        #expect(model.server?.accountName == "Nora")
     }
 
     @Test func profilesOfAnotherAccountWatchAlongWithTheirOwnToken() async throws {
@@ -134,12 +134,12 @@ struct AccountsTests {
 
     /// iPhone, iPad and Mac ask once who uses a newly paired device of a shared account (D110).
     @Test func aNewDeviceOfAnAccountWithSeveralProfilesAsksOnce() async throws {
-        let shared = Self.service(id: 2, name: "Irene", profiles: [Self.adult(5, "Irene"), Self.adult(6, "Sport")])
+        let shared = Self.service(id: 2, name: "Nora", profiles: [Self.adult(5, "Nora"), Self.adult(6, "Sport")])
         let store = MemoryCredentialStore()
         let model = AppModel(store: store, makeService: { _ in shared },
                              offlineFolder: FileManager.default.temporaryDirectory.appending(path: "offline-\(UUID().uuidString)"))
         await model.start()
-        await model.didPair(Self.irene)
+        await model.didPair(Self.nora)
         #expect(model.choosesProfile)
         model.choosesProfile = false
         // The next start does not ask again.
