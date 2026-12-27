@@ -216,8 +216,15 @@ public final class PlaybackSession {
         return parts.joined(separator: " <- ")
     }
 
+    /// Starts at once at home: AVPlayer otherwise waits for a segment or two more until it trusts
+    /// the connection, although the server sends much faster than the film runs. If the picture
+    /// still has to wait later, it goes on by itself as before.
     public func play() {
-        player?.play()
+        if decision?.remote == false {
+            player?.playImmediately(atRate: 1)
+        } else {
+            player?.play()
+        }
     }
 
     public func pause() {
