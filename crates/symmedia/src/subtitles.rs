@@ -20,8 +20,8 @@ use symmedia_domain::playback::{Renditions, SeekPoint, Segment};
 use symmedia_domain::subtitles::{self as text, Cue, Track, Wanted};
 
 use crate::keyframes::{
-    self, CLUSTER, INFO, Line, Reader, TIMESTAMP_SCALE, TRACK_ENTRY, TRACK_NUMBER, TRACK_TYPE,
-    TRACKS, invalid,
+    self, CLUSTER, CLUSTER_TIME, INFO, Line, Reader, TIMESTAMP_SCALE, TRACK_ENTRY, TRACK_NUMBER,
+    TRACK_TYPE, TRACKS, invalid,
 };
 use crate::languages;
 use crate::playback::{PlayableFile, TS_OFFSET, run_ffmpeg};
@@ -35,7 +35,6 @@ const NAME: u32 = 0x536E;
 const FLAG_FORCED: u32 = 0x55AA;
 const FLAG_HEARING_IMPAIRED: u32 = 0x55AB;
 const CONTENT_ENCODINGS: u32 = 0x6D80;
-const CLUSTER_TIME: u32 = 0xE7;
 const SIMPLE_BLOCK: u32 = 0xA3;
 const BLOCK_GROUP: u32 = 0xA0;
 const BLOCK: u32 = 0xA1;

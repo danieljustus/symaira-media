@@ -518,11 +518,14 @@ fn is_mp4(container: &str) -> bool {
     container.split(',').any(|c| c == "mp4" || c == "mov")
 }
 
-/// One HLS segment: start time and duration in seconds, plus its byte size if known.
+/// One HLS segment: start time and duration in seconds, its place in the file and its byte size
+/// if known.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Segment {
     pub start: f64,
     pub duration: f64,
+    /// Where its first picture begins, see [`SeekPoint`].
+    pub pos: u64,
     pub bytes: Option<u64>,
 }
 
@@ -562,6 +565,7 @@ pub fn plan_segments(points: &[SeekPoint], duration: f64, file_size: u64) -> Vec
         out.push(Segment {
             start: s.time,
             duration: end - s.time,
+            pos: s.pos,
             bytes: (end_pos > s.pos).then(|| end_pos - s.pos),
         });
     }
@@ -1438,6 +1442,7 @@ mod tests {
         let segments = [Segment {
             start: 0.0,
             duration: 6.5,
+            pos: 0,
             bytes: None,
         }];
         assert_eq!(

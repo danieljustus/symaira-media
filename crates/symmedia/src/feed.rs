@@ -1,0 +1,286 @@
+//! What ffmpeg gets of a Matroska film for one segment: a single pass that the server makes.
+//!
+//! ffmpeg can enter such a film only at the pictures its index lists. A segment needs its sound
+//! from a little before its first picture, so a second input read that from the listed picture
+//! before: 4 to 10 s of film in a real library (2026-12-27), 25 to 60 MB in 4K, all of its sound
+//! decoded and thrown away. That was most of the wait after a jump, and while a film downloads
+//! the two inputs got in each other's way. The server finds the film's clusters itself: ffmpeg
+//! gets the head of the film and then everything from the last cluster [`EARLY`] before the
+//! segment on, through its standard input.
+//!
+//! It also sees the pictures before the first one this way. Entering at a picture it had to guess
+//! how deep they refer to each other, and in HEVC films one picture at the start of each segment
+//! stood at the time of its neighbour.
+
+use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom, Write};
+
+use symmedia_domain::playback::SeekPoint;
+
+use crate::keyframes::{
+    CLUSTER, CLUSTER_TIME, EBML, INFO, Reader, SEGMENT, TIMESTAMP_SCALE, TRACKS, invalid,
+};
+
+/// Seconds of film before a segment that are read for its sound: a decoder needs up to 0.11 s to
+/// find its footing (TrueHD), the encoder warms up on two packets (0.17 s of FLAC), and the sound
+/// of a picture may lie before it in the file (0.22 s at most so far).
+const EARLY: f64 = 0.6;
+/// mkvmerge ends clusters at 1.5 MB; larger ones cost a second look.
+const CLUSTER_SIZE: u64 = 1_750_000;
+/// More than this is not searched for clusters, the film is read from the segment before.
+const MOST: u64 = 32 << 20;
+/// Largest head that is taken; real ones have a few KB.
+const MAX_HEAD: u64 = 4 << 20;
+const BLOCK: usize = 1 << 20;
+
+/// The beginning of a Matroska film as a demuxer needs it: without index, attachments and tags.
+pub(crate) struct Head {
+    bytes: Vec<u8>,
+    /// Where the first cluster begins.
+    clusters: u64,
+    /// Nanoseconds in one unit of its times.
+    scale: u64,
+}
+
+impl Head {
+    pub(crate) fn read(film: impl Read + Seek) -> io::Result<Self> {
+        let mut r = Reader {
+            inner: BufReader::new(film),
+        };
+        let (id, size, start) = r.header()?;
+        let size = size.filter(|size| id == EBML && *size <= MAX_HEAD);
+        let ebml = start + size.ok_or_else(|| invalid("no EBML header"))?;
+        r.seek(0)?;
+        let (segment, end) = r.segment()?;
+        let (mut parts, mut scale) = (vec![(0, ebml)], 1_000_000);
+        let (mut next, mut clusters) = (segment, None);
+        r.children(end, |r, id, size, start| {
+            let element = next;
+            next = start.saturating_add(size);
+            match id {
+                CLUSTER => {
+                    clusters = Some(element);
+                    return Ok(false);
+                }
+                INFO => {
+                    parts.push((element, next));
+                    r.children(next, |r, id, size, _| {
+                        if id == TIMESTAMP_SCALE {
+                            scale = r.uint(size)?;
+                        }
+                        Ok(true)
+                    })?;
+                }
+                TRACKS => parts.push((element, next)),
+                _ => {}
+            }
+            Ok(true)
+        })?;
+        let clusters = clusters.ok_or_else(|| invalid("no clusters"))?;
+        if parts.len() < 3 || parts.iter().any(|(from, to)| to - from > MAX_HEAD) {
+            return Err(invalid("no usable head"));
+        }
+        let mut bytes = Vec::new();
+        for (i, (from, to)) in parts.into_iter().enumerate() {
+            r.seek(from)?;
+            r.inner.by_ref().take(to - from).read_to_end(&mut bytes)?;
+            if i == 0 {
+                // A segment of unknown size: what follows is not all of it.
+                bytes.extend(SEGMENT.to_be_bytes());
+                bytes.extend([0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+            }
+        }
+        Ok(Self {
+            bytes,
+            clusters,
+            scale,
+        })
+    }
+
+    /// Where to begin for the segment at `at`, and the bytes from there up to it when they had to
+    /// be read for that. `before` is a place in the index further ahead, the last resort.
+    fn start(
+        &self,
+        film: &mut (impl Read + Seek),
+        before: SeekPoint,
+        at: SeekPoint,
+    ) -> io::Result<(u64, Vec<u8>)> {
+        let span = at.pos.checked_sub(before.pos);
+        let span = span.ok_or_else(|| invalid("index out of order"))?;
+        let early = span as f64 / (at.time - before.time).max(0.1) * EARLY;
+        let near = early as u64 + CLUSTER_SIZE;
+        for wanted in [near, 3 * near] {
+            let back = wanted.min(span).min(MOST);
+            film.seek(SeekFrom::Start(at.pos - back))?;
+            let mut bytes = Vec::with_capacity(back as usize);
+            film.by_ref().take(back).read_to_end(&mut bytes)?;
+            let clusters = clusters(&bytes, self.scale);
+            let early = clusters.iter().rev().find(|c| c.time <= at.time - EARLY);
+            if let Some(first) = early {
+                bytes.drain(..first.at);
+                return Ok((at.pos - bytes.len() as u64, bytes));
+            }
+            if back < wanted {
+                break;
+            }
+        }
+        Ok((before.pos, Vec::new()))
+    }
+}
+
+struct Cluster {
+    at: usize,
+    /// Seconds.
+    time: f64,
+}
+
+/// The clusters in `bytes`, which end with one: that tells them from pictures that happen to
+/// contain the mark of a cluster.
+fn clusters(bytes: &[u8], scale: u64) -> Vec<Cluster> {
+    let mark = CLUSTER.to_be_bytes();
+    let mut from = 0;
+    while let Some(i) = bytes[from..].windows(4).position(|w| w == mark) {
+        let (mut found, mut at) = (Vec::new(), from + i);
+        while let Some((size, time)) = bytes.get(at..).and_then(cluster) {
+            let time = time as f64 * scale as f64 / 1e9;
+            found.push(Cluster { at, time });
+            at = at.saturating_add(size);
+            if at == bytes.len() {
+                return found;
+            }
+        }
+        from += i + 1;
+    }
+    Vec::new()
+}
+
+/// Size and time of the cluster at the beginning of `bytes`.
+fn cluster(bytes: &[u8]) -> Option<(usize, u64)> {
+    let mut r = Reader {
+        inner: Cursor::new(bytes),
+    };
+    let (id, size, start) = r.header().ok()?;
+    let end = start.checked_add(size.filter(|_| id == CLUSTER)?)?;
+    let mut time = None;
+    let first = |r: &mut Reader<Cursor<&[u8]>>, id, size, _| {
+        if id == CLUSTER_TIME {
+            time = Some(r.uint(size)?);
+        }
+        Ok(time.is_none())
+    };
+    r.children(end, first).ok()?;
+    Some((usize::try_from(end).ok()?, time?))
+}
+
+/// Hands `out` what ffmpeg needs for one segment, and on until ffmpeg has enough and closes it.
+/// `places`: a listed picture before the segment and its own; none for the film's beginning.
+pub(crate) fn feed(
+    mut film: impl Read + Seek,
+    head: &Head,
+    places: Option<(SeekPoint, SeekPoint)>,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    out.write_all(&head.bytes)?;
+    let (mut from, mut bytes) = (head.clusters, Vec::new());
+    if let Some((before, at)) = places {
+        (from, bytes) = head.start(&mut film, before, at)?;
+    }
+    out.write_all(&bytes)?;
+    film.seek(SeekFrom::Start(from + bytes.len() as u64))?;
+    let mut mark = [0; 4];
+    film.read_exact(&mut mark)?;
+    if mark != CLUSTER.to_be_bytes() {
+        return Err(invalid("no cluster where the index says"));
+    }
+    out.write_all(&mark)?;
+    let mut block = vec![0; BLOCK];
+    loop {
+        match film.read(&mut block)? {
+            0 => return Ok(()),
+            n => out.write_all(&block[..n])?,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+
+    use super::*;
+
+    const FILM: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/keyframes_2s.mkv"
+    );
+
+    /// ffmpeg gets the head, then whole clusters from the one before the segment's sound on.
+    #[test]
+    fn a_segment_is_fed_from_the_cluster_before_its_sound() {
+        let film = std::fs::read(FILM).unwrap();
+        let points = crate::keyframes::matroska_cues(FILM.as_ref()).unwrap();
+        let head = Head::read(File::open(FILM).unwrap()).unwrap();
+        let fed = |places| {
+            let mut out = Vec::new();
+            feed(File::open(FILM).unwrap(), &head, places, &mut out).unwrap();
+            assert!(out.starts_with(&head.bytes));
+            out.split_off(head.bytes.len())
+        };
+        assert_eq!(fed(None), film[head.clusters as usize..]);
+        let (before, at) = (points[1], points[2]);
+        let out = fed(Some((before, at)));
+        let from = film.len() - out.len();
+        assert!((before.pos..at.pos).contains(&(from as u64)));
+        let time = cluster(&out).unwrap().1 as f64 / 1e3;
+        assert!(time <= at.time - EARLY, "{time} for {}", at.time);
+        assert_eq!(out, film[from..]);
+        // The index leads elsewhere: from the place before it, and when that is wrong, too,
+        // better no segment than one from anywhere.
+        let wrong = |p: SeekPoint| SeekPoint {
+            pos: p.pos + 1,
+            ..p
+        };
+        let from_before = fed(Some((before, wrong(at))));
+        assert_eq!(from_before, film[before.pos as usize..]);
+        let places = Some((wrong(before), wrong(at)));
+        let film = File::open(FILM).unwrap();
+        assert!(feed(film, &head, places, &mut Vec::new()).is_err());
+    }
+
+    /// Real films: clusters far shorter than the distance between two listed pictures, and
+    /// pictures that contain the mark of a cluster.
+    #[test]
+    fn the_last_early_cluster_is_found_between_two_pictures() {
+        let element = |id: &[u8], body: &[u8]| {
+            let size = (body.len() as u32 | 0x1000_0000).to_be_bytes();
+            [id, &size, body].concat()
+        };
+        let mark = CLUSTER.to_be_bytes();
+        let block = [&[0x81, 0, 0, 0x80][..], &mark, &[0x12, 0x34]].concat();
+        let made = |ms: u16| {
+            let time = element(&[0xE7], &ms.to_be_bytes());
+            element(&mark, &[time, element(&[0xA3], &block)].concat())
+        };
+        let film: Vec<Vec<u8>> = (0..20).map(|i| made(10_000 + i * 200)).collect();
+        let size = film[0].len();
+        let whole = film.concat();
+        let head = Head {
+            bytes: Vec::new(),
+            clusters: 0,
+            scale: 1_000_000,
+        };
+        let place = |i: usize| SeekPoint {
+            time: 10.0 + i as f64 * 0.2,
+            pos: (i * size) as u64,
+        };
+        let start = |before, at| {
+            let mut film = Cursor::new(&whole);
+            head.start(&mut film, place(before), place(at)).unwrap()
+        };
+        // 0.6 s are three clusters.
+        assert_eq!(start(0, 15), (12 * size as u64, film[12..15].concat()));
+        // In the middle of a cluster: the first whole one counts.
+        assert_eq!(clusters(&whole[size + 3..], 1_000_000).len(), 18);
+        assert!(clusters(&whole[..size - 1], 1_000_000).is_empty());
+        // None is early enough: from the listed picture on.
+        assert_eq!(start(14, 15), (14 * size as u64, Vec::new()));
+    }
+}

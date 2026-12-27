@@ -66,6 +66,11 @@ impl Cut {
         &self.cancel
     }
 
+    /// Nothing has been handed on yet.
+    pub(crate) fn untouched(&self) -> bool {
+        self.grown().parts.is_empty()
+    }
+
     pub(crate) fn begin(&self, init: Vec<u8>) {
         self.grown().init = Some(init.into());
         self.changed.notify_waiters();
@@ -507,6 +512,7 @@ mod tests {
             let segment = Segment {
                 start: 0.0,
                 duration: 3.0,
+                pos: 0,
                 bytes: Some(mb << 20),
             };
             vec![segment; 10]

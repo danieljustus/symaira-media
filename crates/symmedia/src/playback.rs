@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdout, Command, Stdio};
+use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -32,6 +32,7 @@ use crate::accounts::Caller;
 use crate::api::{self, ApiError, JsonBody};
 use crate::auth;
 use crate::cuts::{self, Cut, Cuts, Reader};
+use crate::feed;
 use crate::keyframes;
 use crate::library::library_scope;
 use crate::probe::{Stream, StreamKind};
@@ -1826,8 +1827,18 @@ fn on_frames(audio: &Stream) -> String {
     }
 }
 
-/// Second input for the audio: from a second before the segment to two packets past the next
-/// segment's grid start (see [`audio_args`]); copied audio uses it after the first segment.
+/// How far a segment has to be read for its sound when the next one starts at `next`: two packets
+/// past that on the grid, see [`audio_args`].
+fn sound_until(next: f64, sound: Option<Sound>) -> f64 {
+    let end = match sound {
+        Some(sound) => (sound_grid(next, sound) + 2 * sound.frame()) as f64 / SOUND_RATE as f64,
+        None => next,
+    };
+    end + 0.1
+}
+
+/// Second input for the audio: from a second before the segment to [`sound_until`]; copied audio
+/// uses it after the first segment.
 fn audio_input(
     a: &mut Vec<String>,
     file: &Path,
@@ -1840,11 +1851,7 @@ fn audio_input(
         a.extend(["-ss".into(), format!("{:.3}", (seg.start - 1.0).max(0.0))]);
     }
     if let Some(next) = next {
-        let end = match sound {
-            Some(sound) => (sound_grid(next, sound) + 2 * sound.frame()) as f64 / SOUND_RATE as f64,
-            None => next,
-        };
-        a.extend(["-to".into(), format!("{:.3}", end + 0.1)]);
+        a.extend(["-to".into(), format!("{:.3}", sound_until(next, sound))]);
     }
     a.extend(opened(file));
 }
@@ -1892,23 +1899,18 @@ pub(crate) fn sdr_filters(video: &Stream, size: Option<(u32, u32)>, tonemap: boo
     format!("{eye}{filters},format=yuv420p,{SDR_FRAMES},setsar=1")
 }
 
-/// ffmpeg arguments for one segment; `next` is the following segment's start (`None` for the
-/// last). Segments start on cue points: ffmpeg backs a seek off by up to 0.13 s when the video has
-/// B-frames, so copy modes seek 0.2 s past the start (still before the next cue) and land exactly
-/// on it. Timestamps are those of the source (`-copyts`) plus [`TS_OFFSET`]; the init segment is
-/// identical for every segment (no edit list). The video input stops at the segment's end (an
-/// input `-to`, so the audio the server makes can read past it).
-pub fn segment_args(
+/// Inputs for a file that ffmpeg reads itself, and whether the sound has its own.
+fn inputs(
     file: &Path,
     seg: &Segment,
     first: bool,
     next: Option<f64>,
     play: &PlayRow,
-    (video, audio): (&Stream, Option<&Stream>),
+    audio: bool,
     transcoding: &Transcoding,
-) -> Vec<String> {
+) -> (Vec<String>, bool) {
     let mode = play.mode;
-    let mut a: Vec<String> = ["-nostdin", "-v", "error"].map(String::from).to_vec();
+    let mut a = Vec::new();
     let end = seg.start + seg.duration;
     if mode == Mode::AudioTranscode {
         a.push("-noaccurate_seek".into());
@@ -1939,10 +1941,53 @@ pub fn segment_args(
     // the video's cue, and files that store a cue's audio in the cluster before it lost those
     // packets, 32 to 224 ms at most boundaries (an AC-3 film, H.264 in Matroska). AVPlayer plays
     // the audio back to back, so the sound ran ahead of the picture within a minute.
-    let audio_input_used = audio.is_some() && (play.sound.is_some() || !first);
-    if audio_input_used {
+    let second = audio && (play.sound.is_some() || !first);
+    if second {
         audio_input(&mut a, file, seg, first, next, play.sound);
     }
+    (a, second)
+}
+
+/// How ffmpeg gets a film.
+#[derive(Clone, Copy, Debug)]
+pub enum Way<'a> {
+    /// It reads the file, or its address, where it needs to.
+    Itself(&'a Path),
+    /// The server hands it over in one pass, see [`feed`].
+    Fed,
+}
+
+/// ffmpeg arguments for one segment; `next` is the following segment's start (`None` for the
+/// last). Timestamps are those of the source (`-copyts`) plus [`TS_OFFSET`]; the init segment is
+/// identical for every segment (no edit list).
+///
+/// When ffmpeg reads the file [`Way::Itself`]: segments start on cue points, and it backs a seek
+/// off by up to 0.13 s when the video has B-frames, so copy modes seek 0.2 s past the start (still
+/// before the next cue) and land exactly on it. The video input stops at the segment's end (an
+/// input `-to`, so the audio the server makes can read past it).
+pub fn segment_args(
+    way: Way<'_>,
+    seg: &Segment,
+    first: bool,
+    next: Option<f64>,
+    play: &PlayRow,
+    (video, audio): (&Stream, Option<&Stream>),
+    transcoding: &Transcoding,
+) -> Vec<String> {
+    let mode = play.mode;
+    let mut a: Vec<String> = ["-nostdin", "-v", "error"].map(String::from).to_vec();
+    let audio_input_used = match way {
+        Way::Itself(file) => {
+            let (inputs, two) = inputs(file, seg, first, next, play, audio.is_some(), transcoding);
+            a.extend(inputs);
+            two
+        }
+        Way::Fed => {
+            a.extend(["-f".into(), "matroska".into()]);
+            a.extend(opened(Path::new("pipe:0")));
+            false
+        }
+    };
     a.extend([
         "-copyts".into(),
         "-output_ts_offset".into(),
@@ -1994,10 +2039,18 @@ pub fn segment_args(
         }
         _ => {
             a.extend(["-c:v".into(), "copy".into()]);
+            let (mut changes, mut tag) = (Vec::new(), None);
+            // One pass begins before the segment: nothing until its first picture, then all. Not
+            // by time alone, an open group has pictures from before its first one.
+            if matches!(way, Way::Fed) && !first {
+                let start = seg.start - 0.0005;
+                changes.push(format!(
+                    "noise=drop=not(st(1\\,max(ld(1)\\,key*gte(pts*tb\\,{start:.6}))))"
+                ));
+            }
             match video.codec.as_str() {
                 "hevc" => {
                     let dolby_vision = video.dolby_vision();
-                    let mut changes = Vec::new();
                     // The second layer of a UHD Blu-ray and its instructions: no player behind HLS
                     // composes them, and they are up to a quarter of the data.
                     if dolby_vision.is_some_and(|dv| dv.profile == 7) {
@@ -2014,24 +2067,31 @@ pub fn segment_args(
                             f64::from(decision::HLS_MAX_HEVC_LEVEL) / 30.0
                         ));
                     }
-                    if !changes.is_empty() {
-                        a.extend(["-bsf:v".into(), changes.join(",")]);
-                    }
-                    // Only so ffmpeg writes the box that says the stream is Dolby Vision.
-                    if dolby_vision.is_some_and(DolbyVision::is_kept) {
-                        a.extend(["-strict".into(), "unofficial".into()]);
-                    }
                     let alone = dolby_vision.is_some_and(DolbyVision::is_alone);
-                    let tag = if alone { "dvh1" } else { "hvc1" };
-                    a.extend(["-tag:v".into(), tag.into()]);
+                    tag = Some(if alone { "dvh1" } else { "hvc1" });
                 }
-                "h264" => a.extend(["-tag:v".into(), "avc1".into()]),
+                "h264" => tag = Some("avc1"),
                 _ => {}
+            }
+            if !changes.is_empty() {
+                a.extend(["-bsf:v".into(), changes.join(",")]);
+            }
+            // Only so ffmpeg writes the box that says the stream is Dolby Vision.
+            if video.dolby_vision().is_some_and(DolbyVision::is_kept) {
+                a.extend(["-strict".into(), "unofficial".into()]);
+            }
+            if let Some(tag) = tag {
+                a.extend(["-tag:v".into(), tag.into()]);
             }
         }
     }
     if let Some(audio) = audio {
         audio_args(&mut a, seg, first, next, play, audio);
+    }
+    // Pictures past the segment's end are cut off later (`produce`).
+    if let (Way::Fed, Some(next)) = (way, next) {
+        let end = sound_until(next, play.sound);
+        a.extend(["-to".into(), format!("{end:.3}")]);
     }
     a.extend(
         [
@@ -2132,6 +2192,9 @@ pub(crate) fn pipe_ffmpeg(
     cancel: &AtomicBool,
     max_bytes: u64,
 ) -> Result<Vec<u8>, String> {
+    let input = input.map(|input| -> Feeder {
+        Box::new(move |mut stdin| std::io::Write::write_all(&mut stdin, &input))
+    });
     drive_ffmpeg(ffmpeg, args, input, cancel, move |out| {
         bounded_read(out, max_bytes)
             .map_err(|e| e.to_string())?
@@ -2139,11 +2202,14 @@ pub(crate) fn pipe_ffmpeg(
     })
 }
 
+/// Writes ffmpeg's standard input.
+type Feeder = Box<dyn FnOnce(ChildStdin) -> std::io::Result<()> + Send>;
+
 /// Runs ffmpeg with `read` on its output while it works; kills it when `cancel` turns true.
 fn drive_ffmpeg<T: Send + 'static>(
     ffmpeg: &Path,
     args: &[String],
-    input: Option<Vec<u8>>,
+    input: Option<Feeder>,
     cancel: &AtomicBool,
     read: impl FnOnce(ChildStdout) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -2159,9 +2225,9 @@ fn drive_ffmpeg<T: Send + 'static>(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("ffmpeg could not be started: {e}"))?;
-    if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
+    if let (Some(stdin), Some(input)) = (child.stdin.take(), input) {
         // Ends with the process: a dead reader fails the write, its message says why.
-        std::thread::spawn(move || std::io::Write::write_all(&mut stdin, &input));
+        std::thread::spawn(move || input(stdin));
     }
     let stdout = child.stdout.take().ok_or("no stdout")?;
     let stderr = child.stderr.take().ok_or("no stderr")?;
@@ -2208,8 +2274,11 @@ pub struct Rendered {
     whole_film: tokio::sync::Mutex<()>,
     /// Films whose pictures for the timeline are being made ahead.
     pub(crate) pictures: thumbnails::Ahead,
+    /// Heads of the films played last, by file and its date.
+    heads: Mutex<VecDeque<((i64, i64), HeadCell)>>,
 }
 
+type HeadCell = Arc<Mutex<Option<Arc<feed::Head>>>>;
 type ChoiceCell = Arc<tokio::sync::OnceCell<Arc<Choice>>>;
 type ScanCell = Arc<tokio::sync::OnceCell<Result<Vec<SeekPoint>, String>>>;
 
@@ -2257,6 +2326,49 @@ fn segment_failed() -> ApiError {
     )
 }
 
+/// Something the server reads a film from.
+trait Film: Read + Seek {}
+impl<T: Read + Seek> Film for T {}
+
+/// The film for the server's own reading, from disk or while it downloads.
+fn open(state: &AppState, file: &PlayableFile) -> std::io::Result<Box<dyn Film>> {
+    let Some(download) = file.stream else {
+        return Ok(Box::new(std::fs::File::open(&file.path)?));
+    };
+    let source = state.streams().source(state, download);
+    let source = source.map_err(std::io::Error::other)?;
+    Ok(Box::new(crate::usenet_stream::Cursor::new(state, source)))
+}
+
+/// Hands ffmpeg the film for the segment `index`, see [`feed`].
+fn feeder(
+    state: &AppState,
+    file: &PlayableFile,
+    segments: &[Segment],
+    index: usize,
+) -> impl FnOnce(ChildStdin) -> std::io::Result<()> + Send + use<> {
+    let place = |s: &Segment| SeekPoint {
+        time: s.start,
+        pos: s.pos,
+    };
+    let before = index.checked_sub(1).map(|i| place(&segments[i]));
+    let places = before.map(|before| (before, place(&segments[index])));
+    let (state, file) = (state.clone(), file.clone());
+    move |mut stdin| {
+        let cell = entry(&state.rendered().heads, (file.id, file.mtime), PLAYS_KEEP);
+        let mut kept = cell.lock().unwrap_or_else(|e| e.into_inner());
+        let head = match &*kept {
+            Some(head) => head.clone(),
+            None => {
+                let read = feed::Head::read(open(&state, &file)?)?;
+                kept.insert(Arc::new(read)).clone()
+            }
+        };
+        drop(kept);
+        feed::feed(open(&state, &file)?, &head, places, &mut stdin)
+    }
+}
+
 /// One segment, shared with everybody who asks for it (see [`cuts`]). Its init segment is kept with
 /// the playback the first time.
 fn cut(
@@ -2275,15 +2387,28 @@ fn cut(
         )
     })?;
     let next = segments.get(index + 1).map(|s| s.start);
-    let args = segment_args(
-        &input(state, file)?,
-        &segments[index],
-        index == 0,
-        next,
-        play,
-        (video, play.audio_stream.and_then(find)),
-        state.transcoding(),
-    );
+    let args = |way| {
+        let tracks = (video, play.audio_stream.and_then(find));
+        let transcoding = state.transcoding();
+        segment_args(
+            way,
+            &segments[index],
+            index == 0,
+            next,
+            play,
+            tracks,
+            transcoding,
+        )
+    };
+    let path = input(state, file)?;
+    let itself = args(Way::Itself(&path));
+    let mut runs: Vec<(Vec<String>, Option<Feeder>)> = Vec::new();
+    // Re-encoded pictures have to be decoded from a listed one on: ffmpeg finds that itself.
+    if play.mode != Mode::VideoTranscode && file.container.contains("matroska") {
+        let feeder = Box::new(feeder(state, file, segments, index));
+        runs.push((args(Way::Fed), Some(feeder)));
+    }
+    runs.push((itself, None));
     let (state, play_id) = (state.clone(), play.id);
     let encodes = play.mode == Mode::VideoTranscode;
     let first_init = play.init.is_none();
@@ -2295,7 +2420,9 @@ fn cut(
                 true => state.video_permits().acquire().await.ok(),
                 false => None,
             };
-            let given_up = |cut: &Cut| cut.cancel().load(Ordering::Relaxed);
+            fn given_up(cut: &Cut) -> bool {
+                cut.cancel().load(Ordering::Relaxed)
+            }
             let result = if given_up(&cut) {
                 Err("given up".to_owned())
             } else {
@@ -2307,8 +2434,17 @@ fn cut(
                         let _ = state.with_store(|s| s.set_init(play_id, init));
                     }
                 };
-                let work =
-                    tokio::task::spawn_blocking(move || produce(&ffmpeg, &args, &cut, next, keep));
+                let work = tokio::task::spawn_blocking(move || {
+                    let mut result = Err(String::new());
+                    for (args, feeder) in runs {
+                        result = produce(&ffmpeg, &args, feeder, &cut, next, keep.clone());
+                        // A film that cannot be handed over in one pass: ffmpeg reads it itself.
+                        if result.is_ok() || !cut.untouched() || given_up(&cut) {
+                            break;
+                        }
+                    }
+                    result
+                });
                 work.await.map_err(|e| e.to_string()).and_then(|r| r)
             };
             if let Err(e) = &result
@@ -2327,12 +2463,13 @@ fn cut(
 fn produce(
     ffmpeg: &Path,
     args: &[String],
+    feeder: Option<Feeder>,
     cut: &Arc<Cut>,
     next: Option<f64>,
     keep: impl Fn(&[u8]) + Send + 'static,
 ) -> Result<(), String> {
     let sink = cut.clone();
-    drive_ffmpeg(ffmpeg, args, None, cut.cancel(), move |out| {
+    drive_ffmpeg(ffmpeg, args, feeder, cut.cancel(), move |out| {
         let scale = std::cell::Cell::new(None);
         let init = |init: Vec<u8>| {
             // Video is mapped first, so it is track 1.
@@ -2731,6 +2868,97 @@ mod flow {
         for name in ["init.mp4", "0.m4s", "1.m4s"] {
             assert!(kept.join(name).is_file(), "{name}");
         }
+    }
+
+    /// Real segments of an HEVC film whose pictures refer deep and across groups: together they
+    /// are the film, every picture and every packet of sound once and at its time. Then the same
+    /// with an index that leads nowhere, for which ffmpeg reads the file itself.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn segments_are_the_film() {
+        if !tools_present() {
+            eprintln!("SKIPPED segments_are_the_film: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        const FILM: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/hevc_open_gop.mkv"
+        );
+        let packets = |file: &super::Path, later: f64| -> Vec<Vec<(i64, String)>> {
+            let probe = std::process::Command::new("ffprobe")
+                .args(["-v", "error", "-of", "json", "-show_data_hash", "md5"])
+                .args(["-show_entries", "packet=stream_index,pts_time,data_hash"])
+                .arg(file)
+                .output()
+                .unwrap();
+            let probe: Value = serde_json::from_slice(&probe.stdout).unwrap();
+            let mut tracks = vec![Vec::new(); 2];
+            for p in probe["packets"].as_array().unwrap() {
+                let time: f64 = p["pts_time"].as_str().unwrap().parse().unwrap();
+                let ms = ((time - later) * 1000.0).round() as i64;
+                let hash = p["data_hash"].as_str().unwrap().to_owned();
+                tracks[p["stream_index"].as_u64().unwrap() as usize].push((ms, hash));
+            }
+            tracks
+        };
+        let (_dir, state) = state();
+        let state = state.with_ffprobe("ffprobe".into());
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let media = tempfile::tempdir().unwrap();
+        std::fs::copy(FILM, media.path().join("Film (2020).mkv")).unwrap();
+        let library = json!({"name": "Filme", "kind": "movie", "path": media.path()});
+        let (_, created) = call(&app, "POST", "/api/v1/libraries", &owner, library).await;
+        let library = created["id"].as_i64().unwrap();
+        crate::server::testing::scan(&app, &state, &owner, library).await;
+        let files = format!("/api/v1/libraries/{library}/files");
+        let (_, files) = call(&app, "GET", &files, &owner, json!(null)).await;
+        let device = json!({"video": ["hevc"], "audio": ["ac3"]});
+        let body = json!({"file_id": files["files"][0]["id"], "capabilities": device});
+        let watch = async |label: &str| {
+            let (_, play) = call(&app, "POST", "/api/v1/playback", &owner, body.clone()).await;
+            assert_eq!(play["mode"], "remux", "{play}");
+            let base = play["url"].as_str().unwrap().rsplit_once('/').unwrap().0;
+            let (_, init, _) = get_bytes(&app, &format!("{base}/init.mp4")).await;
+            let mut film = vec![Vec::new(); 2];
+            // From the end, as after jumps: each cut stands alone.
+            for n in (0..4).rev() {
+                let (status, segment, _) = get_bytes(&app, &format!("{base}/{n}.m4s")).await;
+                assert_eq!(status, StatusCode::OK, "{label} {n}");
+                let whole = media.path().join("segment.mp4");
+                std::fs::write(&whole, [&init[..], &segment].concat()).unwrap();
+                for (track, part) in film.iter_mut().zip(packets(&whole, super::TS_OFFSET)) {
+                    track.splice(0..0, part);
+                }
+            }
+            film
+        };
+        let source = packets(FILM.as_ref(), 0.0);
+        assert_eq!((source[0].len(), source[1].len()), (336, 438));
+        assert_eq!(watch("fed").await, source);
+
+        let points: String = state
+            .with_store(|s| {
+                s.conn()
+                    .query_row("SELECT points FROM seek_index", [], |r| r.get(0))
+            })
+            .unwrap()
+            .unwrap();
+        let mut points: Vec<super::SeekPoint> = serde_json::from_str(&points).unwrap();
+        points.iter_mut().for_each(|p| p.pos += 1);
+        let points = serde_json::to_string(&points).unwrap();
+        let sql = "UPDATE seek_index SET points = ?1";
+        state
+            .with_store(|s| s.conn().execute(sql, [points]))
+            .unwrap()
+            .unwrap();
+        // ffmpeg guesses the times of the first pictures when it enters at a listed one.
+        let itself = watch("itself").await;
+        let hashes = |film: &[Vec<(i64, String)>]| -> Vec<Vec<String>> {
+            let track = |t: &Vec<(i64, String)>| t.iter().map(|(_, h)| h.clone()).collect();
+            film.iter().map(track).collect()
+        };
+        assert_eq!(hashes(&itself), hashes(&source));
+        assert_eq!(itself[1], source[1]);
     }
 
     /// Phase 7 with real ffmpeg on a real (generated) Matroska file: decision, own playlists,
@@ -3467,11 +3695,12 @@ mod tests {
         let seg = Segment {
             start: if first { 0.0 } else { 12.0 },
             duration: if first { 18.0 } else { 6.0 },
+            pos: 0,
             bytes: None,
         };
         let tracks = (video, Some(&audio));
-        let file = Path::new("/m/a.mkv");
-        let args = segment_args(file, &seg, first, Some(18.0), play, tracks, transcoding).join(" ");
+        let way = Way::Itself(Path::new("/m/a.mkv"));
+        let args = segment_args(way, &seg, first, Some(18.0), play, tracks, transcoding).join(" ");
         // Said of every input; left out below.
         let look = "-probesize 1000000 -analyzeduration 500000 -i ";
         assert_eq!(args.matches(look).count(), args.matches("-i ").count());
@@ -3524,6 +3753,57 @@ mod tests {
             &args(&copy, &high, false, &plain),
             "-c:v copy -bsf:v hevc_metadata=level=5.1 -tag:v hvc1",
         );
+    }
+
+    /// In one pass ffmpeg goes nowhere: it drops the pictures before the segment's first one, not
+    /// those shown before it, and stops when it has the sound.
+    #[test]
+    fn a_fed_segment_begins_with_its_first_picture() {
+        let track = |kind: &str, index: u32, codec: &str| {
+            stream(json!({"index": index, "kind": kind, "codec": codec, "default": true}))
+        };
+        let video = Stream {
+            level: Some(186),
+            ..track("video", 0, "hevc")
+        };
+        let audio = track("audio", 2, "ac3");
+        let seg = Segment {
+            start: 12.0,
+            duration: 6.0,
+            pos: 0,
+            bytes: None,
+        };
+        let fed = |play: &PlayRow, first, next| {
+            let tracks = (&video, Some(&audio));
+            segment_args(
+                Way::Fed,
+                &seg,
+                first,
+                next,
+                play,
+                tracks,
+                &Transcoding::default(),
+            )
+            .join(" ")
+        };
+        let copy = play(Mode::Remux, None);
+        assert_has(
+            &fed(&copy, false, Some(18.0)),
+            "-f matroska -probesize 1000000 -analyzeduration 500000 -i pipe:0 -copyts -output_ts_offset 10 -map 0:0 -map 0:2 -map_chapters -1 -c:v copy -bsf:v noise=drop=not(st(1\\,max(ld(1)\\,key*gte(pts*tb\\,11.999500)))),hevc_metadata=level=5.1 -tag:v hvc1 -c:a copy -bsf:a noise=drop=lt(pts*tb\\,12.000000)+gte(pts*tb\\,18.000000) -to 18.100 -use_editlist",
+        );
+        let first = fed(&copy, true, Some(18.0));
+        assert!(
+            !first.contains("key*gte") && !first.contains("-ss"),
+            "{first}"
+        );
+        assert!(!fed(&copy, false, None).contains("-to "));
+        // Two packets of FLAC past the next grid point.
+        let made = fed(
+            &play(Mode::AudioTranscode, Some(Sound::Flac)),
+            false,
+            Some(18.0),
+        );
+        assert_has(&made, "-to 18.276 -use_editlist");
     }
 
     /// Every encoder's packets meet at the boundary: the segment keeps those from the grid point
@@ -3669,6 +3949,7 @@ mod tests {
             .map(|start| Segment {
                 start: *start,
                 duration: 6.0,
+                pos: 0,
                 bytes: None,
             })
             .collect();

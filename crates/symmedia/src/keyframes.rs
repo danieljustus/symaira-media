@@ -34,6 +34,7 @@ const CUE_CLUSTER_POSITION: u32 = 0xF1;
 const CUE_RELATIVE_POSITION: u32 = 0xF0;
 const CUE_DURATION: u32 = 0xB2;
 pub(crate) const CLUSTER: u32 = 0x1F43_B675;
+pub(crate) const CLUSTER_TIME: u32 = 0xE7;
 
 /// Cues larger than this are not trusted (corrupt sizes); real ones are kilobytes to a few megabytes.
 const MAX_CUES: u64 = 64 << 20;

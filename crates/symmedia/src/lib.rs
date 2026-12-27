@@ -28,6 +28,7 @@ pub mod devices;
 pub mod discovery;
 pub mod downloads;
 pub mod eapi;
+mod feed;
 pub mod fmp4;
 pub mod foreign;
 pub mod foreign_views;

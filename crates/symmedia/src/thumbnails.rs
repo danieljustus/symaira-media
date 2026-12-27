@@ -379,6 +379,7 @@ mod tests {
         let segment = |i: u32| Segment {
             start: f64::from(i) * 10.0,
             duration: 10.0,
+            pos: 0,
             bytes: None,
         };
         let film = Film {
