@@ -34,6 +34,7 @@ use crate::probe::{self, Probe, StreamKind};
 use crate::retention::{self, Origin};
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
+use crate::usenet_stream::Unplayable;
 
 const PART_SUFFIX: &str = ".symmedia-part";
 
@@ -506,13 +507,14 @@ pub(crate) fn stream_target(
     release: &str,
     member: &Path,
     probe: &Probe,
-) -> Result<StreamTarget, String> {
+) -> Result<StreamTarget, Unplayable> {
     let wish = state
         .with_store(|s| wish_by_id(s, wanted_id))
         .map_err(store_err)?
         .map_err(|e| e.to_string())?
         .ok_or("the wish is gone")?;
-    let only = || "only new films and single episodes play while they download".to_owned();
+    let only =
+        || Unplayable::release("only new films and single episodes play while they download");
     if wish.format.is_some() || wish.replacement.is_some() {
         return Err(only());
     }
@@ -534,7 +536,7 @@ pub(crate) fn stream_target(
                 || !(own.episodes.is_empty()
                     || (own.season == Some(season) && own.episodes == [number]))
             {
-                return Err("not the wished episode".into());
+                return Err(Unplayable::release("not the wished episode"));
             }
             Some((season, number))
         }
@@ -548,7 +550,7 @@ pub(crate) fn stream_target(
         findings.push(finding("resolution", &[("expected", expected.to_string())]));
     }
     if !findings.is_empty() {
-        return Err(summary(&findings));
+        return Err(Unplayable::release(summary(&findings)));
     }
     let title_id = match wish.title_id {
         Some(t) => t,

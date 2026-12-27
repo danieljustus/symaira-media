@@ -45,6 +45,10 @@ const MAX_ATTEMPTS: u8 = 3;
 /// Articles an on-demand job fetches after the one a reader waits for (D108); about a minute
 /// of a typical film, so playback does not stall at every article.
 const AHEAD: usize = 96;
+/// Articles spread over the release an on-demand job asks for early, to learn whether the
+/// servers have it; with more than one in [`SAMPLE_LOSS`] missing everywhere it gives up.
+const SAMPLES: usize = 16;
+const SAMPLE_LOSS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SegState {
@@ -67,6 +71,8 @@ struct Seg {
     attempts: u8,
     /// First article of its file (D99).
     head: bool,
+    /// One of the [`SAMPLES`] of an on-demand job.
+    sample: bool,
     /// Where the decoded article lies in its file, once fetched (0-based).
     begin: Option<u64>,
     len: u64,
@@ -126,6 +132,30 @@ impl Job {
         if let Some(p) = nzb::split_password(name).1 {
             nzb::add_password(&mut self.passwords, p);
         }
+    }
+
+    /// Marks the articles spread evenly over the data files (D108).
+    fn pick_samples(&mut self) {
+        let pool: Vec<usize> = (0..self.segs.len())
+            .filter(|&i| {
+                let s = &self.segs[i];
+                s.state != SegState::Held
+                    && !self.files[s.file]
+                        .nzb_name
+                        .to_ascii_lowercase()
+                        .ends_with(".par2")
+            })
+            .collect();
+        let n = pool.len().min(SAMPLES);
+        for k in 0..n {
+            self.segs[pool[(2 * k + 1) * pool.len() / (2 * n)]].sample = true;
+        }
+    }
+
+    /// Whether so many samples are on no server that the release is not worth waiting for.
+    fn samples_missing(&self) -> bool {
+        let samples = || self.segs.iter().filter(|s| s.sample);
+        samples().filter(|s| s.state == SegState::Failed).count() * SAMPLE_LOSS > samples().count()
     }
 
     fn open_segments(&self) -> bool {
@@ -204,15 +234,24 @@ impl Inner {
                 };
                 job.segs.get(f..end)
             };
-            let pick = job
-                .focus
-                .and_then(|f| window(f)?.iter().position(&eligible).map(|i| i + f))
-                .or_else(|| job.segs.iter().position(|s| s.head && eligible(s)))
-                .or_else(|| {
-                    (!job.on_demand)
-                        .then(|| job.segs.iter().position(&eligible))
-                        .flatten()
-                });
+            let ahead_of_reader = || {
+                job.focus
+                    .and_then(|f| window(f)?.iter().position(&eligible).map(|i| i + f))
+            };
+            let head = || job.segs.iter().position(|s| s.head && eligible(s));
+            let pick = if job.on_demand {
+                // The article a reader waits for, what tells whether the release is there
+                // at all, then the window behind the reader.
+                job.focus
+                    .filter(|&f| job.segs.get(f).is_some_and(&eligible))
+                    .or_else(head)
+                    .or_else(|| job.segs.iter().position(|s| s.sample && eligible(s)))
+                    .or_else(ahead_of_reader)
+            } else {
+                ahead_of_reader()
+                    .or_else(head)
+                    .or_else(|| job.segs.iter().position(&eligible))
+            };
             if let Some(i) = pick {
                 job.segs[i].state = SegState::InFlight;
                 job.started = true;
@@ -272,6 +311,9 @@ pub fn engine(state: &AppState) -> Arc<Engine> {
                         job.name_password(&name);
                         job.paused = paused;
                         job.on_demand = on_demand;
+                        if on_demand {
+                            job.pick_samples();
+                        }
                         inner.jobs.insert(id, job);
                     }
                     Err(e) => {
@@ -374,6 +416,7 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
                 tried: Vec::new(),
                 attempts: 0,
                 head: n == 0,
+                sample: false,
                 begin: None,
                 len: 0,
             });
@@ -700,6 +743,8 @@ fn record(
     let mut downloaded = false;
     // The first article of a file, to check for an archive no password opens.
     let mut head_of = None;
+    // An on-demand job too many of whose samples are on no server.
+    let mut unavailable = false;
     note_server(state, engine, server.id, &outcome);
     {
         let mut inner = engine.lock();
@@ -749,7 +794,9 @@ fn record(
             }
             Fetched::Refused(_) => seg.state = SegState::Pending,
         }
-        if !job.open_segments() && !job.post {
+        if job.on_demand && job.segs[index].sample && !job.post && job.samples_missing() {
+            unavailable = true;
+        } else if !job.open_segments() && !job.post {
             job.post = true;
             downloaded = true;
             for f in &mut job.files {
@@ -762,7 +809,14 @@ fn record(
     if let Some((begin, len)) = persist_done {
         let _ = state.with_store(|s| s.usenet_part_done(job_id, index, begin, len));
     }
-    if downloaded {
+    if unavailable {
+        finish(
+            state,
+            engine,
+            job_id,
+            Some("too many articles are on none of the news servers"),
+        );
+    } else if downloaded {
         spawn_post(state, engine, job_id);
     } else if let Some((path, len, passwords)) = head_of {
         check_head(state, engine, job_id, &path, len, &passwords);
@@ -1520,11 +1574,17 @@ pub fn set_paused(state: &AppState, job_ref: &str, paused: bool) -> Result<(), S
 pub fn set_on_demand(state: &AppState, job_ref: &str, on: bool) -> Result<(), String> {
     let id: i64 = job_ref.parse().map_err(|_| "unknown download")?;
     let e = engine(state);
-    e.lock()
-        .jobs
-        .get_mut(&id)
-        .ok_or("download no longer running")?
-        .on_demand = on;
+    {
+        let mut inner = e.lock();
+        let job = inner
+            .jobs
+            .get_mut(&id)
+            .ok_or("download no longer running")?;
+        job.on_demand = on;
+        if on {
+            job.pick_samples();
+        }
+    }
     spawn_workers(state, &e);
     Ok(())
 }
@@ -2416,6 +2476,39 @@ mod tests {
             );
             shutdown(&state);
         }
+    }
+
+    /// D108: an on-demand job asks early for articles spread over the release and gives up
+    /// when too many of them are on no server, long before it would have noticed otherwise.
+    #[test]
+    fn an_on_demand_job_whose_samples_are_missing_ends_early() {
+        let files = vec![("film.mkv".to_owned(), data(400_000))];
+        let (mut articles, nzb) = post_files("m", &files, 1_000);
+        let total = articles.len();
+        // Every third article past the head is gone.
+        let mut n = 0;
+        articles.retain(|_| {
+            n += 1;
+            n == 1 || n % 3 != 0
+        });
+        let (port, log) =
+            crate::nntp::testing::serve_with("u", "p", articles, Duration::from_millis(5));
+        let (_dir, state) = state();
+        add_server(&state, "Haupt", port, 0, 1);
+        let downloads = tempfile::tempdir().unwrap();
+        let id = add(&state, &client(downloads.path()), "Film", &nzb).unwrap();
+        set_on_demand(&state, &id, true).unwrap();
+        let st = wait_final(&state, &id);
+        assert_eq!(
+            (st.state, st.error.as_deref()),
+            (
+                ItemState::Failed,
+                Some("too many articles are on none of the news servers")
+            )
+        );
+        let asked = log.lock().unwrap().len();
+        assert!(asked < total / 4, "{asked} of {total} articles asked for");
+        shutdown(&state);
     }
 
     /// CRC-32 (IEEE, as RAR and zip write it).
