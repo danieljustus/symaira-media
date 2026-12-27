@@ -313,6 +313,8 @@ async fn execute(state: &AppState, job: &Job) -> Result<Value, String> {
                         // Hand the choice over; a failed handover leaves the decision for
                         // the next search and shows in the result.
                         let handed = crate::downloads::send_chosen(&worker, wanted_id, &report.run_id);
+                        // A replacement the server asked for does not wait on the list.
+                        crate::upgrades::settle(&worker, wanted_id);
                         Ok(json!({ "search": report, "download": handed.as_ref().ok(), "handover_error": handed.err() }))
                     }
                     // A wish that is no longer monitored ends its search quietly.
@@ -392,6 +394,14 @@ async fn execute(state: &AppState, job: &Job) -> Result<Value, String> {
                 .map_err(|e| e.to_string())?;
             // The next run is queued even after a failure; the job itself never retries.
             crate::indexers::enqueue_rss(state, crate::indexers::RSS_INTERVAL);
+            return Ok(result.unwrap_or_else(|e| json!({ "error": e })));
+        }
+        "quality_upgrade" => {
+            let worker = state.clone();
+            let result = tokio::task::spawn_blocking(move || crate::upgrades::sweep(&worker)).await;
+            // The next tick is queued even after a failure; the job itself never retries.
+            crate::upgrades::enqueue(state, crate::upgrades::TICK);
+            let result = result.map_err(|e| e.to_string())?;
             return Ok(result.unwrap_or_else(|e| json!({ "error": e })));
         }
         "research" => {

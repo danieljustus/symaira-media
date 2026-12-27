@@ -600,7 +600,8 @@ impl Store {
         };
         let wishes_cte = format!(
             "SELECT title_id, COUNT(*) AS cnt FROM wanted \
-             WHERE title_id IS NOT NULL AND state <> 'cancelled' AND created_at >= {cutoff} \
+             WHERE title_id IS NOT NULL AND state <> 'cancelled' AND quality_rule = 0 \
+             AND created_at >= {cutoff} \
              GROUP BY title_id"
         );
         let unseen_clause = match active_profile {

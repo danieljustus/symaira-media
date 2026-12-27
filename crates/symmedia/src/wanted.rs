@@ -109,6 +109,9 @@ pub struct Wanted {
     /// Wished only to watch it now (D108): fetched as watched, removed unless kept.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub watch_now: bool,
+    /// Made by the server to replace a film by a better version.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quality_rule: bool,
 }
 
 /// A wish as a request: the command plus the title it names.
@@ -136,6 +139,9 @@ pub struct WishRequest {
     pub title_id: Option<i64>,
     /// An open wish made only to watch the film now (D108): it ends after a day unless kept.
     pub watch_now: bool,
+    /// Made by the server to replace a film by a better version.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quality_rule: bool,
 }
 
 /// Why a wish cannot be made; the code goes to the client.
@@ -190,7 +196,7 @@ fn kind_str(kind: RequestKind) -> &'static str {
 
 const WANTED_COLUMNS: &str = "w.id, w.kind, w.name, w.year, w.wikidata_id, w.tvmaze_id, w.state,
     a.name, w.title_id, w.created_at, w.format, w.authors, w.scope, w.last_search_at,
-    w.last_search_candidates, w.last_search_accepted, w.watch_now";
+    w.last_search_candidates, w.last_search_accepted, w.watch_now, w.quality_rule";
 
 fn wanted_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Wanted> {
     Ok(Wanted {
@@ -211,6 +217,7 @@ fn wanted_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Wanted> {
         last_search_candidates: r.get(14)?,
         last_search_accepted: r.get(15)?,
         watch_now: r.get(16)?,
+        quality_rule: r.get(17)?,
     })
 }
 
@@ -400,7 +407,9 @@ impl Store {
         Ok(self.conn().query_row(
             "SELECT COUNT(*), MIN(created_at) FROM command
              WHERE kind = 'wanted' AND account_id = ?1 AND created_at >= ?3
-               AND json_extract(payload, '$.kind') = ?2 AND state <> 'rejected'",
+               AND json_extract(payload, '$.kind') = ?2 AND state <> 'rejected'
+               AND NOT EXISTS (SELECT 1 FROM wanted w
+                               WHERE w.command_id = command.id AND w.quality_rule = 1)",
             params![account_id, kind_str(kind), since],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?)
@@ -593,7 +602,9 @@ impl Store {
     pub fn wanted_list(&self, account_id: Option<i64>) -> Result<Vec<Wanted>, StoreError> {
         let mut stmt = self.conn().prepare(&format!(
             "SELECT {WANTED_COLUMNS} FROM wanted w LEFT JOIN account a ON a.id = w.account_id
-             WHERE ?1 IS NULL OR w.account_id = ?1 ORDER BY w.id DESC LIMIT 500"
+             WHERE (?1 IS NULL OR w.account_id = ?1)
+               AND NOT (w.quality_rule = 1 AND w.state = 'cancelled')
+             ORDER BY w.id DESC LIMIT 500"
         ))?;
         let rows = stmt.query_map([account_id], wanted_from_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -621,7 +632,8 @@ impl Store {
                      ELSE active.state END,
                 CASE WHEN active.updated_at >= unixepoch() - 30 AND NOT active.paused
                      THEN active.eta_seconds END,
-                coalesce(w.watch_now AND w.state IN ('monitored', 'downloading'), 0)
+                coalesce(w.watch_now AND w.state IN ('monitored', 'downloading'), 0),
+                coalesce(w.quality_rule, 0)
              FROM command c LEFT JOIN account a ON a.id = c.account_id
              LEFT JOIN account d ON d.id = c.decided_by
              LEFT JOIN wanted w ON w.id = (SELECT MAX(id) FROM wanted WHERE command_id = c.id)
@@ -632,6 +644,7 @@ impl Store {
              )
              WHERE c.kind = 'wanted' AND (?1 IS NULL OR c.account_id = ?1)
                AND (?2 IS NULL OR c.state = ?2)
+               AND NOT coalesce(w.quality_rule = 1 AND w.state = 'cancelled', 0)
              ORDER BY c.id DESC LIMIT 500",
         )?;
         let rows = stmt.query_map(params![account_id, state, self.shadow_mode()?], |r| {
@@ -662,6 +675,7 @@ impl Store {
                 download_state: r.get(13)?,
                 eta_seconds: r.get(14)?,
                 watch_now: r.get(15)?,
+                quality_rule: r.get(16)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
