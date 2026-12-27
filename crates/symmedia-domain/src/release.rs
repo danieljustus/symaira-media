@@ -350,43 +350,40 @@ fn year(token: &str) -> Option<i32> {
     (1900..=2099).contains(&y).then_some(y)
 }
 
-/// A sound tag of one word, with the channels when they are glued to it ("DDP51", or the "DD5"
-/// that the separators leave of "DD5.1"; then the count is 0 and the next word completes it).
-fn audio_tag(token: &str) -> Option<(AudioFormat, Option<u8>)> {
+/// A sound tag of one word, with the channel digits glued to it ("DDP51", or the "DD5" that
+/// the separators leave of "DD5.1"). A trailing "D" is the German scene's "dubbed".
+fn audio_tag(token: &str) -> Option<(AudioFormat, &str)> {
     use AudioFormat::{Aac, Ac3, Dts, DtsHd, Eac3, Lossless};
-    // "DTS" spellings carry no channel count. A trailing "d" is the German scene's "dubbed".
-    let exact = match token {
-        "dts" | "dtsd" => Some(Dts),
-        "dtshd" | "dtshdd" | "dtshdhr" | "dtshdhra" | "dtshr" => Some(DtsHd),
-        "dtsma" | "dtsmad" | "dtshdma" | "dtshdmad" | "dtshdmaster" | "dtsx" | "dts:x"
-        | "truehd" | "truehdd" | "flac" | "pcm" | "lpcm" => Some(Lossless),
-        "mp3" => Some(Aac),
-        _ => None,
-    };
-    if let Some(format) = exact {
-        return Some((format, None));
-    }
     [
-        ("eac3d", Eac3),
+        ("dtshdmaster", Lossless),
+        ("dtshdma", Lossless),
+        ("dtshdhra", DtsHd),
+        ("dtshdhr", DtsHd),
+        ("dtshd", DtsHd),
+        ("dtshr", DtsHd),
+        ("dtsma", Lossless),
+        ("dtsx", Lossless),
+        ("dts:x", Lossless),
+        ("dts", Dts),
+        ("truehd", Lossless),
+        ("flac", Lossless),
+        ("lpcm", Lossless),
+        ("pcm", Lossless),
+        ("mp3", Aac),
         ("eac3", Eac3),
         ("ddplus", Eac3),
+        // "DDPA": Dolby Digital Plus with Atmos.
+        ("ddpa", Eac3),
         ("ddp", Eac3),
         ("dd", Ac3),
-        ("ac3d", Ac3),
         ("ac3", Ac3),
         ("aac", Aac),
     ]
     .into_iter()
     .find_map(|(prefix, format)| {
-        let channels = match token.strip_prefix(prefix)? {
-            "" => None,
-            "2" | "5" | "7" => Some(0),
-            "20" => Some(2),
-            "51" => Some(6),
-            "71" => Some(8),
-            _ => return None,
-        };
-        Some((format, channels))
+        let rest = token.strip_prefix(prefix)?;
+        let channels = rest.strip_suffix('d').unwrap_or(rest);
+        matches!(channels, "" | "2" | "5" | "7" | "20" | "51" | "71").then_some((format, channels))
     })
 }
 
@@ -394,7 +391,8 @@ fn audio_tag(token: &str) -> Option<(AudioFormat, Option<u8>)> {
 /// "DTS.HD.MA", "DTS-X".
 fn audio_at(tokens: &[&str], i: usize) -> Option<AudioFormat> {
     let next = |n: usize| tokens.get(i + n).copied().unwrap_or("");
-    let master = |n: usize| matches!(next(n), "ma" | "master" | "x");
+    // "MA5.1" glues the channels to "MA".
+    let master = |n: usize| matches!(next(n), "ma" | "master" | "x" | "ma2" | "ma5" | "ma7");
     match tokens[i] {
         "ac" if next(1) == "3" => Some(if i > 0 && tokens[i - 1] == "e" {
             AudioFormat::Eac3
@@ -425,9 +423,13 @@ fn channels_at(tokens: &[&str], i: usize) -> Option<u8> {
         "6ch" => Some(6),
         "8ch" => Some(8),
         "2" | "5" | "7" => split(t),
-        _ => match audio_tag(t)? {
-            (_, Some(0)) => split(&t[t.len() - 1..]),
-            (_, channels) => channels,
+        "ma2" | "ma5" | "ma7" => split(&t[2..]),
+        _ => match audio_tag(t)?.1 {
+            "20" => Some(2),
+            "51" => Some(6),
+            "71" => Some(8),
+            // The separators cut "5.1" after the first digit.
+            major => split(major),
         },
     }
 }
@@ -814,6 +816,7 @@ pub fn parse(name: &str) -> Release {
                 release.hdr10_plus = true;
             }
             "atmos" => release.atmos = true,
+            _ if t.starts_with("ddpa") && audio_tag(t).is_some() => release.atmos = true,
             "upscale" | "upscaled" => release.upscaled = true,
             "dv" | "dovi" | "dolbyvision" => {
                 release.hdr = true;
@@ -1162,6 +1165,13 @@ mod tests {
             ("DL.DTS.5.1", Some(Dts), false, Some(6)),
             ("DDP51", Some(Eac3), false, Some(6)),
             ("DDP5.1.Atmos", Some(Eac3), true, Some(6)),
+            ("DDPA", Some(Eac3), true, None),
+            ("DDPA5.1", Some(Eac3), true, Some(6)),
+            ("TrueHD7.1", Some(Lossless), false, Some(8)),
+            ("FLAC2.0", Some(Lossless), false, Some(2)),
+            ("DTS5.1", Some(Dts), false, Some(6)),
+            ("DTS-HD.MA5.1", Some(Lossless), false, Some(6)),
+            ("AAC51D", Some(Aac), false, Some(6)),
             ("DD+5.1", Some(Eac3), false, Some(6)),
             ("EAC3", Some(Eac3), false, None),
             ("EAC3D", Some(Eac3), false, None),
