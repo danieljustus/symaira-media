@@ -117,8 +117,13 @@ impl<R: Read + Seek> Reader<R> {
         Ok(value)
     }
 
+    /// Stays in the buffer when it can. `BufReader::seek` throws it away every time: reading the
+    /// index of a film went over it thousands of times (0.25 s on an Intel Mac mini, 2026-12-27).
     pub(crate) fn seek(&mut self, pos: u64) -> io::Result<()> {
-        self.inner.seek(SeekFrom::Start(pos)).map(|_| ())
+        let here = self.inner.stream_position()?;
+        let away = i128::from(pos) - i128::from(here);
+        let away = i64::try_from(away).map_err(|_| invalid("position out of range"))?;
+        self.inner.seek_relative(away)
     }
 
     /// Goes to the content of the file's segment; its start and end.

@@ -1342,7 +1342,8 @@ pub(crate) async fn stream(
         && let Some(part) = thumbnails::address(&name)
     {
         let segments = segments(&state, &file).await?;
-        return thumbnails::serve(&state, &file, play.video_stream, segments, part).await;
+        let pictures = decision::plan_pictures(&segments);
+        return thumbnails::serve(&state, &file, play.video_stream, pictures, part).await;
     }
     match name.as_str() {
         "file" if play.mode == Mode::Direct => direct(&state, &file, &headers).await,
@@ -1845,7 +1846,15 @@ fn audio_input(
         };
         a.extend(["-to".into(), format!("{:.3}", end + 0.1)]);
     }
-    a.extend(["-i".into(), file.to_string_lossy().into_owned()]);
+    a.extend(opened(file));
+}
+
+/// Opens the file after a short look at its beginning. The headers of Matroska and MP4 name all a
+/// cut needs; the usual look at 5 MB cost 60 to 80 ms after each jump (2026-12-27).
+fn opened(file: &Path) -> impl Iterator<Item = String> {
+    let look = ["-probesize", "1000000", "-analyzeduration", "500000", "-i"];
+    let file = file.to_string_lossy().into_owned();
+    look.map(String::from).into_iter().chain([file])
 }
 
 fn stereo(video: Option<&Stream>) -> Stereo {
@@ -1924,12 +1933,8 @@ pub fn segment_args(
         a.extend(["-ss".into(), format!("{:.3}", seg.start + offset)]);
     }
     // `-to` refers to source time (`-copyts`); the offset only shifts what is written.
-    a.extend([
-        "-to".into(),
-        format!("{end:.3}"),
-        "-i".into(),
-        file.to_string_lossy().into_owned(),
-    ]);
+    a.extend(["-to".into(), format!("{end:.3}")]);
+    a.extend(opened(file));
     // Copied audio needs the second input too after the first segment: the seek above lands on
     // the video's cue, and files that store a cue's audio in the cluster before it lost those
     // packets, 32 to 224 ms at most boundaries (an AC-3 film, H.264 in Matroska). AVPlayer plays
@@ -2712,11 +2717,11 @@ mod flow {
             .arg(&whole)
             .output()
             .unwrap();
-        // The second segment starts at 6 s, everything the server cuts is 10 s later.
+        // Two segments of 4 s share a picture, everything the server cuts is 10 s later.
         let probe = String::from_utf8_lossy(&probe.stdout).into_owned();
         assert_eq!(
             probe.split_whitespace().collect::<Vec<_>>(),
-            ["16.000000", "h264,480"]
+            ["18.000000", "h264,480"]
         );
         let (status, _, _) = get_bytes(&app, &format!("{base}/t2.m4s")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
@@ -2746,7 +2751,7 @@ mod flow {
         std::fs::copy(SAMPLE, film.join("Film.mkv")).unwrap();
         std::fs::write(
             film.join("Film.de.srt"),
-            "1\n00:00:05,000 --> 00:00:07,000\nGrüße\n",
+            "1\n00:00:03,000 --> 00:00:09,000\nGrüße\n",
         )
         .unwrap();
         let (_, created) = call(&app, "POST", "/api/v1/libraries", &owner,
@@ -2812,13 +2817,13 @@ mod flow {
         let (_, media_pl, _) = get_bytes(&app, &format!("{base}media.m3u8")).await;
         let media_pl = String::from_utf8(media_pl).unwrap();
         assert!(
-            media_pl.contains("#EXTINF:6.000,\n0.m4s\n#EXTINF:4.021,\n1.m4s\n#EXT-X-ENDLIST"),
+            media_pl.contains("#EXTINF:4.000,\n0.m4s\n#EXTINF:4.000,\n1.m4s\n#EXTINF:2.021,\n2.m4s\n#EXT-X-ENDLIST"),
             "{media_pl}"
         );
         let (status, init, _) = get_bytes(&app, &format!("{base}init.mp4")).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(&init[4..8], b"ftyp");
-        for n in 0..2 {
+        for n in 0..3 {
             let (status, seg, kind) = get_bytes(&app, &format!("{base}{n}.m4s")).await;
             assert_eq!(
                 (status, kind.as_str()),
@@ -2832,7 +2837,7 @@ mod flow {
                 "segment {n}: {times:?}"
             );
         }
-        let (status, _, _) = get_bytes(&app, &format!("{base}2.m4s")).await;
+        let (status, _, _) = get_bytes(&app, &format!("{base}3.m4s")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
 
         // The subtitle file beside the film (R12): offered to devices that ask for subtitles, cut
@@ -2864,10 +2869,10 @@ mod flow {
         let (_, list, _) = get_bytes(&app, &format!("{base}s1000.m3u8")).await;
         let list = String::from_utf8(list).unwrap();
         assert!(
-            list.contains("#EXTINF:6.000,\ns1000-0.vtt\n#EXTINF:4.021,\ns1000-1.vtt\n"),
+            list.contains("#EXTINF:4.000,\ns1000-1.vtt\n#EXTINF:2.021,\ns1000-2.vtt\n"),
             "{list}"
         );
-        for n in 0..2 {
+        for n in 0..3 {
             let (status, text, kind) = get_bytes(&app, &format!("{base}s1000-{n}.vtt")).await;
             assert_eq!(
                 (status, kind.as_str()),
@@ -2876,11 +2881,11 @@ mod flow {
             let text = String::from_utf8(text).unwrap();
             assert!(
                 text.starts_with("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000\n")
-                    && text.contains("00:00:05.000 --> 00:00:07.000\nGrüße"),
+                    && text.contains("00:00:03.000 --> 00:00:09.000\nGrüße"),
                 "segment {n}: {text}"
             );
         }
-        for missing in ["s1000-2.vtt", "s7.m3u8", "s7-0.vtt", "s1000.vtt"] {
+        for missing in ["s1000-3.vtt", "s7.m3u8", "s7-0.vtt", "s1000.vtt"] {
             let (status, _, _) = get_bytes(&app, &format!("{base}{missing}")).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
         }
@@ -3466,7 +3471,11 @@ mod tests {
         };
         let tracks = (video, Some(&audio));
         let file = Path::new("/m/a.mkv");
-        segment_args(file, &seg, first, Some(18.0), play, tracks, transcoding).join(" ")
+        let args = segment_args(file, &seg, first, Some(18.0), play, tracks, transcoding).join(" ");
+        // Said of every input; left out below.
+        let look = "-probesize 1000000 -analyzeduration 500000 -i ";
+        assert_eq!(args.matches(look).count(), args.matches("-i ").count());
+        args.replace(look, "-i ")
     }
 
     fn play(mode: Mode, sound: Option<Sound>) -> PlayRow {

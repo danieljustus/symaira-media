@@ -19,10 +19,10 @@ use symmedia_domain::playback::Segment;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::AbortHandle;
 
-/// Segments cut ahead of the one a player takes: 18 s of film.
-const AHEAD: usize = 3;
+/// Segments cut ahead of the one a player takes: at least 18 s of film.
+const AHEAD: usize = 6;
 /// Together they stay below this, except that the next one always follows. A UHD disc's segments
-/// have 60 MB.
+/// have 30 MB.
 const AHEAD_BYTES: u64 = 64 << 20;
 /// A player that asked for nothing this long is paused or gone; what was cut for it goes.
 pub(crate) const IDLE: Duration = Duration::from_secs(120);
@@ -506,12 +506,12 @@ mod tests {
         let film = |mb: u64| {
             let segment = Segment {
                 start: 0.0,
-                duration: 6.0,
+                duration: 3.0,
                 bytes: Some(mb << 20),
             };
             vec![segment; 10]
         };
-        assert_eq!(ahead_to(&film(4), 2), 5);
+        assert_eq!(ahead_to(&film(4), 2), 8);
         assert_eq!(ahead_to(&film(30), 2), 4);
         assert_eq!(ahead_to(&film(90), 2), 3, "the next one always");
         assert_eq!(ahead_to(&film(4), 8), 9);

@@ -1,8 +1,8 @@
 //! Pictures over the timeline while somebody scrubs (D126): an I-frame playlist with one tiny
-//! H.264 picture per segment of the film, which AVKit shows by itself. JPEG sequences are for
+//! H.264 picture for every 6 s or more of the film, which AVKit shows by itself. JPEG sequences are for
 //! other devices, Apple's players want video (HLS authoring specification, 6.1 and appendix).
 //!
-//! A picture is the keyframe a segment starts with, so making one reads a few hundred KB at a known
+//! A picture is a keyframe a segment starts with, so making one reads a few hundred KB at a known
 //! place: 0.1 to 0.6 s from a USB disk on an Intel Mac mini, 4 to 23 KB. Each is made when a player
 //! asks and kept in the data directory; while the film runs the others follow, so scrubbing seldom
 //! waits. Films nobody plays cost nothing.

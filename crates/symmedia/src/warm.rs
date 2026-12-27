@@ -16,7 +16,10 @@ use crate::keyframes;
 use crate::playback::segment_at;
 use crate::server::AppState;
 
-/// Read at most: 6 s of a UHD disc. Longer groups of pictures are finished by the player's own cut.
+/// Segments read: about 12 s of film. One is not enough for a player that starts in the dark: of a
+/// black beginning it takes the next one too.
+const SEGMENTS: usize = 4;
+/// Read at most: 6 s of a UHD disc, a second of a USB disk.
 const MOST: u64 = 64 << 20;
 /// ffmpeg looks at the beginning of a file each time it opens it.
 const HEAD: u64 = 2 << 20;
@@ -63,16 +66,15 @@ pub(crate) fn up(state: &AppState, rights: &PermissionSet, file: i64, position: 
     });
 }
 
-/// Bytes of the segment at `position`; its sound is looked for a second earlier.
+/// Bytes of the segments from `position` on; their sound is looked for a second earlier.
 fn part(points: &[SeekPoint], duration: f64, size: u64, position: f64) -> (u64, u64) {
     let segments = plan_segments(points, duration, size);
     let index = segment_at(&segments, position);
     let start = segments[index].start;
     let place = |time: f64| points.iter().rfind(|p| p.time <= time).map_or(0, |p| p.pos);
     let from = place((start - 1.0).max(0.0));
-    let to = segments
-        .get(index + 1)
-        .map_or(size, |next| place(next.start));
+    let after = segments.get(index + SEGMENTS);
+    let to = after.map_or(size, |next| place(next.start));
     (from, to.min(from + MOST))
 }
 
@@ -89,7 +91,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_segment_at_the_position_is_read_with_its_sound() {
+    fn the_segments_at_the_position_are_read_with_their_sound() {
         // A picture to start from every 3 s, 5 MB each.
         let mb = 1 << 20;
         let points: Vec<SeekPoint> = (0..100)
@@ -103,9 +105,9 @@ mod tests {
             let (from, to) = part(&points, 300.0, size, position);
             (from / mb, to / mb)
         };
-        assert_eq!(at(0.0), (0, 10));
-        assert_eq!(at(61.0), (95, 110), "from the picture before");
-        assert_eq!(at(299.0), (485, 500));
+        assert_eq!(at(0.0), (0, 20));
+        assert_eq!(at(61.0), (95, 120), "from the picture before");
+        assert_eq!(at(299.0), (490, 500));
         // A film of few pictures to start from is not read whole.
         let two = [points[0], points[90]];
         let (from, to) = part(&two, 300.0, size, 10.0);

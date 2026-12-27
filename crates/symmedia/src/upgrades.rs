@@ -829,7 +829,11 @@ mod tests {
         env.sql("UPDATE quality_profile SET replace_existing = 0; DELETE FROM job");
         enqueue(&env.state, 0);
         assert_eq!(env.q::<i64>("SELECT COUNT(*) FROM job"), 0, "off: no job");
-        env.sql("UPDATE quality_profile SET replace_existing = 1");
+        // The job looks at the real disk: a film of 1 MB fits on any.
+        env.sql(
+            "UPDATE quality_profile SET replace_existing = 1, max_size_mb = 1;
+             INSERT INTO server_setting (key, value) VALUES ('disk_reserve_gb', '0')",
+        );
         env.film(1, "Beispielfilm", 1, (1920, 1080), 100);
         enqueue(&env.state, 0);
         crate::server::testing::settle(&env.state).await;

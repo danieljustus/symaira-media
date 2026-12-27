@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::subtitles::{Track, Wanted};
 
 /// Target segment length in seconds; real segments start on seekable keyframes.
-pub const TARGET_SEGMENT: f64 = 6.0;
+pub const TARGET_SEGMENT: f64 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -566,6 +566,25 @@ pub fn plan_segments(points: &[SeekPoint], duration: f64, file_size: u64) -> Vec
         });
     }
     out
+}
+
+/// Pictures over the timeline are at least this many seconds apart, about 1,200 per film.
+const PICTURE_EVERY: f64 = 6.0;
+
+/// The stretches of the film that share a picture over the timeline: neighbouring segments,
+/// because pictures need not be as close to each other.
+pub fn plan_pictures(segments: &[Segment]) -> Vec<Segment> {
+    let mut plan: Vec<Segment> = Vec::new();
+    for next in segments {
+        match plan.last_mut() {
+            Some(last) if last.duration < PICTURE_EVERY => {
+                last.duration = next.start + next.duration - last.start;
+                last.bytes = last.bytes.zip(next.bytes).map(|(a, b)| a + b);
+            }
+            _ => plan.push(*next),
+        }
+    }
+    plan
 }
 
 /// Highest HEVC level Apple's HLS authoring specification allows (rule 1.6b: Main 10, Level
@@ -1285,13 +1304,18 @@ mod tests {
             .collect();
         let segs = plan_segments(&points, 100.0, 10_000);
         let starts: Vec<f64> = segs.iter().map(|s| s.start).collect();
-        assert_eq!(starts, vec![0.0, 6.0, 12.5, 19.0]);
-        assert_eq!(segs[0].bytes, Some(3000));
-        assert!((segs[3].duration - 81.0).abs() < 1e-9);
-        assert_eq!(segs[3].bytes, Some(10_000 - 7000));
+        assert_eq!(starts, vec![0.0, 4.0, 8.0, 12.5, 19.0]);
+        assert_eq!(segs[0].bytes, Some(2000));
+        assert!((segs[4].duration - 81.0).abs() < 1e-9);
+        assert_eq!(segs[4].bytes, Some(10_000 - 7000));
+        let pictures = plan_pictures(&segs);
+        let starts: Vec<f64> = pictures.iter().map(|s| s.start).collect();
+        assert_eq!(starts, vec![0.0, 8.0, 19.0]);
+        let last = pictures.last().unwrap();
+        assert_eq!((pictures[0].duration, last.duration), (8.0, 81.0));
         let playlist = media_playlist(&segs);
         assert!(playlist.contains("#EXT-X-TARGETDURATION:81\n"));
-        assert!(playlist.contains("#EXTINF:6.500,\n2.m4s\n"));
+        assert!(playlist.contains("#EXTINF:4.500,\n2.m4s\n"));
         assert!(playlist.ends_with("#EXT-X-ENDLIST\n"));
     }
 
