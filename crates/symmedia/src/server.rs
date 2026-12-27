@@ -56,7 +56,7 @@ pub struct AppState {
     /// Tries to leave a child profile, per account.
     unlock_attempts: Arc<crate::devices::UnlockAttempts>,
     /// Segments being cut or just cut, shared by concurrent and repeated requests (M3).
-    rendered: Arc<playback::Rendered>,
+    pub(crate) rendered: Arc<playback::Rendered>,
     /// Media folder the setup fills with one subfolder per kind (D76); `None` skips that.
     media_root: Option<Arc<PathBuf>>,
     /// Data directory: where fetched cover art is kept. `None` (tests) turns the artwork jobs off.

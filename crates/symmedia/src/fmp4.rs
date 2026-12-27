@@ -6,6 +6,8 @@
 //! video track fragment (and its bytes in the mdat) and keeps the audio of the same fragment, so
 //! segments neither overlap nor leave a sound gap.
 
+use std::io::Read;
+
 /// One top-level box: kind and byte range in the buffer.
 #[derive(Clone, Copy, Debug)]
 struct BoxRef {
@@ -51,6 +53,75 @@ pub(crate) fn children<'a>(data: &'a [u8], kind: &[u8; 4]) -> Result<Vec<&'a [u8
         .filter(|b| &b.kind == kind)
         .map(|b| &data[b.start + b.header..b.end])
         .collect())
+}
+
+/// Reads fragmented MP4 while it is being written: `init` gets `ftyp` and `moov`, `fragment` every
+/// `moof` with its `mdat` as soon as both are complete. More than `limit` bytes are an error.
+pub fn read_fragments(
+    mut source: impl Read,
+    limit: u64,
+    mut init: impl FnMut(Vec<u8>) -> Result<(), String>,
+    mut fragment: impl FnMut(Vec<u8>) -> Result<(), String>,
+) -> Result<(), String> {
+    let (mut data, mut left, mut any) = (Vec::new(), limit, false);
+    loop {
+        let before = data.len();
+        let Some(kind) = read_box(&mut source, &mut left, &mut data)? else {
+            break;
+        };
+        match &kind {
+            b"ftyp" | b"moof" => {}
+            b"moov" => init(std::mem::take(&mut data))?,
+            b"mdat" => {
+                any = true;
+                fragment(std::mem::take(&mut data))?;
+            }
+            _ => data.truncate(before),
+        }
+    }
+    if any {
+        Ok(())
+    } else {
+        Err("ffmpeg produced no fragment".into())
+    }
+}
+
+/// Appends the next top-level box to `data`; `None` at the end of the source.
+fn read_box(
+    source: &mut impl Read,
+    left: &mut u64,
+    data: &mut Vec<u8>,
+) -> Result<Option<[u8; 4]>, String> {
+    let from = data.len();
+    let mut read = |data: &mut Vec<u8>, count: u64| -> Result<u64, String> {
+        let got = source.by_ref().take(count).read_to_end(data);
+        got.map(|n| n as u64).map_err(|e| e.to_string())
+    };
+    match read(data, 8)? {
+        0 => return Ok(None),
+        8 => {}
+        _ => return Err("truncated MP4 box".into()),
+    }
+    let mut kind = [0u8; 4];
+    kind.copy_from_slice(&data[from + 4..from + 8]);
+    let (size, header) = match u32_at(data, from) {
+        1 if read(data, 8)? == 8 => {
+            let size = data[from + 8..from + 16].try_into().unwrap_or_default();
+            (u64::from_be_bytes(size), 16)
+        }
+        size => (u64::from(size), 8),
+    };
+    if size < header {
+        return Err("truncated MP4 box".into());
+    }
+    if size > *left {
+        return Err("ffmpeg's output is larger than a segment may be".into());
+    }
+    *left -= size;
+    if read(data, size - header)? < size - header {
+        return Err("truncated MP4 box".into());
+    }
+    Ok(Some(kind))
 }
 
 fn u32_at(d: &[u8], i: usize) -> u32 {
@@ -403,6 +474,56 @@ mod tests {
         data.extend_from_slice(audio);
         out.extend(boxed(b"mdat", &data));
         out
+    }
+
+    /// A source that hands out a few bytes at a time, like a pipe.
+    struct Drops<'a>(&'a [u8]);
+
+    impl Read for Drops<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = buf.len().min(self.0.len()).min(5);
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn fragments_are_handed_on_one_by_one() {
+        let (one, two) = (fragment(0, b"VVVV", b"aa"), fragment(6000, b"WW", b"bbb"));
+        let head = [boxed(b"ftyp", b"iso6"), boxed(b"moov", b"tracks")].concat();
+        let free = boxed(b"free", b"nothing");
+        let all = [&head[..], &one, &free, &two, &boxed(b"mfra", b"index")].concat();
+        let read = |data: &[u8], limit: u64| {
+            let (mut init, mut parts) = (Vec::new(), Vec::new());
+            let result = read_fragments(
+                Drops(data),
+                limit,
+                |i| {
+                    init = i;
+                    Ok(())
+                },
+                |f| {
+                    parts.push(f);
+                    Ok(())
+                },
+            );
+            (result, init, parts)
+        };
+        let (result, init, parts) = read(&all, 1 << 20);
+        result.unwrap();
+        assert_eq!((init, parts), (head.clone(), vec![one.clone(), two]));
+        // Cut off in the middle, too large, or nothing at all.
+        assert!(read(&all[..all.len() - 40], 1 << 20).0.is_err());
+        let (result, _, parts) = read(&all, (head.len() + one.len()) as u64);
+        assert!(result.unwrap_err().contains("larger than"));
+        assert_eq!(parts, [one], "what came before is there");
+        assert!(read(&head, 1 << 20).0.is_err() && read(b"", 1 << 20).0.is_err());
+        assert!(
+            read(&[0, 0, 0, 1, b'm', b'd', b'a', b't', 0xFF, 0xFF], 99)
+                .0
+                .is_err()
+        );
     }
 
     #[test]

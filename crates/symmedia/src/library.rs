@@ -282,9 +282,14 @@ impl Store {
                  SELECT 1 FROM json_each(streams)
                  WHERE (json_extract(value, '$.kind') = 'video'
                         AND (json_extract(value, '$.frame_rate') IS NULL
-                             OR json_extract(value, '$.stereo') IS NULL))
+                             OR json_extract(value, '$.stereo') IS NULL
+                             OR (json_extract(value, '$.pix_fmt') LIKE '%10%'
+                                 AND json_extract(value, '$.dynamic_hdr') IS NULL)))
                     OR (json_extract(value, '$.codec') = 'ac3'
-                        AND json_extract(value, '$.sample_rate') IS NULL))
+                        AND json_extract(value, '$.sample_rate') IS NULL)
+                    OR (json_extract(value, '$.kind') = 'audio'
+                        AND json_extract(value, '$.codec') NOT IN ('aac', 'ac3', 'eac3', 'mp3')
+                        AND json_extract(value, '$.start') IS NULL))
                  AND (book IS NULL OR (json_extract(book, '$.title') NOT IN ('Importiert', 'Unbekannt')
                       AND COALESCE(json_extract(book, '$.authors[0]'), '') NOT IN ('Importiert', 'Unbekannt')))
              FROM media_file WHERE library_id = ?1 AND stream_download_id IS NULL",

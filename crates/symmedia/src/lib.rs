@@ -22,6 +22,7 @@ pub mod catalog_api;
 pub mod commands;
 #[cfg(test)]
 pub mod contract;
+pub mod cuts;
 pub mod device_login;
 pub mod devices;
 pub mod discovery;

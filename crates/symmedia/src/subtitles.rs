@@ -116,6 +116,7 @@ impl Choice {
                 .collect(),
             initial: self.initial,
             audio: self.audio.clone(),
+            channels: None,
             apart: wanted == Wanted::Apart,
         }
     }
