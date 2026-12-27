@@ -78,6 +78,9 @@ pub struct Target {
     pub series: bool,
     pub season: Option<u32>,
     pub episode: Option<u32>,
+    /// How many episodes a season pack of the wished season holds, when the scope knows; size
+    /// limits and starved 2160p then count per episode.
+    pub season_episodes: Option<u32>,
     /// Original language of the title (ISO 639-2/B) when known. A release without a language
     /// tag carries it: a German production named only by its title is German, not English.
     pub original_language: Option<String>,
@@ -170,16 +173,21 @@ fn resolution_points(height: u32, preferred: u32) -> i64 {
 }
 
 /// What one film or episode of a release weighs, and whether it is an episode. A season pack
-/// says nothing about one episode.
+/// says nothing about one episode unless the target knows how many it holds.
 fn item_size(target: &Target, release: &Release, size_mb: Option<u64>) -> Option<(u64, bool)> {
     let size = size_mb?;
     if !target.series {
         return Some((size, false));
     }
-    match release.episodes.len() as u64 {
-        0 => None,
-        count => Some((size / count, true)),
-    }
+    let count = match release.episodes.len() as u64 {
+        0 => u64::from(
+            target
+                .season_episodes
+                .filter(|_| release.is_season_pack())?,
+        ),
+        count => count,
+    };
+    (count > 0).then(|| (size / count, true))
 }
 
 /// One resolution below, as an upscale is ranked.
@@ -260,6 +268,7 @@ fn picture_and_sound(
     }
     // The stated height: bytes per claimed pixel, so an upscale does not look dense.
     if let Some((mb, episode)) = size
+        && !release.is_season_pack()
         && let Some(good) = height.and_then(|h| good_size_mb(h, release.video, episode))
     {
         prefs.push(Finding::points(
@@ -545,18 +554,26 @@ fn evaluate_release(
         Some(_) => {}
         None => to_verify.push("resolution".into()),
     }
-    if let Some(size) = candidate.size_mb {
-        if let Some(min) = p.min_size_mb.map(u64::from).filter(|&m| size < m) {
-            no.push(Finding::new(
-                "size_too_small",
-                &[("size_mb", size.to_string()), ("min_mb", min.to_string())],
-            ));
-        }
-        if let Some(max) = p.max_size_mb.map(u64::from).filter(|&m| size > m) {
-            no.push(Finding::new(
-                "size_too_large",
-                &[("size_mb", size.to_string()), ("max_mb", max.to_string())],
-            ));
+    // The limits are per film or episode: a pack's size is shared out among its episodes.
+    if let Some(total) = candidate.size_mb
+        && (p.min_size_mb.is_some() || p.max_size_mb.is_some())
+    {
+        match item_size(target, &release, Some(total)) {
+            Some((size, _)) => {
+                if let Some(min) = p.min_size_mb.map(u64::from).filter(|&m| size < m) {
+                    no.push(Finding::new(
+                        "size_too_small",
+                        &[("size_mb", size.to_string()), ("min_mb", min.to_string())],
+                    ));
+                }
+                if let Some(max) = p.max_size_mb.map(u64::from).filter(|&m| size > m) {
+                    no.push(Finding::new(
+                        "size_too_large",
+                        &[("size_mb", size.to_string()), ("max_mb", max.to_string())],
+                    ));
+                }
+            }
+            None => to_verify.push("size".into()),
         }
     }
     if let Some(old) = existing {
@@ -1172,6 +1189,70 @@ mod tests {
             verdict("Beispielserie.S01.German.2160p.WEB.h265-GRP", 900),
             []
         );
+    }
+
+    /// The size limits count per film or episode; a season pack of unknown length is not
+    /// measured but checked later.
+    #[test]
+    fn size_limits_are_per_film_or_episode() {
+        let mut limited = rules();
+        limited.profile.min_size_mb = Some(500);
+        limited.profile.max_size_mb = Some(4000);
+        let series = |season_episodes| Target {
+            names: vec!["Beispielserie".into()],
+            series: true,
+            season: Some(1),
+            season_episodes,
+            ..Target::default()
+        };
+        const PACK: &str = "Beispielserie.S01.German.1080p.WEB.h264-GRP";
+        const ONE: &str = "Beispielserie.S01E01.German.1080p.WEB.h264-GRP";
+        const TWO: &str = "Beispielserie.S01E01E02.German.1080p.WEB.h264-GRP";
+        const FILM: &str = "Beispielfilm.2020.German.1080p.WEB.h264-GRP";
+        for (name, count, size, rejected, unchecked) in [
+            (FILM, None, 3000, None, false),
+            (FILM, None, 5000, Some("size_too_large"), false),
+            (FILM, None, 400, Some("size_too_small"), false),
+            (ONE, None, 5000, Some("size_too_large"), false),
+            (ONE, Some(10), 3000, None, false),
+            (TWO, None, 7000, None, false),
+            (TWO, None, 9000, Some("size_too_large"), false),
+            (PACK, Some(10), 30_000, None, false),
+            (PACK, Some(10), 50_000, Some("size_too_large"), false),
+            (PACK, Some(10), 3000, Some("size_too_small"), false),
+            (PACK, None, 50_000, None, true),
+            (PACK, Some(0), 50_000, None, true),
+        ] {
+            let target = if name == FILM {
+                movie("Beispielfilm", 2020)
+            } else {
+                series(count)
+            };
+            let v = evaluate(&limited, &target, None, None, sized(name, size));
+            assert_eq!(
+                rejected_by(&v),
+                rejected.into_iter().collect::<Vec<_>>(),
+                "{name} {count:?} {size}"
+            );
+            assert_eq!(
+                v.to_verify.contains(&"size".to_owned()),
+                unchecked,
+                "{name} {count:?} {size}"
+            );
+        }
+        // Without limits there is nothing to check later.
+        let v = evaluate(&rules(), &series(None), None, None, sized(PACK, 50_000));
+        assert!(!v.to_verify.contains(&"size".to_owned()));
+        // A pack of known length is judged per episode, and never gets data rate points.
+        let pack = "Beispielserie.S01.German.2160p.WEB.h265-GRP";
+        let v = evaluate(&rules(), &series(Some(10)), None, None, sized(pack, 9000));
+        let found: Vec<_> = v
+            .preferences
+            .iter()
+            .filter(|f| matches!(f.rule.as_str(), "data_rate" | "uhd_too_small"))
+            .map(|f| (f.rule.as_str(), f.values["size_mb"].as_str()))
+            .collect();
+        assert_eq!(found, [("uhd_too_small", "900")]);
     }
 
     /// Issue #10: episodes of one series from one indexer without a language tag; three

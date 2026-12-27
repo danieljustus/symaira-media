@@ -343,6 +343,7 @@ impl Store {
                             series,
                             season: None,
                             episode: None,
+                            season_episodes: None,
                             original_language: r.get(3)?,
                         },
                     ))

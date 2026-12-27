@@ -1096,6 +1096,12 @@ fn decide_and_record(
         series: wish.series,
         season: wish.scope.as_ref().map(|scope| scope.season),
         episode: wish.scope.as_ref().and_then(|scope| scope.episode),
+        // A scope for a whole season lists all of its episodes, held ones too.
+        season_episodes: wish
+            .scope
+            .as_ref()
+            .filter(|scope| scope.episode.is_none() && !scope.episodes.is_empty())
+            .map(|scope| scope.episodes.len() as u32),
         original_language: wish.original_language.clone(),
     };
     let kind = if wish.series { "series" } else { "movie" };

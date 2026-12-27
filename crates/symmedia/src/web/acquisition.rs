@@ -352,6 +352,7 @@ pub const DE: AcqTexts = AcqTexts {
             "av1_converted",
             "Video-Codec AV1: muss für die meisten Geräte umgewandelt werden",
         ),
+        ("size", "Größe je Folge"),
         ("audio", "Ton"),
         ("atmos", "Dolby Atmos"),
         ("surround", "Raumklang"),
@@ -598,6 +599,7 @@ pub const EN: AcqTexts = AcqTexts {
             "av1_converted",
             "video codec AV1: must be converted for most devices",
         ),
+        ("size", "size per episode"),
         ("audio", "sound"),
         ("atmos", "Dolby Atmos"),
         ("surround", "surround"),
@@ -814,6 +816,7 @@ fn check_section(ctx: &Ctx, q: &CheckQuery) -> Result<Html, PageError> {
             series: kind == "series",
             season: number(&q.season),
             episode: number(&q.episode),
+            season_episodes: None,
             original_language: None,
         };
         let candidates = names

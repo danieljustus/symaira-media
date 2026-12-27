@@ -531,16 +531,17 @@ fn matches_quality(probe: &Probe, expected: u32) -> bool {
         .iter()
         .find(|s| s.kind == StreamKind::Video)
         .is_some_and(|s| {
-            // Cropped or anamorphic encodes may keep only one full dimension.
+            // Cropped or anamorphic encodes may keep only one full dimension. Real UHD encodes
+            // are often cut further: 3832x1600 is 4K.
             let width = s.width.unwrap_or(0);
             let height = s.height.unwrap_or(0);
-            let (min_width, max_width, max_height) = match expected {
-                720 => (1280, 1366, 760),
-                1080 => (1920, 2048, 1120),
-                2160 => (3840, 4096, 2200),
+            let (min_width, min_height, max_width, max_height) = match expected {
+                720 => (1280, 680, 1366, 760),
+                1080 => (1920, 1040, 2048, 1120),
+                2160 => (3500, 1900, 4096, 2200),
                 _ => return false,
             };
-            (width >= min_width || height >= expected - 40)
+            (width >= min_width || height >= min_height)
                 && width <= max_width
                 && height <= max_height
         })
@@ -1490,6 +1491,47 @@ fn run_book(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 4K is also the cut picture of a real UHD encode; 1080p stays what it was.
+    #[test]
+    fn a_cropped_picture_still_has_its_resolution() {
+        let probe = |width: u32, height: u32| Probe {
+            container: None,
+            duration: None,
+            streams: vec![
+                serde_json::from_value(serde_json::json!({
+                    "index": 0, "kind": "video", "codec": "hevc",
+                    "width": width, "height": height, "default": true,
+                }))
+                .unwrap(),
+            ],
+            tags: Default::default(),
+            chapters: Vec::new(),
+        };
+        for (width, height, expected, matches) in [
+            (3840, 2160, 2160, true),
+            (3832, 1600, 2160, true),
+            (3500, 1460, 2160, true),
+            (2880, 2160, 2160, true),
+            (2600, 1900, 2160, true),
+            (3440, 1440, 2160, false),
+            (1920, 1080, 2160, false),
+            (7680, 4320, 2160, false),
+            (1920, 804, 1080, true),
+            (1440, 1080, 1080, true),
+            (1280, 720, 1080, false),
+            (3832, 1600, 1080, false),
+            (1280, 536, 720, true),
+            (960, 720, 720, true),
+            (720, 576, 720, false),
+        ] {
+            assert_eq!(
+                matches_quality(&probe(width, height), expected),
+                matches,
+                "{width}x{height} as {expected}"
+            );
+        }
+    }
 
     #[test]
     fn names_follow_the_library_layout() {
