@@ -289,19 +289,34 @@ struct RatingSheet: View {
     @State private var working = false
     @State private var removed = false
     @State private var failure: String?
+    #if os(tvOS)
+    @FocusState private var doneFocused: Bool
+    #endif
 
     init(prompt: AppModel.RatingPrompt) {
         self.prompt = prompt
         _rating = State(initialValue: prompt.rating)
     }
 
+    #if os(tvOS)
+    /// The navigation bar of a TV sheet cut the title off; it stands in the page, "Done" below.
+    var body: some View {
+        VStack(alignment: .leading, spacing: SymairaSpacing.xLarge) {
+            Text(prompt.name).symairaText(.title).fixedSize(horizontal: false, vertical: true)
+            questions
+            Button(L("Done")) { dismiss() }.quietButtonStyle().focused($doneFocused)
+        }
+        .padding(SymairaSpacing.xLarge)
+        .frame(width: 900, alignment: .leading)
+        // The button is gone once the film is: on the first star, where the focus went, the next
+        // press would have changed the rating.
+        .onChange(of: removed) { _, _ in doneFocused = true }
+    }
+    #else
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: SymairaSpacing.large) {
-                Text(L("How did you like the film?")).symairaText(.heading).accessibilityAddTraits(.isHeader)
-                StarRating(value: rating, step: prompt.step) { next in Task { await rate(next) } }
-                if model.canDelete { removal }
-                if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
+                questions
                 Spacer(minLength: 0)
             }
             .padding(SymairaSpacing.xLarge)
@@ -320,6 +335,14 @@ struct RatingSheet: View {
         #elseif os(iOS)
         .presentationDetents([.medium, .large])
         #endif
+    }
+    #endif
+
+    @ViewBuilder private var questions: some View {
+        Text(L("How did you like the film?")).symairaText(.heading).accessibilityAddTraits(.isHeader)
+        StarRating(value: rating, step: prompt.step) { next in Task { await rate(next) } }
+        if model.canDelete { removal }
+        if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
     }
 
     @ViewBuilder private var removal: some View {

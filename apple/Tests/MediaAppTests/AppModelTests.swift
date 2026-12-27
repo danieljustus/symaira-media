@@ -486,9 +486,9 @@ struct AppModelTests {
         #expect(!guestService.calls.contains("services"))
     }
 
-    /// TestFlight feedback ABuvXg2LO2gxm1MbIdKkQBM: a film watched to the end asks for stars, only
-    /// with the switch in Settings on and not when it was seen before.
-    @Test func aFinishedFilmAsksForStarsWhenSwitchedOn() async throws {
+    /// TestFlight feedback ABuvXg2LO2gxm1MbIdKkQBM: a film watched to the end asks for stars, unless
+    /// that is switched off in Settings or it was seen before.
+    @Test func aFinishedFilmAsksForStarsUnlessSwitchedOff() async throws {
         let (model, _) = model(FakeService(rights: ["play"]), stored: nil)
         await model.start()
         await model.startDemo()
@@ -496,13 +496,14 @@ struct AppModelTests {
         let before = UserDefaults.standard.object(forKey: key)
         defer { UserDefaults.standard.set(before, forKey: key) }
         let sintel = PlayRequest(titleId: 3, fileId: 3)
-        UserDefaults.standard.set(false, forKey: key)
+        UserDefaults.standard.removeObject(forKey: key)
         await model.finishedPlaying(sintel, watchedBefore: false)
         #expect(model.ratingPrompt == nil, "not watched to the end yet")
         try await model.call { try await $0.saveProgress(fileId: 3, position: 20, duration: 20) }
+        UserDefaults.standard.set(false, forKey: key)
         await model.finishedPlaying(sintel, watchedBefore: false)
-        #expect(model.ratingPrompt == nil, "off unless switched on")
-        UserDefaults.standard.set(true, forKey: key)
+        #expect(model.ratingPrompt == nil, "switched off")
+        UserDefaults.standard.removeObject(forKey: key)
         await model.finishedPlaying(sintel, watchedBefore: true)
         #expect(model.ratingPrompt == nil, "seen again asks nothing")
         await model.finishedPlaying(sintel, watchedBefore: false)

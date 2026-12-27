@@ -248,6 +248,7 @@ final class TVRemoteAcceptance: XCTestCase {
         remote.press(.select)
         let forward = app.buttons["30 Sekunden vor"]
         XCTAssertTrue(forward.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Pause"].wait(for: \.hasFocus, toEqual: true, timeout: 5), "the player starts on play and pause (D128)")
         let position = app.progressIndicators["Position"]
         XCTAssertTrue(position.waitForExistence(timeout: 10))
         sleep(3)

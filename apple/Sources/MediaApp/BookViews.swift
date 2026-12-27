@@ -203,15 +203,64 @@ struct AudiobookPlayerView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var scrub: Double?
+    #if os(tvOS)
+    @FocusState private var playFocused: Bool
+    #endif
 
+    #if os(tvOS)
+    /// Cover, place and buttons on one screen, the chapters beside them: a page to scroll hid the
+    /// buttons below the cover, and the remote reached none of them (D128).
+    var body: some View {
+        let player = model.audiobook
+        HStack(alignment: .top, spacing: SymairaSpacing.spacious) {
+            if let item = player.item {
+                VStack(alignment: .leading, spacing: SymairaSpacing.section) {
+                    HStack(alignment: .bottom, spacing: SymairaSpacing.xLarge) {
+                        CoverArt(path: item.poster, aspect: 1, icon: .audio, slot: nil)
+                            .frame(width: 440, height: 440)
+                            .accessibilityHidden(true)
+                        names(item, player)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if let failure = player.failure { SymairaNotice(message: failure, tone: .critical) }
+                    place(player)
+                    controls(player, large: false)
+                        .focusSection()
+                    options(player, large: false)
+                        .focusSection()
+                }
+                .frame(maxHeight: .infinity)
+                // The whole column: left from any chapter leads back to Play.
+                .focusSection()
+                .defaultFocus($playFocused, true, priority: .userInitiated)
+                ScrollViewReader { list in
+                    ScrollView {
+                        chapters(item, player)
+                            // Room for the focused row, which the system lifts.
+                            .padding(SymairaSpacing.large)
+                    }
+                    .onChange(of: player.chapter, initial: true) { _, now in
+                        if let now { withAnimation { list.scrollTo(now, anchor: .center) } }
+                    }
+                }
+                .frame(width: 640)
+                .focusSection()
+            } else {
+                nothing
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SymairaTokens.canvas.ignoresSafeArea())
+        // The play/pause key of the remote while the player is open (the system routes it here,
+        // not to the remote commands, as long as the app is in front).
+        .onPlayPauseCommand { player.togglePlay() }
+    }
+    #else
     var body: some View {
         let player = model.audiobook
         // At accessibility sizes the two control rows are wider than an iPhone: the seconds shrink
         // to their arrow's column, speed and sleep timer stand below each other (#64).
         let large = dynamicTypeSize.isAccessibilitySize
-        let options = large
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: SymairaSpacing.small))
-            : AnyLayout(HStackLayout(spacing: SymairaSpacing.medium))
         ScrollView {
             VStack(alignment: .leading, spacing: SymairaSpacing.large) {
                 if let item = player.item {
@@ -222,105 +271,145 @@ struct AudiobookPlayerView: View {
                             .frame(maxWidth: .infinity)
                             .accessibilityHidden(true)
                     }
-                    VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
-                        Text(item.title).symairaText(.title)
-                        if !item.authors.isEmpty { Text(item.authors.joined(separator: ", ")).symairaText(.secondary).foregroundStyle(SymairaTokens.ink2) }
-                        if let chapter = player.chapterTitle { Text(chapter).symairaText(.bodyEmphasized) }
-                    }
+                    names(item, player)
                     if let failure = player.failure { SymairaNotice(message: failure, tone: .critical) }
-                    VStack(spacing: SymairaSpacing.xSmall) {
-                        #if os(tvOS)
-                        // No Slider on tvOS: the bar shows the position, the buttons and the remote move it.
-                        ProgressView(value: min(player.position, max(player.duration, 1)), total: max(player.duration, 1))
-                            .accessibilityLabel(L("Position"))
-                            .accessibilityValue(Format.time(player.position))
-                        #else
-                        Slider(value: Binding(get: { scrub ?? player.position }, set: { scrub = $0 }),
-                               in: 0...max(player.duration, 1)) { editing in
-                            if !editing, let target = scrub { Task { await player.seek(to: target); scrub = nil } }
-                        }
-                        .accessibilityLabel(L("Position"))
-                        .accessibilityValue(Format.time(player.position))
-                        #endif
-                        HStack {
-                            Text(Format.time(scrub ?? player.position))
-                            Spacer()
-                            Text("−" + Format.time(max(player.duration - (scrub ?? player.position), 0)))
-                        }
-                        .symairaText(.caption).foregroundStyle(SymairaTokens.ink3).monospacedDigit()
-                    }
-                    HStack(spacing: large ? SymairaSpacing.small : SymairaSpacing.xLarge) {
-                        Spacer(minLength: 0)
-                        Button { Task { await player.skip(by: -AudiobookPlayer.step) } } label: {
-                            VStack(spacing: 2) {
-                                SymairaIconView(.back, size: 28 * SymairaMetrics.platformScale)
-                                Text(String(format: L("%d s"), 30)).symairaText(.caption).lineLimit(1).minimumScaleFactor(0.4).fixedSize(horizontal: !large, vertical: true)
-                            }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(L("Back 30 Seconds"))
-                        }
-                        Button { player.togglePlay() } label: {
-                            SymairaIconView(player.isPlaying ? .pause : .play, size: 52 * SymairaMetrics.platformScale)
-                                .padding(SymairaSpacing.medium)
-                                .background(SymairaTokens.selection, in: Circle())
-                        }
-                        // On the button: inside the label the Canvas icon swallowed it (no VoiceOver name).
-                        .accessibilityLabel(player.isPlaying ? L("Pause") : L("Play"))
-                        .shortcut(.playPause)
-                        Button { Task { await player.skip(by: AudiobookPlayer.step) } } label: {
-                            VStack(spacing: 2) {
-                                SymairaIconView(.forward, size: 28 * SymairaMetrics.platformScale)
-                                Text(String(format: L("%d s"), 30)).symairaText(.caption).lineLimit(1).minimumScaleFactor(0.4).fixedSize(horizontal: !large, vertical: true)
-                            }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(L("Forward 30 Seconds"))
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(SymairaTokens.ink)
-                    .disabled(player.isLoading)
-                    options {
-                        Picker(L("Speed"), selection: Binding(get: { player.rate }, set: { player.rate = $0 })) {
-                            ForEach(AudiobookPlayer.rates, id: \.self) { Text(Self.rateLabel($0)).tag($0) }
-                        }
-                        .pickerStyle(.menu)
-                        .fixedSize()
-                        .accessibilityLabel(L("Speed"))
-                        if !large { Spacer() }
-                        sleepMenu(player)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("CHAPTERS")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3).padding(.bottom, SymairaSpacing.xSmall)
-                        ForEach(Array(item.format.chapters.enumerated()), id: \.offset) { index, chapter in
-                            Button { Task { await player.play(chapter: index) } } label: {
-                                HStack {
-                                    Text(chapter.title).fontWeight(player.chapter == index ? .bold : .regular).lineLimit(2)
-                                    Spacer()
-                                    Text(Format.time(chapter.offset ?? 0)).symairaText(.caption).foregroundStyle(SymairaTokens.ink3).monospacedDigit()
-                                }
-                                .padding(.vertical, SymairaSpacing.xSmall)
-                                .padding(.horizontal, SymairaSpacing.small)
-                                .background(player.chapter == index ? SymairaTokens.selection : .clear, in: RoundedRectangle(cornerRadius: 6))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(player.chapter == index ? .isSelected : [])
-                        }
-                    }
+                    place(player)
+                    controls(player, large: large)
+                    options(player, large: large)
+                    chapters(item, player)
                 } else {
-                    SymairaPageEmpty(icon: .audio, title: L("Nothing Playing"), message: L("Start an audiobook from its title page."))
+                    nothing
                 }
             }
             .padding(SymairaSpacing.xLarge)
             .frame(maxWidth: 640 * SymairaMetrics.platformScale, alignment: .leading)
         }
         .background(SymairaTokens.canvas)
+    }
+    #endif
+
+    private var nothing: some View {
+        SymairaPageEmpty(icon: .audio, title: L("Nothing Playing"), message: L("Start an audiobook from its title page."))
+    }
+
+    private func names(_ item: AudiobookPlayer.Item, _ player: AudiobookPlayer) -> some View {
+        VStack(alignment: .leading, spacing: SymairaSpacing.xSmall) {
+            Text(item.title).symairaText(.title)
+            if !item.authors.isEmpty { Text(item.authors.joined(separator: ", ")).symairaText(.secondary).foregroundStyle(SymairaTokens.ink2) }
+            if let chapter = player.chapterTitle { Text(chapter).symairaText(.bodyEmphasized) }
+        }
+    }
+
+    private func place(_ player: AudiobookPlayer) -> some View {
+        VStack(spacing: SymairaSpacing.xSmall) {
+            #if os(tvOS)
+            // No Slider on tvOS: the bar shows the position, the buttons and the remote move it.
+            ProgressView(value: min(player.position, max(player.duration, 1)), total: max(player.duration, 1))
+                .accessibilityLabel(L("Position"))
+                .accessibilityValue(Format.time(player.position))
+            #else
+            Slider(value: Binding(get: { scrub ?? player.position }, set: { scrub = $0 }),
+                   in: 0...max(player.duration, 1)) { editing in
+                if !editing, let target = scrub { Task { await player.seek(to: target); scrub = nil } }
+            }
+            .accessibilityLabel(L("Position"))
+            .accessibilityValue(Format.time(player.position))
+            #endif
+            HStack {
+                Text(Format.time(scrub ?? player.position))
+                Spacer()
+                Text("−" + Format.time(max(player.duration - (scrub ?? player.position), 0)))
+            }
+            .symairaText(.caption).foregroundStyle(SymairaTokens.ink3).monospacedDigit()
+        }
+    }
+
+    private func controls(_ player: AudiobookPlayer, large: Bool) -> some View {
+        HStack(spacing: large ? SymairaSpacing.small : SymairaSpacing.xLarge) {
+            Spacer(minLength: 0)
+            Button { Task { await player.skip(by: -AudiobookPlayer.step) } } label: {
+                stepLabel(.back, large: large)
+                    .accessibilityLabel(L("Back 30 Seconds"))
+            }
+            Button { player.togglePlay() } label: {
+                SymairaIconView(player.isPlaying ? .pause : .play, size: 52 * SymairaMetrics.platformScale)
+                    .padding(SymairaSpacing.medium)
+                    #if !os(tvOS)
+                    .background(SymairaTokens.selection, in: Circle())
+                    #endif
+            }
+            // On the button: inside the label the Canvas icon swallowed it (no VoiceOver name).
+            .accessibilityLabel(player.isPlaying ? L("Pause") : L("Play"))
+            .shortcut(.playPause)
+            #if os(tvOS)
+            .focused($playFocused)
+            #endif
+            Button { Task { await player.skip(by: AudiobookPlayer.step) } } label: {
+                stepLabel(.forward, large: large)
+                    .accessibilityLabel(L("Forward 30 Seconds"))
+            }
+            Spacer(minLength: 0)
+        }
         #if os(tvOS)
-        // The play/pause key of the remote while the player is open (the system routes it here,
-        // not to the remote commands, as long as the app is in front).
-        .onPlayPauseCommand { player.togglePlay() }
+        // Never disabled: a disabled button loses the remote's focus, also when a book in several
+        // files loads the next one.
+        .buttonStyle(TVIconButtonStyle(on: true))
+        #else
+        .buttonStyle(.plain)
+        .foregroundStyle(SymairaTokens.ink)
+        .disabled(player.isLoading)
         #endif
+    }
+
+    private func stepLabel(_ icon: SymairaIcon, large: Bool) -> some View {
+        VStack(spacing: 2) {
+            SymairaIconView(icon, size: 28 * SymairaMetrics.platformScale)
+            // On the TV the button's style colours it, dark on the white plate under the focus.
+            Text(String(format: L("%d s"), 30)).symairaText(.caption, respectsForeground: forDevice(tv: false, other: true)).lineLimit(1).minimumScaleFactor(0.4).fixedSize(horizontal: !large, vertical: true)
+        }
+        #if os(tvOS)
+        // A round plate under the focus needs as much room to the sides as above.
+        .frame(width: 64 * SymairaMetrics.platformScale, height: 64 * SymairaMetrics.platformScale)
+        #endif
+        .accessibilityElement(children: .ignore)
+    }
+
+    private func options(_ player: AudiobookPlayer, large: Bool) -> some View {
+        let row = large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: SymairaSpacing.small))
+            : AnyLayout(HStackLayout(spacing: SymairaSpacing.medium))
+        return row {
+            Picker(L("Speed"), selection: Binding(get: { player.rate }, set: { player.rate = $0 })) {
+                ForEach(AudiobookPlayer.rates, id: \.self) { Text(Self.rateLabel($0)).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+            .accessibilityLabel(L("Speed"))
+            if !large { Spacer() }
+            sleepMenu(player)
+        }
+    }
+
+    private func chapters(_ item: AudiobookPlayer.Item, _ player: AudiobookPlayer) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(L("CHAPTERS")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3).padding(.bottom, SymairaSpacing.xSmall)
+            ForEach(Array(item.format.chapters.enumerated()), id: \.offset) { index, chapter in
+                Button { Task { await player.play(chapter: index) } } label: {
+                    HStack {
+                        Text(chapter.title).fontWeight(player.chapter == index ? .bold : .regular).lineLimit(2)
+                        Spacer()
+                        Text(Format.time(chapter.offset ?? 0)).symairaText(.caption).foregroundStyle(SymairaTokens.ink3).monospacedDigit()
+                    }
+                    .padding(.vertical, SymairaSpacing.xSmall)
+                    .padding(.horizontal, SymairaSpacing.small)
+                    .background(player.chapter == index ? SymairaTokens.selection : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(player.chapter == index ? .isSelected : [])
+                .id(index)
+            }
+        }
     }
 
     @ViewBuilder private func sleepMenu(_ player: AudiobookPlayer) -> some View {

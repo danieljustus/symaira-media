@@ -36,6 +36,9 @@ public final class PlaybackSession {
     /// Profiles of other accounts on this Apple TV watching along (D109): their progress goes to
     /// their own account through that account's service.
     public var alongside: [(service: MediaService, profileIds: [Int])] = []
+    /// What the Apple TV shows above the timeline: the title, and the episode of a series.
+    public var title: String?
+    public var subtitle: String?
     /// Optional watch session id for shared stream counting across devices (issue #78).
     public var watchSessionId: Int?
     /// Incremented on user-initiated seeks (not programmatic `seek(to:)`) so watch sessions push scrubs.
@@ -145,6 +148,9 @@ public final class PlaybackSession {
             displaySwitch = await DisplayMatching.apply(for: asset)
             #endif
             let item = AVPlayerItem(asset: asset)
+            #if os(tvOS)
+            item.externalMetadata = [(.commonIdentifierTitle, title), (.iTunesMetadataTrackSubTitle, subtitle)].compactMap(Self.metadata)
+            #endif
             #if os(iOS) || os(tvOS)
             // Plays with the ring/silent switch off and keeps playing in Picture in Picture; on the
             // Apple TV the movie mode lets the system pick the surround route.
@@ -171,6 +177,18 @@ public final class PlaybackSession {
         if case .failed = state { DisplayMatching.reset() }
         #endif
     }
+
+    #if os(tvOS)
+    private static func metadata(_ identifier: AVMetadataIdentifier, _ value: String?) -> AVMetadataItem? {
+        guard let value else { return nil }
+        let item = AVMutableMetadataItem()
+        item.identifier = identifier
+        item.value = value as NSString
+        // Without a language AVKit leaves it out.
+        item.extendedLanguageTag = "und"
+        return item
+    }
+    #endif
 
     /// Resume position asked for before the item is ready: AVPlayer then loads only the segment
     /// there. Seeking after `readyToPlay` loaded the beginning first, one more server cut and

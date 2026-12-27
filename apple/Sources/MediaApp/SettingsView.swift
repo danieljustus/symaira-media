@@ -6,7 +6,7 @@ import SymmediaKit
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("media_appearance") private var appearance: SymairaAppearance = .mediaDefault
-    @AppStorage(AppModel.askForRatingKey) private var askForRating = false
+    @AppStorage(AppModel.askForRatingKey) private var askForRating = true
     @State private var switchTo: Profile?
     @State private var creatingProfile = false
     @State private var confirmSignOut = false

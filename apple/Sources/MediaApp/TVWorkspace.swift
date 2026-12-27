@@ -38,9 +38,8 @@ struct Workspace: View {
             if case let .destination(destination) = new { model.destination = destination }
         }
         .onChange(of: model.destination) { _, new in tab = .destination(new) }
-        .sheet(isPresented: $model.showsAudiobook) {
-            NavigationStack { AudiobookPlayerView() }
-        }
+        // Full screen like the video player: a sheet is as wide as the cover and cut the rest off.
+        .fullScreenCover(isPresented: $model.showsAudiobook) { AudiobookPlayerView() }
         .fullScreenCover(item: $model.playing) { request in
             PlayerWindow(request: request)
         }

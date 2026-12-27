@@ -161,7 +161,7 @@ private struct ClosesWithProfile: ViewModifier {
 struct PlayerWindow: View {
     let request: PlayRequest
     @Environment(AppModel.self) private var model
-    #if os(macOS)
+    #if os(macOS) || os(tvOS)
     @Environment(\.dismiss) private var dismiss
     #endif
     /// The episode "Next Episode" moved on to; `request` until then.
@@ -302,6 +302,10 @@ struct PlayerWindow: View {
             #if os(iOS)
             // AVKit shows its controls at the end of the file.
             if newState == .ended { headerShown = true }
+            #elseif os(tvOS)
+            // Nothing left to play: back to the title page, where the stars are asked for. AVKit
+            // stayed on the last frame until somebody pressed Menu twice.
+            if newState == .ended, session.nextFileId == nil, active.watchSessionId == nil, watchSync.session == nil { dismiss() }
             #endif
             if newState == .ready, let wsId = active.watchSessionId, watchSync.session == nil {
                 Task { await watchSync.attach(sessionId: wsId, playback: session, model: model) }
@@ -537,6 +541,9 @@ struct PlayerWindow: View {
                 capabilities: .current, profileIds: initialIds, watchSessionId: request.watchSessionId
             )
             session.alongside = model.alongside
+            session.title = title
+            session.subtitle = detail.episodes.first { $0.id == file.episodeId }
+                .flatMap { Format.episode(season: $0.season, number: $0.number, name: $0.name) }
             session.onCountdownEnd = { Task { await playNext() } }
             self.session = session
         } catch {

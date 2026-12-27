@@ -348,14 +348,15 @@ public final class AppModel {
         public var id: Int { titleId }
     }
 
-    /// The switch in Settings, per device; off until the person turns it on.
+    /// The switch in Settings, per device; on until the person turns it off.
     public static let askForRatingKey = "askForRatingAfterWatching"
+    static var asksForRating: Bool { UserDefaults.standard.object(forKey: askForRatingKey) as? Bool ?? true }
 
     /// After the player closed: pages reload, and a film this session watched to the end asks
     /// for stars. A film watched before (seen again) does not ask once more.
     public func finishedPlaying(_ request: PlayRequest, watchedBefore: Bool) async {
         reload()
-        guard !watchedBefore, UserDefaults.standard.bool(forKey: Self.askForRatingKey) else { return }
+        guard !watchedBefore, Self.asksForRating else { return }
         guard let detail = try? await call({ [request] in try await $0.title(id: request.titleId) }),
               detail.title.kind == .movie,
               let file = detail.files.first(where: { $0.id == request.fileId }),
