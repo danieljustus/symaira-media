@@ -24,6 +24,8 @@ public struct FileResult: Codable, Sendable {
     public var expectedAudio: String?
     public var selectedAudio: String?
     public var startupMs = 0.0
+    /// Part of `startupMs` until the player item was ready and its tracks chosen.
+    public var readyMs = 0.0
     /// Part of `startupMs` the Apple TV spent switching the screen mode ("Match Content").
     public var displaySwitchMs = 0.0
     public var frames5s = 0
@@ -63,10 +65,13 @@ public func measure(_ title: TitleSummary, service: LiveMediaService, languages:
             result.errors.append("no file")
             return result
         }
+        // A person looks at the page before pressing Play.
+        try await Task.sleep(for: .milliseconds(1500))
         result.expectedAudio = AudioLanguage.choose(preferred: languages, available: file.audioLanguages).flatMap(AudioLanguage.bcp47)
         let session = PlaybackSession(service: service, file: file, preferredLanguages: languages, capabilities: capabilities)
         let started = Date()
         await session.prepare()
+        result.readyMs = Date().timeIntervalSince(started) * 1000
         guard session.state == .ready, let item = session.item, let player = session.player else {
             result.errors.append("not ready: \(session.state)")
             return result
