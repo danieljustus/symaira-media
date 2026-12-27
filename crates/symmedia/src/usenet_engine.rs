@@ -54,6 +54,14 @@ const WARM: Duration = Duration::from_secs(60);
 /// servers have it; with more than one in [`SAMPLE_LOSS`] missing everywhere it gives up.
 const SAMPLES: usize = 16;
 const SAMPLE_LOSS: usize = 8;
+/// How long after its last read a job counts as watched.
+const WATCHED: Duration = Duration::from_secs(30);
+/// Articles fetched at the same time from a server for somebody who watches, before the
+/// [`Pace`] is measured, and at least.
+const PACE: usize = 8;
+const FEWEST: usize = 2;
+/// How long a measured pace holds.
+const PACE_HOLDS: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SegState {
@@ -76,8 +84,9 @@ struct Seg {
     attempts: u8,
     /// First article of its file (D99).
     head: bool,
-    /// One of the [`SAMPLES`] of an on-demand job.
+    /// One of the [`SAMPLES`] of an on-demand job, and whether a server said it has it.
     sample: bool,
+    known: bool,
     /// Where the decoded article lies in its file, once fetched (0-based).
     begin: Option<u64>,
     len: u64,
@@ -111,6 +120,8 @@ struct Job {
     post: bool,
     /// Article a reader waits for; the workers take this job first, from here on (D99).
     focus: Option<usize>,
+    /// When a reader last asked for something.
+    read: Option<Instant>,
     /// Watch now (D108): only the first article of each file and the window after the focus.
     on_demand: bool,
     /// Articles the window holds.
@@ -241,9 +252,8 @@ impl Job {
 
     /// The article for a server (`eligible` says which of the waiting ones it may take;
     /// `first`: no server comes before it). A watched job: the article a reader waits for,
-    /// what tells whether the release is there at all and where the film lies, then the window
-    /// behind the reader and the other first articles. Any other: from where a reader waits,
-    /// the first article of each file, the rest.
+    /// what tells where the film lies, then the window behind the reader and the other first
+    /// articles. Any other: from where a reader waits, the first article of each file, the rest.
     fn pick(&mut self, first: bool, eligible: impl Fn(&Seg) -> bool) -> Option<usize> {
         let len = self.segs.len();
         let mut alone = self.alone.iter().copied();
@@ -296,12 +306,6 @@ impl Job {
         let heads = self.heads.len();
         if self.on_demand {
             head(self, self.urgent)
-                .or_else(|| {
-                    self.samples
-                        .iter()
-                        .copied()
-                        .find(|&i| eligible(&self.segs[i]))
-                })
                 .or_else(|| ahead_of_reader(self))
                 .or_else(|| head(self, heads))
         } else {
@@ -333,6 +337,108 @@ impl Job {
     }
 }
 
+/// How many articles to fetch at the same time from a server while somebody watches. Every one
+/// more than the line needs makes each of them slower, and the reader waits for one: with 50 at
+/// once it took 1.4 s and the film 4.7 s to start, with 8 0.2 s and 1.4 s, the line as full
+/// (2026-12-27). Too few leave the line idle where a server limits each connection. So it is
+/// measured: halved while that costs less than a seventh of the rate, else doubled while that
+/// brings a quarter more.
+struct Pace {
+    limit: usize,
+    most: usize,
+    /// Workers that fetch now.
+    busy: usize,
+    /// Where the search began, and the limit before this one with its bytes per second.
+    start: usize,
+    before: Option<(usize, f64)>,
+    /// Articles since the limit changed; since when and how many bytes the counting ones had.
+    articles: usize,
+    since: Instant,
+    bytes: u64,
+    settled: Option<Instant>,
+}
+
+impl Pace {
+    fn new(most: usize) -> Self {
+        let limit = PACE.min(most);
+        Self {
+            limit,
+            most,
+            busy: 0,
+            start: limit,
+            before: None,
+            articles: 0,
+            since: Instant::now(),
+            bytes: 0,
+            settled: None,
+        }
+    }
+
+    /// An article came while there was more to fetch than the limit allows.
+    fn landed(&mut self, bytes: u64, now: Instant) {
+        if let Some(at) = self.settled {
+            if now.duration_since(at) < PACE_HOLDS {
+                return;
+            }
+            let (most, busy, limit) = (self.most, self.busy, self.limit);
+            *self = Self::new(most);
+            (self.busy, self.limit, self.start) = (busy, limit, limit);
+        }
+        self.articles += 1;
+        // The first ones still began under the last limit.
+        if self.articles <= self.limit {
+            (self.since, self.bytes) = (now, 0);
+            return;
+        }
+        self.bytes += bytes;
+        if self.articles < self.limit + (2 * self.limit).max(12) {
+            return;
+        }
+        self.articles = 0;
+        let took = now.duration_since(self.since).as_secs_f64().max(1e-3);
+        self.step(self.bytes as f64 / took, now);
+    }
+
+    fn step(&mut self, rate: f64, now: Instant) {
+        let here = (self.limit, rate);
+        let fewer = (self.limit > FEWEST).then_some(((self.limit / 2).max(FEWEST), here));
+        let more = (self.limit < self.most).then_some(((self.limit * 2).min(self.most), here));
+        // Fewer first: the start of a film must not suffer from trying more.
+        let next = match self.before {
+            None => fewer.or(more),
+            Some((last, was)) if self.limit < last && rate > was * 0.85 => fewer,
+            Some((last, was)) if self.limit > last && rate > was * 1.25 => more,
+            Some((last, was)) => {
+                let untried = self.limit < last && last == self.start && last < self.most;
+                self.limit = last;
+                untried.then_some(((last * 2).min(self.most), (last, was)))
+            }
+        };
+        match next {
+            Some((limit, before)) => (self.limit, self.before) = (limit, Some(before)),
+            None => self.settled = Some(now),
+        }
+    }
+}
+
+/// What a worker does next: fetch an article of a job, or only ask whether the server has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Task {
+    job: i64,
+    seg: usize,
+    ask: bool,
+}
+
+/// Whether the server may take an article: it waits, was not tried there, and every server
+/// that comes before it (`ahead`) has said it does not have it.
+fn eligible(server: i64, ahead: &[i64]) -> impl Fn(&Seg) -> bool + '_ {
+    move |s| {
+        s.state == SegState::Pending
+            && !s.tried.contains(&server)
+            && ahead.iter().all(|a| s.tried.contains(a))
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     jobs: BTreeMap<i64, Job>,
@@ -347,6 +453,8 @@ struct Inner {
     held_for_space: bool,
     /// When "watch now" last asked for open connections.
     warm: Option<Instant>,
+    /// By server.
+    pace: HashMap<i64, Pace>,
 }
 
 impl Inner {
@@ -354,20 +462,92 @@ impl Inner {
         self.resting.get(&id).is_some_and(|t| *t > Instant::now())
     }
 
-    /// The next article this server may take: not tried there, and every awake server with a
-    /// lower priority value has said it does not have it.
-    fn claim(&mut self, server: &UsenetServer) -> Option<(i64, usize)> {
-        let ahead: Vec<i64> = self
-            .servers
+    /// The awake servers that are asked before this one.
+    fn ahead(&self, server: &UsenetServer) -> Vec<i64> {
+        self.servers
             .iter()
             .filter(|o| o.priority < server.priority && !self.resting(o.id))
             .map(|o| o.id)
-            .collect();
-        let eligible = |s: &Seg| {
-            s.state == SegState::Pending
-                && !s.tried.contains(&server.id)
-                && ahead.iter().all(|a| s.tried.contains(a))
-        };
+            .collect()
+    }
+
+    fn watched(&self) -> bool {
+        let reading = |j: &Job| !j.paused && j.read.is_some_and(|at| at.elapsed() < WATCHED);
+        self.jobs.values().any(reading)
+    }
+
+    /// The next task of a worker of this server, `busy` when it has just fetched an article.
+    /// Samples first: asking costs no line. While somebody watches, no more workers fetch than
+    /// the [`Pace`] says, and always the same ones, whose connections are up to speed.
+    fn take(&mut self, server: &UsenetServer, busy: &mut bool) -> Option<Task> {
+        let watched = self.watched();
+        let resting = self.resting(server.id);
+        let most = (server.connections as usize).max(1);
+        let pace = self
+            .pace
+            .entry(server.id)
+            .or_insert_with(|| Pace::new(most));
+        pace.most = most;
+        if std::mem::take(busy) {
+            pace.busy = pace.busy.saturating_sub(1);
+        }
+        let full = watched && pace.busy >= pace.limit.min(most);
+        if resting {
+            return None;
+        }
+        if let Some((job, seg)) = self.sample(server) {
+            return Some(Task {
+                job,
+                seg,
+                ask: true,
+            });
+        }
+        if full {
+            return None;
+        }
+        let claimed = self.claim(server);
+        let pace = self.pace.get_mut(&server.id)?;
+        if claimed.is_some() {
+            pace.busy += 1;
+            *busy = true;
+        } else {
+            // Nothing to fetch says nothing about the line.
+            pace.articles = 0;
+        }
+        claimed.map(|(job, seg)| Task {
+            job,
+            seg,
+            ask: false,
+        })
+    }
+
+    /// Whether fewer workers of this server run than may fetch now.
+    fn short_of(&self, server: &UsenetServer) -> bool {
+        let running = self.workers.get(&server.id).copied().unwrap_or(0);
+        let pace = self.pace.get(&server.id).filter(|_| self.watched());
+        let most = server.connections as usize;
+        running < pace.map_or(most, |p| p.limit.min(most))
+    }
+
+    /// The next of the [`SAMPLES`] to ask this server for.
+    fn sample(&mut self, server: &UsenetServer) -> Option<(i64, usize)> {
+        let ahead = self.ahead(server);
+        let eligible = eligible(server.id, &ahead);
+        self.jobs
+            .iter_mut()
+            .filter(|(_, job)| job.on_demand && !job.paused)
+            .find_map(|(id, job)| {
+                let waits = |&&i: &&usize| !job.segs[i].known && eligible(&job.segs[i]);
+                let i = *job.samples.iter().find(waits)?;
+                job.segs[i].state = SegState::InFlight;
+                Some((*id, i))
+            })
+    }
+
+    /// The next article this server may fetch.
+    fn claim(&mut self, server: &UsenetServer) -> Option<(i64, usize)> {
+        let ahead = self.ahead(server);
+        let eligible = eligible(server.id, &ahead);
         // Watched jobs first, then the oldest; within a job: from where a reader waits, then
         // the first article of each file, then the rest in order.
         let mut order: Vec<i64> = self.jobs.keys().copied().collect();
@@ -396,7 +576,7 @@ impl Inner {
                 self.held_for_space = true;
                 continue;
             }
-            let pick = job.pick(ahead.is_empty(), eligible);
+            let pick = job.pick(ahead.is_empty(), &eligible);
             if let Some(i) = pick {
                 job.segs[i].state = SegState::InFlight;
                 job.started = true;
@@ -563,6 +743,7 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
                 attempts: 0,
                 head: n == 0,
                 sample: false,
+                known: false,
                 begin: None,
                 len: 0,
             });
@@ -588,6 +769,7 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
         done: 0,
         started: !done.is_empty(),
         paused: false,
+        read: None,
         on_demand: false,
         ahead: AHEAD,
         set: Vec::new(),
@@ -684,6 +866,8 @@ fn spawn_workers(state: &AppState, engine: &Arc<Engine>) {
 enum Fetched {
     /// Decoded begin (0-based), length and the file size the article declares.
     Written(u64, u64, u64),
+    /// Only asked for: the server has it.
+    There,
     NotHere,
     /// The connection broke; try again (counts towards MAX_ATTEMPTS).
     Again,
@@ -701,55 +885,50 @@ fn worker(state: &AppState, engine: &Arc<Engine>, server: &UsenetServer) {
     let mut idle_since = Instant::now();
     // The request to connect early that this worker has answered.
     let mut warmed = None;
+    let mut busy = false;
     loop {
         if engine.stop.load(Ordering::SeqCst) {
             break;
         }
         refresh_room(state, engine);
-        let claimed = {
-            let mut inner = engine.lock();
-            if inner.resting(server.id) {
-                None
-            } else {
-                inner.claim(server).map(|(job, i)| {
-                    let j = &inner.jobs[&job];
-                    let seg = &j.segs[i];
-                    (job, i, seg.message_id.clone(), seg.file, j.dir.clone())
-                })
-            }
-        };
-        let Some((job_id, index, message_id, file, dir)) = claimed else {
+        // Held until this worker waits, so that no news is missed in between.
+        let mut inner = engine.lock();
+        let Some(task) = inner.take(server, &mut busy) else {
             // Waiting for space is no idleness: the work comes back when space does.
-            if engine.lock().held_for_space {
+            if inner.held_for_space {
                 idle_since = Instant::now();
             }
             if idle_since.elapsed() > IDLE {
                 break;
             }
-            let warm = engine.lock().warm;
+            let warm = inner.warm;
             if warm != warmed && warm.is_some_and(|at| at.elapsed() < WARM) {
                 warmed = warm;
                 if conn.is_none() {
+                    drop(inner);
                     conn = open_session(server, &password).ok();
                     continue;
                 }
             }
-            let inner = engine.lock();
             let _ = engine.work.wait_timeout(inner, Duration::from_secs(2));
             continue;
         };
+        let job = &inner.jobs[&task.job];
+        let seg = &job.segs[task.seg];
+        let (message_id, file, dir) = (seg.message_id.clone(), seg.file, job.dir.clone());
+        drop(inner);
         idle_since = Instant::now();
         let outcome = fetch(
             engine,
             &mut conn,
             server,
             &password,
-            job_id,
+            task,
             file,
             &dir,
             &message_id,
         );
-        record(state, engine, server, job_id, index, outcome);
+        record(state, engine, server, task, outcome);
     }
     if let Some(c) = conn {
         c.quit();
@@ -790,7 +969,7 @@ fn fetch(
     conn: &mut Option<Conn>,
     server: &UsenetServer,
     password: &str,
-    job_id: i64,
+    task: Task,
     file: usize,
     dir: &Path,
     message_id: &str,
@@ -804,8 +983,16 @@ fn fetch(
     let Some(c) = conn.as_mut() else {
         return Fetched::Again;
     };
-    let body = match c.body(&format!("<{message_id}>")) {
-        Ok(b) => b,
+    let body = if task.ask {
+        c.stat(message_id).map(|()| None)
+    } else {
+        c.body(message_id).map(Some)
+    };
+    let body = match body {
+        Ok(Some(b)) => b,
+        Ok(None) => return Fetched::There,
+        // Not every server knows how to look without fetching.
+        Err(NntpError::Protocol(_)) if task.ask => return Fetched::There,
         Err(NntpError::Missing) => return Fetched::NotHere,
         Err(e @ (NntpError::Auth(_) | NntpError::Refused(_))) => {
             *conn = None;
@@ -819,7 +1006,7 @@ fn fetch(
     let Ok(part) = yenc::decode(&body) else {
         return Fetched::NotHere;
     };
-    match write_part(engine, job_id, file, dir, &part) {
+    match write_part(engine, task.job, file, dir, &part) {
         Ok(()) => Fetched::Written(
             part.begin.saturating_sub(1),
             part.data.len() as u64,
@@ -919,10 +1106,10 @@ fn record(
     state: &AppState,
     engine: &Arc<Engine>,
     server: &UsenetServer,
-    job_id: i64,
-    index: usize,
+    task: Task,
     outcome: Fetched,
 ) {
+    let (job_id, index) = (task.job, task.seg);
     let mut persist_done = None;
     let mut downloaded = false;
     // The first article of a file, to check for an archive no password opens.
@@ -936,6 +1123,12 @@ fn record(
             inner.resting.insert(server.id, Instant::now() + REST);
         }
         let all: Vec<i64> = inner.servers.iter().map(|s| s.id).collect();
+        if let Fetched::Written(_, len, _) = &outcome
+            && inner.watched()
+            && let Some(pace) = inner.pace.get_mut(&server.id)
+        {
+            pace.landed(*len, Instant::now());
+        }
         let Some(job) = inner.jobs.get_mut(&job_id) else {
             return;
         };
@@ -956,6 +1149,10 @@ fn record(
                         (job.dir.join(n), len, job.passwords.clone())
                     });
                 }
+            }
+            Fetched::There => {
+                seg.known = true;
+                seg.state = SegState::Pending;
             }
             Fetched::NotHere => {
                 seg.tried.push(server.id);
@@ -997,6 +1194,10 @@ fn record(
     }
     engine.work.notify_all();
     engine.progress.notify_all();
+    // Workers the pace had no use for ended meanwhile.
+    if engine.lock().short_of(server) {
+        spawn_workers(state, engine);
+    }
     if let Some((begin, len)) = persist_done {
         let _ = state.with_store(|s| s.usenet_part_done(job_id, index, begin, len));
     }
@@ -1534,6 +1735,9 @@ pub fn wait_heads(
     let engine = engine(state);
     let deadline = Instant::now() + timeout;
     let mut inner = engine.lock();
+    if let Some(job) = inner.jobs.get_mut(&job_id) {
+        job.read = Some(Instant::now());
+    }
     loop {
         let Some(job) = inner.jobs.get(&job_id) else {
             return Err(gone());
@@ -1681,6 +1885,7 @@ pub fn wait_span(
         let Some(job) = inner.jobs.get_mut(&job_id) else {
             return Err(gone());
         };
+        job.read = Some(Instant::now());
         match locate(job, file, offset)? {
             Located::Ready(span) => return Ok(span),
             Located::Read(k, span) => {
@@ -1888,6 +2093,7 @@ pub fn set_on_demand(state: &AppState, job_ref: &str, on: bool) -> Result<(), St
             .ok_or("download no longer running")?;
         job.on_demand = on;
         if on {
+            job.read = Some(Instant::now());
             job.pick_samples();
         }
     }
@@ -2884,6 +3090,74 @@ mod tests {
         assert_eq!(claims(&mut job), (600..610).collect::<Vec<_>>());
         job.focus = Some(100);
         assert_eq!(claims(&mut job), (100..110).collect::<Vec<_>>());
+    }
+
+    /// On a modelled line (bytes per second in all and at most per connection) the pace settles
+    /// at the fewest connections that fill it.
+    #[test]
+    fn the_pace_is_the_fewest_connections_that_fill_the_line() {
+        let settled = |line: f64, each: f64, most: usize| {
+            let mut pace = Pace::new(most);
+            let mut now = Instant::now();
+            for _ in 0..2_000 {
+                let rate = line.min(each * pace.limit as f64);
+                now += Duration::from_secs_f64(1.0 / rate);
+                pace.landed(1_000_000, now);
+            }
+            assert!(pace.settled.is_some());
+            pace.limit
+        };
+        // A home line, a slow one, a gigabit; then servers that limit each connection.
+        assert_eq!(settled(38.0, 12.0, 50), 4);
+        assert_eq!(settled(6.0, 12.0, 50), 2);
+        assert_eq!(settled(115.0, 10.0, 50), 16);
+        assert_eq!(settled(38.0, 1.0, 50), 32);
+        assert_eq!(settled(100.0, 1.0, 50), 50);
+        // Accounts with few connections.
+        assert_eq!(settled(38.0, 1.0, 10), 10);
+        assert_eq!(settled(38.0, 38.0, 3), 2);
+        assert_eq!(settled(38.0, 38.0, 1), 1);
+    }
+
+    /// While somebody watches only as many workers fetch as the pace says, and the same ones go
+    /// on; the others ask for the samples. With nobody there all of them fetch.
+    #[test]
+    fn few_workers_fetch_while_somebody_watches() {
+        let (_, nzb) = post("t", "Film.mkv", &data(200_000), 1_000);
+        let mut job = load_job("/nowhere", &nzb, &[]).unwrap();
+        (job.on_demand, job.focus) = (true, Some(0));
+        job.read = Some(Instant::now());
+        job.pick_samples();
+        let mut inner = Inner::default();
+        inner.jobs.insert(1, job);
+        let server = UsenetServer {
+            id: 9,
+            name: "n".into(),
+            host: "h".into(),
+            port: 119,
+            tls: false,
+            username: None,
+            connections: 50,
+            priority: 0,
+            enabled: true,
+            last_error: None,
+            last_ok_at: None,
+            has_password: false,
+        };
+        let mut busy = [false; 50];
+        let tasks: Vec<_> = busy
+            .iter_mut()
+            .filter_map(|b| inner.take(&server, b))
+            .collect();
+        assert_eq!(tasks.iter().filter(|t| t.ask).count(), SAMPLES);
+        assert_eq!(tasks.len(), SAMPLES + PACE);
+        assert_eq!(busy.iter().filter(|b| **b).count(), PACE);
+        let (mut one, mut other) = (true, false);
+        assert_eq!(inner.take(&server, &mut other), None);
+        assert!(inner.take(&server, &mut one).is_some());
+        assert_eq!(inner.take(&server, &mut other), None);
+        inner.jobs.get_mut(&1).unwrap().read = None;
+        assert!(inner.take(&server, &mut other).is_some() && other);
     }
 
     /// The names of a post tell which files are the volumes of its RAR set, whatever order the

@@ -181,12 +181,19 @@ impl Source {
     }
 
     /// Reads at `offset` of the film; fewer bytes than asked at a piece or article boundary,
-    /// zeros for an article no server has, `Ok(0)` at the end.
-    pub fn read_at(&self, state: &AppState, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+    /// zeros for an article no server has, `Ok(0)` at the end. `alone`: a look at one place, the
+    /// articles behind it are not wanted.
+    fn read_at(
+        &self,
+        state: &AppState,
+        offset: u64,
+        alone: bool,
+        buf: &mut [u8],
+    ) -> io::Result<usize> {
         match &self.cipher {
-            None => self.packed_at(state, offset, buf).map(|(n, _)| n),
+            None => self.packed_at(state, offset, alone, buf).map(|(n, _)| n),
             Some(c) => c.read_at(self.size, offset, buf, |at, buf| {
-                self.packed_at(state, at, buf)
+                self.packed_at(state, at, alone, buf)
             }),
         }
     }
@@ -196,6 +203,7 @@ impl Source {
         &self,
         state: &AppState,
         offset: u64,
+        alone: bool,
         buf: &mut [u8],
     ) -> io::Result<(usize, bool)> {
         if offset >= self.packed || buf.is_empty() {
@@ -207,7 +215,7 @@ impl Source {
         let within = offset - self.starts[i];
         let want = (buf.len() as u64).min(piece.len - within) as usize;
         let at = piece.offset + within;
-        match self.volume_at(state, piece.volume, at, false, &mut buf[..want])? {
+        match self.volume_at(state, piece.volume, at, alone, &mut buf[..want])? {
             (0, _) => Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "volume shorter than its archive header says",
@@ -273,7 +281,7 @@ impl Source {
         let mut head = vec![0u8; len as usize];
         let mut have = 0;
         while have < head.len() {
-            match self.read_at(state, have as u64, &mut head[have..])? {
+            match self.read_at(state, have as u64, false, &mut head[have..])? {
                 0 => break,
                 n => have += n,
             }
@@ -288,6 +296,7 @@ pub struct Cursor {
     state: AppState,
     source: Arc<Source>,
     pos: u64,
+    alone: bool,
 }
 
 impl Cursor {
@@ -296,13 +305,16 @@ impl Cursor {
             state: state.clone(),
             source,
             pos: 0,
+            alone: false,
         }
     }
 }
 
 impl Read for Cursor {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.source.read_at(&self.state, self.pos, buf)?;
+        let n = self
+            .source
+            .read_at(&self.state, self.pos, self.alone, buf)?;
         self.pos += n as u64;
         Ok(n)
     }
@@ -717,7 +729,7 @@ fn answer(state: &AppState, secret: &str, conn: TcpStream) -> io::Result<()> {
     let mut pos = start;
     while pos <= end && len > 0 {
         let want = ((end + 1 - pos) as usize).min(BLOCK);
-        let n = source.read_at(state, pos, &mut buf[..want])?;
+        let n = source.read_at(state, pos, false, &mut buf[..want])?;
         if n == 0 {
             break;
         }
@@ -832,13 +844,20 @@ fn prepare(state: &AppState, download_id: i64, wanted_id: i64) -> Result<Option<
         )));
     }
     let url = hub.url(state, download_id).map_err(|e| e.to_string())?;
-    let probe = crate::probe::run(state.ffprobe(), Path::new(&url)).map_err(|e| match e {
+    // HLS needs the seek points. They lie at the other end of the film: read beside the probe,
+    // neither waits for the articles of the other.
+    let (probe, points) = std::thread::scope(|scope| {
+        let points = scope.spawn(|| seek_points(state, &source));
+        let probe = crate::probe::run(state.ffprobe(), Path::new(&url));
+        (probe, points.join())
+    });
+    let probe = probe.map_err(|e| match e {
         ProbeError::Spawn(_) => Unplayable::from(e.to_string()),
         _ => Unplayable::release(e),
     })?;
     set_window(state, job, source.size, probe.duration);
-    // HLS needs the seek points; reading them through the cursor fetches only their articles.
-    let points = seek_points(state, &source)
+    let points = points
+        .unwrap_or_else(|_| Err(io::Error::other("cannot be read")))
         .map_err(|e| Unplayable::release(format!("no seek index: {e}")))?;
     let release = state
         .with_store(|s| s.download(download_id))
@@ -907,7 +926,8 @@ fn prepare(state: &AppState, download_id: i64, wanted_id: i64) -> Result<Option<
 
 /// Seek points of a download's film from its index, read through the cursor.
 pub fn seek_points(state: &AppState, source: &Arc<Source>) -> io::Result<Vec<SeekPoint>> {
-    let cursor = Cursor::new(state, source.clone());
+    let mut cursor = Cursor::new(state, source.clone());
+    cursor.alone = true;
     let points = match source.container {
         Container::Matroska => crate::keyframes::matroska_cues_in(cursor)?,
         Container::Mp4 => crate::keyframes::mp4_keyframes_in(cursor)?,

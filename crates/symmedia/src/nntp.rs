@@ -209,8 +209,8 @@ impl Conn {
         }
     }
 
-    /// The body of an article, dot-unstuffed, lines joined with `\n`.
-    pub fn body(&mut self, message_id: &str) -> Result<Vec<u8>, NntpError> {
+    /// Asks for an article with `command`; `good` is the answer of a server that has it.
+    fn article(&mut self, command: &str, good: u16, message_id: &str) -> Result<(), NntpError> {
         let id = message_id
             .trim()
             .trim_start_matches('<')
@@ -218,12 +218,22 @@ impl Conn {
         if id.is_empty() || id.contains(['\r', '\n', ' ', '<', '>']) {
             return Err(NntpError::Protocol("invalid message id".into()));
         }
-        match self.command(&format!("BODY <{id}>"))? {
-            (222, _) => {}
-            (430 | 423, _) => return Err(NntpError::Missing),
-            (480, t) => return Err(NntpError::Auth(format!("480 {t}"))),
-            (c, t) => return Err(NntpError::Protocol(format!("{c} {t}"))),
+        match self.command(&format!("{command} <{id}>"))? {
+            (code, _) if code == good => Ok(()),
+            (430 | 423, _) => Err(NntpError::Missing),
+            (480, t) => Err(NntpError::Auth(format!("480 {t}"))),
+            (c, t) => Err(NntpError::Protocol(format!("{c} {t}"))),
         }
+    }
+
+    /// Whether the server has an article, without fetching it.
+    pub fn stat(&mut self, message_id: &str) -> Result<(), NntpError> {
+        self.article("STAT", 223, message_id)
+    }
+
+    /// The body of an article, dot-unstuffed, lines joined with `\n`.
+    pub fn body(&mut self, message_id: &str) -> Result<Vec<u8>, NntpError> {
+        self.article("BODY", 222, message_id)?;
         let mut out = Vec::with_capacity(800 * 1024);
         let mut buf = Vec::with_capacity(512);
         loop {
@@ -251,7 +261,8 @@ pub(crate) mod testing {
     use std::thread::Thread;
     use std::time::{Duration, Instant};
 
-    /// A tiny NNTP server for tests: greeting, AUTHINFO with one account, DATE, BODY from a map.
+    /// A tiny NNTP server for tests: greeting, AUTHINFO with one account, DATE, BODY and STAT
+    /// from a map.
     pub fn serve(
         user: &'static str,
         password: &'static str,
@@ -379,6 +390,14 @@ pub(crate) mod testing {
                         } else if l == "DATE" {
                             b"111 20261110120000\r\n".to_vec()
                         } else if let Some(id) =
+                            l.strip_prefix("STAT <").and_then(|x| x.strip_suffix('>'))
+                        {
+                            if articles.iter().any(|(i, _)| i == id) {
+                                b"223 0 there\r\n".to_vec()
+                            } else {
+                                b"430 no such article\r\n".to_vec()
+                            }
+                        } else if let Some(id) =
                             l.strip_prefix("BODY <").and_then(|x| x.strip_suffix('>'))
                         {
                             requests.lock().unwrap().push(id.to_owned());
@@ -444,6 +463,8 @@ mod tests {
             b"line one\n.starts with a dot\nend\n"
         );
         assert_eq!(c.body("nope@b"), Err(NntpError::Missing));
+        assert_eq!(c.stat("<a@b>"), Ok(()));
+        assert_eq!(c.stat("nope@b"), Err(NntpError::Missing));
         assert!(matches!(c.body("bad id"), Err(NntpError::Protocol(_))));
         c.quit();
         assert!(matches!(
