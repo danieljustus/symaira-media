@@ -7531,6 +7531,16 @@
         }
       }
     },
+    "You Might Like": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vielleicht gefällt dir"
+          }
+        }
+      }
+    },
     "You finished this book.": {
       "localizations": {
         "de": {

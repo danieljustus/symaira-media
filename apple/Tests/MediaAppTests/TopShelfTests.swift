@@ -1,4 +1,6 @@
 import Foundation
+@testable import MediaApp
+@testable import SymmediaKit
 import Testing
 import TopShelfKit
 
@@ -13,6 +15,27 @@ import TopShelfKit
         #expect(TopShelfLink(url: URL(string: "symmedia://play?title=-1&file=2")!) == nil)
         #expect(TopShelfLink(url: URL(string: "symmedia://pair?server=http://a:1&code=X")!) == nil)
         #expect(TopShelfLink(url: URL(string: "https://play?title=1&file=2")!) == nil)
+    }
+
+    /// Elsewhere in the shared container an Apple TV refuses to write; the simulator does not.
+    @Test func rowsLieWhereTheAppleTVLetsAppsWrite() {
+        let store = TopShelfStore(container: URL(fileURLWithPath: "/group"))
+        #expect(store.directory.path == "/group/Library/Caches/TopShelf")
+    }
+
+    /// Few started titles, so the suggestions begin on the screen; no title twice (D130).
+    @Test func suggestionsFollowAShortContinueRow() {
+        func started(_ id: Int, poster: String?) -> ContinueItem {
+            ContinueItem(fileId: id * 10, position: 60, duration: 120, watched: false, updatedAt: 0, titleId: id, title: "T\(id)", kind: .movie,
+                         poster: poster, backdrop: "/b")
+        }
+        func title(_ id: Int, _ kind: TitleKind = .movie) -> TitleSummary { TitleSummary(id: id, kind: kind, name: "T\(id)", originalName: nil, year: nil, fileCount: 1) }
+        let rows = TopShelfRows.all(watching: (1...5).map { started($0, poster: $0 == 2 ? nil : "/p") }, watchlist: [title(6), title(1)],
+                                    suggested: [title(6), title(5), title(7), title(8, .book)], recent: [title(7), title(9)])
+        #expect(rows.map { $0.1.map(\.titleId) } == [[1, 2, 3], [6], [7], [9]])
+        #expect(rows[0].1.map(\.poster) == [true, false, true], "without a poster the still")
+        #expect(rows[0].1[0].fileId == 10 && rows[0].1[0].progress == 0.5)
+        #expect(TopShelfRows.all(watching: [], watchlist: [], suggested: [], recent: []).isEmpty)
     }
 
     @Test func storeKeepsOnlyNamedImages() throws {

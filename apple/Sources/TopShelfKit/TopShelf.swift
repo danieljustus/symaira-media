@@ -1,8 +1,8 @@
 import Foundation
 
 /// What the Apple TV shows above the app on the Home Screen ("Top Shelf"): rows of the active
-/// profile like Netflix or Prime Video, continue watching first, then watchlist and newly added,
-/// so the shelf shows titles even when nothing is started. The app writes it into the shared App
+/// profile like Netflix or Prime Video, continue watching first, then watchlist, suggestions and
+/// newly added, so the shelf shows titles even when nothing is started. The app writes it into the shared App
 /// Group container whenever Home loads; the Top Shelf extension only reads it, so it needs
 /// neither the device token nor the network (artwork on the server needs a signed-in device).
 public struct TopShelfSnapshot: Codable, Equatable, Sendable {
@@ -101,10 +101,16 @@ public struct TopShelfStore: Sendable {
         self.directory = directory
     }
 
+    /// Where the rows lie in the shared container. An Apple TV lets apps write only below
+    /// `Library/Caches` there; beside it every write failed on the device and none in the simulator
+    /// (D130). The system may empty the folder while the app is closed: the next start fills it.
+    public init(container: URL) {
+        directory = container.appendingPathComponent("Library/Caches/TopShelf", isDirectory: true)
+    }
+
     /// The shared container; nil when the App Group entitlement is missing (tests, unsigned builds).
     public static var shared: TopShelfStore? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
-            .map { TopShelfStore(directory: $0.appendingPathComponent("TopShelf", isDirectory: true)) }
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup).map(TopShelfStore.init(container:))
     }
 
     private var file: URL { directory.appendingPathComponent("snapshot.json") }

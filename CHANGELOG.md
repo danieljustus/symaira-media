@@ -36,6 +36,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Fixed
 
+- The Apple TV's Home Screen shows titles above the app again, not just the app's image (D130). The
+  rows went to a folder an Apple TV does not let apps write to; the simulator does, so no test saw
+  it. They are posters now: up to three started titles, then the watchlist, "You Might Like" with the
+  suggestions for tonight, and what is new.
 - The cancel button over a note in a book was an empty circle on the iPhone.
 - The audiobook player on the Apple TV was a narrow sheet with little more than the cover: play,
   pause and the chapters lay below its edge, and the remote reached none of them. It fills the screen

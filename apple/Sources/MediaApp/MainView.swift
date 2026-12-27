@@ -469,6 +469,8 @@ struct HomePage: View {
     @State private var arrivals: [Arrival] = []
     @State private var titles: [TitleSummary] = []
     @State private var titlesLoaded = false
+    /// What the server suggests for tonight, for the Home Screen; the page here asks for itself.
+    @State private var suggested: [Int] = []
 
     private var showsVideo: Bool {
         model.mediaShelves.contains(.movies) || model.mediaShelves.contains(.series)
@@ -575,9 +577,11 @@ struct HomePage: View {
     }
 
     /// Watchlist entries in the library, in the watchlist's order.
-    private var onWatchlist: [TitleSummary] {
+    private var onWatchlist: [TitleSummary] { visible(watchlist.map(\.titleId)) }
+
+    private func visible(_ ids: [Int]) -> [TitleSummary] {
         let byId = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return watchlist.compactMap { byId[$0.titleId] }
+        return ids.compactMap { byId[$0] }
     }
 
     /// Continue first, so the first screen is there fast; the shelves follow, loaded together.
@@ -585,11 +589,13 @@ struct HomePage: View {
         await loadContinue()
         async let listed = model.call { try await $0.watchlist() }
         async let all = model.call { try await $0.titles(query: nil, kind: nil) }
+        async let tonight = model.call { try await $0.tonight(profileIds: [], kind: nil) }
         if let listed = try? await listed { watchlist = listed }
         if let all = try? await all {
             titles = all
             titlesLoaded = true
         }
+        if let tonight = try? await tonight { suggested = tonight.candidates.map(\.titleId) }
         publishTopShelf()
     }
 
@@ -597,7 +603,8 @@ struct HomePage: View {
     /// shelves here never wait for them.
     private func publishTopShelf() {
         guard case let .loaded(watching) = state else { return }
-        TopShelfPublisher.schedule(watching: showsVideo ? watching : [], watchlist: onWatchlist, recent: recent, model: model)
+        let rows = TopShelfRows.all(watching: showsVideo ? watching : [], watchlist: onWatchlist, suggested: visible(suggested), recent: recent)
+        TopShelfPublisher.schedule(rows, model: model)
     }
 
     private func loadContinue() async {
