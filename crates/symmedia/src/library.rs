@@ -14,6 +14,17 @@ use crate::store::{Store, StoreError};
 
 pub const VIDEO_EXTENSIONS: &[&str] = &["mkv", "mp4", "m4v", "mov", "avi", "ts", "m2ts", "webm"];
 
+/// The extension of a file name in lower case. Files named like their release end in
+/// `.H264-GROUP`, `.x265` or a year instead: that is none, so what they are shows only inside.
+pub fn extension(name: &str) -> Option<String> {
+    let end = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    let codec = ["x264", "x265", "h264", "h265", "hevc"].contains(&end.as_str());
+    let number = end.bytes().all(|b| b.is_ascii_digit());
+    let short = (2..=4).contains(&end.len()) && end.bytes().all(|b| b.is_ascii_alphanumeric());
+    // `.001` is the first part of a file cut into parts.
+    (short && !codec && (!number || end.len() == 3)).then_some(end)
+}
+
 /// Declaration order is the order of the library filter (movies, series, books, audiobooks).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -747,6 +758,26 @@ pub async fn scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_name_has_no_extension() {
+        let told = |name: &str| extension(name).unwrap_or_default();
+        assert_eq!(told("Film.2020.MKV"), "mkv");
+        assert_eq!(
+            (told("x.7z").as_str(), told("x.7z.001").as_str()),
+            ("7z", "001")
+        );
+        for name in [
+            "a1b2c3",
+            "Film.2020",
+            "F.1080p.H264-GRP",
+            "F.WEB.x265",
+            "Dr. No",
+            "f.",
+        ] {
+            assert_eq!(extension(name), None, "{name}");
+        }
+    }
 
     #[test]
     fn walk_finds_videos_and_skips_hidden_and_other_files() {

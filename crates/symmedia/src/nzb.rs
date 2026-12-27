@@ -43,12 +43,8 @@ impl File {
     /// The file name when the subject tells it for sure: quoted, or nothing else is in it.
     pub fn told_name(&self) -> Option<String> {
         let name = self.name();
-        let extension = |n: &str| {
-            n.rsplit_once('.').is_some_and(|(_, e)| {
-                (2..=4).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric())
-            })
-        };
-        let alone = !name.contains(char::is_whitespace) && extension(&name);
+        let alone =
+            !name.contains(char::is_whitespace) && crate::library::extension(&name).is_some();
         (alone || self.quoted_name().is_some()).then_some(name)
     }
 

@@ -69,6 +69,8 @@ pub struct AppState {
     eapi: Arc<crate::eapi::Runtime>,
     /// Refused calls in a row per indexer (#48); empty again after a restart.
     indexer_refusals: Arc<Mutex<std::collections::HashMap<i64, u32>>>,
+    /// NZB files fetched last, so that none is asked for twice.
+    pub(crate) taken: Arc<Mutex<crate::indexers::Taken>>,
 }
 
 impl AppState {
@@ -99,6 +101,7 @@ impl AppState {
             services,
             eapi: Arc::default(),
             indexer_refusals: Arc::default(),
+            taken: Arc::default(),
         }
     }
 

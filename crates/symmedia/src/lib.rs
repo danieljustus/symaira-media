@@ -66,6 +66,7 @@ pub mod secrets;
 pub mod selfservice;
 pub mod server;
 pub mod services;
+pub mod sevenz;
 pub mod status;
 pub mod storage;
 pub mod store;

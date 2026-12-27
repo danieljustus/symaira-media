@@ -34,6 +34,7 @@ rustls.workspace = true
 webpki-roots.workspace = true
 par2-rs.workspace = true
 unrar-rs.workspace = true
+sevenz-rust2.workspace = true
 librqbit.workspace = true
 mdns-sd.workspace = true
 notify.workspace = true
@@ -44,6 +45,8 @@ rustix.workspace = true
 http-body-util.workspace = true
 
 [dev-dependencies]
+# Writes archives for the tests.
+sevenz-rust2 = { workspace = true, features = ["compress"] }
 tower.workspace = true
 tempfile.workspace = true
 rcgen.workspace = true

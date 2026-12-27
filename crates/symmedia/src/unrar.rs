@@ -1,4 +1,4 @@
-//! RAR extraction in its own process (#51, D94).
+//! RAR and 7z extraction in its own process (#51, D94).
 //!
 //! Archives from Usenet are foreign input, and the RAR parser holds a lot of unsafe code. The
 //! server therefore never parses them itself: it opens the volumes, hands their descriptors to the
@@ -21,6 +21,7 @@ use std::fs::File;
 use std::io::{self, BufReader, BufWriter, IoSlice, IoSliceMut, Read, Write};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::fs::FileExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -29,6 +30,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use crate::rar_layout::{NO_PASSWORD, WRONG_PASSWORD};
+use crate::sevenz;
 
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
@@ -70,8 +72,8 @@ pub fn default_helper() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(HELPER))
 }
 
-/// Extracts the RAR `volumes` (first volume first) into `dir` through the `helper`, with the
-/// `password` when the archive is encrypted. A wrong one fails with
+/// Extracts the RAR or 7z `volumes` (first volume first) into `dir` through the `helper`, with
+/// the `password` when the archive is encrypted. A wrong one fails with
 /// [`WRONG_PASSWORD`](crate::rar_layout::WRONG_PASSWORD), a missing one with
 /// [`NO_PASSWORD`](crate::rar_layout::NO_PASSWORD).
 pub fn extract(
@@ -375,6 +377,10 @@ fn stream_archive(count: usize, out: &mut impl Write) -> Result<(), String> {
             volumes.len()
         ));
     }
+    let mut head = [0u8; 6];
+    if volumes[0].read_at(&mut head, 0).is_ok() && sevenz::is_7z(&head) {
+        return stream_7z(volumes, password.as_deref(), out);
+    }
     let refuse = |e: unrar_rs::RarError| refuse(&e, password.is_some());
     let mut readers = volumes
         .into_iter()
@@ -415,6 +421,30 @@ fn stream_archive(count: usize, out: &mut impl Write) -> Result<(), String> {
         frame(out, END, b"").map_err(io)?;
     }
     Ok(())
+}
+
+fn stream_7z(parts: Vec<File>, password: Option<&str>, out: &mut impl Write) -> Result<(), String> {
+    let refuse = |e: sevenz_rust2::Error| sevenz::refuse(&e, password.is_some());
+    let archive = sevenz::Joined::new(parts).map_err(|e| format!("7z: {e}"))?;
+    let key = password.map_or_else(sevenz_rust2::Password::empty, Into::into);
+    let mut archive =
+        sevenz_rust2::ArchiveReader::new_with_memory_limit(archive, key, sevenz::MEMORY_KB)
+            .map_err(refuse)?;
+    let table = archive.archive();
+    let locked = (0..table.files.len()).any(|i| table.is_file_encrypted(i));
+    let result = archive.for_each_entries(|entry, data| {
+        if !entry.is_directory && !entry.is_anti_item {
+            frame(out, FILE, entry.name.replace('\\', "/").as_bytes())?;
+            io::copy(data, &mut Chunks(out))?;
+            frame(out, END, b"")?;
+        }
+        Ok(true)
+    });
+    result.map_err(|e| match e {
+        // Stored data has no password check of its own: a wrong one shows as a checksum.
+        sevenz_rust2::Error::ChecksumVerificationFailed if locked => WRONG_PASSWORD.to_owned(),
+        e => refuse(e),
+    })
 }
 
 fn refuse(e: &unrar_rs::RarError, had_password: bool) -> String {

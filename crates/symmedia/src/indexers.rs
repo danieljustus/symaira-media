@@ -1498,6 +1498,30 @@ pub enum Grabbed {
     Magnet { name: String, uri: String },
 }
 
+/// The NZB files fetched last, by indexer and link. Indexers count every fetch and lock the key
+/// of somebody who takes the same release again and again (it happened, 2026-12-27): "watch now"
+/// pressed again or a second try after a failure must not ask them again.
+// ponytail: in memory, so a restart may ask once more. Upgrade: a table, when that ever counts.
+#[derive(Default)]
+pub struct Taken(std::collections::VecDeque<((i64, String), Vec<u8>)>);
+
+/// Together they take at most this much memory; the NZB of a 40 GB film has about 5 MB.
+const TAKEN_MAX: usize = 64 << 20;
+
+impl Taken {
+    fn get(&self, indexer: i64, link: &str) -> Option<Vec<u8>> {
+        let same = |((i, l), _): &&((i64, String), Vec<u8>)| *i == indexer && l == link;
+        self.0.iter().find(same).map(|(_, nzb)| nzb.clone())
+    }
+
+    fn keep(&mut self, indexer: i64, link: String, nzb: &[u8]) {
+        self.0.push_back(((indexer, link), nzb.to_vec()));
+        while self.0.iter().map(|(_, nzb)| nzb.len()).sum::<usize>() > TAKEN_MAX {
+            self.0.pop_front();
+        }
+    }
+}
+
 /// Indexer, name, protocol and redacted link of a stored decision.
 type GrabSource = (Option<i64>, String, Option<String>, Option<String>);
 
@@ -1548,6 +1572,11 @@ pub fn grab(state: &AppState, decision_id: i64) -> Result<Grabbed, CallError> {
         mark();
         return Ok(Grabbed::Magnet { name, uri: link });
     }
+    let taken = || state.taken.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(data) = taken().get(indexer_id, &link).filter(|_| !torrent) {
+        mark();
+        return Ok(Grabbed::Nzb { name, data });
+    }
     let reply = call(
         state,
         indexer_id,
@@ -1588,6 +1617,7 @@ pub fn grab(state: &AppState, decision_id: i64) -> Result<Grabbed, CallError> {
     if !head.contains("<nzb") {
         return Err(CallError::Failed("answer is not an NZB file".into()));
     }
+    taken().keep(indexer_id, link, &reply.body);
     mark();
     Ok(Grabbed::Nzb {
         name,
@@ -2108,7 +2138,7 @@ mod tests {
                     .all(|l| l.contains("{apikey}") && !l.contains("sekret"))
         );
 
-        // Grab: the key goes back in for the request; the second grab hits the grab limit.
+        // Grab: the key goes back in for the request; the next one hits the grab limit.
         let chosen: i64 = state
             .with_store(|s| {
                 s.conn()
@@ -2124,6 +2154,11 @@ mod tests {
         assert!(matches!(g, Grabbed::Nzb { .. }));
         let last = fake.seen.lock().unwrap().last().unwrap().clone();
         assert!(last.url.contains("apikey=sekret-key-123"));
+        // The same release again comes from memory: the indexer is not asked.
+        let asked = fake.seen.lock().unwrap().len();
+        assert_eq!(grab(&state, chosen).unwrap(), g);
+        assert_eq!(fake.seen.lock().unwrap().len(), asked);
+        *state.taken.lock().unwrap() = Taken::default();
         match grab(&state, chosen) {
             Err(CallError::Closed(c)) => assert!(c.reason.starts_with("grab_limit_reached (1/1)")),
             other => panic!("{other:?}"),
@@ -2138,6 +2173,20 @@ mod tests {
         let json = serde_json::to_string(&ix).unwrap();
         assert!(ix.has_api_key && !json.contains("sekret"));
         assert_eq!((ix.queries_today, ix.grabs_today), (3, 1));
+    }
+
+    #[test]
+    fn the_oldest_nzb_makes_room() {
+        let mut taken = Taken::default();
+        let big = vec![b'x'; TAKEN_MAX / 2];
+        taken.keep(1, "a".into(), &big);
+        taken.keep(2, "a".into(), &big);
+        assert!(taken.get(1, "a").is_some() && taken.get(2, "a").is_some());
+        assert!(taken.get(1, "b").is_none());
+        taken.keep(1, "b".into(), b"small");
+        assert!(taken.get(1, "a").is_none() && taken.get(1, "b").is_some());
+        taken.keep(1, "c".into(), &vec![b'x'; TAKEN_MAX + 1]);
+        assert!(taken.get(1, "c").is_none(), "one too big is not kept");
     }
 
     #[test]

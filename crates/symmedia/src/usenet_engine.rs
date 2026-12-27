@@ -34,7 +34,7 @@ use crate::nntp::{Conn, NntpError};
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
 use crate::usenet::{UsenetServer, open_session};
-use crate::{nzb, rar_layout, yenc};
+use crate::{nzb, rar_layout, sevenz, yenc};
 
 /// A worker without work for this long closes its connection and ends.
 const IDLE: Duration = Duration::from_secs(60);
@@ -130,6 +130,8 @@ struct Job {
     ahead: usize,
     /// How many of the `files`, the first ones, hold the film ([`film_files`]).
     film: usize,
+    /// The files whose first articles tell where in them it lies ([`telling`]).
+    telling: Vec<usize>,
     /// First article of each file. The first `urgent` ones tell where the film lies and what is
     /// in it; the last article of the film, where its index is, is among them.
     heads: Vec<usize>,
@@ -801,6 +803,10 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
         on_demand: false,
         ahead: AHEAD,
         film: film.len(),
+        telling: film
+            .first()
+            .map(|&first| telling(&parsed.files[first].name(), film.len()))
+            .unwrap_or_default(),
         heads: Vec::new(),
         urgent: 0,
         samples: Vec::new(),
@@ -816,12 +822,11 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
         focus: None,
     };
     let first = |i: usize| job.files[i].segs.clone().next();
-    let telling = rar_layout::telling(job.film);
     let last = job.film_end().checked_sub(1).filter(|_| job.film > 0);
-    let mut heads: Vec<usize> = telling.iter().filter_map(|&i| first(i)).collect();
+    let mut heads: Vec<usize> = job.telling.iter().filter_map(|&i| first(i)).collect();
     heads.extend(last.filter(|i| !heads.contains(i)));
     let urgent = heads.len();
-    let others = (0..job.files.len()).filter(|i| !telling.contains(i));
+    let others = (0..job.files.len()).filter(|i| !job.telling.contains(i));
     heads.extend(others.filter_map(first));
     job.urgent = if urgent == 0 { heads.len() } else { urgent };
     job.heads = heads;
@@ -1403,24 +1408,13 @@ fn release_volumes(job: &mut Job, need: u32) -> Result<(), u32> {
     Ok(())
 }
 
-/// RAR signatures: RAR4 `Rar!\x1a\x07\x00`, RAR5 `Rar!\x1a\x07\x01\x00`.
-const RAR4_MAGIC: &[u8] = b"Rar!\x1a\x07\x00";
-const RAR5_MAGIC: &[u8] = b"Rar!\x1a\x07\x01\x00";
-
-/// Whether `path` starts with a RAR signature. Obfuscated posts name their volumes
-/// `a1b2c3` without an extension, so the extension alone does not find them (#92).
-fn is_rar(path: &Path) -> bool {
+/// Whether the first bytes of a file pass `test`. Obfuscated posts name their volumes `a1b2c3`
+/// without an extension, so the extension alone does not find them (#92).
+fn starts_with(path: &Path, test: fn(&[u8]) -> bool) -> bool {
     use std::io::Read;
     let mut head = [0u8; 8];
-    let Ok(mut file) = File::open(path) else {
-        return false;
-    };
-    let Ok(n) = file.read(&mut head) else {
-        return false;
-    };
-    [RAR5_MAGIC, RAR4_MAGIC]
-        .iter()
-        .any(|magic| head[..n].starts_with(magic))
+    let read = File::open(path).and_then(|mut file| file.read(&mut head));
+    read.is_ok_and(|n| test(&head[..n]))
 }
 
 /// Whether the name looks like a RAR volume, whatever its first bytes hold.
@@ -1446,8 +1440,9 @@ fn rar_volumes(dir: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| {
             p.is_file()
-                && p.file_name()
-                    .is_some_and(|n| rar_name(&n.to_string_lossy()) || is_rar(p))
+                && p.file_name().is_some_and(|n| {
+                    rar_name(&n.to_string_lossy()) || starts_with(p, rar_layout::is_rar)
+                })
         })
         .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .collect();
@@ -1457,11 +1452,14 @@ fn rar_volumes(dir: &Path) -> Vec<PathBuf> {
     names.into_iter().map(|n| dir.join(n)).collect()
 }
 
-/// Set and place of a RAR volume by its name, counted from 0: `x.part01.rar` …, or `x.rar`,
-/// `x.r00` … `x.r99`, `x.s00` …
+/// Set and place of a volume by its name, counted from 0: `x.part01.rar` …, or `x.rar`,
+/// `x.r00` … `x.r99`, `x.s00` …, or the parts `x.7z.001` … of a 7z archive.
 fn numbered(name: &str) -> Option<(String, usize)> {
     let l = name.to_ascii_lowercase();
     let (stem, ext) = l.rsplit_once('.')?;
+    if stem.ends_with(".7z") {
+        return Some((stem.to_owned(), ext.parse::<usize>().ok()?.checked_sub(1)?));
+    }
     if ext == "rar" {
         let part = stem.rsplit_once(".part").and_then(|(set, number)| {
             let at = number.parse::<usize>().ok()?.checked_sub(1)?;
@@ -1480,7 +1478,21 @@ fn numbered(name: &str) -> Option<(String, usize)> {
 /// A file at least this share of the release is the film, not a sample.
 pub(crate) const MAIN_SHARE: f64 = 0.5;
 
-/// The files of a post that hold its film, in order: the volumes of the RAR set most of it is,
+/// The files of a film, `n` in order and the first one with this name, whose first articles tell
+/// what it is and where in them it lies. A few do for a RAR set; the parts of a 7z archive say
+/// nothing themselves, but each its size.
+// ponytail: waits for the first article of every part. Upgrade: a few and the size the archive's
+// first bytes state, as for RAR sets; matters from about 50 parts on (seen: 4).
+fn telling(first: &str, n: usize) -> Vec<usize> {
+    let cut = first.to_ascii_lowercase().ends_with(".7z.001");
+    if cut {
+        (0..n).collect()
+    } else {
+        rar_layout::telling(n)
+    }
+}
+
+/// The files of a post that hold its film, in order: the volumes of the archive most of it is,
 /// when their names number them without a gap, or the one file most of it is; else none.
 fn film_files(files: &[nzb::File]) -> Vec<usize> {
     let data = || files.iter().enumerate().filter(|(_, f)| !f.is_par2());
@@ -1542,8 +1554,9 @@ pub(crate) fn sniff(head: &[u8]) -> Option<&'static str> {
 }
 
 /// Doubly obfuscated posts name the PAR2 set and even the video `a1b2c3` without an extension
-/// (#12), so neither the PAR2 step nor the import finds them. A file without an extension whose
-/// first bytes say one of `kinds` gets that extension; an existing name is never overwritten.
+/// (#12), others like the release (`Film.2020.x265`), so neither the PAR2 step nor the import
+/// finds them. A file without an extension whose first bytes say one of `kinds` gets that
+/// extension; an existing name is never overwritten.
 fn name_by_content(dir: &Path, kinds: &[&str]) {
     use std::io::Read;
     for path in std::fs::read_dir(dir)
@@ -1551,8 +1564,12 @@ fn name_by_content(dir: &Path, kinds: &[&str]) {
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_file() && p.extension().is_none())
+        .filter(|p| p.is_file())
     {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if crate::library::extension(&name).is_some() {
+            continue;
+        }
         let mut head = [0u8; 12];
         let Ok(n) = File::open(&path).and_then(|mut f| f.read(&mut head)) else {
             continue;
@@ -1560,7 +1577,7 @@ fn name_by_content(dir: &Path, kinds: &[&str]) {
         let Some(kind) = sniff(&head[..n]).filter(|k| kinds.contains(k)) else {
             continue;
         };
-        let target = path.with_extension(kind);
+        let target = path.with_file_name(format!("{name}.{kind}"));
         if !target.exists() {
             let _ = std::fs::rename(&path, &target);
         }
@@ -1650,15 +1667,10 @@ fn post(state: &AppState, engine: &Arc<Engine>, job_id: i64) {
         }
         Repair::Failed(msg) => return finish(state, engine, job_id, Some(&msg)),
     }
-    let volumes = rar_volumes(&dir);
-    if !volumes.is_empty() {
-        // In the helper process, never here (#51, D94).
-        if let Err(msg) = extract(state, &dir, &volumes, &passwords) {
-            return finish(state, engine, job_id, Some(&msg));
-        }
-        for v in &volumes {
-            let _ = std::fs::remove_file(v);
-        }
+    if let Err(msg) = unpack(&dir, |dir, volumes| {
+        extract(state, dir, volumes, &passwords)
+    }) {
+        return finish(state, engine, job_id, Some(&msg));
     }
     // PAR2 files left when there was nothing to purge (no PAR2 run).
     for p in par2_files(&dir) {
@@ -1667,6 +1679,83 @@ fn post(state: &AppState, engine: &Arc<Engine>, job_id: i64) {
     // A video no PAR2 set named still reaches the import.
     name_by_content(&dir, &["mkv", "mp4", "avi"]);
     finish(state, engine, job_id, None);
+}
+
+/// How often an archive may lie in an archive: some posts pack the volumes of a release again.
+const NESTED: usize = 3;
+
+/// Extracts what lies in `dir`, each archive beside its volumes, and removes them. What comes out
+/// is extracted again as long as its biggest archive is bigger than every video there.
+fn unpack(
+    dir: &Path,
+    mut extract: impl FnMut(&Path, &[PathBuf]) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut sets = archives(dir);
+    for _ in 0..NESTED {
+        for volumes in &sets {
+            // In the helper process, never here (#51, D94).
+            extract(volumes[0].parent().unwrap_or(dir), volumes)?;
+            for v in volumes {
+                let _ = std::fs::remove_file(v);
+            }
+        }
+        if sets.is_empty() {
+            break;
+        }
+        let folders = folders(dir);
+        let size = |p: &PathBuf| p.metadata().map_or(0, |m| m.len());
+        let video = crate::library::VIDEO_EXTENSIONS;
+        let videos = crate::library::walk(dir, video).unwrap_or_default();
+        let film = videos.iter().map(|v| v.size.max(0) as u64).max();
+        let inner = folders.iter().flat_map(|d| archives(d));
+        let biggest = inner
+            .map(|v| (v.iter().map(size).sum::<u64>(), v))
+            .max_by_key(|(bytes, _)| *bytes);
+        sets = biggest
+            .filter(|(bytes, _)| Some(*bytes) > film)
+            .map(|(_, v)| v)
+            .into_iter()
+            .collect();
+    }
+    Ok(())
+}
+
+/// `dir` and the folders below it; links are not followed.
+fn folders(dir: &Path) -> Vec<PathBuf> {
+    let mut found = vec![dir.to_owned()];
+    let mut at = 0;
+    while let Some(dir) = found.get(at) {
+        let below = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        let below: Vec<PathBuf> = below
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path())
+            .collect();
+        found.extend(below);
+        at += 1;
+    }
+    found
+}
+
+/// The archives in a folder, each as its volumes in order: the RAR set and every 7z archive,
+/// whole or cut into `x.7z.001` ….
+fn archives(dir: &Path) -> Vec<Vec<PathBuf>> {
+    let rar = rar_volumes(dir);
+    let mut found: Vec<Vec<PathBuf>> = (!rar.is_empty()).then_some(rar).into_iter().collect();
+    let mut cut: BTreeMap<String, Vec<(usize, PathBuf)>> = BTreeMap::new();
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    for path in files.map(|e| e.path()).filter(|p| p.is_file()) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        match numbered(&name) {
+            Some((set, at)) if set.ends_with(".7z") => cut.entry(set).or_default().push((at, path)),
+            _ if starts_with(&path, sevenz::is_7z) => found.push(vec![path]),
+            _ => {}
+        }
+    }
+    for mut parts in cut.into_values() {
+        parts.sort();
+        found.push(parts.into_iter().map(|(_, path)| path).collect());
+    }
+    found
 }
 
 /// Extracts with the passwords in turn until one is not wrong.
@@ -1742,12 +1831,13 @@ pub fn passwords(state: &AppState, job_id: i64) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// How many of the first files of a running job hold its film, in order; 0 when names and sizes
-/// do not say.
-pub fn film(state: &AppState, job_id: i64) -> usize {
+/// How many of the first files of a running job hold its film, in order, and those of them whose
+/// first articles tell where it lies; `None` when names and sizes do not say.
+pub fn film(state: &AppState, job_id: i64) -> Option<(usize, Vec<usize>)> {
     let engine = engine(state);
     let inner = engine.lock();
-    inner.jobs.get(&job_id).map_or(0, |j| j.film)
+    let job = inner.jobs.get(&job_id).filter(|j| j.film > 0)?;
+    Some((job.film, job.telling.clone()))
 }
 
 /// Waits until the first article of every file but PAR2, or of the files `only` names, is on
@@ -3045,6 +3135,57 @@ mod tests {
         }
     }
 
+    /// 7z archives of the real 7-Zip, stored, packed, in parts and encrypted, come out of the
+    /// helper like RAR sets; without the right password they say so.
+    #[test]
+    fn a_7z_archive_is_extracted() {
+        let Some(helper) = unrar_helper() else {
+            eprintln!("{} not built, skipping", crate::unrar::HELPER);
+            return;
+        };
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let film = std::fs::read(fixtures.join("subtitles_indexed.mkv")).unwrap();
+        let parts = ["parts.7z.001", "parts.7z.002", "parts.7z.003"];
+        for (files, name, error) in [
+            (&["stored.7z"][..], "Film.2026", None),
+            (&["packed.7z"], "Film.2026", None),
+            (&parts, "Film.2026", None),
+            (&["locked.7z"], "Film.2026{{geheim123}}", None),
+            (
+                &["locked.7z"],
+                "Film.2026{{falsch}}",
+                Some(rar_layout::WRONG_PASSWORD),
+            ),
+            (&["locked.7z"], "Film.2026", Some(rar_layout::NO_PASSWORD)),
+        ] {
+            let posted: Vec<_> = files
+                .iter()
+                .map(|n| {
+                    let data = std::fs::read(fixtures.join("sevenz").join(n)).unwrap();
+                    ((*n).to_owned(), data)
+                })
+                .collect();
+            let (articles, nzb) = post_files("z", &posted, 7_000);
+            let port = crate::nntp::testing::serve_with("u", "p", articles, Duration::ZERO).0;
+            let (_dir, state) = state();
+            let state = state.with_unrar(helper.clone());
+            add_server(&state, "Haupt", port, 0, 2);
+            let downloads = tempfile::tempdir().unwrap();
+            let id = add(&state, &client(downloads.path()), name, &nzb).unwrap();
+            let st = wait_final(&state, &id);
+            assert_eq!(st.error.as_deref(), error, "{files:?} {name}");
+            if error.is_none() {
+                let path = PathBuf::from(st.path.unwrap());
+                assert!(
+                    std::fs::read(path.join("Film.mkv")).unwrap() == film,
+                    "{files:?}"
+                );
+                assert!(archives(&path).is_empty(), "the volumes are gone");
+            }
+            shutdown(&state);
+        }
+    }
+
     /// A claim goes on where the last one stopped, also over 100,000 articles, and finds what
     /// waits again.
     #[test]
@@ -3276,6 +3417,12 @@ mod tests {
             [2]
         );
         assert_eq!(film(&["small.nfo", "a1b2c3"]), [1]);
+        assert_eq!(
+            film(&["x.7z.002", "x.7z.003", "f.nfo", "x.7z.001"]),
+            [3, 0, 1]
+        );
+        assert_eq!(telling("x.7z.001", 150).len(), 150);
+        assert_eq!(telling("x.rar", 150), [0, 1, 128, 149]);
         assert!(film(&["a.rar", "b.mkv", "c.mkv"]).is_empty());
         assert!(film(&["a1b2c3", "d4e5f6"]).is_empty());
         assert_eq!(numbered("x.s07"), Some(("x".into(), 108)));
@@ -3376,7 +3523,7 @@ mod tests {
             head[..2].copy_from_slice(&crc.to_le_bytes());
             head
         }
-        let mut out = RAR4_MAGIC.to_vec();
+        let mut out = b"Rar!\x1a\x07\x00".to_vec();
         out.extend(header(0x73, 0, &[0u8; 6]));
         let mut file = Vec::new();
         file.extend_from_slice(&(data.len() as u32).to_le_bytes()); // packed size
@@ -3506,6 +3653,64 @@ mod tests {
 
     /// #12 without a PAR2 set: a video without an extension gets the one its bytes say; other
     /// files and taken names stay as they are.
+    /// Archives in a folder, and archives that hold archives: the film comes out in the end, one
+    /// that is there already is not looked for in smaller ones, and a loop ends.
+    #[test]
+    fn archives_in_archives_are_unpacked() {
+        let film = data(3_000);
+        let set = |name: &str, data: &[u8]| crate::sevenz::testing::parts(&[(name, data)], 400);
+        let run = |setup: &dyn Fn(&Path), out: &dyn Fn(&Path, &[PathBuf])| {
+            let dir = tempfile::tempdir().unwrap();
+            setup(dir.path());
+            let mut seen = Vec::new();
+            unpack(dir.path(), |at, volumes| {
+                let place = at.strip_prefix(dir.path()).unwrap();
+                seen.push((place.to_string_lossy().into_owned(), volumes.len()));
+                out(at, volumes);
+                Ok(())
+            })
+            .unwrap();
+            let left = crate::library::walk(dir.path(), &["mkv", "001", "7z", "rar"]).unwrap();
+            (seen, left.len())
+        };
+        let write = |dir: &Path, name: &str, parts: &[Vec<u8>]| {
+            std::fs::create_dir_all(dir).unwrap();
+            for (i, part) in parts.iter().enumerate() {
+                std::fs::write(dir.join(format!("{name}.7z.{:03}", i + 1)), part).unwrap();
+            }
+        };
+        let whole = set("film.mkv", &film);
+        // The outer archive gives a folder with a sample, the volumes and small subtitles.
+        let (seen, left) = run(&|dir| write(dir, "outer", &whole), &|at, volumes| {
+            if volumes[0].ends_with("outer.7z.001") {
+                write(&at.join("Release"), "inner", &whole);
+                write(&at.join("Release/Subs"), "subs", &set("a.sub", &data(100)));
+                std::fs::write(at.join("Release/sample.mkv"), data(500)).unwrap();
+            } else {
+                std::fs::write(at.join("film.mkv"), &film).unwrap();
+            }
+        });
+        assert_eq!(
+            seen,
+            [("".into(), whole.len()), ("Release".into(), whole.len())]
+        );
+        assert_eq!(left, 3, "film, sample and the subtitles as they are");
+        // An archive that holds itself.
+        let (seen, _) = run(&|dir| write(dir, "a", &whole), &|at, _| {
+            write(&at.join("again"), "a", &whole);
+        });
+        assert_eq!(seen.len(), NESTED);
+        // Without archives nothing happens; whole ones and RAR sets count each for itself.
+        assert!(run(&|_| {}, &|_, _| {}).0.is_empty());
+        let one = crate::sevenz::testing::parts(&[("a", &film)], usize::MAX).remove(0);
+        let both = |dir: &Path| {
+            std::fs::write(dir.join("hash1"), &one).unwrap();
+            std::fs::write(dir.join("b.7z"), &one).unwrap();
+            std::fs::write(dir.join("x.rar"), rar4("x.mkv", &film)).unwrap();
+        };
+        assert_eq!(run(&both, &|_, _| {}).0.len(), 3);
+    }
+
     #[test]
     fn unnamed_files_are_named_by_their_content() {
         let dir = tempfile::tempdir().unwrap();
@@ -3520,6 +3725,10 @@ mod tests {
             ("j0k1l2", b"something else".as_slice()),
             ("m3n4o5", mkv.as_slice()),
             ("m3n4o5.mkv", b"taken".as_slice()),
+            // Named like the release.
+            ("Film.2020.1080p.H264-GRP", mkv.as_slice()),
+            ("Film.2020.x265", mkv.as_slice()),
+            ("Film.de.srt", mkv.as_slice()),
         ] {
             std::fs::write(dir.path().join(name), bytes).unwrap();
         }
@@ -3533,6 +3742,9 @@ mod tests {
         assert_eq!(
             names,
             [
+                "Film.2020.1080p.H264-GRP.mkv",
+                "Film.2020.x265.mkv",
+                "Film.de.srt",
                 "a1b2c3.mkv",
                 "d4e5f6.mp4",
                 "g7h8i9",
@@ -3548,7 +3760,7 @@ mod tests {
     #[test]
     fn rar_volumes_are_found_by_signature() {
         let dir = tempfile::tempdir().unwrap();
-        let mut rar5 = RAR5_MAGIC.to_vec();
+        let mut rar5 = b"Rar!\x1a\x07\x01\x00".to_vec();
         rar5.extend_from_slice(b"not a real header");
         for (name, bytes) in [
             ("q7w8e9", rar5.as_slice()),
@@ -3564,6 +3776,7 @@ mod tests {
             .collect();
         assert_eq!(names, ["a1b2c3", "q7w8e9"]);
         let (first, second) = (dir.path().join("a1b2c3"), dir.path().join("q7w8e9"));
+        let is_rar = |path: &Path| starts_with(path, rar_layout::is_rar);
         assert!(is_rar(&first) && is_rar(&second));
         assert!(!is_rar(&dir.path().join("notes.nfo")));
         assert!(!is_rar(&dir.path().join("film.mkv")));
