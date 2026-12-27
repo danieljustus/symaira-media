@@ -134,6 +134,7 @@ pub const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/api/v1/history", PLAY),
     ("PUT", "/api/v1/titles/{key}/stars", PLAY),
     ("DELETE", "/api/v1/titles/{key}/stars", PLAY),
+    ("PUT", "/api/v1/titles/{key}/review", PLAY),
     ("GET", "/api/v1/watchlist", PLAY),
     ("PUT", "/api/v1/watchlist/{key}", PLAY),
     ("DELETE", "/api/v1/watchlist/{key}", PLAY),

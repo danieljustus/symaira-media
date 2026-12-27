@@ -427,6 +427,7 @@ struct ClientTests {
         try await service.setStars(titleId: 5, stars: 3)
         try await service.setStars(titleId: 5, stars: nil)
         try await service.setStars(titleId: 5, stars: 3.5)
+        try await service.setReview(titleId: 5, review: Review(note: "Laut", aspects: ["sound": 4.5], offered: ["sound"]))
         try await service.setWatchlist(titleId: 5, listed: true)
         try await service.setWatchlist(titleId: 5, listed: false)
         try await service.resolveHistory(key: "abc", titleId: 9)
@@ -435,6 +436,7 @@ struct ClientTests {
         #expect(requests.map { "\($0.httpMethod ?? "") \($0.url?.path ?? "")" } == [
             "GET /api/v1/tonight",
             "PUT /api/v1/titles/5/stars", "DELETE /api/v1/titles/5/stars", "PUT /api/v1/titles/5/stars",
+            "PUT /api/v1/titles/5/review",
             "PUT /api/v1/watchlist/5", "DELETE /api/v1/watchlist/5",
             "POST /api/v1/history/unmatched/abc/match", "POST /api/v1/history/unmatched/abc/match",
         ])
@@ -445,10 +447,12 @@ struct ClientTests {
         // A whole rating goes as an integer, which servers before half stars require.
         #expect(String(decoding: requests[1].httpBody ?? Data(), as: UTF8.self) == #"{"stars":3}"#)
         #expect(try body(3)["stars"] as? Double == 3.5)
-        #expect(try body(6)["title_id"] as? Int == 9)
-        #expect(try body(6)["ignore"] as? Bool == false)
-        #expect(try body(7)["title_id"] == nil)
-        #expect(try body(7)["ignore"] as? Bool == true)
+        #expect(try body(4)["note"] as? String == "Laut" && body(4)["aspects"] as? [String: Double] == ["sound": 4.5])
+        #expect(try body(4)["offered"] == nil, "what the server offers does not go back")
+        #expect(try body(7)["title_id"] as? Int == 9)
+        #expect(try body(7)["ignore"] as? Bool == false)
+        #expect(try body(8)["title_id"] == nil)
+        #expect(try body(8)["ignore"] as? Bool == true)
     }
 
     @Test func seenElsewhereSendsATitleOrAnOpenId() async throws {

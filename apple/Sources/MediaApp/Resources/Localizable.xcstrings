@@ -471,6 +471,16 @@
         }
       }
     },
+    "Acting": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schauspiel"
+          }
+        }
+      }
+    },
     "Active": {
       "localizations": {
         "de": {
@@ -537,6 +547,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Notiz"
+          }
+        }
+      }
+    },
+    "Add Your Impression": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eindruck festhalten"
           }
         }
       }
@@ -1181,6 +1201,16 @@
         }
       }
     },
+    "Characters": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Figuren"
+          }
+        }
+      }
+    },
     "Child": {
       "localizations": {
         "de": {
@@ -1731,6 +1761,16 @@
         }
       }
     },
+    "Discard": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verwerfen"
+          }
+        }
+      }
+    },
     "Discover": {
       "localizations": {
         "de": {
@@ -1867,6 +1907,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Notiz bearbeiten"
+          }
+        }
+      }
+    },
+    "Edit Your Impression": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eindruck bearbeiten"
           }
         }
       }
@@ -3051,6 +3101,16 @@
         }
       }
     },
+    "Music and Sound": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Musik und Ton"
+          }
+        }
+      }
+    },
     "My Library": {
       "localizations": {
         "de": {
@@ -3117,6 +3177,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Name oder Passwort stimmt nicht."
+          }
+        }
+      }
+    },
+    "Narration": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sprecher"
           }
         }
       }
@@ -3791,6 +3861,16 @@
         }
       }
     },
+    "Only you see this, even when you share what you watched.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das siehst nur du, auch wenn du teilst, was du gesehen hast."
+          }
+        }
+      }
+    },
     "Open Acquisition…": {
       "localizations": {
         "de": {
@@ -4127,6 +4207,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pausiert"
+          }
+        }
+      }
+    },
+    "Picture": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bild"
           }
         }
       }
@@ -4821,12 +4911,32 @@
         }
       }
     },
+    "Save": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sichern"
+          }
+        }
+      }
+    },
     "Save Note": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Notiz sichern"
+          }
+        }
+      }
+    },
+    "Save Your Impression?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eindruck sichern?"
           }
         }
       }
@@ -5597,6 +5707,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Stoppt um %@"
+          }
+        }
+      }
+    },
+    "Story": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geschichte"
           }
         }
       }
@@ -7171,6 +7291,16 @@
         }
       }
     },
+    "What did you like, what not?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Was hat dir gefallen, was nicht?"
+          }
+        }
+      }
+    },
     "What you watched, read and heard.": {
       "localizations": {
         "de": {
@@ -7321,6 +7451,16 @@
         }
       }
     },
+    "Writing": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schreibstil"
+          }
+        }
+      }
+    },
     "XXXX-XXXX": {
       "localizations": {
         "de": {
@@ -7417,6 +7557,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dein Konto darf"
+          }
+        }
+      }
+    },
+    "Your Impression": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Eindruck"
           }
         }
       }

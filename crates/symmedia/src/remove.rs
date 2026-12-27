@@ -224,6 +224,7 @@ pub fn forget(
         // Reading position and the reader's marks, notes and bookmarks go with it (D85, D91).
         for table in [
             "title_stars",
+            "title_review",
             "watchlist",
             "book_progress",
             "book_annotation",
@@ -559,6 +560,8 @@ mod tests {
                    ({p}, 2, 1, 'local', 'file:2', 1006), ({p}, 2, 2, 'local', 'file:3', 1007);
                  INSERT INTO title_stars (profile_id, title_id, stars, updated_at) VALUES
                    ({p}, 1, 5, 0), ({o}, 1, 4, 0), ({p}, 2, 3, 0);
+                 INSERT INTO title_review (profile_id, title_id, aspects, note, updated_at) VALUES
+                   ({p}, 1, '{{}}', 'x', 0), ({o}, 1, '{{}}', 'x', 0);
                  INSERT INTO watchlist (profile_id, title_id, added_at) VALUES ({p}, 1, 0), ({o}, 1, 0);
                  INSERT INTO book_progress (profile_id, title_id, format, locator, fraction, updated_at) VALUES
                    ({p}, 1, 'ebook', 'x', 0.5, 0), ({o}, 1, 'ebook', 'x', 0.25, 0);
@@ -707,6 +710,7 @@ mod tests {
         for table in [
             "view_event",
             "title_stars",
+            "title_review",
             "watchlist",
             "book_progress",
             "book_annotation",
@@ -746,6 +750,7 @@ mod tests {
         // ... and the other profile keeps its history, stars, list, reading position and marks.
         assert_eq!(rows(&f, "view_event", f.other_profile, 1), 3);
         assert_eq!(rows(&f, "title_stars", f.other_profile, 1), 1);
+        assert_eq!(rows(&f, "title_review", f.other_profile, 1), 1);
         assert_eq!(rows(&f, "watchlist", f.other_profile, 1), 1);
         assert_eq!(rows(&f, "book_progress", f.other_profile, 1), 1);
         assert_eq!(rows(&f, "book_annotation", f.other_profile, 1), 1);

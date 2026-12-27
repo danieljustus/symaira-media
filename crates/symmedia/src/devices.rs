@@ -86,6 +86,7 @@ pub const DEVICE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/v1/history"),
     ("PUT", "/api/v1/titles/{key}/stars"),
     ("DELETE", "/api/v1/titles/{key}/stars"),
+    ("PUT", "/api/v1/titles/{key}/review"),
     ("GET", "/api/v1/watchlist"),
     ("PUT", "/api/v1/watchlist/{key}"),
     ("DELETE", "/api/v1/watchlist/{key}"),

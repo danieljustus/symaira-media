@@ -1254,6 +1254,30 @@
             "items": {},
             "type": "array"
           },
+          "review": {
+            "properties": {
+              "aspects": {
+                "properties": {},
+                "required": [],
+                "type": "object"
+              },
+              "note": {
+                "type": "string"
+              },
+              "offered": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "aspects",
+              "note",
+              "offered"
+            ],
+            "type": "object"
+          },
           "schema_version": {
             "type": "integer"
           },
@@ -1335,6 +1359,7 @@
           "progress",
           "rating",
           "ratings",
+          "review",
           "schema_version",
           "seen_elsewhere",
           "star_step",
@@ -7404,6 +7429,48 @@
           "titles"
         ],
         "x-symmedia-access": "library.delete"
+      }
+    },
+    "/api/v1/titles/{key}/review": {
+      "put": {
+        "operationId": "putTitlesByKeyReview",
+        "parameters": [
+          {
+            "description": "`key` of the route pattern `/api/v1/titles/{key}/review`",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Recorded answer without a body; see `apple/Tests/SymmediaKitTests/Fixtures/golden/review_put.json`."
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "titles"
+        ],
+        "x-symmedia-access": "play"
       }
     },
     "/api/v1/titles/{key}/stars": {

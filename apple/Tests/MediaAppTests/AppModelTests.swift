@@ -114,6 +114,7 @@ final class FakeService: MediaService, @unchecked Sendable {
     func watchlist() async throws -> [WatchlistItem] { try record("watchlist"); return [] }
     func setWatchlist(titleId: Int, listed: Bool) async throws { try record("setWatchlist") }
     func setStars(titleId: Int, stars: Double?) async throws { try record("setStars") }
+    func setReview(titleId: Int, review: Review) async throws { try record("setReview") }
     func tonight(profileIds: [Int], kind: TitleKind?) async throws -> Tonight {
         try record("tonight"); return Tonight(profiles: [3], maxAge: nil, candidates: [])
     }

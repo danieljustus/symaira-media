@@ -56,7 +56,7 @@ struct ContractTests {
             case "reading": "Reading"
             case "history_manual": "ManualViewAnswer"
             case "pair": "PairResult"
-            case "stars_put": "Empty"
+            case "stars_put", "review_put": "Empty"
             default: "?"
             }
         }
@@ -86,7 +86,7 @@ struct ContractTests {
             case "reading": _ = try decode(Reading.self)
             case "history_manual": _ = try decode(ManualViewAnswer.self)
             case "pair": _ = try decode(PairResult.self)
-            case "stars_put": break // 204: no body to decode
+            case "stars_put", "review_put": break // 204: no body to decode
             default: Issue.record("no decoding type for golden answer \(name)")
             }
         }

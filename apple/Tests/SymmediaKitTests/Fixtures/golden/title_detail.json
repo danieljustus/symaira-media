@@ -57,6 +57,16 @@
     ],
     "rating": null,
     "ratings": [],
+    "review": {
+      "aspects": {},
+      "note": "",
+      "offered": [
+        "story",
+        "acting",
+        "picture",
+        "sound"
+      ]
+    },
     "schema_version": 1,
     "seen_elsewhere": false,
     "star_step": 0.5,

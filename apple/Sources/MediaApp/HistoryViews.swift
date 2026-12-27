@@ -12,6 +12,9 @@ struct MarksRow: View {
     let watchable: Bool
     /// Halves where the server takes them (TestFlight feedback AGhj9WxFsw0i-28WPFZnaWA).
     let step: Double
+    private let name: String
+    /// None from servers before D129.
+    private let review: Review?
     /// What the server says, at first and whenever the page loads again.
     private let loaded: Marks
     @Environment(AppModel.self) private var model
@@ -31,6 +34,8 @@ struct MarksRow: View {
         titleId = detail.title.id
         watchable = detail.title.kind != .book
         step = detail.starStep == 0.5 ? 0.5 : 1
+        name = detail.title.name
+        review = detail.review
         loaded = Marks(stars: detail.myRating, listed: detail.onWatchlist ?? false, elsewhere: detail.seenElsewhere ?? false,
                        seenAt: detail.lastWatchedAt, sources: detail.watchedSources ?? [])
         _marks = State(initialValue: loaded)
@@ -60,6 +65,7 @@ struct MarksRow: View {
                 }
             }
             if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
+            if let review { ReviewSection(titleId: titleId, name: name, step: step, loaded: review) }
         }
         .onChange(of: loaded) { _, now in marks = now }
     }
@@ -145,6 +151,8 @@ struct StarRating: View {
     let value: Double?
     /// 0.5, or 1 for servers before half stars.
     let step: Double
+    /// What the stars are for, for VoiceOver.
+    var label = L("Your rating")
     let choose: (Double?) -> Void
 
     /// Grows with the text (A11Y-4), at most to twice its size so five stars still fit an
@@ -158,7 +166,7 @@ struct StarRating: View {
         }
         #if !os(tvOS)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L("Your rating"))
+        .accessibilityLabel(label)
         .accessibilityValue(value.map(Format.stars) ?? L("Not rated"))
         .accessibilityAdjustableAction { direction in
             let current = value ?? 0
@@ -170,7 +178,7 @@ struct StarRating: View {
         }
         #else
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(L("Your rating"))
+        .accessibilityLabel(label)
         #endif
     }
 
@@ -341,6 +349,9 @@ struct RatingSheet: View {
     @ViewBuilder private var questions: some View {
         Text(L("How did you like the film?")).symairaText(.heading).accessibilityAddTraits(.isHeader)
         StarRating(value: rating, step: prompt.step) { next in Task { await rate(next) } }
+        if let review = prompt.review {
+            ReviewSection(titleId: prompt.titleId, name: prompt.name, step: prompt.step, loaded: review, showsReview: false)
+        }
         if model.canDelete { removal }
         if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
     }

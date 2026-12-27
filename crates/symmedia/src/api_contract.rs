@@ -864,6 +864,15 @@ mod tests {
             .await;
         recorder
             .call(
+                "review_put",
+                "PUT",
+                "/api/v1/titles/{key}/review",
+                "/api/v1/titles/2/review",
+                json!({ "note": "Good score.", "aspects": { "sound": 4.5 } }),
+            )
+            .await;
+        recorder
+            .call(
                 "pair",
                 "POST",
                 "/api/v1/auth/pair",

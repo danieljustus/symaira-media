@@ -31,6 +31,33 @@ final class FeedbackTitleTests: FeedbackTestCase {
         attach("feedback-title-facts")
     }
 
+    /// More than stars (D129): stars per aspect and a note from the title page, which shows them.
+    func testAnImpressionFromTheTitlePage() {
+        shelf("Filme")
+        let film = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sintel,' AND NOT (label CONTAINS 'Fortsetzen')")).firstMatch
+        XCTAssertTrue(film.waitForExistence(timeout: 10))
+        film.tap()
+        let add = app.buttons["Eindruck festhalten"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !add.isHittable { app.swipeUp() }
+        add.tap()
+        let sound = app.otherElements["Musik und Ton"].firstMatch
+        XCTAssertTrue(sound.waitForExistence(timeout: 5))
+        attach("impression-empty")
+        // The left half of the fifth star.
+        sound.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+        XCTAssertEqual(sound.value as? String, "4,5 von 5 Sternen")
+        let note = app.textViews["Was hat dir gefallen, was nicht?"].firstMatch
+        note.tap()
+        note.typeText("Tolle Musik.")
+        attach("impression-filled")
+        app.buttons["Sichern"].firstMatch.tap()
+        let edit = app.buttons["Eindruck bearbeiten"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Tolle Musik."].exists)
+        attach("impression-shown")
+    }
+
     func testLongPressOpensTheTitle() {
         let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sintel,'")).firstMatch
         for _ in 0..<6 where !tile.isHittable { app.swipeUp() }

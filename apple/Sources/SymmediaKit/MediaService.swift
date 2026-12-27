@@ -44,6 +44,8 @@ public protocol MediaService: Sendable {
     func setWatchlist(titleId: Int, listed: Bool) async throws
     /// 0.5 to 5 stars in halves (whole ones for servers before half stars); `nil` removes them.
     func setStars(titleId: Int, stars: Double?) async throws
+    /// Replaces the profile's note and stars per aspect (D129).
+    func setReview(titleId: Int, review: Review) async throws
     /// Suggestions none of the chosen profiles has seen (R17); empty means the active profile.
     func tonight(profileIds: [Int], kind: TitleKind?) async throws -> Tonight
     /// "Seen elsewhere" (source `manual`): a known title, or a film by Wikidata id / a series by
@@ -639,6 +641,11 @@ public struct LiveMediaService: MediaService {
         } else {
             try await client.send("DELETE", "/api/v1/titles/\(titleId)/stars")
         }
+    }
+
+    public func setReview(titleId: Int, review: Review) async throws {
+        struct Body: Encodable, Sendable { var note: String; var aspects: [String: Double] }
+        try await client.send("PUT", "/api/v1/titles/\(titleId)/review", body: Body(note: review.note, aspects: review.aspects))
     }
 
     public func tonight(profileIds: [Int], kind: TitleKind?) async throws -> Tonight {

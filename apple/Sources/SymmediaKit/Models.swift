@@ -299,6 +299,8 @@ public struct TitleDetail: Codable, Sendable, Hashable {
     public var rating: Double? = nil
     /// 0.5 where the server takes half stars; older servers send none and take whole ones only.
     public var starStep: Double? = nil
+    /// The active profile's own words and stars per aspect (D129); older servers send none.
+    public var review: Review? = nil
     public var onWatchlist: Bool? = nil
     /// The active profile marked it "seen elsewhere" (source `manual`).
     public var seenElsewhere: Bool? = nil
@@ -335,6 +337,23 @@ public struct TitleDetail: Codable, Sendable, Hashable {
                           imdbId: nil, tvmazeId: hit.tvmazeId, fileCount: 0, authors: hit.authors, poster: hit.poster)
         return TitleDetail(title: title, episodes: [], files: [], progress: [], age: hit.age, facts: facts)
     }
+}
+
+/// What a profile thinks of a title beyond its stars (D129). Only the profile itself gets it.
+public struct Review: Codable, Sendable, Hashable {
+    public var note: String
+    /// Stars from 0.5 to 5 in halves, by aspect (`story`).
+    public var aspects: [String: Double]
+    /// The aspects this title can get stars for, in the order to show them.
+    public var offered: [String]
+
+    public init(note: String = "", aspects: [String: Double] = [:], offered: [String]) {
+        self.note = note
+        self.aspects = aspects
+        self.offered = offered
+    }
+
+    public var isEmpty: Bool { note.isEmpty && aspects.isEmpty }
 }
 
 /// Another profile of this server that saw or rated a title (#1, D101). The server sends only

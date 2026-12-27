@@ -30,7 +30,7 @@ pub(crate) fn stars_badge(ctx: &Ctx, rating: Option<f64>) -> Html {
 }
 
 /// "4", or with a half "3,5" in German and "3.5" in English.
-fn stars_text(ctx: &Ctx, rating: f64) -> String {
+pub(super) fn stars_text(ctx: &Ctx, rating: f64) -> String {
     let text = if rating.fract() == 0.0 {
         format!("{rating:.0}")
     } else {
