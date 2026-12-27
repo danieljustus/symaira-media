@@ -125,6 +125,15 @@ public final class PlaybackSession {
     public func prepare() async {
         guard state == .idle else { return }
         state = .loading
+        #if os(iOS) || os(tvOS)
+        // Plays with the ring/silent switch off and keeps playing in Picture in Picture; on the
+        // Apple TV the movie mode lets the system pick the surround route. Comes before the server
+        // is asked: only the open route says how many channels get out.
+        let audio = AVAudioSession.sharedInstance()
+        try? audio.setCategory(.playback, mode: .moviePlayback)
+        try? audio.setSupportsMultichannelContent(true)
+        try? audio.setActive(true)
+        #endif
         do {
             let language = AudioLanguage.choose(preferred: preferredLanguages, available: file.audioLanguages)
             let asset: AVURLAsset
@@ -134,6 +143,10 @@ public final class PlaybackSession {
                 resume = local.resume
                 duration = file.duration
             } else {
+                var capabilities = capabilities
+                #if os(iOS) || os(tvOS)
+                capabilities.pcmChannels = AVAudioSession.sharedInstance().maximumOutputNumberOfChannels
+                #endif
                 let decision = try await service.startPlayback(
                     fileId: file.id, capabilities: capabilities, audioLanguage: language,
                     profileIds: profileIds.isEmpty ? nil : profileIds, watchSessionId: watchSessionId
@@ -150,12 +163,6 @@ public final class PlaybackSession {
             let item = AVPlayerItem(asset: asset)
             #if os(tvOS)
             item.externalMetadata = [(.commonIdentifierTitle, title), (.iTunesMetadataTrackSubTitle, subtitle)].compactMap(Self.metadata)
-            #endif
-            #if os(iOS) || os(tvOS)
-            // Plays with the ring/silent switch off and keeps playing in Picture in Picture; on the
-            // Apple TV the movie mode lets the system pick the surround route.
-            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-            try? AVAudioSession.sharedInstance().setActive(true)
             #endif
             let player = AVPlayer(playerItem: item)
             // The screen stays on while the picture plays and may dim and lock once it is paused,

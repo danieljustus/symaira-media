@@ -9,8 +9,8 @@ import UIKit
 
 public extension DeviceCapabilities {
     /// What AVPlayer on this device plays without help: MP4/MOV directly, HLS with fMP4, H.264 and
-    /// HEVC, AAC, AC-3, E-AC-3, MP3 and ALAC. HDR only when the screen can show it (otherwise the
-    /// server tone-maps, ADR 0002).
+    /// HEVC, AAC, AC-3, E-AC-3, MP3, ALAC and FLAC, which the server makes of DTS and TrueHD. HDR
+    /// only when the screen can show it (otherwise the server tone-maps, ADR 0002).
     @MainActor
     static var current: DeviceCapabilities {
         current(hdr: screenShowsHDR)
@@ -21,7 +21,7 @@ public extension DeviceCapabilities {
         var device = DeviceCapabilities(
             containers: ["mp4", "mov"],
             video: ["h264", "hevc"],
-            audio: ["aac", "ac3", "eac3", "mp3", "alac"],
+            audio: ["aac", "ac3", "eac3", "mp3", "alac", "flac"],
             hls: true,
             hdr: hdr
         )

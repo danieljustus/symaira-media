@@ -434,6 +434,9 @@ public struct DeviceCapabilities: Codable, Sendable, Hashable {
     public var audio: [String]
     public var hls: Bool
     public var hdr: Bool
+    /// Channels of decoded sound the output takes; none counts as stereo. With more than two the
+    /// server sends surround sound without loss, otherwise as Dolby Digital Plus.
+    public var pcmChannels: Int? = nil
     /// The subtitles the stream shall list (R12); none unless asked for, older servers ignore it.
     public var subtitles: SubtitleList? = nil
 

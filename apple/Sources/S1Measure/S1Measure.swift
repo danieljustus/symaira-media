@@ -29,6 +29,9 @@ public struct FileResult: Codable, Sendable {
     public var frames5s = 0
     public var advance5s = 0.0
     public var presentationSize = ""
+    /// What AVPlayer decodes: `dvh1`, `hvc1`, `avc1`; `fLaC 8`, `ec-3 6` with the channels.
+    public var videoFormat = ""
+    public var audioFormat = ""
     public var seeks: [SeekResult] = []
     public var maxSeekDeviation = 0.0
     public var seeksWithoutFrames = 0
@@ -84,6 +87,16 @@ public func measure(_ title: TitleSummary, service: LiveMediaService, languages:
         result.frames5s = await countFrames(output, seconds: 5)
         result.advance5s = player.currentTime().seconds - before
         result.presentationSize = "\(Int(item.presentationSize.width))x\(Int(item.presentationSize.height))"
+        for track in item.tracks {
+            for format in (try? await track.assetTrack?.load(.formatDescriptions)) ?? [] {
+                let code = format.mediaSubType.description.trimmingCharacters(in: ["'"])
+                if format.mediaType == .video {
+                    result.videoFormat = code
+                } else if let channels = format.audioStreamBasicDescription?.mChannelsPerFrame {
+                    result.audioFormat = "\(code) \(channels)"
+                }
+            }
+        }
         let duration = session.decision?.duration ?? 0
         var generator = SystemRandomNumberGenerator()
         for _ in 0..<20 {

@@ -38,7 +38,7 @@ func run() async throws {
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try encoder.encode(results).write(to: URL(fileURLWithPath: arguments[2]))
     for r in results {
-        print("\(r.title): \(r.mode) start \(Int(r.startupMs)) ms, audio \(r.selectedAudio ?? "-") (want \(r.expectedAudio ?? "-")), "
+        print("\(r.title): \(r.mode) start \(Int(r.startupMs)) ms, \(r.videoFormat) \(r.audioFormat), audio \(r.selectedAudio ?? "-") (want \(r.expectedAudio ?? "-")), "
             + "frames5s \(r.frames5s), max seek dev \(String(format: "%.3f", r.maxSeekDeviation)) s, "
             + "seeks without frames \(r.seeksWithoutFrames), unfinished \(r.seeksUnfinished), resume saved \(r.resumeSaved), errors \(r.errors.count)")
     }
