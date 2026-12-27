@@ -161,10 +161,6 @@ public struct OfflineCatalog: Codable, Sendable, Hashable {
         items(for: profile).first { $0.isDone && $0.fileIds.contains(fileId) }
     }
 
-    public func has(titleId: Int, profile: Int?) -> Bool {
-        items(for: profile).contains { $0.titleId == titleId }
-    }
-
     // MARK: Progress
 
     public mutating func record(_ entry: OfflineWatch) {
@@ -197,7 +193,8 @@ public struct OfflineCatalog: Codable, Sendable, Hashable {
     /// unless that one was watched to the end. Without the server only the device counts.
     public func resume(fileId: Int, profile: Int?, server: WatchProgress?) -> Double? {
         let local = watch(fileId: fileId, profile: profile)
-        if let server, local.map({ Double(server.updatedAt) >= $0.at.timeIntervalSince1970 }) ?? true {
+        // What the server has heard already is no news, whatever the two clocks say.
+        if let server, local.map({ $0.synced || Double(server.updatedAt) >= $0.at.timeIntervalSince1970 }) ?? true {
             return server.watched || server.position <= 0 ? nil : server.position
         }
         guard let local, local.position > 0 else { return nil }
@@ -209,7 +206,7 @@ public struct OfflineCatalog: Codable, Sendable, Hashable {
     /// The server's reading state with newer device positions laid over it, or the device's
     /// alone when the server could not be asked.
     public func reading(titleId: Int, profile: Int?, server: Reading?) -> Reading? {
-        let local = reading.filter { $0.titleId == titleId && $0.profileId == profile }
+        let local = reading.filter { $0.titleId == titleId && $0.profileId == profile && (server == nil || !$0.synced) }
         guard !local.isEmpty else { return server }
         var progress = server?.progress ?? []
         for entry in local {

@@ -477,7 +477,7 @@ public final class AppModel {
             let store = await Self.isAppStoreBuild()
             self?.appStoreBuild = store
         }
-        audiobook.loadReading = { [weak self] titleId in await self?.readingState(titleId: titleId) }
+        audiobook.loadReading = { [weak self] titleId in try await self?.readingState(titleId: titleId) }
         audiobook.storeReading = { [weak self] titleId, fileId, locator, chapter, fraction, finished in
             await self?.saveReading(titleId: titleId, fileId: fileId, format: .audiobook, locator: locator,
                                     chapter: chapter, fraction: fraction, finished: finished) ?? false
@@ -803,6 +803,8 @@ public final class AppModel {
     }
 
     public func refreshAccount() async {
+        // What was asked before the profile changed says nothing any more; the change loads it all.
+        let revision = profileRevision
         let me: Me
         do {
             me = try await call { try await $0.me() }
@@ -822,11 +824,14 @@ public final class AppModel {
             #endif
             return
         }
+        guard revision == profileRevision else { return }
         if notice == Self.text(forCode: "login_wall") { notice = nil }
         let firstLoad = self.me == nil
         self.me = me
         learnAddress(from: me)
-        profiles = try? await call { try await $0.profiles() }
+        let found = try? await call { try await $0.profiles() }
+        guard revision == profileRevision else { return }
+        profiles = found
         // Only the owner can fix a key, and only in the web; older servers answer 404.
         serviceProblems = !isDemo && me.permissions.has(.serverManage)
             ? ((try? await call { try await $0.services() }) ?? []).filter(\.attention)
@@ -847,10 +852,11 @@ public final class AppModel {
         }
         applyAreas()
         openShelfLink()
+        guard revision == profileRevision else { return }
         #if !os(tvOS)
         if !isDemo, let service {
             downloads.use(server: server?.serverId)
-            downloads.profileId = profiles?.activeProfileId
+            if let profiles { downloads.profileId = profiles.activeProfileId }
             // What was watched, read and heard offline reaches the server now.
             await downloads.sync(service: service)
         }
@@ -862,39 +868,61 @@ public final class AppModel {
     /// device so it survives without one.
     public func reportWatch(fileId: Int, position: Double, duration: Double?, profileIds: [Int] = []) async {
         let ids = profileIds.isEmpty ? nil : profileIds
-        let synced = (try? await call { try await $0.saveProgress(fileId: fileId, position: position, duration: duration, profileIds: ids) }) != nil
-        #if !os(tvOS)
-        downloads.record(watch: fileId, position: position, duration: duration, synced: synced, profileIds: ids)
-        #endif
+        let at = Date()
+        await sending { [self] in
+            let synced = (try? await call { try await $0.saveProgress(fileId: fileId, position: position, duration: duration, profileIds: ids) }) != nil
+            #if !os(tvOS)
+            downloads.record(watch: fileId, position: position, duration: duration, synced: synced, profileIds: ids, at: at)
+            #endif
+            return synced
+        }
     }
 
-    /// Reading or listening position: to the server, and for downloaded titles also on the
-    /// device. True when it is stored somewhere.
+    /// Reading or listening position: to the server, and on the device, so nothing is lost while
+    /// the server is away. True when it is stored somewhere.
     @discardableResult
     public func saveReading(titleId: Int, fileId: Int, format: BookFormat, locator: ReadingLocator, chapter: Int?,
                             fraction: Double, finished: Bool) async -> Bool {
-        let synced = (try? await call {
-            try await $0.saveReading(titleId: titleId, fileId: fileId, locator: locator, chapter: chapter, fraction: fraction, finished: finished)
-        }) != nil
-        #if !os(tvOS)
-        let profile = downloads.profileId
-        guard downloads.catalog.has(titleId: titleId, profile: profile) else { return synced }
-        downloads.record(reading: OfflineReading(profileId: profile, titleId: titleId, fileId: fileId, format: format, locator: locator,
-                                                 chapter: chapter, fraction: fraction, finished: finished, at: Date(), synced: synced))
-        return true
-        #else
-        return synced
-        #endif
+        let at = Date()
+        return await sending { [self] in
+            let synced = (try? await call {
+                try await $0.saveReading(titleId: titleId, fileId: fileId, locator: locator, chapter: chapter, fraction: fraction, finished: finished)
+            }) != nil
+            #if !os(tvOS)
+            downloads.record(reading: OfflineReading(profileId: downloads.profileId, titleId: titleId, fileId: fileId, format: format, locator: locator,
+                                                     chapter: chapter, fraction: fraction, finished: finished, at: at, synced: synced))
+            return true
+            #else
+            return synced
+            #endif
+        }
+    }
+
+    /// Places on their way to the server. It files them under the profile in use when they arrive,
+    /// so `leavingProfile` waits for them.
+    @ObservationIgnored private var places: [UUID: Task<Bool, Never>] = [:]
+
+    @discardableResult
+    private func sending(_ place: @escaping @MainActor () async -> Bool) async -> Bool {
+        let (id, task) = (UUID(), Task { await place() })
+        places[id] = task
+        defer { places[id] = nil }
+        return await task.value
     }
 
     /// Where reading and listening stand: the server's state with newer positions from this
-    /// device, or the device's alone without the server.
-    public func readingState(titleId: Int) async -> Reading? {
-        let server = try? await call { try await $0.reading(titleId: titleId) }
+    /// device, or the device's alone without the server. Throws when nobody knows: starting over
+    /// would soon be the place everywhere.
+    public func readingState(titleId: Int) async throws -> Reading? {
         #if !os(tvOS)
-        return downloads.reading(titleId: titleId, server: server)
+        do {
+            return downloads.reading(titleId: titleId, server: try await call { try await $0.reading(titleId: titleId) })
+        } catch {
+            guard let own = downloads.reading(titleId: titleId, server: nil) else { throw error }
+            return own
+        }
         #else
-        return server
+        return try await call { try await $0.reading(titleId: titleId) }
         #endif
     }
 
@@ -977,10 +1005,13 @@ public final class AppModel {
     public func switchProfile(_ profile: Profile, pin: String?, password: String?) async throws {
         try await leavingProfile {
             try await call { try await $0.switchProfile(id: profile.id, pin: pin, password: password) }
+            profileRevision += 1
+            #if !os(tvOS)
+            if !isDemo { downloads.profileId = profile.id }
+            #endif
         }
         watchingWith = []
         watchingWithOthers = []
-        profileRevision += 1
         reloadToken += 1
         await refreshAccount()
     }
@@ -996,11 +1027,17 @@ public final class AppModel {
     @ObservationIgnored var openWindows: [UUID: OpenWindow] = [:]
 
     /// The server files a position under the profile in use when it arrives. What is open saves
-    /// before `change` therefore, never during or after it, and closes once it is done.
+    /// before `change` therefore, never during or after it, and closes once it is done; what is
+    /// under way arrives first.
     private func leavingProfile(_ change: @MainActor () async throws -> Void) async rethrows {
         await audiobook.save()
         for window in openWindows.values { await window.save() }
         setSaving(false)
+        for place in places.values { _ = await place.value }
+        #if !os(tvOS)
+        await downloads.hold()
+        defer { downloads.release() }
+        #endif
         do {
             try await change()
         } catch {

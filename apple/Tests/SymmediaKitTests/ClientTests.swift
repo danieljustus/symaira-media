@@ -82,6 +82,23 @@ struct ClientTests {
         #expect(body["position"] as? Double == 12.5)
     }
 
+    /// What was watched and read offline tells when, so the server can keep a newer place; what is
+    /// saved right away does not.
+    @Test func offlinePlacesCarryTheirTime() async throws {
+        let session = StubProtocol.session("offline-places") { _ in (204, Data()) }
+        let service = LiveMediaService(client: APIClient(base: server, token: "smd_x", session: session))
+        let at = Date(timeIntervalSince1970: 1_700_000_000.7)
+        try await service.send(OfflineWatch(profileId: 1, fileId: 10, position: 42, duration: 100, at: at, synced: false))
+        try await service.send(OfflineReading(profileId: 1, titleId: 5, fileId: 50, format: .ebook, locator: ReadingLocator(spine: 2), chapter: 1,
+                                              fraction: 0.4, finished: false, at: at, synced: false))
+        try await service.saveProgress(fileId: 10, position: 43, duration: 100)
+        let sent = try StubProtocol.requests("offline-places").map {
+            try #require(try JSONSerialization.jsonObject(with: $0.httpBody ?? Data()) as? [String: Any])
+        }
+        #expect(sent.map { $0["at"] as? Int } == [1_700_000_000, 1_700_000_000, nil])
+        #expect(sent[1]["fraction"] as? Double == 0.4)
+    }
+
     @Test func seriesSelectionFetchesEpisodesAndRequestsTheExactScope() async throws {
         let session = StubProtocol.session("series-scope") { req in
             if req.httpMethod == "GET" {

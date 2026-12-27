@@ -51,6 +51,34 @@ struct ProfileSwitchTests {
         #expect(service.filed == ["3: 5.0"])
     }
 
+    /// Two books heard without the server, and the profile changes while the first place is on its
+    /// way there: that one arrives before the change, the other waits until its profile is back.
+    @Test func placesKeptOfflineAreNotFiledUnderTheNextProfile() async throws {
+        let service = FakeService(rights: ["play"])
+        let model = await connected(service)
+        let guest = try #require(model.profiles?.profiles.first)
+        service.failure = .transport("offline")
+        for (title, position) in [(5, 10.0), (6, 20.0)] {
+            await model.saveReading(titleId: title, fileId: title * 10, format: .audiobook, locator: ReadingLocator(position: position),
+                                    chapter: nil, fraction: 0.1, finished: false)
+        }
+        service.failure = nil
+        var change: Task<Void, any Error>?
+        service.beforeFiling = {
+            guard change == nil else { return }
+            change = Task { try await model.switchProfile(nora, pin: nil, password: nil) }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        await model.refresh()
+        try await change?.value
+        #expect(service.filed == ["3: 10.0"])
+        #expect(model.downloads.profileId == 4)
+        #expect(model.downloads.catalog.pendingReading(profile: 3).map(\.titleId) == [6])
+        try await model.switchProfile(guest, pin: nil, password: nil)
+        #expect(service.filed == ["3: 10.0", "3: 20.0"])
+        #expect(model.downloads.catalog.pendingReading(profile: 3).isEmpty)
+    }
+
     /// Pages take the revision as part of their identity: what one profile marked, searched or
     /// scrolled to is not there for the next. A wrong PIN and an ordinary reload leave them alone.
     @Test func pagesStartOverForTheNextProfile() async throws {

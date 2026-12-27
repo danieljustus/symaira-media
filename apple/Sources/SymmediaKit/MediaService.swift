@@ -114,6 +114,10 @@ public protocol MediaService: Sendable {
     // Watching together across profiles of one account on one device (issue #77).
     func startPlayback(fileId: Int, capabilities: DeviceCapabilities, audioLanguage: String?, profileIds: [Int]?, watchSessionId: Int?) async throws -> PlaybackDecision
     func saveProgress(fileId: Int, position: Double, duration: Double?, profileIds: [Int]?) async throws
+    /// A place kept on the device while the server was away, with the time somebody was there: a
+    /// newer one on the server stays.
+    func send(_ entry: OfflineWatch) async throws
+    func send(_ entry: OfflineReading) async throws
     func startTogether(fileId: Int, profileIds: [Int]) async throws -> TogetherView
     func endTogether(id: Int) async throws
     func currentTogether() async throws -> TogetherView?
@@ -230,6 +234,13 @@ public extension MediaService {
     }
     func saveProgress(fileId: Int, position: Double, duration: Double?, profileIds: [Int]?) async throws {
         try await saveProgress(fileId: fileId, position: position, duration: duration)
+    }
+    func send(_ entry: OfflineWatch) async throws {
+        try await saveProgress(fileId: entry.fileId, position: entry.position, duration: entry.duration, profileIds: entry.profileIds)
+    }
+    func send(_ entry: OfflineReading) async throws {
+        try await saveReading(titleId: entry.titleId, fileId: entry.fileId, locator: entry.locator, chapter: entry.chapter,
+                              fraction: entry.fraction, finished: entry.finished)
     }
     func startTogether(fileId: Int, profileIds: [Int]) async throws -> TogetherView {
         throw APIError.server(status: 404, code: "not_found", message: "not available here")
@@ -375,14 +386,24 @@ public struct LiveMediaService: MediaService {
     }
 
     public func saveProgress(fileId: Int, position: Double, duration: Double?, profileIds: [Int]?) async throws {
+        try await put(fileId: fileId, position: position, duration: duration, profileIds: profileIds, at: nil)
+    }
+
+    public func send(_ entry: OfflineWatch) async throws {
+        try await put(fileId: entry.fileId, position: entry.position, duration: entry.duration, profileIds: entry.profileIds, at: entry.at)
+    }
+
+    private func put(fileId: Int, position: Double, duration: Double?, profileIds: [Int]?, at: Date?) async throws {
         struct Body: Encodable, Sendable {
             var fileId: Int
             var position: Double
             var duration: Double?
             var profileIds: [Int]?
+            var at: Int?
         }
         let ids = profileIds.flatMap { $0.isEmpty ? nil : $0 }
-        try await client.send("PUT", "/api/v1/progress", body: Body(fileId: fileId, position: position, duration: duration, profileIds: ids))
+        let body = Body(fileId: fileId, position: position, duration: duration, profileIds: ids, at: at.map { Int($0.timeIntervalSince1970) })
+        try await client.send("PUT", "/api/v1/progress", body: body)
     }
 
     public func startTogether(fileId: Int, profileIds: [Int]) async throws -> TogetherView {
@@ -709,14 +730,25 @@ public struct LiveMediaService: MediaService {
     }
 
     public func saveReading(titleId: Int, fileId: Int, locator: ReadingLocator, chapter: Int?, fraction: Double, finished: Bool) async throws {
+        try await put(titleId: titleId, fileId: fileId, locator: locator, chapter: chapter, fraction: fraction, finished: finished, at: nil)
+    }
+
+    public func send(_ entry: OfflineReading) async throws {
+        try await put(titleId: entry.titleId, fileId: entry.fileId, locator: entry.locator, chapter: entry.chapter,
+                      fraction: entry.fraction, finished: entry.finished, at: entry.at)
+    }
+
+    private func put(titleId: Int, fileId: Int, locator: ReadingLocator, chapter: Int?, fraction: Double, finished: Bool, at: Date?) async throws {
         struct Body: Encodable, Sendable {
             var fileId: Int
             var locator: ReadingLocator
             var chapter: Int?
             var fraction: Double
             var finished: Bool
+            var at: Int?
         }
-        let body = Body(fileId: fileId, locator: locator, chapter: chapter, fraction: min(max(fraction, 0), 1), finished: finished)
+        let body = Body(fileId: fileId, locator: locator, chapter: chapter, fraction: min(max(fraction, 0), 1), finished: finished,
+                        at: at.map { Int($0.timeIntervalSince1970) })
         try await client.send("PUT", "/api/v1/titles/\(titleId)/reading", body: body)
     }
 

@@ -69,6 +69,23 @@ struct OfflineCatalogTests {
         #expect(catalog.reading(titleId: 5, profile: 2, server: nil) == nil)
     }
 
+    /// A device whose clock is ahead: what the server has heard already never beats a place
+    /// another device reached later, and what was forgotten there stays forgotten.
+    @Test func whatTheServerHasHeardIsNoNews() {
+        var catalog = OfflineCatalog()
+        let ahead = Date().addingTimeInterval(3600)
+        let now = Int(Date().timeIntervalSince1970)
+        catalog.record(OfflineWatch(profileId: 1, fileId: 10, position: 50, duration: 100, at: ahead, synced: true))
+        catalog.record(OfflineReading(profileId: 1, titleId: 5, fileId: 50, format: .ebook, locator: ReadingLocator(spine: 1),
+                                      chapter: 1, fraction: 0.1, finished: false, at: ahead, synced: true))
+        let film = WatchProgress(fileId: 10, position: 70, duration: 100, watched: false, updatedAt: now)
+        let book = BookProgress(format: .ebook, fileId: 50, locator: ReadingLocator(spine: 7), chapter: 7, fraction: 0.7, finished: false, updatedAt: now)
+        #expect(catalog.resume(fileId: 10, profile: 1, server: film) == 70)
+        #expect(catalog.reading(titleId: 5, profile: 1, server: Reading(progress: [book], offers: []))?.progress(for: .ebook)?.locator.spine == 7)
+        #expect(catalog.reading(titleId: 5, profile: 1, server: Reading(progress: [], offers: []))?.progress.isEmpty == true)
+        #expect(catalog.reading(titleId: 5, profile: 1, server: nil)?.progress(for: .ebook)?.locator.spine == 1)
+    }
+
     @Test func filesGetAnExtensionThePlayerKnows() {
         let mp4 = "mov,mp4,m4a,3gp,3g2,mj2"
         #expect(OfflineItem.fileExtension(container: mp4, kind: .video) == "mp4")

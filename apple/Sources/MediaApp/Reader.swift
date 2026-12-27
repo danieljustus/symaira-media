@@ -86,6 +86,9 @@ struct ReaderView: View {
     @State private var lastSaved: ReadingLocator?
     /// Off while the profile changes and once the window closes for it.
     @State private var savesPosition = true
+    /// Off when neither the server nor the device could say where the book stood. Its first page
+    /// is no news then, only a page turned is.
+    @State private var knowsPlace = true
     @State private var finished = false
     @State private var scrub: Double?
     @State private var areaSize = CGSize(width: 800, height: 800)
@@ -189,9 +192,16 @@ struct ReaderView: View {
         ZStack {
             theme.paper
             if let failure {
-                SymairaNotice(message: failure, tone: .critical)
-                    .frame(maxWidth: 480)
-                    .padding(SymairaSpacing.large)
+                VStack(spacing: SymairaSpacing.medium) {
+                    SymairaNotice(message: failure, tone: .critical)
+                    Button(L("Try Again")) {
+                        self.failure = nil
+                        Task { await load() }
+                    }
+                    .symairaButtonStyle(.secondary)
+                }
+                .frame(maxWidth: 480)
+                .padding(SymairaSpacing.large)
             } else if book != nil, isPDF {
                 PDFKitView(controller: pdf)
             } else if book != nil {
@@ -594,7 +604,7 @@ struct ReaderView: View {
                 title = detail.title.name
                 authors = detail.title.authors ?? []
             }
-            let reading = await model.readingState(titleId: request.titleId)
+            let reading = try await model.readingState(titleId: request.titleId)
             let saved = reading?.progress(for: .ebook, fileId: request.fileId)
             knownAt = saved?.updatedAt ?? 0
             let cache = BookResourceCache.folder(root: model.bookCache, server: model.server?.serverId, fileId: request.fileId)
@@ -649,7 +659,8 @@ struct ReaderView: View {
         guard let item = model.downloads.localItem(fileId: request.fileId), let url = model.downloads.localURL(fileId: request.fileId) else { return false }
         title = item.titleName
         authors = item.authors
-        let reading = await model.readingState(titleId: request.titleId)
+        let reading = try? await model.readingState(titleId: request.titleId)
+        knowsPlace = reading != nil
         let saved = reading?.progress(for: .ebook, fileId: request.fileId)
         knownAt = saved?.updatedAt ?? 0
         if item.container == "epub", let info = item.epub {
@@ -673,6 +684,7 @@ struct ReaderView: View {
     private func save(finished done: Bool = false) async {
         guard savesPosition, book != nil, let locator = currentLocator else { return }
         guard done || locator != lastSaved else { return }
+        guard done || knowsPlace || (isPDF ? pdf.page > 0 : epub.spine > 0 || epub.within > 0) else { return }
         let chapter: Int? = isPDF ? nil : (done ? epub.toc.indices.last : epub.chapter)
         let share = done ? 1 : (fraction * 1000).rounded() / 1000
         lastSaved = locator
@@ -685,7 +697,7 @@ struct ReaderView: View {
     /// "furthest page read").
     private func checkElsewhere() async {
         guard book != nil, elsewhere == nil else { return }
-        guard let progress = await model.readingState(titleId: request.titleId)?.progress(for: .ebook, fileId: request.fileId) else { return }
+        guard let progress = try? await model.readingState(titleId: request.titleId)?.progress(for: .ebook, fileId: request.fileId) else { return }
         guard progress.updatedAt > knownAt + 2, !progress.finished, abs(progress.fraction - fraction) > 0.004 else { return }
         elsewhere = progress
     }

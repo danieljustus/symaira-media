@@ -54,12 +54,37 @@ final class FakeService: MediaService, @unchecked Sendable {
     func continuing() async throws -> Continuing {
         Continuing(watching: try await continueWatching(), books: try await continueBooks(), arrived: arrivals)
     }
-    func continueWatching() async throws -> [ContinueItem] { try record("continue"); return [] }
+    var watching: [ContinueItem] = []
+    /// Runs while the server is asked for "Continue".
+    var beforeContinue: (@MainActor () async -> Void)?
+    func continueWatching() async throws -> [ContinueItem] {
+        try record("continue")
+        await beforeContinue?()
+        return watching
+    }
+    var continued: [ContinueBook] = []
+    func continueBooks() async throws -> [ContinueBook] { continued }
+    /// Runs before a playback is granted: what happens while the server is asked.
+    var beforePlayback: (@MainActor () -> Void)?
+    var decision: PlaybackDecision?
     func startPlayback(fileId: Int, capabilities: DeviceCapabilities, audioLanguage: String?) async throws -> PlaybackDecision {
-        try record("playback"); throw APIError.transport("unused")
+        try record("playback")
+        await beforePlayback?()
+        guard let decision else { throw APIError.transport("unused") }
+        return decision
     }
     func streamURL(for decision: PlaybackDecision) throws -> URL { URL(string: "http://example.invalid")! }
-    func saveProgress(fileId: Int, position: Double, duration: Double?) async throws { try record("progress") }
+    /// Files the server no longer has.
+    var gone: Set<Int> = []
+    /// Runs while a place is on its way.
+    var beforeFiling: (@MainActor () async -> Void)?
+    func saveProgress(fileId: Int, position: Double, duration: Double?) async throws {
+        await beforeFiling?()
+        try record("progress")
+        if gone.contains(fileId) { throw APIError.server(status: 404, code: "not_found", message: "") }
+    }
+    var reading = Reading(progress: [], offers: [])
+    func reading(titleId: Int) async throws -> Reading { try record("place"); return reading }
     /// The bundled book of the demo, and what was filed: "<profile>: <position>", under the
     /// profile in use when the call arrives, like on the server.
     private let books = DemoService()
@@ -67,6 +92,7 @@ final class FakeService: MediaService, @unchecked Sendable {
     func openBook(fileId: Int) async throws -> OpenedBook { try await books.openBook(fileId: fileId) }
     func serverURL(path: String) throws -> URL { try books.serverURL(path: path) }
     func saveReading(titleId: Int, fileId: Int, locator: ReadingLocator, chapter: Int?, fraction: Double, finished: Bool) async throws {
+        await beforeFiling?()
         try record("reading")
         filed.append("\(profileList.activeProfileId ?? 0): \(locator.position ?? -1)")
     }

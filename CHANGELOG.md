@@ -50,6 +50,15 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - Switching the profile leaves nothing of the last one on screen: marks on a title page, search
   results and lists start over. A title page also shows at once what was marked from a long press
   or after the film, and taking a title off the watchlist says when it did not work.
+- A download goes on where the profile stopped on another device, also without the server. What is
+  read or heard while the server is away is kept on the device and sent later, downloaded or not,
+  and a title the server no longer has does not hold up the rest.
+- An e-book or audiobook whose place cannot be asked for says so. It used to start over, and
+  seconds later the beginning was the place on every device.
+- An audiobook that did not load starts with the next press. Of two opened shortly after each other
+  the second plays, at its own place, and the sleep timer's "end of chapter" follows a chapter
+  picked by hand.
+- A download cancelled while the server prepares it no longer goes on unseen.
 
 ## [0.12.0] - 2026-12-26
 

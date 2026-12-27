@@ -57,6 +57,8 @@ struct DownloadIntegrationTests {
         let film = try #require(try await service.titles(query: nil, kind: .movie).first { $0.name == name })
         let detail = try await service.title(id: film.id)
         let file = try #require(detail.files.first)
+        // Stopped at 0:11 on another device before it is downloaded here.
+        try await service.saveProgress(fileId: file.id, position: 11, duration: file.duration)
         await manager.download(file: file, detail: detail, service: service, languages: [])
         let item = try await waitUntilFinished(manager, OfflineItem.videoId(fileId: file.id, profile: manager.profileId))
         #expect(item.state == .done, "\(item.state)")
@@ -79,6 +81,16 @@ struct DownloadIntegrationTests {
         }
         // The server's playback slot is free again: a stream limit would not count it.
         #expect(item.playback == nil)
+
+        // It goes on there without the server. Watched here offline, then further on the other
+        // device: what arrives late is older, and both know the newer place.
+        #expect(manager.resume(fileId: file.id, server: nil) == 11)
+        manager.record(watch: file.id, position: 14, duration: file.duration, synced: false)
+        try await Task.sleep(for: .seconds(1.1))
+        try await service.saveProgress(fileId: file.id, position: 17, duration: file.duration)
+        await manager.sync(service: service)
+        #expect(try await service.title(id: film.id).progress(for: file)?.position == 17)
+        #expect(manager.resume(fileId: file.id, server: nil) == 17)
 
         // The app's player in local mode: resumes where the device says, reports there.
         var reported: [Double] = []

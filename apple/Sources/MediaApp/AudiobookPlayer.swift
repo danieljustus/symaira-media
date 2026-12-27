@@ -76,7 +76,7 @@ public final class AudiobookPlayer {
     /// Set by the app model: a downloaded file instead of the server's (R31), and reading and
     /// saving the position through the model, which keeps it on the device when offline.
     @ObservationIgnored var localFile: (@MainActor (Int) -> URL?)?
-    @ObservationIgnored var loadReading: (@MainActor (Int) async -> Reading?)?
+    @ObservationIgnored var loadReading: (@MainActor (Int) async throws -> Reading?)?
     @ObservationIgnored var storeReading: (@MainActor (Int, Int, ReadingLocator, Int?, Double, Bool) async -> Bool)?
     /// Off while the profile changes: the server files a position under the one in use.
     @ObservationIgnored var savesPosition = true
@@ -90,7 +90,7 @@ public final class AudiobookPlayer {
     /// Opens the audiobook of a work, at `from` seconds or where the profile stopped.
     public func open(service: MediaService, titleId: Int, title: String, authors: [String], poster: String? = nil,
                      format: WorkFormat, from: Double?, play: Bool) async {
-        if let item, item.titleId == titleId, item.format == format, from == nil {
+        if let item, item.titleId == titleId, item.format == format, from == nil, failure == nil {
             if play { self.play() }
             return
         }
@@ -100,12 +100,25 @@ public final class AudiobookPlayer {
         item = Item(titleId: titleId, title: title, authors: authors, poster: poster, format: format)
         configureCommands()
         if let poster { Task { await loadArtwork(poster, service: service, titleId: titleId) } }
+        let opened = item
         var start = from ?? 0
-        let reading: Reading? = if let loadReading { await loadReading(titleId) } else { try? await service.reading(titleId: titleId) }
-        if from == nil, let saved = reading?.progress(for: .audiobook), !saved.finished, let at = saved.locator.position {
-            start = at
+        if from == nil {
+            do {
+                let reading = if let loadReading { try await loadReading(titleId) } else { try await service.reading(titleId: titleId) }
+                if let saved = reading?.progress(for: .audiobook), !saved.finished, let at = saved.locator.position { start = at }
+            } catch {
+                // From the beginning it would lose the place within seconds; only a download may.
+                guard item == opened else { return }
+                guard format.files.first.flatMap({ localFile?($0) }) != nil else {
+                    failure = (error as? APIError).map(Self.message) ?? L("The audiobook could not be loaded.")
+                    return
+                }
+            }
         }
+        // Another audiobook was opened in the meantime.
+        guard item == opened else { return }
         await seek(to: start)
+        guard item == opened else { return }
         if play { self.play() }
     }
 
@@ -153,6 +166,14 @@ public final class AudiobookPlayer {
     }
 
     public func togglePlay() {
+        if failure != nil, let item, let service {
+            // Pressed again after a failure: once more, from the place.
+            Task {
+                await open(service: service, titleId: item.titleId, title: item.title, authors: item.authors, poster: item.poster,
+                           format: item.format, from: nil, play: true)
+            }
+            return
+        }
         #if os(iOS) || os(tvOS)
         if pendingPlay != nil { pause(); return }
         #endif
@@ -165,6 +186,8 @@ public final class AudiobookPlayer {
 
     public func play(chapter index: Int) async {
         guard let chapter = item?.format.chapters[safe: index] else { return }
+        // "At the end of the chapter" means the one that plays; the old one would jump back to it.
+        if case .endOfChapter = sleep { sleep = .endOfChapter(index) }
         await seek(to: chapter.offset ?? 0)
         play()
     }
@@ -185,6 +208,7 @@ public final class AudiobookPlayer {
                     url = known
                 } else {
                     let opened = try await service.openBook(fileId: fileId)
+                    guard self.item == item else { return }
                     url = try service.serverURL(path: opened.url)
                     urls[fileId] = url
                 }
@@ -194,6 +218,7 @@ public final class AudiobookPlayer {
                 player.replaceCurrentItem(with: next)
                 current = index
             } catch {
+                guard self.item == item else { return }
                 failure = (error as? APIError).map(Self.message) ?? L("The audiobook could not be loaded.")
                 isPlaying = false
                 return

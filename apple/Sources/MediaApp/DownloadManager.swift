@@ -33,6 +33,10 @@ public final class DownloadManager {
     @ObservationIgnored private var active = false
     @ObservationIgnored private var tasks: [String: [URLSessionTask]] = [:]
     @ObservationIgnored private var watcher: Task<Void, Never>?
+    /// The last exchange of places with the server, and how many changes of profile keep the next
+    /// ones back.
+    @ObservationIgnored private var underway: Task<Void, Never>?
+    @ObservationIgnored private var holds = 0
     @ObservationIgnored private lazy var relay = DownloadRelay(owner: self, folder: folder)
     @ObservationIgnored private lazy var fileSession = URLSession(
         configuration: Self.background("\(sessionPrefix).files"), delegate: relay, delegateQueue: nil
@@ -138,11 +142,17 @@ public final class DownloadManager {
         item.file = file
         item.episode = file.episodeId.flatMap { episode in detail.episodes.first { $0.id == episode } }
         begin(item, detail: detail, service: service)
+        await learnPlaces(of: item, service: service)
         do {
             let language = AudioLanguage.choose(preferred: languages, available: file.audioLanguages)
             var device = DeviceCapabilities.current
             device.subtitles = .own
             let decision = try await service.startPlayback(fileId: file.id, capabilities: device, audioLanguage: language)
+            guard self.item(id)?.state == .downloading else {
+                // Cancelled while the server was asked.
+                try? await service.stopPlayback(decision.playback)
+                return
+            }
             update(id) { $0.playback = decision.playback }
             let url = try service.streamURL(for: decision)
             let ext = decision.mode == "direct" ? OfflineItem.fileExtension(container: file.container, kind: .video) : "movpkg"
@@ -184,6 +194,7 @@ public final class DownloadManager {
         item.authors = detail.title.authors ?? []
         item.format = format
         begin(item, detail: detail, service: service)
+        await learnPlaces(of: item, service: service)
         do {
             for fileId in format.files {
                 let opened = try await service.openBook(fileId: fileId)
@@ -226,6 +237,8 @@ public final class DownloadManager {
     }
 
     private func start(_ task: URLSessionTask, tag: DownloadTag) {
+        // Cancelled while the server was asked: nobody would see the bytes arrive.
+        guard catalog.item(tag.item)?.state == .downloading else { return task.cancel() }
         task.taskDescription = tag.description
         tasks[tag.item, default: []].append(task)
         task.resume()
@@ -259,17 +272,19 @@ public final class DownloadManager {
 
     // MARK: Progress made on the device
 
-    /// A position of a film or episode, kept on the device when it is downloaded; `synced` says
-    /// whether the server took it.
-    public func record(watch fileId: Int, position: Double, duration: Double?, synced: Bool, profileIds: [Int]? = nil) {
-        guard catalog.done(fileId: fileId, profile: profileId) != nil else { return }
+    /// A position of a film or episode, kept on the device when it is downloaded; `at` is when
+    /// somebody was there, `synced` says whether the server took it. A player that never got to
+    /// play closes at 0, and that is no place here either.
+    public func record(watch fileId: Int, position: Double, duration: Double?, synced: Bool, profileIds: [Int]? = nil, at: Date = Date()) {
+        guard position >= 1, catalog.done(fileId: fileId, profile: profileId) != nil else { return }
         let ids = profileIds.flatMap { $0.isEmpty ? nil : $0 }
-        catalog.record(OfflineWatch(profileId: profileId, fileId: fileId, position: position, duration: duration, at: Date(), synced: synced, profileIds: ids))
+        catalog.record(OfflineWatch(profileId: profileId, fileId: fileId, position: position, duration: duration, at: at, synced: synced, profileIds: ids))
         save()
     }
 
+    /// The last place in a book or audiobook, downloaded or not: it replaces one that still waits
+    /// for the server, and one the server did not take waits for the next sync.
     public func record(reading entry: OfflineReading) {
-        guard catalog.has(titleId: entry.titleId, profile: profileId) else { return }
         catalog.record(entry)
         save()
     }
@@ -282,19 +297,107 @@ public final class DownloadManager {
         catalog.reading(titleId: titleId, profile: profileId, server: server)
     }
 
-    /// Sends what was watched, read and heard offline, oldest first; stops at the first failure.
+    /// Sends what was watched, read and heard offline, oldest first, then learns where the profile
+    /// stopped elsewhere. Stops when the server is away.
     public func sync(service: MediaService) async {
-        let profile = profileId
-        for entry in catalog.pendingWatch(profile: profile).sorted(by: { $0.at < $1.at }) {
-            guard (try? await service.saveProgress(fileId: entry.fileId, position: entry.position, duration: entry.duration, profileIds: entry.profileIds)) != nil else { return }
-            catalog.markSynced(entry)
+        await exchange { [self] in
+            defer { save() }
+            for entry in catalog.pendingWatch(profile: profileId).sorted(by: { $0.at < $1.at }) {
+                guard holds == 0, await delivered({ try await service.send(entry) }) else { return }
+                catalog.markSynced(entry)
+            }
+            for entry in catalog.pendingReading(profile: profileId).sorted(by: { $0.at < $1.at }) {
+                guard holds == 0, await delivered({ try await service.send(entry) }) else { return }
+                catalog.markSynced(entry)
+            }
+            if holds == 0 { await learnPlaces(service: service) }
         }
-        for entry in catalog.pendingReading(profile: profile).sorted(by: { $0.at < $1.at }) {
-            guard (try? await service.saveReading(titleId: entry.titleId, fileId: entry.fileId, locator: entry.locator, chapter: entry.chapter,
-                                                  fraction: entry.fraction, finished: entry.finished)) != nil else { return }
-            catalog.markSynced(entry)
+    }
+
+    /// The server files and answers for the profile in use, so one exchange follows the other and
+    /// none is under way while the profile changes.
+    private func exchange(_ work: @escaping @MainActor () async -> Void) async {
+        let before = underway
+        let task = Task {
+            await before?.value
+            if holds == 0 { await work() }
         }
-        save()
+        underway = task
+        await task.value
+    }
+
+    /// Before the profile changes: waits for what is on its way and keeps back the rest until
+    /// `release`.
+    func hold() async {
+        holds += 1
+        await underway?.value
+    }
+
+    func release() { holds -= 1 }
+
+    /// Whether an entry is off the list: taken, or refused for good because the server no longer
+    /// has the title. One of those used to hold up all the others.
+    private func delivered(_ send: () async throws -> Void) async -> Bool {
+        do {
+            try await send()
+            return true
+        } catch {
+            if case let .server(status, _, _)? = error as? APIError { return status == 404 || status == 400 }
+            return false
+        }
+    }
+
+    /// A download goes on where the profile stopped on another device, also without the server:
+    /// the last places, as "Continue" lists them.
+    private func learnPlaces(service: MediaService) async {
+        let asked = Date()
+        guard !items.isEmpty, let found = try? await service.continuing() else { return }
+        let files = Set(items.flatMap(\.fileIds))
+        for place in found.watching where place.upNext != true && files.contains(place.fileId) {
+            learn(OfflineWatch(profileId: profileId, fileId: place.fileId, position: place.position, duration: place.duration,
+                               at: Date(timeIntervalSince1970: Double(place.updatedAt)), synced: true), asked: asked)
+        }
+        for place in found.books {
+            guard let file = place.fileId, files.contains(file) else { continue }
+            learn(OfflineReading(profileId: profileId, titleId: place.titleId, fileId: file, format: place.format, locator: place.locator,
+                                 chapter: place.chapter, fraction: place.fraction, finished: place.finished,
+                                 at: Date(timeIntervalSince1970: Double(place.updatedAt)), synced: true), asked: asked)
+        }
+    }
+
+    /// The places of a title that is downloaded now, however long ago somebody was there.
+    private func learnPlaces(of item: OfflineItem, service: MediaService) async {
+        await exchange { [self] in
+            let asked = Date()
+            if item.kind == .video {
+                guard let found = try? await service.title(id: item.titleId) else { return }
+                for place in found.progress where item.fileIds.contains(place.fileId) {
+                    learn(OfflineWatch(profileId: profileId, fileId: place.fileId, position: place.position, duration: place.duration,
+                                       at: Date(timeIntervalSince1970: Double(place.updatedAt)), synced: true), asked: asked)
+                }
+            } else {
+                guard let found = try? await service.reading(titleId: item.titleId) else { return }
+                for place in found.progress {
+                    guard let file = place.fileId, item.fileIds.contains(file) else { continue }
+                    learn(OfflineReading(profileId: profileId, titleId: item.titleId, fileId: file, format: place.format, locator: place.locator,
+                                         chapter: place.chapter, fraction: place.fraction, finished: place.finished,
+                                         at: Date(timeIntervalSince1970: Double(place.updatedAt)), synced: true), asked: asked)
+                }
+            }
+            save()
+        }
+    }
+
+    /// What was reached here while the server was asked is newer than its answer.
+    private func learn(_ place: OfflineWatch, asked: Date) {
+        if let own = catalog.watch(fileId: place.fileId, profile: place.profileId), own.at >= (own.synced ? asked : place.at) { return }
+        if place.position >= 1 { catalog.record(place) }
+    }
+
+    private func learn(_ place: OfflineReading, asked: Date) {
+        let own = catalog.reading.first { $0.profileId == place.profileId && $0.titleId == place.titleId && $0.format == place.format }
+        if let own, own.at >= (own.synced ? asked : place.at) { return }
+        catalog.record(place)
     }
 
     // MARK: From the sessions
