@@ -726,6 +726,20 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Gives wishes back to the search whose last download ended without telling them, as when
+    /// the server stopped in between: they stood on "downloading" for good. A failure is being
+    /// dealt with for a moment, and "Watch Now" keeps its wishes there between two versions.
+    pub fn free_lost_wishes(&self, now: i64) -> Result<usize, StoreError> {
+        Ok(self.conn().execute(
+            "UPDATE wanted SET state = 'monitored', updated_at = ?1
+             WHERE state = 'downloading' AND NOT watch_now
+               AND NOT EXISTS (SELECT 1 FROM download d WHERE d.wanted_id = wanted.id
+                               AND (d.state IN ('queued', 'downloading', 'completed')
+                                    OR d.updated_at > ?1 - 600))",
+            [now],
+        )?)
+    }
+
     /// Monitored wishes without a download whose last search (or, before the first one, their
     /// creation) is older than `interval`, oldest first, at most `limit` (#91). A wish with a
     /// search job still open is skipped, so the periodic tick never doubles a queued search.
@@ -1708,6 +1722,7 @@ pub fn research_sweep(state: &AppState) -> Result<Value, String> {
     let (due, usable) = state
         .with_store(|s| -> Result<_, StoreError> {
             s.settle_present_wishes()?;
+            s.free_lost_wishes(now)?;
             let indexers = s.indexers()?;
             // A wish search asks every enabled indexer, so it is pointless while all of them are
             // closed (limits, pause, disabled): the wishes stay due for the next day.
@@ -3184,6 +3199,31 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(bounded, vec![1, 2]);
+    }
+
+    /// A server that stopped while a download failed left its wish on "downloading".
+    #[test]
+    fn a_wish_whose_download_ended_unnoticed_is_searched_again() {
+        let (_dir, state) = setup(Arc::new(FakeIndexer::new(100, false)));
+        let now = 10 * DAY;
+        let due = |sql: &str| {
+            let due = state.with_store(|s| {
+                s.conn().execute_batch(sql).unwrap();
+                s.free_lost_wishes(now).unwrap();
+                s.wishes_due_for_search(now, RESEARCH_INTERVAL, 10)
+            });
+            due.unwrap().unwrap()
+        };
+        let running = "UPDATE wanted SET state = 'downloading';
+             INSERT INTO download (wanted_id, client_ref, name, protocol, state, created_at,
+                 updated_at)
+             VALUES (1, 'r', 'Big.Buck.Bunny.2008.1080p', 'usenet', 'downloading', 0, 0);";
+        assert!(due(running).is_empty(), "still running");
+        let failed = format!("UPDATE download SET state = 'failed', updated_at = {now} - 5");
+        assert!(due(&failed).is_empty(), "being dealt with");
+        let watched = "UPDATE download SET updated_at = 0; UPDATE wanted SET watch_now = 1";
+        assert!(due(watched).is_empty(), "between two versions");
+        assert_eq!(due("UPDATE wanted SET watch_now = 0"), [1]);
     }
 
     /// The search itself keeps when it ran and what it found, so the web can show it (#91).

@@ -401,6 +401,7 @@ pub(crate) async fn create(
 /// wished it without approval. It stays theirs, keeping and removing included ([`may_change`]);
 /// one for a library the caller does not wish into is left alone.
 fn watch_wished(s: &Store, title: &WishTitle, account: i64) -> Result<(i64, bool), StoreError> {
+    s.free_lost_wishes(auth::now())?;
     let series = title.kind == RequestKind::Series;
     let scope = title.scope.as_ref();
     let default_library = s.first_series_library(&Libraries::All)?;

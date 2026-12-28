@@ -2246,6 +2246,12 @@ pub(crate) mod tests {
         assert_eq!(status, StatusCode::CREATED, "{body}");
         let wish = 1;
         searched(wish);
+        // Its last download failed, and the server stopped before it said so.
+        let sql = "UPDATE wanted SET state = 'downloading' WHERE id = ?1";
+        state
+            .with_store(|s| s.conn().execute(sql, [wish]))
+            .unwrap()
+            .unwrap();
         let watch = json!({"wikidata_id": "Q7"});
         let (status, body) = call("POST", "/api/v1/watch-now".into(), watch.clone()).await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
