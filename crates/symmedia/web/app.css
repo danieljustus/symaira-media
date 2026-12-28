@@ -388,5 +388,6 @@ dialog p { margin: 0 0 var(--sym-space-lg); }
   .library-grid .card-poster { grid-row: 1 / 4; height: 78px; object-fit: contain; margin: 0; }
 }
 details.card > summary { margin: 0; }
+details.card > form + form { margin-top: var(--sym-space-xl); }
 details.card > summary > h2 { display: inline; }
 details.card[open] > summary { margin-bottom: var(--sym-space-md); }
