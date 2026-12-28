@@ -41,7 +41,7 @@ Eine SQLite-Datenbank mit fortlaufenden, vorwärts gerichteten Migrationen hält
 | `import` | download_id, ziel, zustand (geladen, geprüft, importiert, gescheitert), prüfergebnis | `acquisition` | |
 | `journal` | id, operation (papierkorb, wiederherstellen, löschen, umbenennen), quelle, ziel, zustand (geplant, ausgeführt, offen, abgeschlossen) | `retention` | vor jeder Dateioperation |
 | `trash_item` | journal_id, ursprung, papierkorbpfad, löschbar_ab | `retention` | |
-| `play_session` | id, gerät, datei, entscheidung (direkt, remux, audio_transcode, video_transcode), grund | `playback` | Grund für R09 |
+| `play_session` | id (nie neu vergeben), gerät, datei, entscheidung (direkt, remux, audio_transcode, video_transcode), grund | `playback` | Grund für R09; unter der id liegen Untertitel und Schnitte einer Wiedergabe im Speicher |
 | `progress` | profil, datei bzw. episode, position, dauer, gesehen, aktualisiert | `playback` | |
 | `file_markers` | datei, größe, mtime, version, markers (JSON: intro, credits mit start und ende in Sekunden), analysiert | `markers` | D96; gilt nur, solange Größe und mtime der Datei passen; Quelle Kapitelnamen oder Audiovergleich der Folgen einer Staffel |
 | `history_entry` | profil, title_id oder ungeklärt, quelle (lokal, plex, jellyfin, emby, netflix, prime, crunchyroll, mubi), zeitpunkt, anbieter_id | `context` | ein Titel, mehrere Quellen |

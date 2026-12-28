@@ -253,6 +253,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0062_quality_upgrades.sql"),
     ),
     (
+        "0063_play_session_identity.sql",
+        include_str!("../migrations/0063_play_session_identity.sql"),
+    ),
+    (
         "0064_play_sound.sql",
         include_str!("../migrations/0064_play_sound.sql"),
     ),
