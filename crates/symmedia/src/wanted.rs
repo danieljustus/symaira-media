@@ -2309,6 +2309,82 @@ pub(crate) mod tests {
         assert_eq!((now.as_str(), on, stays), ("monitored", false, false));
     }
 
+    /// A title comes once for everybody: somebody else's wish is watched, too, and stays theirs.
+    /// Not when its episodes land in a library the caller does not see.
+    #[tokio::test]
+    async fn the_wish_of_another_account_is_watched_and_stays_theirs() {
+        use crate::server::testing::*;
+        let (_dir, state) = state();
+        let state = state.with_metadata(std::sync::Arc::new(FakeSource));
+        crate::jobs::hold(&state);
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        can_watch_now(&state);
+        let guest = auth::new_token().unwrap();
+        state
+            .with_store(|s| {
+                s.conn()
+                    .execute_batch(
+                        "INSERT INTO library (id, name, kind, path, created_at) VALUES
+                             (1, 'Eins', 'series', '/eins', 0), (2, 'Zwei', 'series', '/zwei', 0);",
+                    )
+                    .unwrap();
+                let mut rights = symmedia_domain::permissions::Template::Family.permission_set();
+                // May wish without approval, but does not decide about the wishes of others.
+                rights
+                    .rights
+                    .remove(&symmedia_domain::permissions::Permission::Approve);
+                rights.libraries = Libraries::Only([2].into());
+                let kind = crate::accounts::AccountKind::Guest;
+                let id = s.create_account("Gast", kind, "x", &rights).unwrap();
+                s.create_session(id, &guest).unwrap();
+            })
+            .unwrap();
+        let call = |token: &str, method: &'static str, uri: String, body: Value| {
+            let (app, token) = (app.clone(), token.to_owned());
+            async move { send(&app, request(method, &uri, Some(&token), body)).await }
+        };
+        let film = json!({"kind": "movie", "wikidata_id": "Q7"});
+        let (status, body) = call(&owner, "POST", "/api/v1/wanted".into(), film).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let watch =
+            |token: &str, body: Value| call(token, "POST", "/api/v1/watch-now".into(), body);
+        let (status, body) = watch(&guest, json!({"wikidata_id": "Q7"})).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(
+            (&body["wanted_id"], &body["kept"]),
+            (&json!(1), &json!(true))
+        );
+        for (method, uri) in [
+            ("POST", "/api/v1/watch-now/1/keep"),
+            ("DELETE", "/api/v1/watch-now/1"),
+        ] {
+            let (status, _) = call(&guest, method, uri.into(), json!(null)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method}");
+        }
+        let account = |id: i64| -> i64 {
+            let sql = "SELECT account_id FROM wanted WHERE id = ?1";
+            let row = state.with_store(|s| s.conn().query_row(sql, [id], |r| r.get(0)));
+            row.unwrap().unwrap()
+        };
+        assert_eq!(account(1), 1, "still the owner's");
+
+        let episode = json!({"tvmaze_id": 42, "season": 1, "episode": 2});
+        let mut own = Vec::new();
+        for token in [&guest, &owner] {
+            let (status, body) = watch(token, episode.clone()).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            own.push(body["wanted_id"].as_i64().unwrap());
+        }
+        assert_ne!(own[0], own[1], "one for each library");
+        assert_eq!((account(own[0]), account(own[1])), (2, 1));
+        // Pressed again, each follows the one for the own library, not the latest.
+        for (token, id) in [(&guest, own[0]), (&owner, own[1])] {
+            let (_, body) = watch(token, episode.clone()).await;
+            assert_eq!(body["wanted_id"], json!(id));
+        }
+    }
+
     /// What the page has just asked is not asked again by the press, a listed episode needs no
     /// question at all, and a drive without space says so instead of letting anyone wait.
     #[tokio::test]

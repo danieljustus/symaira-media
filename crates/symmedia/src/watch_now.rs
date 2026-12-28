@@ -17,7 +17,7 @@ use axum::response::{IntoResponse, Response};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use symmedia_domain::permissions::{Permission, RequestKind};
+use symmedia_domain::permissions::{Libraries, Permission, RequestKind};
 
 use crate::accounts::Caller;
 use crate::api::{self, ApiError, JsonBody};
@@ -396,11 +396,16 @@ pub(crate) async fn create(
     Ok((StatusCode::CREATED, api::ok(status)).into_response())
 }
 
-/// The wish to follow for a title that is wished already, and whether to search for it now.
+/// The wish to follow for a title that is wished already, and whether to search for it now. It
+/// may be somebody else's: a title comes once for everybody, and whoever asks here could have
+/// wished it without approval. It stays theirs, keeping and removing included ([`may_change`]);
+/// one for a library the caller does not wish into is left alone.
 fn watch_wished(s: &Store, title: &WishTitle, account: i64) -> Result<(i64, bool), StoreError> {
     let series = title.kind == RequestKind::Series;
     let scope = title.scope.as_ref();
-    let own: Option<(i64, bool)> = s
+    let default_library = s.first_series_library(&Libraries::All)?;
+    let library = scope.and_then(|s| s.library_id).or(default_library);
+    let wished: Option<(i64, bool)> = s
         .conn()
         .query_row(
             "SELECT id, state = 'downloading' OR watch_now FROM wanted
@@ -408,19 +413,22 @@ fn watch_wished(s: &Store, title: &WishTitle, account: i64) -> Result<(i64, bool
              AND ((NOT ?1 AND kind = 'movie' AND wikidata_id = ?2)
                OR (?1 AND kind = 'series' AND tvmaze_id = ?3
                    AND json_extract(scope, '$.season') = ?4
-                   AND json_extract(scope, '$.episode') = ?5))
+                   AND json_extract(scope, '$.episode') = ?5
+                   AND coalesce(json_extract(scope, '$.library_id'), ?6) IS ?7))
              ORDER BY id DESC LIMIT 1",
             params![
                 series,
                 title.wikidata_id,
                 title.tvmaze_id,
                 scope.map(|s| s.season),
-                scope.and_then(|s| s.episode)
+                scope.and_then(|s| s.episode),
+                default_library,
+                library
             ],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    match own {
+    match wished {
         // On its way it plays early as it is (D99); one somebody waits for is searched for.
         Some((id, true)) => Ok((id, false)),
         Some((id, false)) => {

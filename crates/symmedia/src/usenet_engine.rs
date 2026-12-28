@@ -1181,7 +1181,7 @@ fn fetch(
     let Ok(part) = yenc::decode(&body) else {
         return Fetched::NotHere;
     };
-    match write_part(engine, task.job, file, dir, &part) {
+    match write_part(engine, task, file, dir, &part) {
         Ok(()) => Fetched::Written(
             part.begin.saturating_sub(1),
             part.data.len() as u64,
@@ -1193,16 +1193,20 @@ fn fetch(
 
 fn write_part(
     engine: &Engine,
-    job_id: i64,
+    task: Task,
     file: usize,
     dir: &Path,
     part: &yenc::Part,
 ) -> std::io::Result<()> {
     let existing = {
         let inner = engine.lock();
-        let Some(job) = inner.jobs.get(&job_id) else {
+        let Some(job) = inner.jobs.get(&task.job) else {
             return Ok(()); // removed meanwhile; the result is dropped
         };
+        // The other request for it was faster: what is there may be repaired or read already.
+        if job.segs[task.seg].state == SegState::Done {
+            return Ok(());
+        }
         let f = &job.files[file];
         (f.handle.clone(), f.name.clone())
     };
@@ -1222,7 +1226,7 @@ fn write_part(
             }
             let f = Arc::new(f);
             let mut inner = engine.lock();
-            match inner.jobs.get_mut(&job_id) {
+            match inner.jobs.get_mut(&task.job) {
                 Some(job) => {
                     let slot = &mut job.files[file];
                     slot.name.get_or_insert(name);
@@ -3541,6 +3545,18 @@ mod tests {
         assert_eq!((again, three), (first, false), "beside the pace");
         assert_eq!(take(&mut false), None, "twice is enough");
         let written = || Fetched::Written(0, 1_000, 20_000);
+        let folder = tempfile::tempdir().unwrap();
+        let write = |task: Task, byte: u8| {
+            let part = yenc::Part {
+                name: "Film.mkv".into(),
+                file_size: 20_000,
+                begin: 1,
+                data: vec![byte; 1_000],
+            };
+            write_part(&engine, task, 0, folder.path(), &part).unwrap();
+            std::fs::read(folder.path().join("Film.mkv")).unwrap()[0]
+        };
+        assert_eq!(write(again, 1), 1);
         record(&state, &engine, &server, again, written());
         let done = |i: usize| {
             let inner = engine.lock();
@@ -3548,6 +3564,7 @@ mod tests {
             (job.segs[i].state, job.segs[i].flights, job.done)
         };
         assert_eq!(done(0), (SegState::Done, 1, total));
+        assert_eq!(write(first, 2), 1, "the first answer stays on disk");
         record(&state, &engine, &server, first, written());
         assert_eq!(done(0), (SegState::Done, 0, total), "counted once");
 

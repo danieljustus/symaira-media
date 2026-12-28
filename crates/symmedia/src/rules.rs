@@ -19,6 +19,7 @@ use symmedia_domain::release::{Source, VideoCodec};
 use crate::accounts::Caller;
 use crate::api::{self, ApiError, JsonBody};
 use crate::auth;
+use crate::nzb::split_password;
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
 
@@ -138,9 +139,10 @@ fn quality_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NamedQualityProfi
     })
 }
 
-/// The lowercased name, so the same release from another indexer stays blocked.
+/// The lowercased name, so the same release from another indexer stays blocked, also when only
+/// one of them lists its password.
 pub fn release_key(name: &str) -> String {
-    name.trim().to_lowercase()
+    split_password(name.trim()).0.to_lowercase()
 }
 
 impl Store {
@@ -482,7 +484,7 @@ impl Store {
                 wanted_id: r.get(1)?,
                 run_id: r.get(2)?,
                 indexer: r.get(3)?,
-                name: r.get(4)?,
+                name: split_password(&r.get::<_, String>(4)?).0,
                 size_mb: r.get(5)?,
                 outcome: r.get(6)?,
                 rules: parse(r.get(7)?),

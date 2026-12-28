@@ -1487,6 +1487,44 @@ mod tests {
         assert!(middle == film[149_999..=150_100], "a range across a volume");
     }
 
+    /// The password in a release name opens the set and is told to nobody (ADR 0009); blocking
+    /// the release without it still finds it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_password_in_a_release_name_stays_inside() {
+        if !tools_present() {
+            eprintln!("SKIPPED: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rar");
+        let set: Files = (1..=3)
+            .map(|n| {
+                let name = format!("rar5-hp.part{n}.rar");
+                let bytes = std::fs::read(dir.join(&name)).unwrap();
+                (name, bytes)
+            })
+            .collect();
+        let env = watch_now_named(vec![(set, true)], "{{geheim123}}").await;
+        let now = watched(&env).await;
+        assert_eq!(now["state"], "ready", "{now}");
+        let name = "Film.2020.German.1080p.WEB-V0";
+        for uri in ["/api/v1/queue", "/api/v1/decisions?wanted=1"] {
+            let (status, body) =
+                send(&env.app, request("GET", uri, Some(&env.owner), json!(null))).await;
+            let body = body.to_string();
+            assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+            assert!(
+                body.contains(name) && !body.contains("geheim123"),
+                "{uri}: {body}"
+            );
+        }
+        let blocked = env.state.with_store(|s| {
+            s.block_release(name, None, "test", None, None).unwrap();
+            s.blocked_reason(&format!("{name}{{{{geheim123}}}}"))
+                .unwrap()
+        });
+        assert_eq!(blocked.unwrap().as_deref(), Some("test"));
+    }
+
     /// MP4 with its index at the end plays early too: plain under a name that says nothing,
     /// and as the member of a RAR set; the import takes the row over under the same path.
     #[tokio::test(flavor = "multi_thread")]
@@ -1601,6 +1639,11 @@ mod tests {
     /// their posted files; `on_server` says whether its articles exist. Then the hand-over of
     /// the best one.
     async fn watch_now_env(releases: Vec<(Files, bool)>) -> Env {
+        watch_now_named(releases, "").await
+    }
+
+    /// The same with `suffix` at the end of the release names.
+    async fn watch_now_named(releases: Vec<(Files, bool)>, suffix: &str) -> Env {
         let mut articles = Vec::new();
         let mut nzbs = Vec::new();
         let mut rows = String::from(
@@ -1620,7 +1663,7 @@ mod tests {
             let outcome = if i == 0 { "chosen" } else { "accepted" };
             rows.push_str(&format!(
                 "INSERT INTO release_decision (wanted_id, run_id, indexer, indexer_id, name, protocol, link, outcome, score, created_at)
-                     VALUES (1, 'r', 'Test', 1, 'Film.2020.German.1080p.WEB-V{i}', 'newznab',
+                     VALUES (1, 'r', 'Test', 1, 'Film.2020.German.1080p.WEB-V{i}{suffix}', 'newznab',
                              'http://idx.test/get?id={i}', '{outcome}', {score}, 0);",
                 score = 100 - i as i64,
             ));

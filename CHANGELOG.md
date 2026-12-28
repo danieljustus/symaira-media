@@ -13,7 +13,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   used to become stereo with 192 kbit/s. At home it is lossless now, with all channels, where the
   device can put them out, otherwise Dolby Digital Plus 5.1. Of several tracks in a language the
   best one plays. Dolby Vision, HDR10+ and Atmos reach devices that know them. Devices say how many
-  channels they can put out with `capabilities.pcm_channels`.
+  channels they can put out with `capabilities.pcm_channels`. What a device does not play after all
+  the apps ask for again with simpler sound, then without HDR, instead of showing an error.
 - Single episodes can be watched now, on all platforms, also of a series that is wished already; the
   wish stays (D134). `POST /api/v1/watch-now` takes `tvmaze_id`, `season` and `episode`, and
   `GET /api/v1/me` says `watch_now_episodes`.
