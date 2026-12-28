@@ -117,12 +117,12 @@ impl Reader {
         }
     }
 
-    /// The init segment, which ffmpeg writes with the first pictures.
-    pub(crate) async fn init(&self) -> Result<Bytes, String> {
+    /// The init segment, which ffmpeg writes with the first pictures. `None` when the segment has
+    /// nothing of the film's sound: it cannot describe it.
+    pub(crate) async fn init(&self) -> Result<Option<Bytes>, String> {
         self.wait(|g| match (&g.init, &g.end) {
-            (Some(init), _) => Some(Ok(init.clone())),
-            (None, Some(Err(e))) => Some(Err(e.clone())),
-            (None, Some(Ok(()))) => Some(Err("no init segment".into())),
+            (Some(init), _) => Some(Ok(Some(init.clone()))),
+            (None, Some(end)) => Some(end.clone().map(|()| None)),
             (None, None) => None,
         })
         .await
@@ -423,7 +423,7 @@ mod tests {
                 }
             }
         });
-        assert_eq!(first.init().await.unwrap(), [9][..]);
+        assert_eq!(first.init().await.unwrap().unwrap(), [9][..]);
         first.ready().await.unwrap();
         assert_eq!(first.size(), None, "still growing");
         let mut body = first.body();
@@ -464,6 +464,7 @@ mod tests {
         let done = cuts.reader(1, 1, |cut, _| made.push(cut));
         made[3].grow(vec![1]);
         made[3].finish(Ok(()));
+        assert_eq!(done.init().await, Ok(None));
         drop(done);
         assert!(!cancelled(&made[3]));
         cuts.reader(1, 1, |_, _| unreachable!());

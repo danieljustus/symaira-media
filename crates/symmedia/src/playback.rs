@@ -1385,15 +1385,17 @@ pub(crate) async fn stream(
                     let index = segment_at(&segments, state.rendered().cuts.start(play.id));
                     let first = cut(&state, &file, &play, &segments, index)?;
                     cut_ahead(&state, &file, &play, segments.clone(), index);
-                    let init = match first.init().await {
-                        Ok(init) => init,
-                        // Silence there, as before the sound begins: the middle of the film has it.
-                        Err(_) => {
-                            let middle = cut(&state, &file, &play, &segments, segments.len() / 2)?;
-                            middle.init().await.map_err(|_| segment_failed())?
+                    let mut init = first.init().await;
+                    // Silence there, as before the sound begins: another place of the film has some.
+                    for eighth in [4, 2, 6, 1, 3, 5, 7] {
+                        if !matches!(init, Ok(None)) {
+                            break;
                         }
-                    };
-                    init.to_vec()
+                        let index = segments.len() * eighth / 8;
+                        let other = cut(&state, &file, &play, &segments, index)?;
+                        init = other.init().await;
+                    }
+                    init.ok().flatten().ok_or_else(segment_failed)?.to_vec()
                 }
             };
             Ok(bytes("video/mp4", init))
@@ -1811,7 +1813,7 @@ fn made(sound: Sound, audio: &Stream, remote: bool) -> (String, Vec<String>) {
 
 /// ffmpeg arguments for silence from `from` to `to` in the format of a playback's sound, `None`
 /// when a player could trip over the difference: other coders carry what theirs were set to in the
-/// init segment.
+/// init segment, and it tells the channels.
 fn silence_args(from: f64, to: f64, play: &PlayRow, audio: &Stream) -> Option<Vec<String>> {
     let own = play.sound.is_none();
     let half_rate = audio
@@ -1819,12 +1821,13 @@ fn silence_args(from: f64, to: f64, play: &PlayRow, audio: &Stream) -> Option<Ve
         .as_deref()
         .is_some_and(|p| p.starts_with("HE"));
     let known = ["aac", "ac3", "eac3", "mp3"].contains(&audio.codec.as_str()) && !half_rate;
-    if own && !known {
+    let channels = audio.channels.unwrap_or(2);
+    if own && !(known && Sound::Flac.channels(channels) == channels) {
         return None;
     }
     let rate = audio.sample_rate.filter(|_| own);
     let rate = rate.unwrap_or(SOUND_RATE as u32);
-    let layout = Sound::Flac.layout(audio.channels.unwrap_or(2));
+    let layout = Sound::Flac.layout(channels);
     // What 5.1 is called in AAC.
     let layout = match audio.codec.as_str() {
         "aac" if own => layout.trim_end_matches("(side)"),
@@ -3008,11 +3011,12 @@ mod flow {
         }
     }
 
-    /// Real segments of three films, together they are the film: every picture and every packet of
-    /// sound once and at its time. The pictures of the HEVC ones refer deep and across groups, and
-    /// in one of them the sound ends early. The H.264 one has clusters that begin with more than
-    /// half a second of sound, and sound only from the middle of its second segment to the middle
-    /// of its third. Where there is none they get silence.
+    /// Real segments of four films, together they are the film: every picture and every packet of
+    /// sound once and at its time. The pictures of the HEVC ones refer deep and across groups; in
+    /// one of them the sound ends early, another has some only in its last segment. The H.264 one
+    /// has clusters that begin with more than half a second of sound, and sound only from the
+    /// middle of its second segment to the middle of its third. Where there is none they get
+    /// silence.
     #[tokio::test(flavor = "multi_thread")]
     async fn segments_are_the_film() {
         if !tools_present() {
@@ -3048,6 +3052,13 @@ mod flow {
                 "noise=drop=gte(pts*tb\\,8)",
                 (336, 251),
                 6,
+            ),
+            (
+                "hevc_open_gop.mkv",
+                "hevc",
+                "noise=drop=lt(pts*tb\\,12)",
+                (336, 62),
+                12,
             ),
             ("h264_late_sound.mkv", "h264", "null", (384, 157), 11),
         ];
@@ -4054,6 +4065,7 @@ mod tests {
         );
         // The player would read it as something else.
         assert_eq!(silence(&copy, &track("flac", 2, 48_000)), None);
+        assert_eq!(silence(&copy, &track("ac3", 5, 48_000)), None);
         let half = Stream {
             profile: Some("HE-AAC".into()),
             ..track("aac", 2, 48_000)

@@ -655,9 +655,11 @@ pub fn segment(
                 }
             }
             let before = segments[index.saturating_sub(1)].start;
+            // The first place may be later than the film's start.
             let start = points
                 .iter()
                 .rfind(|p| p.time <= before)
+                .or(points.first())
                 .ok_or("no seek point")?;
             let source = File::open(&file.path).map_err(|e| e.to_string())?;
             Arc::new(
@@ -1072,6 +1074,12 @@ mod tests {
         }
         assert!(!vtt(beside, 2).contains("-->"));
         assert!(segment(&file, &found[0], &points, &segments, 3, none).is_err());
+        // A film that begins with pictures from before its first place.
+        let mut late = points.clone();
+        late[0].time = 0.96;
+        let read = |index| segment(&file, &found[0], &late, &segments, index, none).unwrap();
+        assert_eq!([read(0), read(1)], [vtt(0, 0), vtt(0, 1)]);
+        assert!(read(0).contains("Eins"));
         assert!(
             whole(&file, &found[beside], none)
                 .unwrap()
