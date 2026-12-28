@@ -432,9 +432,12 @@ mod sab {
                             .map(str::to_owned)
                     })
                 });
+            // It also says "Completed" a moment before its history has the folder and what was
+            // missing; until then the job is "loaded" for post-processing.
+            let done = s["loaded"] != json!(true);
             let mut st = match (s["status"].as_str(), missing) {
-                (Some("Completed"), None) => ItemStatus::new(ItemState::Completed),
-                (Some("Completed"), Some(m)) => ItemStatus {
+                (Some("Completed"), None) if done => ItemStatus::new(ItemState::Completed),
+                (Some("Completed"), Some(m)) if done => ItemStatus {
                     error: Some(m),
                     ..ItemStatus::new(ItemState::Failed)
                 },
@@ -2359,6 +2362,48 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(wish, "monitored");
+    }
+
+    /// SABnzbd says "Completed" before its history knows the folder.
+    #[test]
+    fn sabnzbd_is_done_once_its_history_knows_the_folder() {
+        struct Sab(Value);
+        impl Net for Sab {
+            fn send(&self, _: Request) -> Result<Reply, net::NetError> {
+                Ok(Reply {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: self.0.to_string().into_bytes(),
+                })
+            }
+        }
+        let client = Client {
+            id: 1,
+            name: "SABnzbd".into(),
+            kind: ClientKind::Sabnzbd,
+            url: "http://sab.test".into(),
+            username: None,
+            category: "symmedia".into(),
+            path_map: Vec::new(),
+            enabled: true,
+            priority: 1,
+            last_error: None,
+            last_ok_at: None,
+            has_secret: true,
+            options: Default::default(),
+        };
+        let status = |loaded: bool, storage: &str| {
+            let slot = json!({"nzo_id": "a", "status": "Completed", "loaded": loaded,
+                "storage": storage, "stage_log": []});
+            let net = Sab(json!({"queue": {"slots": []}, "history": {"slots": [slot]}}));
+            let all = sab::status(&net, &client, "key", &["a".into()]).unwrap();
+            (all["a"].state, all["a"].path.clone())
+        };
+        assert_eq!(status(true, ""), (ItemState::Downloading, None));
+        assert_eq!(
+            status(false, "/downloads/a"),
+            (ItemState::Completed, Some("/downloads/a".into()))
+        );
     }
 
     #[test]

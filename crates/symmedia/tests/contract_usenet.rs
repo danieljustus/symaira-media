@@ -13,6 +13,7 @@ use symmedia::downloads::{
 };
 use symmedia::nntp::{Conn, NntpError};
 use symmedia::server::AppState;
+use symmedia::storage::RESERVE_SETTING;
 use symmedia::store::Store;
 use symmedia::usenet::{ServerInput, UsenetServer, test_server};
 use symmedia::{nzb, usenet_engine, yenc};
@@ -131,6 +132,8 @@ fn engine_download_with_backup() {
         };
         store.save_usenet_server(None, &input).unwrap().unwrap();
     }
+    // Runs on machines with little free space, too, where the reserve would hold every job.
+    store.set_setting(RESERVE_SETTING, "0").unwrap();
     drop(store);
     let downloads = tempfile::tempdir().unwrap();
     let c = Client {
@@ -287,11 +290,10 @@ fn s3_cases_repair_extract_or_fail() {
         priority: 0,
         enabled: true,
     };
-    Store::open(data.path())
-        .unwrap()
-        .save_usenet_server(None, &input)
-        .unwrap()
-        .unwrap();
+    let store = Store::open(data.path()).unwrap();
+    store.save_usenet_server(None, &input).unwrap().unwrap();
+    store.set_setting(RESERVE_SETTING, "0").unwrap();
+    drop(store);
     let downloads = tempfile::tempdir().unwrap();
     let c = builtin_client(downloads.path());
 

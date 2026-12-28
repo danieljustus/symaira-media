@@ -81,6 +81,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   release that no password opens ends with the first article.
 - Releases in 7z archives, in archives within archives and with names that only look like an
   extension ended with "no video file".
+- SABnzbd says "Completed" a moment before it names the folder and missing articles. A download seen
+  in that moment ended with "the client reported no path", or a damaged one counted as whole.
 - A wish could stand on "downloading" for good when the server stopped just as its download failed:
   nothing searched for it again, and "Watch Now" said there was nothing. Such wishes are searched
   again.
