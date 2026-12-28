@@ -214,7 +214,7 @@ pub fn is_watch_now(state: &AppState, wanted_id: i64) -> bool {
 }
 
 /// Whether somebody waits to watch a wish now, and whether it stays afterwards.
-fn marks(state: &AppState, wanted_id: i64) -> (bool, bool) {
+pub(crate) fn marks(state: &AppState, wanted_id: i64) -> (bool, bool) {
     state
         .with_store(|s| {
             s.conn()

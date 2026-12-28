@@ -1342,13 +1342,16 @@ pub fn search_wanted(state: &AppState, wanted_id: i64) -> Result<SearchReport, S
         .ok()
         .and_then(Result::ok)
         .unwrap_or(false);
+    // Somebody who only wants to watch now takes nothing from an indexer that forbids it (D136)
+    // and does not wait for its answer.
+    let only_watched = crate::watch_now::marks(state, wanted_id) == (true, false);
     // All at the same time, each within its own limits and pauses; the answers keep the
     // indexers' order.
     let answers: Vec<(IndexerRun, Vec<(Candidate, ReleaseMeta)>)> = std::thread::scope(|scope| {
         let wish = &wish;
         let asked: Vec<_> = indexers
             .iter()
-            .filter(|i| i.enabled)
+            .filter(|i| i.enabled && (i.streaming || !only_watched))
             .map(|ix| scope.spawn(move || ask(state, ix, wish, torrent_on)))
             .collect();
         asked
@@ -2604,6 +2607,34 @@ mod tests {
                 .unwrap();
             assert_eq!(now, saved);
             id = Some(stored);
+        }
+    }
+
+    /// D136: whoever only wants to watch now does not ask an indexer that forbids it; a title
+    /// that is wished as well does.
+    #[test]
+    fn watch_now_asks_who_allows_it() {
+        let (_dir, state) = setup(Arc::new(FakeIndexer::new(100, false)));
+        state
+            .with_store(|s| {
+                for (name, streaming) in [("Yes", true), ("No", false)] {
+                    let mut ix = input(name, &format!("http://{name}.test"), None, None);
+                    ix.streaming = Some(streaming);
+                    s.save_indexer(None, &ix).unwrap().unwrap();
+                }
+            })
+            .unwrap();
+        for (marks, asked) in [
+            ("watch_now = 1, watch_keep = 0", &["Yes"][..]),
+            ("watch_now = 1, watch_keep = 1", &["No", "Yes"]),
+            ("watch_now = 0, watch_keep = 0", &["No", "Yes"]),
+        ] {
+            let sql = format!("UPDATE wanted SET state = 'monitored', {marks}");
+            let marked = state.with_store(|s| s.conn().execute(&sql, []));
+            marked.unwrap().unwrap();
+            let report = search_wanted(&state, 1).unwrap();
+            let names: Vec<&str> = report.indexers.iter().map(|r| r.name.as_str()).collect();
+            assert_eq!(names, asked, "{marks}");
         }
     }
 
