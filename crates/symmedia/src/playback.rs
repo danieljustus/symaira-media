@@ -2557,9 +2557,12 @@ fn produce(
     let (sink, tool) = (cut.clone(), ffmpeg.to_owned());
     let (fed, sounds) = (run.feeder.is_some(), run.sound);
     drive_ffmpeg(ffmpeg, &run.args, run.feeder, cut.cancel(), move |out| {
+        // Then ffmpeg was stopped: what is missing at the end is no silence.
+        let given_up = || sink.cancel().load(Ordering::Relaxed);
         let silence = |from, to| {
             let args = sound
                 .as_ref()
+                .filter(|_| !given_up())
                 .map(|(p, audio)| silence_args(from, to, p, audio));
             let Some(args) = args.flatten() else { return };
             let made = run_ffmpeg(&tool, &args, sink.cancel(), MAX_FFMPEG_OUTPUT);
@@ -2570,6 +2573,7 @@ fn produce(
             });
             match part {
                 Ok(part) => sink.grow(part),
+                Err(_) if given_up() => {}
                 // The film plays without it, as described above.
                 Err(e) => {
                     let _ = symaira_core_log::default_logger().warn(format!("no silence: {e}"));
