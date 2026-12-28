@@ -95,6 +95,8 @@ struct Seg {
     /// Requests for it on their way (two when the first was late) and when the last one began.
     flights: u8,
     since: Option<Instant>,
+    /// An answer for it is on its way to the disk or there: a second one is not written.
+    answered: bool,
     /// Servers that do not have it.
     tried: Vec<i64>,
     attempts: u8,
@@ -911,6 +913,7 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
                 },
                 flights: 0,
                 since: None,
+                answered: false,
                 tried: Vec::new(),
                 attempts: 0,
                 head: n == 0,
@@ -1039,6 +1042,8 @@ fn spawn_workers(state: &AppState, engine: &Arc<Engine>) {
 enum Fetched {
     /// Decoded begin (0-based), length and the file size the article declares.
     Written(u64, u64, u64),
+    /// This many bytes came, but the other request for the article was faster.
+    Late(u64),
     /// Only asked for: the server has it.
     There,
     NotHere,
@@ -1182,35 +1187,54 @@ fn fetch(
         return Fetched::NotHere;
     };
     match write_part(engine, task, file, dir, &part) {
-        Ok(()) => Fetched::Written(
+        Ok(true) => Fetched::Written(
             part.begin.saturating_sub(1),
             part.data.len() as u64,
             part.file_size,
         ),
+        Ok(false) => Fetched::Late(part.data.len() as u64),
         Err(e) => Fetched::Refused(format!("writing {}: {e}", dir.display())),
     }
 }
 
+/// Writes an article to its place in the file; `false` when the other request for it was faster.
+/// That one counts from the moment it is being written: what it brought may be read already.
 fn write_part(
     engine: &Engine,
     task: Task,
     file: usize,
     dir: &Path,
     part: &yenc::Part,
-) -> std::io::Result<()> {
-    let existing = {
-        let inner = engine.lock();
-        let Some(job) = inner.jobs.get(&task.job) else {
-            return Ok(()); // removed meanwhile; the result is dropped
+) -> std::io::Result<bool> {
+    let slot = {
+        let mut inner = engine.lock();
+        let Some(job) = inner.jobs.get_mut(&task.job) else {
+            return Ok(true); // removed meanwhile; the result is dropped
         };
-        // The other request for it was faster: what is there may be repaired or read already.
-        if job.segs[task.seg].state == SegState::Done {
-            return Ok(());
+        if std::mem::replace(&mut job.segs[task.seg].answered, true) {
+            return Ok(false);
         }
         let f = &job.files[file];
         (f.handle.clone(), f.name.clone())
     };
-    let handle = match existing {
+    let written = write_to(engine, task.job, file, slot, dir, part);
+    if written.is_err()
+        && let Some(job) = engine.lock().jobs.get_mut(&task.job)
+    {
+        job.segs[task.seg].answered = false;
+    }
+    written.map(|()| true)
+}
+
+fn write_to(
+    engine: &Engine,
+    job_id: i64,
+    file: usize,
+    slot: (Option<Arc<File>>, Option<String>),
+    dir: &Path,
+    part: &yenc::Part,
+) -> std::io::Result<()> {
+    let handle = match slot {
         (Some(h), _) => h,
         (None, name) => {
             let name = name.unwrap_or_else(|| safe_name(&part.name, file));
@@ -1226,7 +1250,7 @@ fn write_part(
             }
             let f = Arc::new(f);
             let mut inner = engine.lock();
-            match inner.jobs.get_mut(&task.job) {
+            match inner.jobs.get_mut(&job_id) {
                 Some(job) => {
                     let slot = &mut job.files[file];
                     slot.name.get_or_insert(name);
@@ -1260,7 +1284,7 @@ fn note_server(state: &AppState, engine: &Engine, id: i64, outcome: &Fetched) {
             cleared.remove(&id);
             let _ = state.with_store(|s| s.usenet_server_error(id, e));
         }
-        Fetched::Written(..) if !cleared.contains(&id) => {
+        Fetched::Written(..) | Fetched::Late(_) if !cleared.contains(&id) => {
             if matches!(state.with_store(|s| s.usenet_server_ok(id)), Ok(Ok(()))) {
                 cleared.insert(id);
             }
@@ -1302,7 +1326,7 @@ fn record(
             inner.resting.insert(server.id, Instant::now() + REST);
         }
         let all: Vec<i64> = inner.servers.iter().map(|s| s.id).collect();
-        if let Fetched::Written(_, len, _) = &outcome
+        if let Fetched::Written(_, len, _) | Fetched::Late(len) = &outcome
             && inner.watched()
             && let Some(pace) = inner.pace.get_mut(&server.id)
         {
@@ -1333,6 +1357,8 @@ fn record(
                     });
                 }
             }
+            // The other one is still writing it, or could not.
+            Fetched::Late(_) => seg.state = SegState::Pending,
             Fetched::There => {
                 seg.known = true;
                 seg.state = SegState::Pending;
@@ -3546,17 +3572,21 @@ mod tests {
         assert_eq!(take(&mut false), None, "twice is enough");
         let written = || Fetched::Written(0, 1_000, 20_000);
         let folder = tempfile::tempdir().unwrap();
-        let write = |task: Task, byte: u8| {
+        let write = |task: Task, byte: u8, dir: &Path| {
             let part = yenc::Part {
                 name: "Film.mkv".into(),
                 file_size: 20_000,
                 begin: 1,
                 data: vec![byte; 1_000],
             };
-            write_part(&engine, task, 0, folder.path(), &part).unwrap();
-            std::fs::read(folder.path().join("Film.mkv")).unwrap()[0]
+            let counts = write_part(&engine, task, 0, dir, &part).ok()?;
+            let film = std::fs::read(folder.path().join("Film.mkv")).unwrap();
+            Some((counts, film[0]))
         };
-        assert_eq!(write(again, 1), 1);
+        assert_eq!(write(first, 2, Path::new("/dev/null/no")), None);
+        assert_eq!(write(again, 1, folder.path()), Some((true, 1)));
+        let late = Some((false, 1));
+        assert_eq!(write(first, 2, folder.path()), late, "before it is noted");
         record(&state, &engine, &server, again, written());
         let done = |i: usize| {
             let inner = engine.lock();
@@ -3564,8 +3594,8 @@ mod tests {
             (job.segs[i].state, job.segs[i].flights, job.done)
         };
         assert_eq!(done(0), (SegState::Done, 1, total));
-        assert_eq!(write(first, 2), 1, "the first answer stays on disk");
-        record(&state, &engine, &server, first, written());
+        assert_eq!(write(first, 2, folder.path()), late);
+        record(&state, &engine, &server, first, Fetched::Late(1_000));
         assert_eq!(done(0), (SegState::Done, 0, total), "counted once");
 
         // One answer without the article leaves it to the other; then it is on no server.
@@ -3576,6 +3606,19 @@ mod tests {
         assert_eq!(done(19).0, SegState::InFlight);
         record(&state, &engine, &server, last, Fetched::Again);
         assert_eq!(done(19).0, SegState::Failed);
+        // The faster one could not write it: somebody has to ask again.
+        let five = Task { seg: 5, ..first };
+        engine.lock().jobs.get_mut(&1).unwrap().segs[5].flights = 2;
+        record(
+            &state,
+            &engine,
+            &server,
+            five,
+            Fetched::Refused("full".into()),
+        );
+        assert_eq!(done(5).0, SegState::InFlight);
+        record(&state, &engine, &server, five, Fetched::Late(1_000));
+        assert_eq!(done(5).0, SegState::Pending);
 
         // With what is usual known, late is three times that.
         let mut pace = Pace::new(50);

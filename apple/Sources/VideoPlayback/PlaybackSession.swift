@@ -79,6 +79,9 @@ public final class PlaybackSession {
     @ObservationIgnored private var jumpObserver: NSObjectProtocol?
     @ObservationIgnored private var programmaticSeek = false
     @ObservationIgnored private var lastSaved: Double = -1
+    /// Counts every start and stop. A start that finds it changed was closed meanwhile: what the
+    /// server granted goes back, and no picture or sound begins anymore.
+    @ObservationIgnored private var generation = 0
 
     public static let progressInterval: Double = 10
 
@@ -125,6 +128,8 @@ public final class PlaybackSession {
     public func prepare() async {
         guard state == .idle else { return }
         state = .loading
+        generation += 1
+        let start = generation
         #if os(iOS) || os(tvOS)
         // Plays with the ring/silent switch off and keeps playing in Picture in Picture; on the
         // Apple TV the movie mode lets the system pick the surround route. Comes before the server
@@ -138,18 +143,23 @@ public final class PlaybackSession {
             let language = AudioLanguage.choose(preferred: preferredLanguages, available: file.audioLanguages)
             if let local { duration = file.duration }
             let (player, item) = if let local {
-                try await open(AVURLAsset(url: local.url), resume: local.resume)
+                try await open(AVURLAsset(url: local.url), resume: local.resume, start: start)
             } else {
-                try await openStream(language: language)
+                try await openStream(language: language, start: start)
             }
-            selectedAudio = await selectAudio(item: item, language: language)
+            let audio = await selectAudio(item: item, language: language)
             await selectSubtitles(item: item)
+            guard start == generation else { return }
+            selectedAudio = audio
             observe(player: player, item: item)
             state = .ready
-        } catch let error as APIError {
-            fail(error)
         } catch {
-            state = .failed(code: "playback_failed", message: Self.describe(error))
+            guard start == generation else { return }
+            if let error = error as? APIError {
+                fail(error)
+            } else {
+                state = .failed(code: "playback_failed", message: Self.describe(error))
+            }
         }
         #if os(tvOS)
         if case .failed = state { DisplayMatching.reset() }
@@ -158,7 +168,7 @@ public final class PlaybackSession {
 
     /// The stream the server makes for this device. What does not play after all, or never gets
     /// ready, is asked for once more with less: sound without FLAC, then a picture without HDR.
-    private func openStream(language: String?) async throws -> (AVPlayer, AVPlayerItem) {
+    private func openStream(language: String?, start: Int) async throws -> (AVPlayer, AVPlayerItem) {
         var device = capabilities
         #if os(iOS) || os(tvOS)
         device.pcmChannels = AVAudioSession.sharedInstance().maximumOutputNumberOfChannels
@@ -168,20 +178,33 @@ public final class PlaybackSession {
                 fileId: file.id, capabilities: device, audioLanguage: language,
                 profileIds: profileIds.isEmpty ? nil : profileIds, watchSessionId: watchSessionId
             )
+            guard start == generation else {
+                await release(decision)
+                throw CancellationError()
+            }
             self.decision = decision
             if nextFileId == nil { nextFileId = decision.next?.fileId }
             duration = decision.duration
             let less = Self.less(than: device, after: decision.mode)
             do {
                 let asset = AVURLAsset(url: try service.streamURL(for: decision))
-                return try await open(asset, resume: decision.resumePosition, patience: less == nil ? 30 : 20)
+                return try await open(asset, resume: decision.resumePosition, patience: less == nil ? 30 : 20, start: start)
             } catch {
-                // Closed meanwhile: nobody waits for another try.
-                guard let less, state == .loading, player != nil, !Task.isCancelled else { throw error }
-                try? await service.stopPlayback(decision.playback)
+                // Whoever closed it has given it back.
+                guard start == generation else { throw error }
+                await release(decision)
+                guard let less, start == generation, !Task.isCancelled else { throw error }
+                // AVKit would show the failed one crossed out until the next one is there.
+                player = nil
                 device = less
             }
         }
+    }
+
+    /// Frees the server's place, also from a task that was cancelled with its view.
+    private func release(_ decision: PlaybackDecision) async {
+        let service = service
+        await Task { try? await service.stopPlayback(decision.playback) }.value
     }
 
     /// `nil` when there is nothing left to do without.
@@ -197,9 +220,15 @@ public final class PlaybackSession {
         return device
     }
 
-    private func open(_ asset: AVURLAsset, resume: Double?, patience: TimeInterval = 30) async throws -> (AVPlayer, AVPlayerItem) {
+    private func open(
+        _ asset: AVURLAsset, resume: Double?, patience: TimeInterval = 30, start: Int
+    ) async throws -> (AVPlayer, AVPlayerItem) {
         #if os(tvOS)
         displaySwitch = await DisplayMatching.apply(for: asset)
+        guard start == generation else {
+            if state == .idle { DisplayMatching.reset() }
+            throw CancellationError()
+        }
         #endif
         let item = AVPlayerItem(asset: asset)
         #if os(tvOS)
@@ -211,7 +240,7 @@ public final class PlaybackSession {
         player.preventsDisplaySleepDuringVideoPlayback = true
         if let resume, watchSessionId == nil { Self.start(player, at: resume) }
         self.player = player
-        try await waitUntilReady(item, patience: patience)
+        try await waitUntilReady(item, patience: patience, start: start)
         return (player, item)
     }
 
@@ -303,7 +332,16 @@ public final class PlaybackSession {
     /// Saves the position, frees the server's playback slot and the player. `finished` saves
     /// the file as watched to the end, for "Next Episode" during the credits.
     public func stop(finished: Bool = false) async {
-        guard let player else { return }
+        generation += 1
+        guard let player else {
+            guard state == .loading else { return }
+            state = .idle
+            if let decision { await release(decision) }
+            #if os(tvOS)
+            DisplayMatching.reset()
+            #endif
+            return
+        }
         player.pause()
         countdownTask?.cancel()
         endSleepWatch()
@@ -328,11 +366,12 @@ public final class PlaybackSession {
         if case .failed = state {} else { state = .idle }
     }
 
-    private func waitUntilReady(_ item: AVPlayerItem, patience: TimeInterval) async throws {
+    private func waitUntilReady(_ item: AVPlayerItem, patience: TimeInterval, start: Int) async throws {
         let deadline = Date().addingTimeInterval(patience)
-        while item.status == .unknown, Date() < deadline {
+        while item.status == .unknown, Date() < deadline, start == generation {
             try await Task.sleep(for: .milliseconds(20))
         }
+        guard start == generation else { throw CancellationError() }
         switch item.status {
         case .readyToPlay:
             return

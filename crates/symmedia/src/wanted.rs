@@ -2074,6 +2074,8 @@ pub(crate) mod tests {
         use crate::server::testing::*;
         let (_dir, state) = state();
         let state = state.with_metadata(std::sync::Arc::new(FakeSource));
+        // The searches stay queued; run, they find nothing.
+        crate::jobs::hold(&state);
         let app = crate::server::router(state.clone());
         let owner = owner_token(&app).await;
         let press = || {

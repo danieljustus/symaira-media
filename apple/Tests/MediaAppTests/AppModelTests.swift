@@ -65,7 +65,7 @@ final class FakeService: MediaService, @unchecked Sendable {
     var continued: [ContinueBook] = []
     func continueBooks() async throws -> [ContinueBook] { continued }
     /// Runs before a playback is granted: what happens while the server is asked.
-    var beforePlayback: (@MainActor () -> Void)?
+    var beforePlayback: (@MainActor () async -> Void)?
     var decision: PlaybackDecision?
     /// Granted one after another before `decision`, and what the device said it plays each time.
     var decisions: [PlaybackDecision] = []

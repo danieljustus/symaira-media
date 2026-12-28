@@ -1400,7 +1400,9 @@ pub(crate) fn hand_over(
     let _ =
         state.with_store(|s| s.client_outcome(client.id, added.as_ref().err().map(String::as_str)));
     let client_ref = added.map_err(|e| format!("{}: {e}", client.name))?;
-    // Only the unpacker needs the password some names carry (ADR 0009).
+    // Only the unpacker needs the password some names carry, `Name {{password}}`: the built-in
+    // one, or the household's own client, which takes it from the name it was just given
+    // (sabnzbd.org/wiki/advanced/password-protected-rars). Lists and logs do not (ADR 0009).
     let name = crate::nzb::split_password(&name).0;
     let now = auth::now();
     let id = state

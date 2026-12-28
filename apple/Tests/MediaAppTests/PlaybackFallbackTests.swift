@@ -54,7 +54,7 @@ struct PlaybackFallbackTests {
             return
         }
         #expect(message.contains("AVFoundationErrorDomain"))
-        #expect(service.calls.filter { $0 == "playback" }.count == 2)
+        #expect(service.calls == ["playback", "stop", "playback", "stop"])
     }
 
     /// Whoever closes the player while it loads starts nothing anymore.
@@ -69,5 +69,27 @@ struct PlaybackFallbackTests {
         await session.stop()
         await loading.value
         #expect(service.calls.filter { $0 == "playback" }.count == 1)
+        #expect(service.calls.contains("stop"))
+        #expect(session.state == .idle)
+    }
+
+    /// Closed while the server still thinks: its answer goes back, and nothing plays in a window
+    /// that is gone.
+    @Test func closedWhileTheServerAnswers() async throws {
+        let broken = FileManager.default.temporaryDirectory.appending(path: "broken-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: broken) }
+        let (service, file) = try await service(["remux"], lastPlays: true, broken: broken)
+        let session = PlaybackSession(service: service, file: file, preferredLanguages: [], capabilities: device)
+        service.beforePlayback = { await session.stop() }
+        await session.prepare()
+        #expect(session.state == .idle)
+        #expect(session.player == nil)
+        #expect(service.calls == ["playback", "stop"])
+        // The same session can be opened again.
+        service.beforePlayback = nil
+        service.decisions = [try #require(try await DemoService().startPlayback(fileId: file.id, capabilities: device, audioLanguage: nil))]
+        await session.prepare()
+        #expect(session.state == .ready)
+        await session.stop()
     }
 }
