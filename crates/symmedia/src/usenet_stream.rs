@@ -633,11 +633,18 @@ impl Hub {
         }
         let job = job_of(state, download_id).ok_or("not a download of the built-in engine")?;
         let source = Arc::new(build(state, job)?);
-        Ok(self
+        let source = self
             .lock_sources()
             .entry(download_id)
             .or_insert(source)
-            .clone())
+            .clone();
+        // Forbidden while it was built, and `sweep` came too early to find it (D136).
+        if job_of(state, download_id).is_none() {
+            source.closed.store(true, Ordering::Relaxed);
+            self.lock_sources().remove(&download_id);
+            return Err("its indexer forbids streaming".into());
+        }
+        Ok(source)
     }
 
     fn lock_sources(&self) -> std::sync::MutexGuard<'_, HashMap<i64, Arc<Source>>> {
@@ -1913,6 +1920,28 @@ mod tests {
             assert!(read().is_err(), "{method}");
             assert!(only_loads(), "{method}");
         }
+    }
+
+    /// D136: forbidden while somebody opens the film for the first time, it stays closed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_film_forbidden_while_it_opens_stays_closed() {
+        let film = std::fs::read(SAMPLE).unwrap();
+        let files = vec![("Film.2020.German.1080p.mkv".to_owned(), film)];
+        let env = env(&files, Duration::from_millis(400)).await;
+        let (state, download) = (env.state.clone(), env.download);
+        // It waits for the first article.
+        let opening = std::thread::spawn({
+            let state = state.clone();
+            move || state.streams().source(&state, download).is_ok()
+        });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        state
+            .with_store(|s| s.conn().execute("UPDATE indexer SET streaming = 0", []))
+            .unwrap()
+            .unwrap();
+        sweep(&state);
+        assert!(!opening.join().unwrap());
+        assert!(state.streams().lock_sources().is_empty());
     }
 
     /// Six versions at most; then the wish says why the last one did not play.
