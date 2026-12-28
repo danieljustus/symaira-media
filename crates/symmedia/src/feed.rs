@@ -39,6 +39,13 @@ const MOST: u64 = 32 << 20;
 const MAX_HEAD: u64 = 4 << 20;
 /// The first picture is looked for in as many clusters.
 const FIRST_CLUSTERS: usize = 4;
+/// Elements looked at for the head, and for the first picture. Films from Usenet are foreign
+/// input: one made of tiny elements would keep a thread busy for its whole length.
+const MOST_ELEMENTS: usize = 10_000;
+/// Marks of clusters looked at for one segment, and elements of a cluster until its time, which
+/// comes first.
+const MOST_MARKS: usize = 1 << 16;
+const BEFORE_TIME: usize = 8;
 const BLOCK: usize = 1 << 20;
 
 /// The beginning of a Matroska film as a demuxer needs it: without index, attachments and tags.
@@ -66,9 +73,17 @@ impl Head {
         let (segment, end) = r.segment()?;
         let (mut parts, mut scale) = (vec![(0, ebml)], 1_000_000);
         let (mut next, mut first, mut video) = (segment, None, None);
+        let (mut seen, mut taken) = (0, ebml);
         r.children(end, |r, id, size, start| {
             let element = next;
             next = start.saturating_add(size);
+            seen += 1;
+            if [INFO, TRACKS].contains(&id) {
+                taken = taken.saturating_add(next - element);
+            }
+            if seen > MOST_ELEMENTS || taken > MAX_HEAD {
+                return Err(invalid("no usable head"));
+            }
             match id {
                 CLUSTER => {
                     first = Some((element, size));
@@ -97,7 +112,7 @@ impl Head {
             Ok(true)
         })?;
         let (clusters, size) = first.ok_or_else(|| invalid("no clusters"))?;
-        if parts.len() < 3 || parts.iter().any(|(from, to)| to - from > MAX_HEAD) {
+        if parts.len() < 3 {
             return Err(invalid("no usable head"));
         }
         let mut bytes = Vec::new();
@@ -185,11 +200,12 @@ fn first_picture<R: Read + Seek>(
     (from, end): (u64, u64),
     video: u64,
 ) -> io::Result<Vec<u8>> {
-    let (mut picture, mut clusters) = (Vec::new(), 0);
+    let (mut picture, mut clusters, mut seen) = (Vec::new(), 0, 0);
     r.seek(from)?;
     r.children(end, |r, id, size, start| {
+        seen += 1;
         if id != CLUSTER {
-            return Ok(true);
+            return Ok(seen < MOST_ELEMENTS);
         }
         clusters += 1;
         let mut time = 0;
@@ -207,8 +223,9 @@ fn first_picture<R: Read + Seek>(
                 }
                 _ => None,
             };
+            seen += 1;
             if track != Some(video) || size > MAX_HEAD {
-                return Ok(true);
+                return Ok(seen < MOST_ELEMENTS);
             }
             let mut block = Vec::new();
             r.seek(start)?;
@@ -217,7 +234,7 @@ fn first_picture<R: Read + Seek>(
             picture = element(CLUSTER, &[time, element(id, &block)].concat());
             Ok(false)
         })?;
-        Ok(picture.is_empty() && clusters < FIRST_CLUSTERS)
+        Ok(picture.is_empty() && clusters < FIRST_CLUSTERS && seen < MOST_ELEMENTS)
     })?;
     Ok(picture)
 }
@@ -240,10 +257,17 @@ struct Cluster {
 /// contain the mark of a cluster.
 fn clusters(bytes: &[u8], scale: u64) -> Vec<Cluster> {
     let mark = CLUSTER.to_be_bytes();
-    let mut from = 0;
+    let (mut from, mut left) = (0, MOST_MARKS);
     while let Some(i) = bytes[from..].windows(4).position(|w| w == mark) {
         let (mut found, mut at) = (Vec::new(), from + i);
-        while let Some((size, time)) = bytes.get(at..).and_then(cluster) {
+        loop {
+            left -= 1;
+            if left == 0 {
+                return Vec::new();
+            }
+            let Some((size, time)) = bytes.get(at..).and_then(cluster) else {
+                break;
+            };
             let time = time as f64 * scale as f64 / 1e9;
             found.push(Cluster { at, time });
             at = at.saturating_add(size);
@@ -263,12 +287,13 @@ fn cluster(bytes: &[u8]) -> Option<(usize, u64)> {
     };
     let (id, size, start) = r.header().ok()?;
     let end = start.checked_add(size.filter(|_| id == CLUSTER)?)?;
-    let mut time = None;
+    let (mut time, mut seen) = (None, 0);
     let first = |r: &mut Reader<Cursor<&[u8]>>, id, size, _| {
         if id == CLUSTER_TIME {
             time = Some(r.uint(size)?);
         }
-        Ok(time.is_none())
+        seen += 1;
+        Ok(time.is_none() && seen < BEFORE_TIME)
     };
     r.children(end, first).ok()?;
     Some((usize::try_from(end).ok()?, time?))
@@ -413,5 +438,59 @@ mod tests {
         head.cluster = 1;
         let mut whole = Cursor::new(&whole);
         assert_eq!(head.start(&mut whole, place(0), place(15)).unwrap(), found);
+    }
+
+    /// Films from Usenet are foreign input: neither tiny clusters without end nor marks inside
+    /// other elements may keep a thread busy, and a head with more than it needs is no head.
+    #[test]
+    fn a_crafted_film_takes_neither_long_nor_much() {
+        let mark = CLUSTER.to_be_bytes();
+        // Clusters of eight bytes, one after the other; the last one is cut off.
+        let tiny = [&mark[..], &[0x83, 0xE7, 0x81, 0]].concat().repeat(1 << 17);
+        // Marks in elements nobody knows, each of a cluster to the end of the film without a time.
+        let voids = [&[0xEC, 0x88][..], &mark, &[0x1F, 0xFF, 0xFF, 0xFE]].concat();
+        let (sent, done) = std::sync::mpsc::channel();
+        for film in [tiny[..tiny.len() - 1].to_vec(), voids.repeat(100_000)] {
+            let sent = sent.clone();
+            std::thread::spawn(move || sent.send(clusters(&film, 1_000_000).len()));
+            let found = done.recv_timeout(std::time::Duration::from_secs(5));
+            assert_eq!(found, Ok(0));
+        }
+
+        let film = std::fs::read(FILM).unwrap();
+        let (mut r, mut info) = (
+            Reader {
+                inner: Cursor::new(&film[..]),
+            },
+            None,
+        );
+        let (segment, end) = r.segment().unwrap();
+        r.children(end, |_, id, size, start| {
+            info = (id == INFO).then_some(start as usize..(start + size) as usize);
+            Ok(info.is_none())
+        })
+        .unwrap();
+        let info = element(INFO, &film[info.unwrap()]);
+        let padded = element(
+            INFO,
+            &[&info[12..], &element(0xEC, &vec![0; 1 << 20])].concat(),
+        );
+        let made = |infos: usize| {
+            let mut made = film[..segment as usize].to_vec();
+            // Its size is no longer known.
+            made.truncate(segment as usize - 8);
+            made.extend([0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+            made.extend(padded.repeat(infos));
+            made.extend(&film[segment as usize..]);
+            Head::read(Cursor::new(made)).map(|head| head.bytes.len())
+        };
+        assert!(made(1).unwrap() > 1 << 20);
+        assert!(made(20).is_err());
+        let tiny = [
+            &film[..segment as usize],
+            &[0xEC, 0x80].repeat(MOST_ELEMENTS),
+        ]
+        .concat();
+        assert!(Head::read(Cursor::new([&tiny, &film[segment as usize..]].concat())).is_err());
     }
 }
