@@ -167,35 +167,70 @@ pub fn timescales(init: &[u8]) -> Result<Vec<(u32, u32)>, String> {
     Ok(out)
 }
 
-/// Base decode time (`tfdt`, signed) of every track fragment in a media segment, in track ticks.
-pub fn decode_times(media: &[u8]) -> Result<Vec<(u32, i64)>, String> {
+/// The track fragments of a media segment.
+fn trafs(media: &[u8]) -> Result<Vec<BoxRef>, String> {
     let mut out = Vec::new();
-    for moof in boxes(media, 0, media.len())?
-        .into_iter()
-        .filter(|b| &b.kind == b"moof")
-    {
-        for traf in boxes(media, moof.start + moof.header, moof.end)?
-            .into_iter()
-            .filter(|b| &b.kind == b"traf")
-        {
-            let mut track = 0;
-            for b in boxes(media, traf.start + traf.header, traf.end)? {
-                let body = b.start + b.header;
-                match &b.kind {
-                    b"tfhd" => track = u32_at(media, body + 4),
-                    b"tfdt" if media[body] == 1 => out.push((
-                        track,
-                        i64::from_be_bytes(
-                            media[body + 4..body + 12].try_into().unwrap_or_default(),
-                        ),
-                    )),
-                    b"tfdt" => out.push((track, i64::from(u32_at(media, body + 4)))),
-                    _ => {}
-                }
-            }
+    for moof in boxes(media, 0, media.len())? {
+        if &moof.kind == b"moof" {
+            let inside = boxes(media, moof.start + moof.header, moof.end)?;
+            out.extend(inside.into_iter().filter(|b| &b.kind == b"traf"));
         }
     }
     Ok(out)
+}
+
+/// Track, begin and end of every track fragment in a media segment: decode times in ticks of the
+/// track, signed.
+pub fn spans(media: &[u8]) -> Result<Vec<(u32, i64, i64)>, String> {
+    let mut out = Vec::new();
+    for traf in trafs(media)? {
+        let (mut track, mut each, mut from, mut length) = (0, 0, 0, 0);
+        for b in boxes(media, traf.start + traf.header, traf.end)? {
+            let body = b.start + b.header;
+            let flags = u32_at(media, body) & 0x00FF_FFFF;
+            match &b.kind {
+                b"tfhd" => {
+                    track = u32_at(media, body + 4);
+                    if flags & 0x8 != 0 {
+                        let before = 8 * (flags & 0x1) + 4 * (flags >> 1 & 0x1);
+                        each = i64::from(u32_at(media, body + 8 + before as usize));
+                    }
+                }
+                b"tfdt" if media[body] == 1 => {
+                    let time = media[body + 4..body + 12].try_into().unwrap_or_default();
+                    from = i64::from_be_bytes(time);
+                }
+                b"tfdt" => from = i64::from(u32_at(media, body + 4)),
+                b"trun" => {
+                    let count = u32_at(media, body + 4) as usize;
+                    let samples = body + 8 + 4 * (flags & 0x5).count_ones() as usize;
+                    let step = 4 * (flags & 0xF00).count_ones() as usize;
+                    length += match flags & 0x100 {
+                        0 => count as i64 * each,
+                        _ => (0..count)
+                            .map(|n| i64::from(u32_at(media, samples + n * step)))
+                            .sum(),
+                    };
+                }
+                _ => {}
+            }
+        }
+        out.push((track, from, from + length));
+    }
+    Ok(out)
+}
+
+/// Files all track fragments of a media segment under `track`.
+pub fn set_track(media: &mut [u8], track: u32) -> Result<(), String> {
+    for traf in trafs(media)? {
+        for b in boxes(media, traf.start + traf.header, traf.end)? {
+            if &b.kind == b"tfhd" {
+                let id = b.start + b.header + 4;
+                media[id..id + 4].copy_from_slice(&track.to_be_bytes());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// First presentation time (in track ticks) of a `traf`: tfdt plus the first sample's composition offset.
@@ -547,6 +582,16 @@ mod tests {
         assert_eq!(&out[mdat.start + 8..mdat.end], b"bbb");
         let (from, len) = traf_data(&out, moof.start, trafs[0]).unwrap();
         assert_eq!(&out[from..from + len], b"bbb");
-        assert_eq!(decode_times(&out).unwrap(), vec![(1, 0), (2, 0), (2, 0)]);
+        let tracks = |media: &[u8]| {
+            spans(media)
+                .unwrap()
+                .iter()
+                .map(|s| s.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(tracks(&out), [1, 2, 2]);
+        let mut sound = out.clone();
+        set_track(&mut sound, 7).unwrap();
+        assert_eq!(tracks(&sound), [7, 7, 7]);
     }
 }

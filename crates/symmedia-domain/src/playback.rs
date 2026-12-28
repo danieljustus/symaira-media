@@ -544,6 +544,9 @@ pub fn plan_segments(points: &[SeekPoint], duration: f64, file_size: u64) -> Vec
             break;
         }
         match starts.last() {
+            // The first segment has all from the beginning on, also the sound and the pictures
+            // shown before the first listed one.
+            None if p.time < TARGET_SEGMENT => starts.push(SeekPoint { time: 0.0, ..*p }),
             None => starts.push(*p),
             Some(last) if p.time - last.time >= TARGET_SEGMENT => starts.push(*p),
             Some(_) => {}
@@ -1312,6 +1315,11 @@ mod tests {
         assert_eq!(segs[0].bytes, Some(2000));
         assert!((segs[4].duration - 81.0).abs() < 1e-9);
         assert_eq!(segs[4].bytes, Some(10_000 - 7000));
+        // A film that begins with an open group: its index names no place for the first second.
+        let place = |time, pos| SeekPoint { time, pos };
+        let open = plan_segments(&[place(0.959, 5), place(3.962, 9)], 10.0, 100);
+        let first = (open[0].start, open[0].duration, open[0].pos);
+        assert_eq!((first, open.len()), ((0.0, 3.962, 5), 2));
         let pictures = plan_pictures(&segs);
         let starts: Vec<f64> = pictures.iter().map(|s| s.start).collect();
         assert_eq!(starts, vec![0.0, 8.0, 19.0]);

@@ -69,6 +69,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 - HEVC films whose pictures refer deep to each other, most 4K ones, had up to three pictures at a
   wrong time every few seconds, a small judder.
+- Films whose sound ends before the picture hung in the last seconds, and those whose sound begins
+  late skipped their beginning: Apple's player goes by the sound. The server fills in silence now.
+- The timeline of films that begin with pictures from before their first key frame was up to a second
+  off, and subtitles with it after a jump.
 - A jump in a film that was still downloading could hang for 90 s and go on without sound: picture
   and sound are read at two places, and only one of them was served.
 - Archives with a password failed after the whole download although the password was in the NZB. A

@@ -141,7 +141,7 @@ public final class PlaybackSession {
         #endif
         do {
             let language = AudioLanguage.choose(preferred: preferredLanguages, available: file.audioLanguages)
-            if let local { duration = file.duration }
+            if local != nil { duration = file.duration }
             let (player, item) = if let local {
                 try await open(AVURLAsset(url: local.url), resume: local.resume, start: start)
             } else {

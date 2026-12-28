@@ -28,15 +28,15 @@ use crate::playback::{PlayableFile, TS_OFFSET, run_ffmpeg};
 use crate::probe::{Stream, StreamKind};
 
 const SUBTITLE_TRACK: u64 = 0x11;
-const CODEC_ID: u32 = 0x86;
+pub(crate) const CODEC_ID: u32 = 0x86;
 const LANGUAGE: u32 = 0x22_B59C;
 const LANGUAGE_BCP47: u32 = 0x22_B59D;
 const NAME: u32 = 0x536E;
 const FLAG_FORCED: u32 = 0x55AA;
 const FLAG_HEARING_IMPAIRED: u32 = 0x55AB;
 const CONTENT_ENCODINGS: u32 = 0x6D80;
-const SIMPLE_BLOCK: u32 = 0xA3;
-const BLOCK_GROUP: u32 = 0xA0;
+pub(crate) const SIMPLE_BLOCK: u32 = 0xA3;
+pub(crate) const BLOCK_GROUP: u32 = 0xA0;
 const BLOCK: u32 = 0xA1;
 const BLOCK_DURATION: u32 = 0x9B;
 

@@ -11,14 +11,21 @@
 //! It also sees the pictures before the first one this way. Entering at a picture it had to guess
 //! how deep they refer to each other, and in HEVC films one picture at the start of each segment
 //! stood at the time of its neighbour.
+//!
+//! How deep H.264 does, ffmpeg only knows once it has seen a picture, and it looks at 1 MB before
+//! it begins. Some segments start with more sound than that (a real film has 33 tracks of it), and
+//! half their pictures stood at wrong times. So the film's first picture comes ahead; it is dropped
+//! with all others from before the segment.
 
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom, Write};
 
 use symmedia_domain::playback::SeekPoint;
 
 use crate::keyframes::{
-    CLUSTER, CLUSTER_TIME, EBML, INFO, Reader, SEGMENT, TIMESTAMP_SCALE, TRACKS, invalid,
+    CLUSTER, CLUSTER_TIME, EBML, INFO, Reader, SEGMENT, TIMESTAMP_SCALE, TRACK_ENTRY, TRACK_NUMBER,
+    TRACKS, invalid,
 };
+use crate::subtitles::{BLOCK_GROUP, CODEC_ID, SIMPLE_BLOCK};
 
 /// Seconds of film before a segment that are read for its sound: a decoder needs up to 0.11 s to
 /// find its footing (TrueHD), the encoder warms up on two packets (0.17 s of FLAC), and the sound
@@ -28,8 +35,10 @@ const EARLY: f64 = 0.6;
 const CLUSTER_SIZE: std::ops::RangeInclusive<u64> = 1_750_000..=6_000_000;
 /// More than this is not searched for clusters, the film is read from the segment before.
 const MOST: u64 = 32 << 20;
-/// Largest head that is taken; real ones have a few KB.
+/// Largest head that is taken; real ones have a few KB. The same goes for the first picture.
 const MAX_HEAD: u64 = 4 << 20;
+/// The first picture is looked for in as many clusters.
+const FIRST_CLUSTERS: usize = 4;
 const BLOCK: usize = 1 << 20;
 
 /// The beginning of a Matroska film as a demuxer needs it: without index, attachments and tags.
@@ -41,6 +50,8 @@ pub(crate) struct Head {
     cluster: u64,
     /// Nanoseconds in one unit of its times.
     scale: u64,
+    /// The first picture of an H.264 film in a cluster of its own, empty for others.
+    picture: Vec<u8>,
 }
 
 impl Head {
@@ -54,7 +65,7 @@ impl Head {
         r.seek(0)?;
         let (segment, end) = r.segment()?;
         let (mut parts, mut scale) = (vec![(0, ebml)], 1_000_000);
-        let (mut next, mut first) = (segment, None);
+        let (mut next, mut first, mut video) = (segment, None, None);
         r.children(end, |r, id, size, start| {
             let element = next;
             next = start.saturating_add(size);
@@ -72,7 +83,15 @@ impl Head {
                         Ok(true)
                     })?;
                 }
-                TRACKS => parts.push((element, next)),
+                TRACKS => {
+                    parts.push((element, next));
+                    r.children(next, |r, id, size, start| {
+                        if id == TRACK_ENTRY && video.is_none() {
+                            video = h264(r, start.saturating_add(size))?;
+                        }
+                        Ok(true)
+                    })?;
+                }
                 _ => {}
             }
             Ok(true)
@@ -91,12 +110,17 @@ impl Head {
                 bytes.extend([0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
             }
         }
+        let picture = match video {
+            Some(video) => first_picture(&mut r, (clusters, end), video)?,
+            None => Vec::new(),
+        };
         let (least, most) = CLUSTER_SIZE.into_inner();
         Ok(Self {
             bytes,
             clusters,
             cluster: size.saturating_add(size / 8).clamp(least, most),
             scale,
+            picture,
         })
     }
 
@@ -133,6 +157,77 @@ impl Head {
         }
         Ok((before.pos, Vec::new()))
     }
+}
+
+/// Number of the track described up to `end` when it is H.264.
+fn h264<R: Read + Seek>(r: &mut Reader<R>, end: u64) -> io::Result<Option<u64>> {
+    let (mut number, mut codec) = (None, Vec::new());
+    r.children(end, |r, id, size, _| {
+        match id {
+            TRACK_NUMBER => number = Some(r.uint(size)?),
+            CODEC_ID => {
+                r.inner
+                    .by_ref()
+                    .take(size.min(64))
+                    .read_to_end(&mut codec)?;
+            }
+            _ => {}
+        }
+        Ok(true)
+    })?;
+    Ok(number.filter(|_| codec.starts_with(b"V_MPEG4/ISO/AVC")))
+}
+
+/// The first picture of the track `video` in a cluster of its own; empty when the first clusters
+/// have none.
+fn first_picture<R: Read + Seek>(
+    r: &mut Reader<R>,
+    (from, end): (u64, u64),
+    video: u64,
+) -> io::Result<Vec<u8>> {
+    let (mut picture, mut clusters) = (Vec::new(), 0);
+    r.seek(from)?;
+    r.children(end, |r, id, size, start| {
+        if id != CLUSTER {
+            return Ok(true);
+        }
+        clusters += 1;
+        let mut time = 0;
+        r.children(start.saturating_add(size), |r, id, size, start| {
+            let track = match id {
+                CLUSTER_TIME => {
+                    time = r.uint(size)?;
+                    None
+                }
+                SIMPLE_BLOCK => r.vint(false)?,
+                // The block comes first in its group.
+                BLOCK_GROUP => {
+                    r.header()?;
+                    r.vint(false)?
+                }
+                _ => None,
+            };
+            if track != Some(video) || size > MAX_HEAD {
+                return Ok(true);
+            }
+            let mut block = Vec::new();
+            r.seek(start)?;
+            r.inner.by_ref().take(size).read_to_end(&mut block)?;
+            let time = element(CLUSTER_TIME, &time.to_be_bytes());
+            picture = element(CLUSTER, &[time, element(id, &block)].concat());
+            Ok(false)
+        })?;
+        Ok(picture.is_empty() && clusters < FIRST_CLUSTERS)
+    })?;
+    Ok(picture)
+}
+
+/// An EBML element with its size in eight bytes.
+fn element(id: u32, body: &[u8]) -> Vec<u8> {
+    let id = id.to_be_bytes();
+    let id = &id[id.iter().take_while(|b| **b == 0).count()..];
+    let size = (body.len() as u64 | 1 << 56).to_be_bytes();
+    [id, &size, body].concat()
 }
 
 struct Cluster {
@@ -190,6 +285,7 @@ pub(crate) fn feed(
     out.write_all(&head.bytes)?;
     let (mut from, mut bytes) = (head.clusters, Vec::new());
     if let Some((before, at)) = places {
+        out.write_all(&head.picture)?;
         (from, bytes) = head.start(&mut film, before, at)?;
     }
     out.write_all(&bytes)?;
@@ -229,10 +325,30 @@ mod tests {
         let fed = |places| {
             let mut out = Vec::new();
             feed(File::open(FILM).unwrap(), &head, places, &mut out).unwrap();
-            assert!(out.starts_with(&head.bytes));
-            out.split_off(head.bytes.len())
+            let picture = if places.is_some() {
+                &head.picture[..]
+            } else {
+                &[]
+            };
+            let ahead = [&head.bytes, picture].concat();
+            assert!(out.starts_with(&ahead));
+            out.split_off(ahead.len())
         };
         assert_eq!(fed(None), film[head.clusters as usize..]);
+        // The first picture of the film, a whole one, in a cluster that begins with it.
+        assert_eq!(cluster(&head.picture), Some((head.picture.len(), 0)));
+        let block = &head.picture[4 + 8 + 1 + 8 + 8..];
+        assert_eq!((block[0], &block[9..13]), (0xA3, &[0x81, 0, 0, 0x80][..]));
+        let at = film.windows(block.len() - 9).position(|w| *w == block[9..]);
+        assert!(at.is_some_and(|at| at as u64 > head.clusters));
+        // Other films need none.
+        let hevc = FILM.replace("keyframes_2s", "hevc_open_gop");
+        assert!(
+            Head::read(File::open(hevc).unwrap())
+                .unwrap()
+                .picture
+                .is_empty()
+        );
         let (before, at) = (points[1], points[2]);
         let out = fed(Some((before, at)));
         let from = film.len() - out.len();
@@ -275,6 +391,7 @@ mod tests {
             clusters: 0,
             cluster: 100,
             scale: 1_000_000,
+            picture: Vec::new(),
         };
         let place = |i: usize| SeekPoint {
             time: 10.0 + i as f64 * 0.2,
