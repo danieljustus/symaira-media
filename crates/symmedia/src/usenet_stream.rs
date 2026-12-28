@@ -1023,14 +1023,16 @@ pub fn sweep(state: &AppState) {
             rows.collect()
         };
         let forbidden = ids(&format!(
-            "DELETE FROM media_file WHERE stream_download_id IN (
-                 SELECT id FROM download WHERE state IN ('queued', 'downloading') AND NOT {})
-             RETURNING stream_download_id",
+            "SELECT id FROM download WHERE state IN ('queued', 'downloading') AND NOT {}",
             allowed()
         ))?;
         s.conn().execute(
-            "DELETE FROM media_file WHERE stream_download_id IN (
-                 SELECT id FROM download WHERE state NOT IN ('queued', 'downloading', 'completed'))",
+            &format!(
+                "DELETE FROM media_file WHERE stream_download_id IN (
+                     SELECT id FROM download WHERE state <> 'completed'
+                         AND NOT (state IN ('queued', 'downloading') AND {}))",
+                allowed()
+            ),
             [],
         )?;
         let streaming =
@@ -1922,26 +1924,36 @@ mod tests {
         }
     }
 
-    /// D136: forbidden while somebody opens the film for the first time, it stays closed.
+    /// D136: a film forbidden while somebody opens it stays closed, and one that was just opened
+    /// closes, before the library knows it.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_film_forbidden_while_it_opens_stays_closed() {
         let film = std::fs::read(SAMPLE).unwrap();
         let files = vec![("Film.2020.German.1080p.mkv".to_owned(), film)];
-        let env = env(&files, Duration::from_millis(400)).await;
-        let (state, download) = (env.state.clone(), env.download);
+        let forbid = |state: &AppState| {
+            state
+                .with_store(|s| s.conn().execute("UPDATE indexer SET streaming = 0", []))
+                .unwrap()
+                .unwrap();
+            sweep(state);
+            assert!(state.streams().lock_sources().is_empty());
+        };
+        let slow = env(&files, Duration::from_millis(400)).await;
         // It waits for the first article.
         let opening = std::thread::spawn({
-            let state = state.clone();
+            let (state, download) = (slow.state.clone(), slow.download);
             move || state.streams().source(&state, download).is_ok()
         });
         tokio::time::sleep(Duration::from_millis(150)).await;
-        state
-            .with_store(|s| s.conn().execute("UPDATE indexer SET streaming = 0", []))
-            .unwrap()
-            .unwrap();
-        sweep(&state);
+        forbid(&slow.state);
         assert!(!opening.join().unwrap());
-        assert!(state.streams().lock_sources().is_empty());
+        assert!(slow.state.streams().lock_sources().is_empty());
+
+        let env = env(&files, Duration::from_millis(30)).await;
+        let film = env.state.streams().source(&env.state, env.download);
+        let film = film.unwrap();
+        forbid(&env.state);
+        assert!(film.read_at(&env.state, 0, false, &mut [0; 16]).is_err());
     }
 
     /// Six versions at most; then the wish says why the last one did not play.
