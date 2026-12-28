@@ -652,13 +652,15 @@ impl Hub {
     }
 
     /// Forgets the sources of downloads that no longer stream (their handles close), and ends
-    /// the `forbidden` ones for those who read them.
+    /// the `forbidden` ones for those who read them. One that somebody still reads stays known:
+    /// it may be forbidden later.
     fn retain(&self, streaming: &HashSet<i64>, forbidden: &HashSet<i64>) {
         self.lock_sources().retain(|id, source| {
             if forbidden.contains(id) {
                 source.closed.store(true, Ordering::Relaxed);
+                return false;
             }
-            streaming.contains(id)
+            streaming.contains(id) || Arc::strong_count(source) > 1
         });
     }
 
@@ -1949,11 +1951,34 @@ mod tests {
         assert!(!opening.join().unwrap());
         assert!(slow.state.streams().lock_sources().is_empty());
 
+        // A sweep of the download poll may come between.
+        for swept in [false, true] {
+            let env = env(&files, Duration::from_millis(30)).await;
+            let film = env.state.streams().source(&env.state, env.download);
+            let film = film.unwrap();
+            if swept {
+                sweep(&env.state);
+            }
+            forbid(&env.state);
+            let read = film.read_at(&env.state, 0, false, &mut [0; 16]);
+            assert!(read.is_err(), "{swept}");
+        }
+    }
+
+    /// Nobody reads a film any more that is not in the library: its volumes close.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_source_nobody_reads_goes() {
+        let film = std::fs::read(SAMPLE).unwrap();
+        let files = vec![("Film.2020.German.1080p.mkv".to_owned(), film)];
         let env = env(&files, Duration::from_millis(30)).await;
+        let known = || env.state.streams().lock_sources().len();
         let film = env.state.streams().source(&env.state, env.download);
-        let film = film.unwrap();
-        forbid(&env.state);
-        assert!(film.read_at(&env.state, 0, false, &mut [0; 16]).is_err());
+        sweep(&env.state);
+        assert!(film.is_ok());
+        assert_eq!(known(), 1);
+        drop(film);
+        sweep(&env.state);
+        assert_eq!(known(), 0);
     }
 
     /// Six versions at most; then the wish says why the last one did not play.
