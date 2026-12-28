@@ -3047,20 +3047,21 @@ mod flow {
         };
         let hashes =
             |track: &Track| -> Vec<String> { track.iter().map(|(_, hash)| hash.clone()).collect() };
-        // Filter for the sound, pictures, packets of sound and seconds without any.
+        // Filter for the sound, pictures, packets of sound and seconds without any. The filters
+        // cut inside a packet of 32 ms: at a border, versions of ffmpeg round differently.
         let films = [
             ("hevc_open_gop.mkv", "hevc", "null", (336, 438), 0),
             (
                 "hevc_open_gop.mkv",
                 "hevc",
-                "noise=drop=gte(pts*tb\\,8)",
+                "noise=drop=gte(pts*tb\\,8.01)",
                 (336, 251),
                 6,
             ),
             (
                 "hevc_open_gop.mkv",
                 "hevc",
-                "noise=drop=lt(pts*tb\\,12)",
+                "noise=drop=lt(pts*tb\\,12.01)",
                 (336, 62),
                 12,
             ),
