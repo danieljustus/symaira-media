@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use symmedia_domain::permissions::{Libraries, RequestKind};
 
 use crate::auth;
-use crate::indexers::Protocol;
+use crate::indexers::{Protocol, gate, share_used};
 use crate::probe::{Stream, StreamKind};
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
@@ -125,11 +125,16 @@ fn one_step(s: &Store, free: fn(&Path) -> Option<u64>) -> Result<Value, StoreErr
     }
     let now = auth::now();
     let torrent_on = s.torrent_enabled()?;
-    if !s.indexers()?.iter().any(|ix| {
-        (torrent_on || ix.protocol != Protocol::Torznab)
-            && crate::indexers::gate(ix, now, false).is_ok()
-    }) {
+    let mut indexers = s.indexers()?;
+    indexers.retain(|ix| ix.enabled && (torrent_on || ix.protocol != Protocol::Torznab));
+    if indexers.is_empty() {
         return Ok(skipped("no indexer can be asked"));
+    }
+    // A film has its turn once a month, so all of them have to be there to answer. Like RSS this
+    // leaves half of a daily limit to the searches people wait for.
+    let open = |ix| gate(ix, now, false).is_ok() && !share_used(ix);
+    if !indexers.iter().all(open) {
+        return Ok(skipped("an indexer is paused or had its share today"));
     }
     let downloads: Vec<String> = s
         .download_clients()?
@@ -709,11 +714,28 @@ mod tests {
             "not enough free space above the reserve"
         );
         env.sql("DELETE FROM server_setting WHERE key = 'disk_reserve_gb'");
+        let second = json!({"name": "Zwei", "protocol": "newznab", "url": "http://zwei.test"});
+        let second = serde_json::from_value(second).unwrap();
+        env.state
+            .with_store(|s| s.save_indexer(None, &second).unwrap().unwrap())
+            .unwrap();
         for (break_it, mend, why) in [
             (
                 "UPDATE indexer SET enabled = 0",
                 "UPDATE indexer SET enabled = 1",
                 "no indexer can be asked",
+            ),
+            (
+                "UPDATE indexer SET paused_until = 99999999999 WHERE name = 'Zwei'",
+                "UPDATE indexer SET paused_until = NULL",
+                "an indexer is paused or had its share today",
+            ),
+            (
+                "UPDATE indexer SET daily_limit = 2;
+                 INSERT INTO indexer_usage (indexer_id, day, queries, grabs)
+                 SELECT id, unixepoch() / 86400, 1, 0 FROM indexer",
+                "UPDATE indexer SET daily_limit = 3",
+                "an indexer is paused or had its share today",
             ),
             (
                 "UPDATE download_client SET enabled = 0",

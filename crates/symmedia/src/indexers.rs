@@ -418,6 +418,14 @@ pub fn gate(ix: &Indexer, now: i64, grab: bool) -> Result<(), Closed> {
     Ok(())
 }
 
+/// Whether what can wait has had its half of a daily query limit; the other one is for searches
+/// people wait for. RSS every 15 minutes would spend a 45-query day by noon, and a wish added
+/// later would never reach this indexer.
+pub fn share_used(ix: &Indexer) -> bool {
+    let used = ix.queries_today.saturating_mul(2);
+    ix.daily_limit.is_some_and(|limit| used >= limit)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum CallError {
     /// Not asked: gate closed.
@@ -1424,11 +1432,7 @@ pub fn rss_sync(state: &AppState) -> Result<Value, String> {
         .iter()
         .filter(|i| i.enabled && (torrent_on || i.protocol == Protocol::Newznab))
     {
-        // RSS keeps half of a daily query limit for searches: every 15 minutes it would spend a
-        // 45-query day by noon, and a wish added later would never reach this indexer.
-        if let Some(limit) = ix.daily_limit
-            && ix.queries_today.saturating_mul(2) >= limit
-        {
+        if let Some(limit) = ix.daily_limit.filter(|_| share_used(ix)) {
             runs.push(json!({
                 "indexer": ix.name, "outcome": "skipped",
                 "reason": format!("rss_share_used ({}/{limit})", ix.queries_today),
