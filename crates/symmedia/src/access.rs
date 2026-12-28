@@ -262,6 +262,11 @@ pub const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/api/v1/quality-profiles", ACQUISITION),
     ("POST", "/api/v1/quality-profiles", ACQUISITION),
     ("PUT", "/api/v1/quality-profiles/{key}", ACQUISITION),
+    (
+        "PUT",
+        "/api/v1/libraries/{key}/quality-profile",
+        ACQUISITION,
+    ),
     ("POST", "/api/v1/decisions/preview", ACQUISITION),
     ("GET", "/api/v1/decisions", ACQUISITION),
     ("GET", "/api/v1/blocklist", ACQUISITION),

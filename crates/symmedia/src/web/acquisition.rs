@@ -16,6 +16,7 @@ use super::pages::{api_form, field};
 use super::{Ctx, Head, Nav, PageError, icon, shell};
 use crate::downloads::{Client, Download};
 use crate::indexers::Indexer;
+use crate::library::LibraryKind;
 use crate::rules::{BlockEntry, DeviceProfile, NamedQualityProfile, StoredDecision};
 
 pub struct AcqTexts {
@@ -39,6 +40,8 @@ pub struct AcqTexts {
     pub points: &'static str,
     pub verify: &'static str,
     pub quality_heading: &'static str,
+    pub quality_per_library: &'static str,
+    pub add_quality: &'static str,
     pub presets: &'static str,
     pub preset_cinema: &'static str,
     pub preset_standard: &'static str,
@@ -212,6 +215,8 @@ pub const DE: AcqTexts = AcqTexts {
     points: "Punkte",
     verify: "Beim Import geprüft",
     quality_heading: "Qualitätsprofile",
+    quality_per_library: "Welches Profil gilt wo",
+    add_quality: "Qualitätsprofil anlegen",
     presets: "Vorlagen",
     preset_cinema: "Kino (4K, HDR)",
     preset_standard: "Standard (1080p)",
@@ -467,6 +472,8 @@ pub const EN: AcqTexts = AcqTexts {
     points: "points",
     verify: "Checked on import",
     quality_heading: "Quality profiles",
+    quality_per_library: "Which profile applies where",
+    add_quality: "Add quality profile",
     presets: "Presets",
     preset_cinema: "Cinema (4K, HDR)",
     preset_standard: "Standard (1080p)",
@@ -944,13 +951,19 @@ fn quality_presets(a: &AcqTexts) -> [(&'static str, Value); 3] {
     ]
 }
 
+/// The form of a profile; without a number it adds one.
 fn quality_form(ctx: &Ctx, p: &NamedQualityProfile) -> Html {
     let a = ctx.t.acq;
     let q = &p.profile;
+    let api = "/api/v1/quality-profiles";
+    let (api, method, next) = match p.id {
+        0 => (api.to_owned(), "POST", "reload"),
+        id => (format!("{api}/{id}"), "PUT", "saved"),
+    };
     api_form(
-        &format!("/api/v1/quality-profiles/{}", p.id),
-        "PUT",
-        "saved",
+        &api,
+        method,
+        next,
         html! {
             (field(ctx.t.name, None, html! { input type="text" name="name" value=(p.name) maxlength="80" required; }))
             div.row role="group" aria-label=(a.presets) {
@@ -989,6 +1002,55 @@ fn quality_form(ctx: &Ctx, p: &NamedQualityProfile) -> Html {
             button.btn.primary type="submit" { (icon("confirm")) (a.save) }
         },
     )
+}
+
+/// The profiles, and once there are several which library uses which: films and episodes differ
+/// in what a good size is.
+fn quality_section(ctx: &Ctx, profiles: &[NamedQualityProfile]) -> Result<Html, PageError> {
+    let a = ctx.t.acq;
+    let scope = ctx.caller()?.effective.libraries.clone();
+    let libraries = ctx.store(|s| {
+        let mut used = Vec::new();
+        for library in s.list_libraries(&scope)? {
+            if matches!(library.kind, LibraryKind::Movie | LibraryKind::Series) {
+                let profile = s.library_quality(library.id)?;
+                used.push((library, profile));
+            }
+        }
+        Ok(used)
+    })?;
+    let new = NamedQualityProfile {
+        id: 0,
+        name: String::new(),
+        profile: QualityProfile::default(),
+    };
+    Ok(html! {
+        @for p in profiles { (quality_form(ctx, p)) }
+        @if profiles.len() > 1 && !libraries.is_empty() {
+            h3.section-label { (a.quality_per_library) }
+            @for (library, used) in &libraries {
+                (api_form(
+                    &format!("/api/v1/libraries/{}/quality-profile", library.id),
+                    "PUT",
+                    "saved",
+                    html! {
+                        (field(&library.name, None, html! {
+                            select name="quality_profile_id" data-type="int" {
+                                @for p in profiles {
+                                    option value=(p.id) selected[*used == Some(p.id)] { (p.name) }
+                                }
+                            }
+                        }))
+                        button.btn.secondary type="submit" { (a.save) }
+                    },
+                ))
+            }
+        }
+        details {
+            summary { (a.add_quality) }
+            (quality_form(ctx, &new))
+        }
+    })
 }
 
 pub(crate) fn device_section(ctx: &Ctx, devices: &[DeviceProfile]) -> Html {
@@ -1779,7 +1841,7 @@ pub(crate) async fn page(ctx: Ctx, Query(q): Query<CheckQuery>) -> Result<Respon
                 }))
                 button.btn.primary type="submit" { (a.save) }
             }))
-            @for p in &profiles { (quality_form(&ctx, p)) }
+            (quality_section(&ctx, &profiles)?)
         }
         (device_section(&ctx, &devices))
         (blocklist_section(&ctx, &blocklist))
@@ -1905,6 +1967,53 @@ mod tests {
         assert_eq!(jobs(), 1);
         let (_, html) = page(&app, "/manage/acquisition", Some(&owner)).await;
         assert!(html.contains("name=\"replace_existing\" checked"), "{html}");
+    }
+
+    /// With a second profile each film and series library picks one, and the rules follow it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_library_picks_its_quality_profile() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let media = tempfile::tempdir().unwrap();
+        let mut ids = Vec::new();
+        for kind in ["movie", "series", "book"] {
+            let folder = media.path().join(kind);
+            std::fs::create_dir(&folder).unwrap();
+            let body = json!({"name": kind, "kind": kind, "path": folder});
+            let made = request("POST", "/api/v1/libraries", Some(&owner), body);
+            ids.push(send(&app, made).await.1["id"].as_i64().unwrap());
+        }
+        let picker = "/quality-profile\"";
+        let (_, html) = page(&app, "/manage/acquisition", Some(&owner)).await;
+        assert!(!html.contains(picker), "one profile, nothing to pick");
+
+        let cinema = json!({
+            "name": "Kino", "min_height": 720, "preferred_height": 2160, "max_height": 2160,
+            "upgrade_until_height": 2160, "forbidden_sources": [], "allow_poor_dubs": false,
+            "prefer_hevc": false, "max_size_mb": 40960,
+        });
+        let add = request("POST", "/api/v1/quality-profiles", Some(&owner), cinema);
+        let (status, answer) = send(&app, add).await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+        let cinema = &answer["quality_profile"]["id"];
+        let pick = async |library: i64, profile: &Value| {
+            let uri = format!("/api/v1/libraries/{library}/quality-profile");
+            let body = json!({ "quality_profile_id": profile });
+            send(&app, request("PUT", &uri, Some(&owner), body)).await.0
+        };
+        assert_eq!(pick(ids[0], cinema).await, StatusCode::NO_CONTENT);
+        assert_eq!(pick(ids[0], &json!(99)).await, StatusCode::NOT_FOUND);
+        assert_eq!(pick(ids[2], cinema).await, StatusCode::NOT_FOUND, "books");
+        let limit = |kind| {
+            let rules = state.with_store(|s| s.rules_for(kind, None)).unwrap();
+            rules.unwrap().unwrap().1.profile.max_size_mb
+        };
+        assert_eq!((limit("movie"), limit("series")), (Some(40960), None));
+        let (_, html) = page(&app, "/manage/acquisition", Some(&owner)).await;
+        assert_eq!(html.matches(picker).count(), 2, "{html}");
+        let chosen = format!("value=\"{cinema}\" selected>Kino");
+        assert_eq!(html.matches(&chosen).count(), 1, "{html}");
     }
 
     /// The blocklist names the rule in words and keeps hundreds of old entries folded away, so

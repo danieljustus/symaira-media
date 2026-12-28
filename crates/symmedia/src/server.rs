@@ -565,6 +565,10 @@ fn api_routes() -> Router<AppState> {
             "/api/v1/quality-profiles/{key}",
             put(crate::rules::update_quality_profile),
         )
+        .route(
+            "/api/v1/libraries/{key}/quality-profile",
+            put(crate::rules::set_library_quality),
+        )
         .route("/api/v1/decisions/preview", post(crate::rules::preview))
         .route("/api/v1/decisions", get(crate::rules::list_decisions))
         .route(

@@ -23,7 +23,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   When a version does not play, "Watch Now" takes the next one by itself, up to six
   (`attempt` in `GET /api/v1/watch-now/{id}`).
 - Quality profiles come with three presets, Economy, Standard and Cinema (4K up to 40 GB a film), and
-  limit the size per film or episode. On request the server replaces films below the profile's target
+  limit the size per film or episode. More profiles can be added, and each film and series library
+  picks one (`PUT /api/v1/libraries/{id}/quality-profile`). On request the server replaces films below the profile's target
   with better versions, one at a time and only with enough space; the old file goes to the trash
   (D133). It is off until somebody switches it on. Migration `0062_quality_upgrades`.
 - Pictures over the timeline (D126): scrubbing through a film or an episode shows the scene at the
