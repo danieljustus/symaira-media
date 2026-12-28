@@ -1704,6 +1704,19 @@ pub fn enqueue_search(state: &AppState, wanted_id: i64) {
     crate::jobs::wake(state);
 }
 
+/// The same for a wish that takes more than before: a search on its way asked too few (D136).
+pub fn search_again(state: &AppState, wanted_id: i64) {
+    let _ = state.with_store(|s| {
+        s.enqueue_job_again(
+            "search",
+            &search_key(wanted_id),
+            &json!({ "wanted_id": wanted_id }),
+            auth::now(),
+        )
+    });
+    crate::jobs::wake(state);
+}
+
 /// Keeps exactly one RSS job pending while enabled indexers exist; an earlier wish moves it up.
 pub fn enqueue_rss(state: &AppState, delay: i64) {
     let run_at = auth::now() + delay;
@@ -2636,6 +2649,39 @@ mod tests {
             let names: Vec<&str> = report.indexers.iter().map(|r| r.name.as_str()).collect();
             assert_eq!(names, asked, "{marks}");
         }
+    }
+
+    /// D136: a film kept while the server looks for something to watch now is looked for once
+    /// more, then also where streaming is forbidden.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn keeping_a_film_while_it_is_searched_asks_everybody() {
+        use crate::server::testing::{owner_token, request, send};
+        let (_dir, state) = setup(Arc::new(FakeIndexer::new(100, false)));
+        crate::jobs::hold(&state);
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        let marked = state.with_store(|s| s.conn().execute("UPDATE wanted SET watch_now = 1", []));
+        marked.unwrap().unwrap();
+        enqueue_search(&state, 1);
+        let search = || {
+            state
+                .with_store(|s| {
+                    loop {
+                        let job = s.claim_job(auth::now() + 10).unwrap()?;
+                        if job.key == search_key(1) {
+                            return Some(job);
+                        }
+                    }
+                })
+                .unwrap()
+        };
+        let running = search().unwrap();
+        let keep = request("POST", "/api/v1/watch-now/1/keep", Some(&owner), json!({}));
+        assert_eq!(send(&app, keep).await.0, StatusCode::OK);
+        assert!(search().is_none());
+        let done = state.with_store(|s| s.finish_job(&running, &json!({})));
+        assert!(done.unwrap().unwrap());
+        assert_eq!(search().unwrap().payload, running.payload);
     }
 
     /// Issue #100: a rejected release is grabbed only by a person, as an approved `grab`

@@ -73,6 +73,24 @@ impl Store {
         )?)
     }
 
+    /// The same for work that has become more than it was: a job that is running already does not
+    /// know, so it runs once more when it is done.
+    pub fn enqueue_job_again(
+        &self,
+        kind: &str,
+        key: &str,
+        payload: &Value,
+        run_after: i64,
+    ) -> Result<i64, StoreError> {
+        let id = self.enqueue_job(kind, key, payload, run_after)?;
+        self.conn().execute(
+            "UPDATE job SET payload = json_set(payload, '$.again', 1)
+             WHERE id = ?1 AND state = 'leased'",
+            [id],
+        )?;
+        Ok(id)
+    }
+
     /// Leases the next due job (pending and due, or leased with an expired lease).
     pub fn claim_job(&self, now: i64) -> Result<Option<Job>, StoreError> {
         Ok(self
@@ -101,15 +119,30 @@ impl Store {
             .optional()?)
     }
 
-    /// Marks the run done. Returns false if the lease was lost (a newer run owns the job).
+    /// Marks the run done, and queues it once more when somebody asked for that meanwhile
+    /// ([`Store::enqueue_job_again`]). Returns false if the lease was lost (a newer run owns the
+    /// job).
     pub fn finish_job(&self, job: &Job, result: &Value) -> Result<bool, StoreError> {
-        let changed = self.conn().execute(
-            "UPDATE job SET state = 'done', result = ?3, last_error = NULL, lease_until = NULL,
-                updated_at = ?4
-             WHERE id = ?1 AND generation = ?2 AND state = 'leased'",
-            params![job.id, job.generation, result.to_string(), auth::now()],
-        )?;
-        Ok(changed == 1)
+        let now = auth::now();
+        let again: Option<bool> = self
+            .conn()
+            .query_row(
+                "UPDATE job SET state = 'done', result = ?3, last_error = NULL, lease_until = NULL,
+                    updated_at = ?4
+                 WHERE id = ?1 AND generation = ?2 AND state = 'leased'
+                 RETURNING json_extract(payload, '$.again') IS NOT NULL",
+                params![job.id, job.generation, result.to_string(), now],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if again == Some(true) {
+            let mut payload = job.payload.clone();
+            if let Some(fields) = payload.as_object_mut() {
+                fields.remove("again");
+            }
+            self.enqueue_job(&job.kind, &job.key, &payload, now)?;
+        }
+        Ok(again.is_some())
     }
 
     /// Records a failed run: back to pending with a delay, or `dead` after the last attempt.
@@ -500,6 +533,34 @@ mod tests {
         assert!(s.finish_job(&job, &json!({"ok": true})).unwrap());
         let c = s.enqueue_job("scan", "scan:1", &json!({}), 0).unwrap();
         assert_ne!(a, c, "a finished job does not block a new one");
+    }
+
+    /// What a running job does not know yet takes one more run, not two, and none when it had
+    /// not begun.
+    #[test]
+    fn a_job_asked_for_again_while_it_runs_runs_once_more() {
+        let (_dir, s) = store();
+        let payload = json!({"wanted_id": 1});
+        let ask = || {
+            s.enqueue_job_again("search", "search:1", &payload, 0)
+                .unwrap()
+        };
+        let first = ask();
+        assert_eq!(ask(), first);
+        let far = auth::now() + 10;
+        for runs in [true, true, false] {
+            let Some(job) = s.claim_job(far).unwrap() else {
+                assert!(!runs);
+                continue;
+            };
+            assert!(runs);
+            assert_eq!(job.payload, payload);
+            if job.id == first {
+                assert_eq!((ask(), ask()), (first, first));
+            }
+            assert!(s.claim_job(far).unwrap().is_none());
+            assert!(s.finish_job(&job, &json!({})).unwrap());
+        }
     }
 
     /// Acceptance of phase 1: a restart in the middle of a job runs it again, once, and the

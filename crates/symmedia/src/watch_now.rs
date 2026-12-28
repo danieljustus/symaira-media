@@ -624,7 +624,7 @@ pub(crate) async fn keep(
     }
     // Nothing on its way (no version played): search for it like any wish.
     if !unmark(&state, id)? {
-        crate::indexers::enqueue_search(&state, id);
+        crate::indexers::search_again(&state, id);
     }
     let status = status_of(&state, id)?.ok_or_else(ApiError::not_found)?;
     Ok(api::ok(status).into_response())
