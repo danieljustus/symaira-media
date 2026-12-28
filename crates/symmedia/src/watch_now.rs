@@ -32,9 +32,10 @@ const KEEP_UNWATCHED: i64 = 24 * 3600;
 /// Versions one watch-now wish tries at most.
 pub const MAX_ATTEMPTS: i64 = 6;
 
-/// SQL over `release_decision`: its indexer does not forbid streaming (D136).
-const STREAMABLE: &str = "NOT EXISTS (SELECT 1 FROM indexer ix
-     WHERE ix.id = release_decision.indexer_id AND NOT ix.streaming)";
+/// SQL over `release_decision`: its indexer allows streaming (D136). Of an indexer that was
+/// deleted nobody can tell any more, so its releases only download.
+pub(crate) const STREAMABLE: &str = "EXISTS (SELECT 1 FROM indexer ix
+     WHERE ix.id = release_decision.indexer_id AND ix.streaming)";
 
 /// SQL over `release_decision`: a release this watch-now wish has not tried and may still try
 /// (`?1` the wish).
@@ -46,12 +47,11 @@ pub(crate) fn untried() -> String {
     )
 }
 
-/// Whether the release of a decision may play while it downloads. From an indexer that forbids
-/// it the release only downloads (D136).
+/// Whether the release of a decision may play while it downloads; otherwise it only downloads
+/// (D136).
 pub(crate) fn may_stream(state: &AppState, decision_id: Option<i64>) -> bool {
-    let sql = format!(
-        "SELECT NOT EXISTS (SELECT 1 FROM release_decision WHERE id = ?1 AND NOT ({STREAMABLE}))"
-    );
+    let sql =
+        format!("SELECT EXISTS (SELECT 1 FROM release_decision WHERE id = ?1 AND {STREAMABLE})");
     let read = |s: &mut Store| s.conn().query_row(&sql, [decision_id], |r| r.get(0));
     matches!(state.with_store(read), Ok(Ok(true)))
 }

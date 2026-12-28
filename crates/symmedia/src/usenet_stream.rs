@@ -116,6 +116,8 @@ pub struct Source {
     assumed: Option<Assumed>,
     /// Open volumes. They keep working after post-processing renames or removes the files.
     handles: Mutex<HashMap<usize, Arc<File>>>,
+    /// Its indexer forbids streaming by now (D136): whoever still reads gets nothing more.
+    closed: AtomicBool,
 }
 
 /// A set opened from the heads of a few volumes ([`rar_layout::expect`]): the others are
@@ -153,6 +155,7 @@ impl Source {
             container: Container::Matroska,
             assumed: None,
             handles: Mutex::default(),
+            closed: AtomicBool::new(false),
         }
     }
 
@@ -206,6 +209,9 @@ impl Source {
         alone: bool,
         buf: &mut [u8],
     ) -> io::Result<(usize, bool)> {
+        if self.closed.load(Ordering::Relaxed) {
+            return Err(io::Error::other("its indexer forbids streaming"));
+        }
         if offset >= self.packed || buf.is_empty() {
             return Ok((0, false));
         }
@@ -583,14 +589,27 @@ fn member_film(
     Ok(source)
 }
 
-/// The engine job of a download on the built-in Usenet engine.
+/// SQL over `download`: its release may play before the import (D136).
+fn allowed() -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM release_decision
+             WHERE release_decision.id = download.decision_id AND {})",
+        crate::watch_now::STREAMABLE
+    )
+}
+
+/// The engine job of a download on the built-in Usenet engine that may play before the import.
 fn job_of(state: &AppState, download_id: i64) -> Option<i64> {
     state
         .with_store(|s| {
             s.conn()
                 .query_row(
-                    "SELECT d.client_ref FROM download d JOIN download_client c ON c.id = d.client_id
-                     WHERE d.id = ?1 AND c.kind = 'usenet'",
+                    &format!(
+                        "SELECT client_ref FROM download
+                         JOIN download_client c ON c.id = download.client_id
+                         WHERE download.id = ?1 AND c.kind = 'usenet' AND {}",
+                        allowed()
+                    ),
                     [download_id],
                     |r| r.get::<_, String>(0),
                 )
@@ -625,9 +644,15 @@ impl Hub {
         lock(&self.sources)
     }
 
-    /// Forgets the sources of downloads that no longer stream (their handles close).
-    fn retain(&self, streaming: &HashSet<i64>) {
-        self.lock_sources().retain(|id, _| streaming.contains(id));
+    /// Forgets the sources of downloads that no longer stream (their handles close), and ends
+    /// the `forbidden` ones for those who read them.
+    fn retain(&self, streaming: &HashSet<i64>, forbidden: &HashSet<i64>) {
+        self.lock_sources().retain(|id, source| {
+            if forbidden.contains(id) {
+                source.closed.store(true, Ordering::Relaxed);
+            }
+            streaming.contains(id)
+        });
     }
 
     /// URL ffmpeg and ffprobe read a download's film from; starts the service on first use.
@@ -786,8 +811,13 @@ pub fn consider(state: &AppState, d: &Download, kind: ClientKind) {
     if kind != ClientKind::Usenet
         || d.protocol != "usenet"
         || !matches!(d.state.as_str(), "queued" | "downloading")
-        || !crate::watch_now::may_stream(state, d.decision_id)
     {
+        return;
+    }
+    if !crate::watch_now::may_stream(state, d.decision_id) {
+        // Nobody reads it: a job that waits for its reader loads to the end instead.
+        let _ = usenet_engine::set_on_demand(state, &d.client_ref, false);
+        lock(&state.streams().considered).remove(&d.id);
         return;
     }
     let Some(wanted) = d.wanted_id else {
@@ -906,10 +936,15 @@ fn prepare(state: &AppState, download_id: i64, wanted_id: i64) -> Result<Option<
     let file = state
         .with_store(|s| -> Result<Option<i64>, StoreError> {
             let tx = s.conn().unchecked_transaction()?;
-            // The download may have ended meanwhile; a file at the target already plays.
+            // The download may have ended meanwhile, or may no longer stream; a file at the
+            // target already plays.
             let running: bool = s.conn().query_row(
-                "SELECT EXISTS (SELECT 1 FROM download WHERE id = ?1 AND state IN ('queued', 'downloading'))
-                 AND NOT EXISTS (SELECT 1 FROM media_file WHERE library_id = ?2 AND rel_path = ?3)",
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM download
+                         WHERE id = ?1 AND state IN ('queued', 'downloading') AND {})
+                     AND NOT EXISTS (SELECT 1 FROM media_file WHERE library_id = ?2 AND rel_path = ?3)",
+                    allowed()
+                ),
                 params![download_id, library_id, rel],
                 |r| r.get(0),
             )?;
@@ -969,26 +1004,34 @@ pub fn seek_points(state: &AppState, source: &Arc<Source>) -> io::Result<Vec<See
     Ok(points)
 }
 
-/// After each download poll: provisional rows of downloads that ended without taking them over
-/// go (the import moved the film elsewhere, or the download failed or was cancelled), and
-/// sources of downloads that no longer stream close their volumes.
+/// After each download poll and each change of an indexer: provisional rows go whose download
+/// ended without taking them over (the import moved the film elsewhere, or the download failed
+/// or was cancelled) or may no longer stream (D136), and sources of downloads that no longer
+/// stream close their volumes.
 pub fn sweep(state: &AppState) {
-    let streaming = state.with_store(|s| -> Result<HashSet<i64>, StoreError> {
+    let swept = state.with_store(|s| -> Result<_, StoreError> {
+        let ids = |sql: &str| -> rusqlite::Result<HashSet<i64>> {
+            let mut st = s.conn().prepare(sql)?;
+            let rows = st.query_map([], |r| r.get(0))?;
+            rows.collect()
+        };
+        let forbidden = ids(&format!(
+            "DELETE FROM media_file WHERE stream_download_id IN (
+                 SELECT id FROM download WHERE state IN ('queued', 'downloading') AND NOT {})
+             RETURNING stream_download_id",
+            allowed()
+        ))?;
         s.conn().execute(
             "DELETE FROM media_file WHERE stream_download_id IN (
                  SELECT id FROM download WHERE state NOT IN ('queued', 'downloading', 'completed'))",
             [],
         )?;
-        let mut st = s
-            .conn()
-            .prepare("SELECT stream_download_id FROM media_file WHERE stream_download_id IS NOT NULL")?;
-        let ids = st
-            .query_map([], |r| r.get(0))?
-            .collect::<Result<HashSet<i64>, _>>()?;
-        Ok(ids)
+        let streaming =
+            ids("SELECT stream_download_id FROM media_file WHERE stream_download_id IS NOT NULL")?;
+        Ok((streaming, forbidden))
     });
-    if let Ok(Ok(streaming)) = streaming {
-        state.streams().retain(&streaming);
+    if let Ok(Ok((streaming, forbidden))) = swept {
+        state.streams().retain(&streaming, &forbidden);
     }
 }
 
@@ -1047,6 +1090,12 @@ mod tests {
         INSERT INTO wanted (id, kind, name, year, wikidata_id, state, title_id, created_at, updated_at)
             VALUES (1, 'movie', 'Film', 2020, 'Q1', 'downloading', 1, 0, 0);";
 
+    /// An indexer that allows streaming and a release of it for the wish (both id 1).
+    const RELEASE: &str = "INSERT INTO indexer (id, name, protocol, url, created_at)
+            VALUES (1, 'Test', 'newznab', 'http://127.0.0.1:9', 0);
+        INSERT INTO release_decision (id, wanted_id, run_id, indexer, indexer_id, name, protocol, outcome, score, created_at)
+            VALUES (1, 1, 'r', 'Test', 1, 'Release', 'newznab', 'chosen', 1, 0);";
+
     /// A library of `kind`, the title and wish of `setup` (both id 1), and the engine
     /// downloading the release `name` for the wish.
     async fn env_for(
@@ -1079,10 +1128,11 @@ mod tests {
         let job = crate::usenet_engine::add(state, &client, name, nzb).unwrap();
         env.download = state
             .with_store(|s| {
+                s.conn().execute_batch(RELEASE).unwrap();
                 s.conn()
                     .execute(
-                        "INSERT INTO download (wanted_id, client_id, client_ref, name, protocol, state, created_at, updated_at)
-                         VALUES (1, 1, ?1, ?2, 'usenet', 'downloading', 0, 0)",
+                        "INSERT INTO download (wanted_id, decision_id, client_id, client_ref, name, protocol, state, created_at, updated_at)
+                         VALUES (1, 1, 1, ?1, ?2, 'usenet', 'downloading', 0, 0)",
                         params![job, name],
                     )
                     .unwrap();
@@ -1780,8 +1830,36 @@ mod tests {
         assert_eq!(folders, ["Film.2020.German.1080p.WEB-V3"]);
     }
 
-    /// D136: what comes from an indexer that forbids streaming only downloads. "Watch Now" takes
-    /// the best release of another one, and an ordinary wish plays after the import.
+    /// D136: "Watch Now" passes over the best release when its indexer forbids streaming.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn watch_now_takes_what_may_stream() {
+        if !tools_present() {
+            eprintln!("SKIPPED: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        let film = std::fs::read(SAMPLE).unwrap();
+        let files = vec![("Film.2020.German.1080p.mkv".to_owned(), film)];
+        let best = "INSERT INTO indexer (id, name, protocol, url, streaming, created_at)
+                VALUES (2, 'Nur laden', 'newznab', 'http://zwei.test', 0, 0);
+            UPDATE release_decision SET indexer_id = 2 WHERE name LIKE '%-V0';";
+        let releases = vec![(files.clone(), true), (files, true)];
+        let env = watch_now_named(releases, "", best).await;
+        let now = watched(&env).await;
+        assert_eq!(
+            (&now["state"], &now["attempt"]),
+            (&json!("ready"), &json!(1)),
+            "{now}"
+        );
+        let name = |s: &mut crate::store::Store| {
+            s.conn()
+                .query_row("SELECT name FROM download", [], |r| r.get::<_, String>(0))
+        };
+        let taken = env.state.with_store(name).unwrap().unwrap();
+        assert!(taken.ends_with("-V1"), "{taken}");
+    }
+
+    /// D136: what comes from an indexer that forbids streaming only downloads. Forbidding it, or
+    /// deleting the indexer, ends what plays, also for a reader in the middle of the film.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_indexer_can_forbid_streaming() {
         if !tools_present() {
@@ -1790,46 +1868,51 @@ mod tests {
         }
         let film = std::fs::read(SAMPLE).unwrap();
         let files = vec![("Film.2020.German.1080p.mkv".to_owned(), film)];
-        let forbids = "INSERT INTO indexer (id, name, protocol, url, streaming, created_at)
-                 VALUES (2, 'Nur laden', 'newznab', 'http://zwei.test', 0, 0);";
-        let best =
-            format!("{forbids} UPDATE release_decision SET indexer_id = 2 WHERE name LIKE '%-V0';");
-        let releases = vec![(files.clone(), true), (files.clone(), true)];
-        let watching = watch_now_named(releases, "", &best).await;
-        let now = watched(&watching).await;
-        assert_eq!(
-            (&now["state"], &now["attempt"]),
-            (&json!("ready"), &json!(1)),
-            "{now}"
-        );
-        let taken: String = watching
-            .state
-            .with_store(|s| {
-                s.conn()
-                    .query_row("SELECT name FROM download", [], |r| r.get(0))
-            })
-            .unwrap()
-            .unwrap();
-        assert!(taken.ends_with("-V1"), "{taken}");
+        let off = json!({"name": "Test", "protocol": "newznab", "url": "http://127.0.0.1:9", "streaming": false});
+        for (method, body, answer) in [
+            ("PUT", off, StatusCode::OK),
+            ("DELETE", json!(null), StatusCode::NO_CONTENT),
+        ] {
+            let env = env(&files, Duration::from_millis(30)).await;
+            let (state, download) = (&env.state, env.download);
+            let sql = |sql: &str| {
+                let done = state.with_store(|s| s.conn().execute_batch(sql));
+                done.unwrap().unwrap();
+            };
+            let running = state.with_store(|s| s.download(download));
+            let running = running.unwrap().unwrap().unwrap();
+            let only_loads = || {
+                consider(state, &running, ClientKind::Usenet);
+                !lock(&state.streams().considered).contains(&download)
+                    && state.streams().source(state, download).is_err()
+            };
 
-        let env = env(&files, Duration::from_millis(30)).await;
-        let sql = |sql: &str| {
-            let done = env.state.with_store(|s| s.conn().execute_batch(sql));
-            done.unwrap().unwrap();
-        };
-        sql(&format!(
-            "{forbids}
-             INSERT INTO release_decision (id, wanted_id, run_id, indexer, indexer_id, name, protocol, outcome, score, created_at)
-                 VALUES (7, 1, 'r', 'Nur laden', 2, 'Film', 'newznab', 'chosen', 1, 0);
-             UPDATE download SET decision_id = 7;"
-        ));
-        let running = env.state.with_store(|s| s.download(env.download));
-        let running = running.unwrap().unwrap().unwrap();
-        consider(&env.state, &running, ClientKind::Usenet);
-        assert!(!lock(&env.state.streams().considered).contains(&env.download));
-        // The same download of an indexer that allows it plays.
-        sql("UPDATE indexer SET streaming = 1");
-        streamed(&env.state, env.download).await;
+            // Forbidden while the server was off: a job that waits for its reader loads instead.
+            sql("UPDATE indexer SET streaming = 0");
+            crate::usenet_engine::set_on_demand(state, &running.client_ref, true).unwrap();
+            assert!(only_loads());
+            assert!(!crate::usenet_engine::testing::on_demand(
+                state,
+                &running.client_ref
+            ));
+
+            sql("UPDATE indexer SET streaming = 1");
+            streamed(state, download).await;
+            let film = state.streams().source(state, download).unwrap();
+            let read = || film.read_at(state, 0, false, &mut [0; 16]);
+            assert_eq!(read().unwrap(), 16);
+            let change = request(method, "/api/v1/indexers/1", Some(&env.owner), body);
+            assert_eq!(send(&env.app, change).await.0, answer);
+            let left = state.with_store(|s| {
+                s.conn()
+                    .query_row("SELECT COUNT(*) FROM media_file", [], |r| {
+                        r.get::<_, i64>(0)
+                    })
+            });
+            assert_eq!(left.unwrap().unwrap(), 0, "{method}");
+            assert!(read().is_err(), "{method}");
+            assert!(only_loads(), "{method}");
+        }
     }
 
     /// Six versions at most; then the wish says why the last one did not play.
@@ -1895,7 +1978,8 @@ mod tests {
                 INSERT INTO wanted (id, kind, name, year, wikidata_id, state, title_id, watch_now, created_at, updated_at)
                     VALUES (1, 'movie', 'Film', 2020, 'Q1', 'downloading', 1, 1, unixepoch(), 0);
                 UPDATE usenet_server SET connections = 40;";
-            let env = library(articles, Duration::from_millis(30), "movie", setup, None).await;
+            let setup = format!("{setup}{RELEASE}");
+            let env = library(articles, Duration::from_millis(30), "movie", &setup, None).await;
             let name = format!("Film.2020.German.720p.WEB{suffix}");
             let state = env.state.clone();
             let (to_row, size, to_read, read) = tokio::task::spawn_blocking(move || {
@@ -1915,8 +1999,8 @@ mod tests {
                 state
                     .with_store(|s| {
                         s.conn().execute(
-                            "INSERT INTO download (id, wanted_id, client_id, client_ref, name, protocol, state, created_at, updated_at)
-                             VALUES (1, 1, 1, ?1, ?2, 'usenet', 'downloading', 0, 0)",
+                            "INSERT INTO download (id, wanted_id, decision_id, client_id, client_ref, name, protocol, state, created_at, updated_at)
+                             VALUES (1, 1, 1, 1, ?1, ?2, 'usenet', 'downloading', 0, 0)",
                             params![job, name],
                         )
                     })
@@ -2151,13 +2235,7 @@ mod tests {
                 .unwrap()
                 .client_ref;
             state
-                .with_store(|s| {
-                    s.conn().execute_batch(
-                        "UPDATE wanted SET watch_now = 1;
-                         INSERT INTO indexer (name, protocol, url, created_at)
-                             VALUES ('Test', 'newznab', 'http://127.0.0.1:9', 0);",
-                    )
-                })
+                .with_store(|s| s.conn().execute_batch("UPDATE wanted SET watch_now = 1"))
                 .unwrap()
                 .unwrap();
             crate::usenet_engine::set_on_demand(&state, &job, true).unwrap();

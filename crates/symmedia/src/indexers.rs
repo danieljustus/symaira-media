@@ -1831,6 +1831,8 @@ async fn save(
         .with_store(|s| s.save_indexer(id, &body))?
         .map_err(ApiError::internal)?
         .map_err(|()| ApiError::conflict("name_taken", "this name is already in use"))?;
+    // What it no longer lets play while it downloads stops now (D136).
+    crate::usenet_stream::sweep(&state);
     enqueue_rss(&state, 0);
     // A server set up without indexers has no re-search tick yet (#91): the first saved
     // indexer starts it, an existing tick only moves earlier.
@@ -1878,6 +1880,7 @@ pub(crate) async fn remove(
     state
         .with_store(|s| s.delete_indexer(id))?
         .map_err(ApiError::internal)?;
+    crate::usenet_stream::sweep(&state);
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -2561,6 +2561,13 @@ impl Store {
 
 #[cfg(test)]
 pub(crate) mod testing {
+    /// Whether a job fetches only what somebody watches.
+    pub fn on_demand(state: &crate::server::AppState, job_ref: &str) -> bool {
+        let engine = super::engine(state);
+        let inner = engine.lock();
+        inner.jobs[&job_ref.parse::<i64>().unwrap()].on_demand
+    }
+
     /// yEnc as posters write it (escapes for NUL, LF, CR and `=`), lines joined with `\n` as
     /// the test NNTP server expects.
     pub fn yenc_article(
