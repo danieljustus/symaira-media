@@ -274,6 +274,27 @@ impl Store {
         }
     }
 
+    /// The profile each library uses: its own, else the first one.
+    pub fn library_quality(&self, library: i64) -> Result<Option<i64>, StoreError> {
+        let sql = "SELECT id FROM quality_profile
+             ORDER BY id = (SELECT quality_profile_id FROM library WHERE id = ?1) DESC, id LIMIT 1";
+        Ok(self
+            .conn()
+            .query_row(sql, [library], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// `false` when there is no such profile, or it says nothing about this kind of library.
+    pub fn set_library_quality(&self, library: i64, profile: i64) -> Result<bool, StoreError> {
+        let changed = self.conn().execute(
+            "UPDATE library SET quality_profile_id = ?2
+             WHERE id = ?1 AND kind IN ('movie', 'series')
+               AND EXISTS (SELECT 1 FROM quality_profile WHERE id = ?2)",
+            params![library, profile],
+        )?;
+        Ok(changed == 1)
+    }
+
     /// Rules for a library kind: the first library of that kind gives the languages and its
     /// quality profile (else the first profile); every device profile feeds the codec rule.
     /// `None` when no library of that kind exists yet.
@@ -807,6 +828,31 @@ pub(crate) async fn update_quality_profile(
     }
     let saved = save_quality(state, body, id).await?;
     Ok(api::ok(json!({ "quality_profile": saved })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LibraryQuality {
+    quality_profile_id: i64,
+}
+
+pub(crate) async fn set_library_quality(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Path(key): Path<String>,
+    JsonBody(body): JsonBody<LibraryQuality>,
+) -> Result<StatusCode, ApiError> {
+    let id = api::parse_id(&key)?;
+    let set = state.with_store(|s| -> Result<bool, StoreError> {
+        Ok(s.library(id, &caller.effective.libraries)?.is_some()
+            && s.set_library_quality(id, body.quality_profile_id)?)
+    })?;
+    if !set.map_err(ApiError::internal)? {
+        return Err(ApiError::not_found());
+    }
+    // The profile may be one that replaces films.
+    crate::upgrades::enqueue(&state, 60);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
