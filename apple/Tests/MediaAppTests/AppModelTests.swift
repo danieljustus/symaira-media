@@ -67,13 +67,20 @@ final class FakeService: MediaService, @unchecked Sendable {
     /// Runs before a playback is granted: what happens while the server is asked.
     var beforePlayback: (@MainActor () -> Void)?
     var decision: PlaybackDecision?
+    /// Granted one after another before `decision`, and what the device said it plays each time.
+    var decisions: [PlaybackDecision] = []
+    private(set) var asked: [DeviceCapabilities] = []
     func startPlayback(fileId: Int, capabilities: DeviceCapabilities, audioLanguage: String?) async throws -> PlaybackDecision {
         try record("playback")
+        asked.append(capabilities)
         await beforePlayback?()
+        if !decisions.isEmpty { return decisions.removeFirst() }
         guard let decision else { throw APIError.transport("unused") }
         return decision
     }
-    func streamURL(for decision: PlaybackDecision) throws -> URL { URL(string: "http://example.invalid")! }
+    func streamURL(for decision: PlaybackDecision) throws -> URL {
+        URL(string: decision.url).flatMap { $0.isFileURL ? $0 : nil } ?? URL(string: "http://example.invalid")!
+    }
     /// Files the server no longer has.
     var gone: Set<Int> = []
     /// Runs while a place is on its way.

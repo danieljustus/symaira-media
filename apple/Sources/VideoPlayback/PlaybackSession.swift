@@ -136,41 +136,12 @@ public final class PlaybackSession {
         #endif
         do {
             let language = AudioLanguage.choose(preferred: preferredLanguages, available: file.audioLanguages)
-            let asset: AVURLAsset
-            let resume: Double?
-            if let local {
-                asset = AVURLAsset(url: local.url)
-                resume = local.resume
-                duration = file.duration
+            if let local { duration = file.duration }
+            let (player, item) = if let local {
+                try await open(AVURLAsset(url: local.url), resume: local.resume)
             } else {
-                var capabilities = capabilities
-                #if os(iOS) || os(tvOS)
-                capabilities.pcmChannels = AVAudioSession.sharedInstance().maximumOutputNumberOfChannels
-                #endif
-                let decision = try await service.startPlayback(
-                    fileId: file.id, capabilities: capabilities, audioLanguage: language,
-                    profileIds: profileIds.isEmpty ? nil : profileIds, watchSessionId: watchSessionId
-                )
-                self.decision = decision
-                if nextFileId == nil { nextFileId = decision.next?.fileId }
-                asset = AVURLAsset(url: try service.streamURL(for: decision))
-                resume = decision.resumePosition
-                duration = decision.duration
+                try await openStream(language: language)
             }
-            #if os(tvOS)
-            displaySwitch = await DisplayMatching.apply(for: asset)
-            #endif
-            let item = AVPlayerItem(asset: asset)
-            #if os(tvOS)
-            item.externalMetadata = [(.commonIdentifierTitle, title), (.iTunesMetadataTrackSubTitle, subtitle)].compactMap(Self.metadata)
-            #endif
-            let player = AVPlayer(playerItem: item)
-            // The screen stays on while the picture plays and may dim and lock once it is paused,
-            // also by AirPods that notice someone fell asleep. The default is off on the Mac.
-            player.preventsDisplaySleepDuringVideoPlayback = true
-            if let resume, watchSessionId == nil { Self.start(player, at: resume) }
-            self.player = player
-            try await waitUntilReady(item)
             selectedAudio = await selectAudio(item: item, language: language)
             await selectSubtitles(item: item)
             observe(player: player, item: item)
@@ -183,6 +154,65 @@ public final class PlaybackSession {
         #if os(tvOS)
         if case .failed = state { DisplayMatching.reset() }
         #endif
+    }
+
+    /// The stream the server makes for this device. What does not play after all, or never gets
+    /// ready, is asked for once more with less: sound without FLAC, then a picture without HDR.
+    private func openStream(language: String?) async throws -> (AVPlayer, AVPlayerItem) {
+        var device = capabilities
+        #if os(iOS) || os(tvOS)
+        device.pcmChannels = AVAudioSession.sharedInstance().maximumOutputNumberOfChannels
+        #endif
+        while true {
+            let decision = try await service.startPlayback(
+                fileId: file.id, capabilities: device, audioLanguage: language,
+                profileIds: profileIds.isEmpty ? nil : profileIds, watchSessionId: watchSessionId
+            )
+            self.decision = decision
+            if nextFileId == nil { nextFileId = decision.next?.fileId }
+            duration = decision.duration
+            let less = Self.less(than: device, after: decision.mode)
+            do {
+                let asset = AVURLAsset(url: try service.streamURL(for: decision))
+                return try await open(asset, resume: decision.resumePosition, patience: less == nil ? 30 : 20)
+            } catch {
+                // Closed meanwhile: nobody waits for another try.
+                guard let less, state == .loading, player != nil, !Task.isCancelled else { throw error }
+                try? await service.stopPlayback(decision.playback)
+                device = less
+            }
+        }
+    }
+
+    /// `nil` when there is nothing left to do without.
+    static func less(than device: DeviceCapabilities, after mode: String) -> DeviceCapabilities? {
+        var device = device
+        if mode == "audio_transcode", device.audio.contains("flac") {
+            device.audio.removeAll { $0 == "flac" }
+        } else if mode != "video_transcode", device.hdr {
+            device.hdr = false
+        } else {
+            return nil
+        }
+        return device
+    }
+
+    private func open(_ asset: AVURLAsset, resume: Double?, patience: TimeInterval = 30) async throws -> (AVPlayer, AVPlayerItem) {
+        #if os(tvOS)
+        displaySwitch = await DisplayMatching.apply(for: asset)
+        #endif
+        let item = AVPlayerItem(asset: asset)
+        #if os(tvOS)
+        item.externalMetadata = [(.commonIdentifierTitle, title), (.iTunesMetadataTrackSubTitle, subtitle)].compactMap(Self.metadata)
+        #endif
+        let player = AVPlayer(playerItem: item)
+        // The screen stays on while the picture plays and may dim and lock once it is paused,
+        // also by AirPods that notice someone fell asleep. The default is off on the Mac.
+        player.preventsDisplaySleepDuringVideoPlayback = true
+        if let resume, watchSessionId == nil { Self.start(player, at: resume) }
+        self.player = player
+        try await waitUntilReady(item, patience: patience)
+        return (player, item)
     }
 
     #if os(tvOS)
@@ -298,8 +328,8 @@ public final class PlaybackSession {
         if case .failed = state {} else { state = .idle }
     }
 
-    private func waitUntilReady(_ item: AVPlayerItem) async throws {
-        let deadline = Date().addingTimeInterval(30)
+    private func waitUntilReady(_ item: AVPlayerItem, patience: TimeInterval) async throws {
+        let deadline = Date().addingTimeInterval(patience)
         while item.status == .unknown, Date() < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
