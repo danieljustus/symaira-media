@@ -739,7 +739,7 @@ pub(crate) async fn title(ctx: Ctx, Path(key): Path<String>) -> Result<Response,
     } else {
         Vec::new()
     };
-    let facts = crate::title_facts::facts_at_once(
+    let facts = crate::title_facts::facts_for(
         &ctx.state,
         id,
         title.wikidata_id.as_deref(),

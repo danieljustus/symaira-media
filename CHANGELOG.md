@@ -40,6 +40,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Changed
 
+- The page of a title opens at once in the apps, too. Facts older than a month made it wait up to
+  four seconds for Wikidata; they are shown now and renewed for the next time.
 - Films start and jump two to three times as fast (D132). Segments are 3 s instead of 6 s, go out
   while they are cut, and are cut ahead once for everybody. The server hands ffmpeg each one in a
   single pass; it used to read 4 to 10 s of film too much for the sound, 25 to 60 MB in 4K. Opening

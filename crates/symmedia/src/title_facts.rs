@@ -291,52 +291,27 @@ pub fn run_job(state: &AppState, kind: &str, payload: &Value) -> Option<Result<V
     }
 }
 
-/// The facts for a page of the web, which cannot fill in later what the server did not send:
-/// known facts at once, stale ones are renewed for the next view. Only a title nobody looked up
-/// yet waits like [`facts_for`].
-pub(crate) async fn facts_at_once(
-    state: &AppState,
-    title_id: i64,
-    qid: Option<&str>,
-    kind: &str,
-) -> Option<Facts> {
-    let cached = state.db(|s| s.title_facts(title_id)).ok().flatten();
-    let Some(Cached {
-        facts: Some(facts), ..
-    }) = cached.as_ref()
-    else {
-        return facts_for(state, title_id, qid, kind).await;
-    };
-    if let Some(qid) = qid.filter(|_| !cached.as_ref().is_some_and(Cached::fresh)) {
-        let (worker, qid, kind) = (state.clone(), qid.to_owned(), meta_kind(kind));
-        tokio::task::spawn_blocking(move || refresh(&worker, title_id, &qid, kind));
-    }
-    Some(facts.clone()).filter(|f| !f.is_empty())
-}
-
-/// The facts of a title for its page: from the cache while fresh, else fetched (waiting at most
-/// [`PAGE_WAIT`]) and cached. `None` when nothing is known: no Wikidata id, source unreachable
-/// (also offline mode and tests), or an item without any of the facts.
+/// The facts of a title for its page: known ones at once, stale ones renewed for the next view.
+/// Only a title nobody looked up yet waits for Wikidata, at most [`PAGE_WAIT`]. `None` when
+/// nothing is known: no Wikidata id, source unreachable (also offline mode and tests), or an
+/// item without any of the facts.
 pub(crate) async fn facts_for(
     state: &AppState,
     title_id: i64,
     qid: Option<&str>,
     kind: &str,
 ) -> Option<Facts> {
-    let qid = qid?;
     let cached = state.db(|s| s.title_facts(title_id)).ok().flatten();
-    if let Some(c) = cached.as_ref().filter(|c| c.fresh()) {
-        return c.facts.clone().filter(|f| !f.is_empty());
+    let fresh = cached.as_ref().is_some_and(Cached::fresh);
+    let mut facts = cached.and_then(|c| c.facts);
+    if let Some(qid) = qid.filter(|_| !fresh) {
+        let (worker, qid, kind) = (state.clone(), qid.to_owned(), meta_kind(kind));
+        // The blocking job outlives the wait: dropping the handle does not stop it, so a slow
+        // Wikidata still fills the cache for the next view.
+        let job = tokio::task::spawn_blocking(move || refresh(&worker, title_id, &qid, kind));
+        if facts.is_none() {
+            facts = tokio::time::timeout(PAGE_WAIT, job).await.ok()?.ok()?;
+        }
     }
-    let kind = meta_kind(kind);
-    let worker = state.clone();
-    let qid = qid.to_owned();
-    // The blocking job outlives the wait: dropping the handle does not stop it, so a slow
-    // Wikidata still fills the cache for the next view.
-    let job = tokio::task::spawn_blocking(move || refresh(&worker, title_id, &qid, kind));
-    let fresh = match tokio::time::timeout(PAGE_WAIT, job).await {
-        Ok(Ok(Some(facts))) => Some(facts),
-        _ => cached.and_then(|c| c.facts),
-    };
-    fresh.filter(|f| !f.is_empty())
+    facts.filter(|f| !f.is_empty())
 }
