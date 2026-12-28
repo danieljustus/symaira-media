@@ -780,6 +780,7 @@ pub(crate) async fn apply(
                         daily_limit: ix.daily_limit,
                         grab_limit: None,
                         default_language: None,
+                        streaming: None,
                     };
                     match s.save_indexer(None, &input)? {
                         Ok(_) => out["indexers"].as_array_mut().unwrap().push(json!({ "name": ix.name, "enabled": input.enabled })),

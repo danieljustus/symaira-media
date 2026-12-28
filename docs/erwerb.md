@@ -27,7 +27,7 @@ Symaira Media sucht Gewünschtes bei deinen eigenen Indexern, lädt mit der eing
 
 ## Indexer
 
-Unter Erwerb trägst du Newznab- oder Torznab-Indexer mit Adresse und API-Schlüssel ein. Der Schlüssel liegt verschlüsselt im Geheimnisspeicher und erscheint nirgends wieder. Je Indexer gibt es ein Tageslimit und ein Grab-Limit (gezählt je UTC-Tag). Antwortet ein Indexer mit HTTP 429 oder meldet sein Limit, pausiert der Server ihn mit Grund und Ende; „Pause beenden“ hebt sie von Hand auf.
+Unter Erwerb trägst du Newznab- oder Torznab-Indexer mit Adresse und API-Schlüssel ein. Der Schlüssel liegt verschlüsselt im Geheimnisspeicher und erscheint nirgends wieder. Je Indexer gibt es ein Tageslimit und ein Grab-Limit (gezählt je UTC-Tag). Antwortet ein Indexer mit HTTP 429 oder meldet sein Limit, pausiert der Server ihn mit Grund und Ende; „Pause beenden“ hebt sie von Hand auf. Verbietet ein Indexer in seinen Regeln das Streamen aus dem Usenet, schalte bei ihm „Spielt schon beim Laden“ aus: Was von dort kommt, spielt dann erst nach dem Laden, und „Jetzt schauen“ lässt es aus (D136).
 
 ## Direktquellen für Bücher (D93)
 

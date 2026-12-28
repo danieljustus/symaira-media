@@ -32,14 +32,28 @@ const KEEP_UNWATCHED: i64 = 24 * 3600;
 /// Versions one watch-now wish tries at most.
 pub const MAX_ATTEMPTS: i64 = 6;
 
+/// SQL over `release_decision`: its indexer does not forbid streaming (D136).
+const STREAMABLE: &str = "NOT EXISTS (SELECT 1 FROM indexer ix
+     WHERE ix.id = release_decision.indexer_id AND NOT ix.streaming)";
+
 /// SQL over `release_decision`: a release this watch-now wish has not tried and may still try
 /// (`?1` the wish).
 pub(crate) fn untried() -> String {
     format!(
-        "NOT EXISTS (SELECT 1 FROM download x WHERE x.wanted_id = ?1
+        "{STREAMABLE} AND NOT EXISTS (SELECT 1 FROM download x WHERE x.wanted_id = ?1
              AND x.name = release_decision.name)
          AND (SELECT COUNT(*) FROM download x WHERE x.wanted_id = ?1) < {MAX_ATTEMPTS}"
     )
+}
+
+/// Whether the release of a decision may play while it downloads. From an indexer that forbids
+/// it the release only downloads (D136).
+pub(crate) fn may_stream(state: &AppState, decision_id: Option<i64>) -> bool {
+    let sql = format!(
+        "SELECT NOT EXISTS (SELECT 1 FROM release_decision WHERE id = ?1 AND NOT ({STREAMABLE}))"
+    );
+    let read = |s: &mut Store| s.conn().query_row(&sql, [decision_id], |r| r.get(0));
+    matches!(state.with_store(read), Ok(Ok(true)))
 }
 
 /// [`next_version_held`] under the hand-over lock.
@@ -154,7 +168,7 @@ pub(crate) fn next_version_held(state: &AppState, download_id: i64, reason: &str
 }
 
 /// Whether this server can watch now: the built-in Usenet engine is the Usenet client used
-/// first, a news server and a Usenet indexer are enabled.
+/// first, a news server and a Usenet indexer that allows it are enabled.
 pub fn available(state: &AppState) -> bool {
     state
         .with_store(|s| -> Result<bool, StoreError> {
@@ -168,7 +182,8 @@ pub fn available(state: &AppState) -> bool {
                 return Ok(false);
             }
             Ok(s.conn().query_row(
-                "SELECT EXISTS (SELECT 1 FROM indexer WHERE enabled AND protocol = 'newznab')",
+                "SELECT EXISTS (SELECT 1 FROM indexer
+                 WHERE enabled AND streaming AND protocol = 'newznab')",
                 [],
                 |r| r.get(0),
             )?)
@@ -340,7 +355,8 @@ pub(crate) async fn create(
     if !available(&state) {
         return Err(ApiError::conflict(
             "watch_now_unavailable",
-            "watching now needs the built-in Usenet engine, a news server and a Usenet indexer",
+            "watching now needs the built-in Usenet engine, a news server and a Usenet indexer \
+             that allows it",
         ));
     }
     if full(&state) {

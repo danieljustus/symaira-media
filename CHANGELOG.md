@@ -22,6 +22,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   NZB or the release name, 7z archives, archives in archives and files without an extension (D134).
   When a version does not play, "Watch Now" takes the next one by itself, up to six
   (`attempt` in `GET /api/v1/watch-now/{id}`).
+- Each indexer says whether its releases may play while they download (D136), because some forbid
+  streaming in their rules. With it off they only download, and "Watch Now" takes versions from
+  others. It is on until somebody turns it off. Migration `0066_indexer_streaming`.
 - Quality profiles come with three presets, Economy, Standard and Cinema (4K up to 40 GB a film), and
   limit the size per film or episode. More profiles can be added, and each film and series library
   picks one (`PUT /api/v1/libraries/{id}/quality-profile`). On request the server replaces films

@@ -1345,7 +1345,10 @@ pub(crate) fn hand_over(
             Ok((w, protocol, clients, on))
         })?;
     let watch_now = match wanted_id {
-        Some(w) => crate::watch_now::is_watch_now(state, w),
+        Some(w) => {
+            crate::watch_now::is_watch_now(state, w)
+                && crate::watch_now::may_stream(state, Some(decision_id))
+        }
         None => false,
     };
     let protocol = match protocol.as_deref() {

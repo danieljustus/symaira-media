@@ -780,11 +780,13 @@ fn answer(state: &AppState, secret: &str, conn: TcpStream) -> io::Result<()> {
 // Provisional library rows -------------------------------------------------------------------
 
 /// Called by the download poll for each running download: a wish on the built-in Usenet
-/// engine gets prepared once per server run, in its own thread.
+/// engine gets prepared once per server run, in its own thread, unless the indexer of the
+/// release forbids streaming (D136).
 pub fn consider(state: &AppState, d: &Download, kind: ClientKind) {
     if kind != ClientKind::Usenet
         || d.protocol != "usenet"
         || !matches!(d.state.as_str(), "queued" | "downloading")
+        || !crate::watch_now::may_stream(state, d.decision_id)
     {
         return;
     }
@@ -1503,7 +1505,7 @@ mod tests {
                 (name, bytes)
             })
             .collect();
-        let env = watch_now_named(vec![(set, true)], "{{geheim123}}").await;
+        let env = watch_now_named(vec![(set, true)], "{{geheim123}}", "").await;
         let now = watched(&env).await;
         assert_eq!(now["state"], "ready", "{now}");
         let name = "Film.2020.German.1080p.WEB-V0";
@@ -1639,11 +1641,12 @@ mod tests {
     /// their posted files; `on_server` says whether its articles exist. Then the hand-over of
     /// the best one.
     async fn watch_now_env(releases: Vec<(Files, bool)>) -> Env {
-        watch_now_named(releases, "").await
+        watch_now_named(releases, "", "").await
     }
 
-    /// The same with `suffix` at the end of the release names.
-    async fn watch_now_named(releases: Vec<(Files, bool)>, suffix: &str) -> Env {
+    /// The same with `suffix` at the end of the release names and whatever `setup` changes
+    /// before the hand-over.
+    async fn watch_now_named(releases: Vec<(Files, bool)>, suffix: &str, setup: &str) -> Env {
         let mut articles = Vec::new();
         let mut nzbs = Vec::new();
         let mut rows = String::from(
@@ -1668,6 +1671,7 @@ mod tests {
                 score = 100 - i as i64,
             ));
         }
+        rows.push_str(setup);
         let env = library(
             articles,
             Duration::from_millis(30),
@@ -1774,6 +1778,58 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(folders, ["Film.2020.German.1080p.WEB-V3"]);
+    }
+
+    /// D136: what comes from an indexer that forbids streaming only downloads. "Watch Now" takes
+    /// the best release of another one, and an ordinary wish plays after the import.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_indexer_can_forbid_streaming() {
+        if !tools_present() {
+            eprintln!("SKIPPED: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        let film = std::fs::read(SAMPLE).unwrap();
+        let files = vec![("Film.2020.German.1080p.mkv".to_owned(), film)];
+        let forbids = "INSERT INTO indexer (id, name, protocol, url, streaming, created_at)
+                 VALUES (2, 'Nur laden', 'newznab', 'http://zwei.test', 0, 0);";
+        let best =
+            format!("{forbids} UPDATE release_decision SET indexer_id = 2 WHERE name LIKE '%-V0';");
+        let releases = vec![(files.clone(), true), (files.clone(), true)];
+        let watching = watch_now_named(releases, "", &best).await;
+        let now = watched(&watching).await;
+        assert_eq!(
+            (&now["state"], &now["attempt"]),
+            (&json!("ready"), &json!(1)),
+            "{now}"
+        );
+        let taken: String = watching
+            .state
+            .with_store(|s| {
+                s.conn()
+                    .query_row("SELECT name FROM download", [], |r| r.get(0))
+            })
+            .unwrap()
+            .unwrap();
+        assert!(taken.ends_with("-V1"), "{taken}");
+
+        let env = env(&files, Duration::from_millis(30)).await;
+        let sql = |sql: &str| {
+            let done = env.state.with_store(|s| s.conn().execute_batch(sql));
+            done.unwrap().unwrap();
+        };
+        sql(&format!(
+            "{forbids}
+             INSERT INTO release_decision (id, wanted_id, run_id, indexer, indexer_id, name, protocol, outcome, score, created_at)
+                 VALUES (7, 1, 'r', 'Nur laden', 2, 'Film', 'newznab', 'chosen', 1, 0);
+             UPDATE download SET decision_id = 7;"
+        ));
+        let running = env.state.with_store(|s| s.download(env.download));
+        let running = running.unwrap().unwrap().unwrap();
+        consider(&env.state, &running, ClientKind::Usenet);
+        assert!(!lock(&env.state.streams().considered).contains(&env.download));
+        // The same download of an indexer that allows it plays.
+        sql("UPDATE indexer SET streaming = 1");
+        streamed(&env.state, env.download).await;
     }
 
     /// Six versions at most; then the wish says why the last one did not play.
@@ -2106,6 +2162,13 @@ mod tests {
                 .unwrap();
             crate::usenet_engine::set_on_demand(&state, &job, true).unwrap();
             assert!(crate::watch_now::available(&state));
+            // One that forbids it does not count (D136).
+            for (streaming, available) in [(0, false), (1, true)] {
+                let sql = format!("UPDATE indexer SET streaming = {streaming}");
+                let done = state.with_store(|s| s.conn().execute_batch(&sql));
+                done.unwrap().unwrap();
+                assert_eq!(crate::watch_now::available(&state), available);
+            }
             let (_, me) = send(
                 &env.app,
                 request("GET", "/api/v1/me", Some(&env.owner), json!(null)),

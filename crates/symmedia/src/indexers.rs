@@ -86,6 +86,8 @@ pub struct Indexer {
     pub grab_limit: Option<u32>,
     /// Language of releases without a language tag (ISO 639-2/B, issue #100); `None`: guessed.
     pub default_language: Option<String>,
+    /// Whether its releases may play while they download; some indexers forbid it (D136).
+    pub streaming: bool,
     pub paused_until: Option<i64>,
     pub pause_reason: Option<String>,
     pub caps: Option<Caps>,
@@ -134,7 +136,7 @@ const COLUMNS: &str = "i.id, i.name, i.protocol, i.url, i.api_path, i.enabled, i
     i.pause_reason, i.caps, i.caps_at, i.last_error, i.last_ok_at,
     EXISTS (SELECT 1 FROM secret s WHERE s.name = 'indexer:' || i.id || ':api_key'),
     COALESCE(u.queries, 0), COALESCE(u.grabs, 0), i.book_categories, i.audiobook_categories,
-    i.default_language";
+    i.default_language, i.streaming";
 
 fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Indexer> {
     let list = |i: usize| -> rusqlite::Result<Vec<u32>> {
@@ -166,6 +168,7 @@ fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Indexer> {
         book_categories: list(20)?,
         audiobook_categories: list(21)?,
         default_language: r.get(22)?,
+        streaming: r.get(23)?,
     })
 }
 
@@ -195,6 +198,8 @@ pub struct IndexerInput {
     /// ISO 639-2/B code for releases without a language tag; absent or empty: none.
     #[serde(default)]
     pub default_language: Option<String>,
+    /// Absent: keep the stored choice; a new indexer allows it.
+    pub streaming: Option<bool>,
 }
 
 fn default_api_path() -> String {
@@ -258,8 +263,9 @@ impl Store {
                 .execute(
                     "INSERT INTO indexer (name, protocol, url, api_path, enabled, priority,
                      movie_categories, tv_categories, daily_limit, grab_limit, created_at,
-                     book_categories, audiobook_categories, default_language)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                     book_categories, audiobook_categories, default_language, streaming)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                             coalesce(?15, 1))",
                     params![
                         i.name,
                         i.protocol.as_str(),
@@ -274,7 +280,8 @@ impl Store {
                         auth::now(),
                         books,
                         audiobooks,
-                        i.default_language
+                        i.default_language,
+                        i.streaming
                     ],
                 )
                 .map(|_| self.conn().last_insert_rowid()),
@@ -286,6 +293,7 @@ impl Store {
                      enabled = ?6, priority = ?7, movie_categories = ?8, tv_categories = ?9,
                      daily_limit = ?10, grab_limit = ?11, book_categories = ?12,
                      audiobook_categories = ?13, default_language = ?14,
+                     streaming = coalesce(?15, streaming),
                      caps = CASE WHEN url = ?4 AND protocol = ?3 AND api_path = ?5 THEN caps END,
                      caps_at = CASE WHEN url = ?4 AND protocol = ?3 AND api_path = ?5 THEN caps_at END
                      WHERE id = ?1",
@@ -303,7 +311,8 @@ impl Store {
                         i.grab_limit,
                         books,
                         audiobooks,
-                        i.default_language
+                        i.default_language,
+                        i.streaming
                     ],
                 )
                 .map(|_| id),
@@ -2120,6 +2129,7 @@ mod tests {
             daily_limit: daily,
             grab_limit: grabs,
             default_language: None,
+            streaming: None,
         }
     }
 
@@ -2573,6 +2583,25 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(saved.default_language.as_deref(), Some("ger"));
+    }
+
+    /// D136: a new indexer allows streaming; saved without the field it keeps the choice.
+    #[test]
+    fn the_choice_on_streaming_stays() {
+        let (_dir, state) = setup(Arc::new(FakeIndexer::new(100, false)));
+        let mut ix = input("Test", "http://idx.test", None, None);
+        let mut id = None;
+        for (streaming, saved) in [(None, true), (Some(false), false), (None, false)] {
+            ix.streaming = streaming;
+            let (stored, now) = state
+                .with_store(|s| {
+                    let stored = s.save_indexer(id, &ix).unwrap().unwrap();
+                    (stored, s.indexer(stored).unwrap().unwrap().streaming)
+                })
+                .unwrap();
+            assert_eq!(now, saved);
+            id = Some(stored);
+        }
     }
 
     /// Issue #100: a rejected release is grabbed only by a person, as an approved `grab`
