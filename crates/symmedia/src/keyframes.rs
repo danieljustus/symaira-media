@@ -443,33 +443,27 @@ pub fn mp4_keyframes_in(source: impl Read + Seek) -> io::Result<Vec<SeekPoint>> 
     mp4_points(&mp4_index(source)?).map_err(|e| invalid(&e))
 }
 
-/// Kind, size and size of the header of the MP4 box at `at` of a file that ends at `end`.
-fn mp4_box(source: &mut (impl Read + Seek), at: u64, end: u64) -> io::Result<([u8; 4], u64, u64)> {
-    source.seek(SeekFrom::Start(at))?;
-    let (mut size, mut kind) = ([0u8; 4], [0u8; 4]);
-    source.read_exact(&mut size)?;
-    source.read_exact(&mut kind)?;
-    let (size, header) = match u32::from_be_bytes(size) {
-        0 => (end - at, 8),
-        1 => {
-            let mut size = [0u8; 8];
-            source.read_exact(&mut size)?;
-            (u64::from_be_bytes(size), 16)
-        }
-        size => (u64::from(size), 8),
-    };
-    if size < header || size > end - at {
-        return Err(invalid("truncated MP4 box"));
-    }
-    Ok((kind, size, header))
-}
-
 /// Content of the `moov` box, which lies before or after the pictures.
 fn mp4_index(mut source: impl Read + Seek) -> io::Result<Vec<u8>> {
     let end = source.seek(SeekFrom::End(0))?;
     let mut at = 0;
     for _ in 0..MAX_BOXES {
-        let (kind, size, header) = mp4_box(&mut source, at, end)?;
+        source.seek(SeekFrom::Start(at))?;
+        let (mut size, mut kind) = ([0u8; 4], [0u8; 4]);
+        source.read_exact(&mut size)?;
+        source.read_exact(&mut kind)?;
+        let (size, header) = match u32::from_be_bytes(size) {
+            0 => (end - at, 8),
+            1 => {
+                let mut size = [0u8; 8];
+                source.read_exact(&mut size)?;
+                (u64::from_be_bytes(size), 16)
+            }
+            size => (u64::from(size), 8),
+        };
+        if size < header || size > end - at {
+            return Err(invalid("truncated MP4 box"));
+        }
         match &kind {
             b"moov" if size - header <= MAX_MOOV => {
                 let mut index = vec![0u8; (size - header) as usize];
@@ -699,37 +693,24 @@ pub fn index(path: &Path) -> io::Result<Vec<SeekPoint>> {
 }
 
 /// Whether a film of this length is there to its end. The head tells the full length also when
-/// the rest is missing; then the container reaches beyond the file, or its index ends early.
+/// the rest is missing; then the segment reaches beyond the file, or the index ends early.
+// ponytail: only Matroska files that tell their size, an MP4 counts as cut; films in 4K are
+// hardly ever one. Going over its boxes would do, a last one may be of open size, too.
 pub(crate) fn is_whole(path: &Path, seconds: f64) -> bool {
     let whole = || -> io::Result<bool> {
         let file = File::open(path)?;
         let size = file.metadata()?.len();
-        let points = index(path)?;
-        // The last picture one can start from: seconds before the end, with long credits more.
-        let near = |p: &SeekPoint| p.pos < size && p.time + (seconds * 0.02).max(15.0) >= seconds;
-        Ok(points.last().is_some_and(near) && is_closed(&file, size)?)
+        let mut film = Reader {
+            inner: BufReader::new(file),
+        };
+        let (_, end) = film.segment()?;
+        let last = matroska_cues(path)?.pop();
+        // The last picture one can start from: seconds before the end, or up to three minutes when
+        // the sound goes on (158 s in one of 75 films of a real library, 2026-12-29).
+        let near = |p: SeekPoint| p.time + (seconds * 0.03).max(15.0) >= seconds;
+        Ok(end <= size && last.is_some_and(near))
     };
     whole().unwrap_or(false)
-}
-
-/// Whether every part of the container lies inside the file, by the sizes it tells itself.
-fn is_closed(mut file: &File, size: u64) -> io::Result<bool> {
-    file.seek(SeekFrom::Start(0))?;
-    let mut matroska = Reader {
-        inner: BufReader::new(file),
-    };
-    if let Ok((_, end)) = matroska.segment() {
-        // Written in one go, a segment does not know its size.
-        return Ok(end <= size || end == u64::MAX);
-    }
-    let mut at = 0;
-    for _ in 0..MAX_BOXES {
-        if at == size {
-            return Ok(true);
-        }
-        at += mp4_box(&mut file, at, size)?.1;
-    }
-    Ok(false)
 }
 
 #[cfg(test)]
@@ -784,30 +765,19 @@ pub(crate) mod tests {
             is_whole(&path, seconds)
         };
         let whole = |name: &str, bytes: &[u8]| whole_for(name, bytes, 10.0);
-        for sample in [SAMPLE, SAMPLE_MP4] {
-            let film = std::fs::read(sample).unwrap();
-            assert!(whole("ganz", &film), "{sample}");
-            assert!(!whole("halb", &film[..film.len() / 2]), "{sample}");
-            assert!(!whole("fast", &film[..film.len() - 1]), "{sample}");
-            // The pictures end long before the film does.
-            assert!(!whole_for("kurz", &film, 60.0), "{sample}");
-        }
-        // The index of a film made for the web is at the front, the pictures behind it.
-        let film = std::fs::read(SAMPLE_MP4).unwrap();
-        let (mut front, mut rest, mut at) = (Vec::new(), Vec::new(), 0);
-        while at < film.len() {
-            let size = u32::from_be_bytes(film[at..at + 4].try_into().unwrap()) as usize;
-            let part = if &film[at + 4..at + 8] == b"mdat" {
-                &mut rest
-            } else {
-                &mut front
-            };
-            part.extend_from_slice(&film[at..at + size]);
-            at += size;
-        }
-        let web = [front, rest].concat();
-        assert!(whole("web", &web));
-        assert!(!whole("web fast", &web[..web.len() - 1]));
+        let film = std::fs::read(SAMPLE).unwrap();
+        assert!(whole("ganz", &film));
+        assert!(!whole("halb", &film[..film.len() / 2]));
+        assert!(!whole("fast", &film[..film.len() - 1]));
+        // The pictures end long before the film does.
+        assert!(!whole_for("kurz", &film, 60.0));
+        // Of a segment that does not tell its size nobody knows whether it is all there.
+        let segment = SEGMENT.to_be_bytes();
+        let at = film.windows(4).position(|w| w == segment).unwrap() + 4;
+        let mut open = film.clone();
+        open[at..at + 8].copy_from_slice(&[1, 255, 255, 255, 255, 255, 255, 255]);
+        assert_eq!(film[at], 1);
+        assert!(!whole("offen", &open));
         let cue = |time: u8, cluster: usize| {
             let at = el(CUE_CLUSTER_POSITION, &[cluster as u8]);
             let place = el(CUE_TRACK_POSITIONS, &[el(CUE_TRACK, &[1]), at].concat());

@@ -395,7 +395,6 @@ pub const DE: AcqTexts = AcqTexts {
         ("length", "andere Länge"),
         ("incomplete", "das Ende fehlt"),
         ("several_videos", "mehrere Bildspuren"),
-        ("import_failed", "der Import ist mehrfach gescheitert"),
         ("language_lost", "eine Sprache der vorhandenen Datei fehlt"),
         ("original_changed", "die vorhandene Datei hat sich geändert"),
     ],
@@ -662,7 +661,6 @@ pub const EN: AcqTexts = AcqTexts {
         ("length", "different length"),
         ("incomplete", "the end is missing"),
         ("several_videos", "several video tracks"),
-        ("import_failed", "the import failed several times"),
         (
             "language_lost",
             "a language of the existing file is missing",

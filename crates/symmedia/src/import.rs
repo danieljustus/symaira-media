@@ -107,17 +107,6 @@ fn later(state: &AppState, download_id: i64) -> Result<Value, String> {
     Ok(json!({ "waiting": "the film is being watched" }))
 }
 
-/// Lets go of a download whose import failed for good: nobody looks after a replacement the server
-/// asked for by itself. The film stays as it is.
-pub(crate) fn give_up(state: &AppState, download_id: i64) -> Result<Value, String> {
-    let download = state
-        .with_store(|s| s.download(download_id))
-        .map_err(store_err)?
-        .map_err(|e| e.to_string())?
-        .ok_or("unknown download")?;
-    refuse(state, &download, &[finding("import_failed", &[])], false)
-}
-
 /// What tells the bytes at a path from others, without reading them.
 fn stamp(path: &Path) -> Option<(u64, u64, u64, i64, i64)> {
     let m = path.metadata().ok()?;
@@ -493,6 +482,10 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
         crate::indexers::enqueue_search(state, wish.id);
     }
     if may_move {
+        // The film goes by its name in the library only, also when the client cannot be reached.
+        for (path, ..) in &checked {
+            let _ = std::fs::remove_file(path);
+        }
         // The client's history entry and leftovers (NFO, par2) go; the video is in the library.
         tidy_client(state, &download);
     }

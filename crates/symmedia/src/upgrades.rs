@@ -89,16 +89,12 @@ pub fn sweep(state: &AppState) -> Result<Value, String> {
 }
 
 fn sweep_with(state: &AppState, free: fn(&Path) -> Option<u64>) -> Result<Value, String> {
-    let stalled = state
-        .with_store(stalled)
+    let lost = state
+        .with_store(|s| lost_imports(s))
         .map_err(|e| e.message().to_owned())?
         .map_err(|e| e.to_string())?;
-    for (download, dead) in stalled {
-        if dead {
-            crate::import::give_up(state, download)?;
-        } else {
-            crate::import::enqueue(state, download);
-        }
+    for download in lost {
+        crate::import::enqueue(state, download);
     }
     let done = state
         .with_store(|s| one_step(s, free))
@@ -110,17 +106,17 @@ fn sweep_with(state: &AppState, free: fn(&Path) -> Option<u64>) -> Result<Value,
     Ok(done)
 }
 
-/// Downloads of this rule that are through and that no import is coming for: whether it has given
-/// up, or was lost when the server stopped. The rule would wait for them for good.
-fn stalled(s: &Store) -> Result<Vec<(i64, bool)>, StoreError> {
+/// Downloads of this rule that no import is coming for: it has given up, as while the drive was
+/// away, or got lost when the server stopped. Nobody else asks for it once more. Until one
+/// succeeds no other film is replaced: something is wrong with the drive or the database.
+fn lost_imports(s: &Store) -> Result<Vec<i64>, StoreError> {
     let mut stmt = s.conn().prepare(
-        "SELECT d.id, EXISTS (SELECT 1 FROM job j WHERE j.key = 'import:' || d.id AND j.state = 'dead')
-         FROM download d JOIN wanted w ON w.id = d.wanted_id
+        "SELECT d.id FROM download d JOIN wanted w ON w.id = d.wanted_id
          WHERE w.quality_rule = 1 AND w.state = 'downloading' AND d.state = 'completed'
            AND NOT EXISTS (SELECT 1 FROM job j WHERE j.key = 'import:' || d.id
                            AND j.state IN ('pending', 'leased'))",
     )?;
-    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -183,12 +179,14 @@ fn spoken(streams: &[Stream]) -> impl Iterator<Item = &Stream> {
     streams.iter().filter(film)
 }
 
+/// `None` when the file does not say.
+fn language(track: &Stream) -> Option<String> {
+    let language = track.language.as_deref().map(canonical_language);
+    language.filter(|l| !matches!(l.as_str(), "" | "und"))
+}
+
 fn languages(streams: &[Stream]) -> BTreeSet<String> {
-    spoken(streams)
-        .filter_map(|s| s.language.as_deref())
-        .map(canonical_language)
-        .filter(|l| l != "und")
-        .collect()
+    spoken(streams).filter_map(language).collect()
 }
 
 /// Why a file may not take the place of the one that is there. Nobody looks at it before the old
@@ -474,7 +472,7 @@ fn file_below(s: &Store, title: i64, library: i64, target: u32) -> Result<Option
         }
         let pixels = u64::from(width) * u64::from(height);
         let flat = !video.stereo.is_some_and(|s| s.is_packed());
-        let known = timed && spoken(&streams).all(|s| s.language.is_some());
+        let known = timed && spoken(&streams).all(|s| language(s).is_some());
         if in_library == library && flat && known && best.is_none_or(|(p, _)| pixels > p) {
             best = Some((pixels, file));
         }
@@ -888,6 +886,10 @@ mod tests {
                 "UPDATE media_file SET streams = json_remove(streams, '$[2].language')",
             ),
             (
+                "sound in no language",
+                "UPDATE media_file SET streams = json_set(streams, '$[2].language', 'UND')",
+            ),
+            (
                 "a 4K picture behind a cover",
                 "UPDATE media_file SET streams = json_insert(json_set(streams, '$[0].codec', 'png'),
                      '$[#]', json_set(streams -> '$[0]', '$.width', 3840))",
@@ -924,31 +926,26 @@ mod tests {
         assert!(env.tick()["wished"].is_i64());
     }
 
-    /// An import that got lost begins again; one that has given up ends the wish, and the film
-    /// stays. The rule waits for neither.
+    /// An import that got lost or gave up while the drive was away begins again, once at a time.
     #[test]
-    fn an_import_that_does_not_come_is_not_waited_for() {
+    fn an_import_nobody_comes_for_begins_again() {
         let env = env();
         env.film(1, "Beispielfilm", 1, (1920, 804), 100);
-        env.film(2, "Anderer Film", 1, (1920, 1080), 50);
         env.offers(&[(GOOD, 20_000)]);
         assert!(env.tick()["wished"].is_i64());
         assert_eq!(env.search(), "downloading");
         env.completed();
-        let imports = "SELECT COUNT(*) FROM job WHERE kind = 'import' AND state = 'pending'";
-        for _ in 0..2 {
-            assert_eq!(env.tick()["skipped"], "a replacement is still running");
-            assert_eq!(env.q::<i64>(imports), 1);
+        for given_up in 0..3 {
+            for _ in 0..2 {
+                assert_eq!(env.tick()["skipped"], "a replacement is still running");
+                let imports: String = env.q(
+                    "SELECT SUM(state = 'pending') || ' ' || SUM(state = 'dead') FROM job
+                     WHERE kind = 'import'",
+                );
+                assert_eq!(imports, format!("1 {given_up}"));
+            }
+            env.sql("UPDATE job SET state = 'dead' WHERE kind = 'import'");
         }
-        env.sql("UPDATE job SET state = 'dead' WHERE kind = 'import'");
-        assert!(env.tick()["wished"].is_i64());
-        assert_eq!(env.wished(), 2);
-        let left: String = env.q(
-            "SELECT d.state || ' ' || w.state || ' ' || (SELECT COUNT(*) FROM blocklist)
-             FROM download d JOIN wanted w ON w.id = d.wanted_id WHERE d.error LIKE '%import_failed%'",
-        );
-        assert_eq!(left, "rejected cancelled 0");
-        assert_eq!((env.trashed(), env.files()), (0, 2));
     }
 
     /// The waiting list and the queue say what such an entry is.
@@ -1089,6 +1086,9 @@ mod tests {
         assert_eq!(env.tick()["skipped"], "a replacement is still running");
 
         let download = env.completed();
+        let fetched = env.dir.path().join(format!("fertig-{download}/{GOOD}.mkv"));
+        let inode = |path: &Path| std::os::unix::fs::MetadataExt::ino(&path.metadata().unwrap());
+        let number = inode(&fetched);
         // Importing still counts as running.
         assert_eq!(env.tick()["skipped"], "a replacement is still running");
         let out = crate::import::run(&env.state, download).unwrap();
@@ -1097,9 +1097,11 @@ mod tests {
         assert_eq!((env.trashed(), env.files()), (1, 1));
         assert!(!env.films().join("Beispielfilm.mkv").exists());
         let new: String = env.q("SELECT rel_path FROM media_file");
-        let fetched = env.dir.path().join(format!("fertig-{download}/{GOOD}.mkv"));
-        let inode = |path: &Path| std::os::unix::fs::MetadataExt::ino(&path.metadata().unwrap());
-        assert_eq!(inode(&env.films().join(new)), inode(&fetched), "not copied");
+        assert_eq!(inode(&env.films().join(new)), number, "not copied");
+        assert!(
+            !fetched.exists(),
+            "nothing that is done to the download reaches it"
+        );
         assert_eq!(
             env.q::<String>(
                 "SELECT p.position || ' ' || p.watched FROM progress p
