@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use symmedia_domain::decision::Finding;
 use symmedia_domain::import::canonical_language;
 use symmedia_domain::permissions::{Libraries, RequestKind};
+use symmedia_domain::playback::is_picture;
 
 use crate::auth;
 use crate::indexers::{Protocol, gate, share_used};
@@ -88,6 +89,17 @@ pub fn sweep(state: &AppState) -> Result<Value, String> {
 }
 
 fn sweep_with(state: &AppState, free: fn(&Path) -> Option<u64>) -> Result<Value, String> {
+    let stalled = state
+        .with_store(stalled)
+        .map_err(|e| e.message().to_owned())?
+        .map_err(|e| e.to_string())?;
+    for (download, dead) in stalled {
+        if dead {
+            crate::import::give_up(state, download)?;
+        } else {
+            crate::import::enqueue(state, download);
+        }
+    }
     let done = state
         .with_store(|s| one_step(s, free))
         .map_err(|e| e.message().to_owned())?
@@ -96,6 +108,20 @@ fn sweep_with(state: &AppState, free: fn(&Path) -> Option<u64>) -> Result<Value,
         crate::jobs::wake(state);
     }
     Ok(done)
+}
+
+/// Downloads of this rule that are through and that no import is coming for: whether it has given
+/// up, or was lost when the server stopped. The rule would wait for them for good.
+fn stalled(s: &Store) -> Result<Vec<(i64, bool)>, StoreError> {
+    let mut stmt = s.conn().prepare(
+        "SELECT d.id, EXISTS (SELECT 1 FROM job j WHERE j.key = 'import:' || d.id AND j.state = 'dead')
+         FROM download d JOIN wanted w ON w.id = d.wanted_id
+         WHERE w.quality_rule = 1 AND w.state = 'downloading' AND d.state = 'completed'
+           AND NOT EXISTS (SELECT 1 FROM job j WHERE j.key = 'import:' || d.id
+                           AND j.state IN ('pending', 'leased'))",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Closes a wish of this rule whose search left nothing to download: it does not stay on the
@@ -145,11 +171,20 @@ pub(crate) fn held_languages(s: &Store, file: i64) -> Result<Vec<String>, StoreE
         .collect())
 }
 
-/// The same for its tracks, without commentary and the like.
+/// The film among the tracks; a cover counts as video, too.
+fn pictures(streams: &[Stream]) -> impl Iterator<Item = &Stream> {
+    let film = |s: &&Stream| s.kind == StreamKind::Video && !is_picture(&s.codec);
+    streams.iter().filter(film)
+}
+
+/// What one can hear it in, without commentary and the like.
+fn spoken(streams: &[Stream]) -> impl Iterator<Item = &Stream> {
+    let film = |s: &&Stream| s.kind == StreamKind::Audio && !s.is_aside();
+    streams.iter().filter(film)
+}
+
 fn languages(streams: &[Stream]) -> BTreeSet<String> {
-    streams
-        .iter()
-        .filter(|s| s.kind == StreamKind::Audio && !s.is_aside())
+    spoken(streams)
         .filter_map(|s| s.language.as_deref())
         .map(canonical_language)
         .filter(|l| l != "und")
@@ -173,16 +208,12 @@ pub(crate) fn differs(s: &Store, file: i64, probe: &Probe) -> Result<Vec<Finding
             points: None,
         });
     };
-    let video = |streams: &[Stream]| {
-        let video = streams.iter().find(|s| s.kind == StreamKind::Video);
-        video.cloned()
-    };
-    let (before, now) = (video(&streams), video(&probe.streams));
+    let (before, now) = (pictures(&streams).next(), pictures(&probe.streams).next());
     let near = |a: f64, b: f64, by: f64| a > 0.0 && b > 0.0 && (a / b - 1.0).abs() <= by;
     let length = probe.duration.unwrap_or(0.0);
     // At 25 pictures a second instead of 24 the same film is 4 percent shorter.
-    let rate = |v: &Option<Stream>| v.as_ref().and_then(|v| v.frame_rate).unwrap_or(0.0);
-    let (was, is) = (rate(&before), rate(&now));
+    let rate = |v: Option<&Stream>| v.and_then(|v| v.frame_rate).unwrap_or(0.0);
+    let (was, is) = (rate(before), rate(now));
     let speed = if near(is, was, 0.05) { is / was } else { 1.0 };
     if !near(seconds, length, SAME_LENGTH) && !near(seconds, length * speed, SAME_LENGTH) {
         let minutes = |s: f64| format!("{:.0} min", s / 60.0);
@@ -201,6 +232,10 @@ pub(crate) fn differs(s: &Store, file: i64, probe: &Probe) -> Result<Vec<Finding
     let vision = now.and_then(|v| v.dolby_vision());
     if vision.is_some_and(|v| v.is_alone()) {
         add("dolby_vision_only", &[]);
+    }
+    // Which one plays, and which one is the film?
+    if pictures(&probe.streams).count() > 1 {
+        add("several_videos", &[]);
     }
     Ok(found)
 }
@@ -321,18 +356,20 @@ fn one_step(s: &Store, free: fn(&Path) -> Option<u64>) -> Result<Value, StoreErr
         )?;
         wish.quality_height = Some(raised.height);
         wish.replacement = Some(original.identity);
+        // In one step: without its mark it would be the wish of a person, who looks at the file.
+        let tx = s.conn().unchecked_transaction()?;
         // Refused when somebody else already asked for this film or file.
-        let Ok((_, Some(wanted))) = s.create_wish(&wish, "", owner, true, None)? else {
+        let Ok((_, Some(wanted))) = s.record_wish(&wish, "", owner, true, None)? else {
             continue;
         };
-        s.conn()
-            .execute("UPDATE wanted SET quality_rule = 1 WHERE id = ?1", [wanted])?;
+        tx.execute("UPDATE wanted SET quality_rule = 1 WHERE id = ?1", [wanted])?;
         s.enqueue_job(
             "search",
             &crate::indexers::search_key(wanted),
             &json!({ "wanted_id": wanted }),
             now,
         )?;
+        tx.commit()?;
         return Ok(json!({ "wished": wanted }));
     }
     Ok(skipped("no film to raise"))
@@ -405,8 +442,8 @@ fn reaches(width: u32, height: u32, target: u32) -> bool {
 }
 
 /// The best file of the film in this library, when no file of the film anywhere has the wanted
-/// resolution. A 3D file stays: it was chosen on purpose. So does one of unknown length, which
-/// nothing can be compared with.
+/// resolution. A 3D file stays: it was chosen on purpose. So does one whose length or a language
+/// is unknown: nothing can be compared with it.
 fn file_below(s: &Store, title: i64, library: i64, target: u32) -> Result<Option<i64>, StoreError> {
     let mut stmt = s.conn().prepare(
         "SELECT f.id, f.library_id, f.streams, coalesce(f.duration, 0) > 0 FROM media_file f
@@ -426,7 +463,7 @@ fn file_below(s: &Store, title: i64, library: i64, target: u32) -> Result<Option
     let mut best: Option<(u64, i64)> = None;
     for (file, in_library, streams, timed) in files {
         let streams: Vec<Stream> = serde_json::from_str(&streams).unwrap_or_default();
-        let Some(video) = streams.iter().find(|s| s.kind == StreamKind::Video) else {
+        let Some(video) = pictures(&streams).next() else {
             continue;
         };
         let (Some(width), Some(height)) = (video.width, video.height) else {
@@ -437,7 +474,8 @@ fn file_below(s: &Store, title: i64, library: i64, target: u32) -> Result<Option
         }
         let pixels = u64::from(width) * u64::from(height);
         let flat = !video.stereo.is_some_and(|s| s.is_packed());
-        if in_library == library && flat && timed && best.is_none_or(|(p, _)| pixels > p) {
+        let known = timed && spoken(&streams).all(|s| s.language.is_some());
+        if in_library == library && flat && known && best.is_none_or(|(p, _)| pixels > p) {
             best = Some((pixels, file));
         }
     }
@@ -845,15 +883,72 @@ mod tests {
             ),
             ("file gone", "UPDATE media_file SET rel_path = 'weg.mkv'"),
             ("unknown length", "UPDATE media_file SET duration = NULL"),
+            (
+                "sound in a language nobody knows",
+                "UPDATE media_file SET streams = json_remove(streams, '$[2].language')",
+            ),
+            (
+                "a 4K picture behind a cover",
+                "UPDATE media_file SET streams = json_insert(json_set(streams, '$[0].codec', 'png'),
+                     '$[#]', json_set(streams -> '$[0]', '$.width', 3840))",
+            ),
+            (
+                "nothing in the way, a commentary in some language",
+                "UPDATE media_file SET streams = json_set(json_remove(streams, '$[2].language'),
+                     '$[2].title', 'Kommentar')",
+            ),
             ("nothing in the way", "SELECT 1"),
         ] {
             let env = env();
             env.film(1, "Beispielfilm", 1, (1916, 796), 100);
             env.sql(sql);
             let done = env.tick();
-            let expected = case == "nothing in the way";
+            let expected = case.starts_with("nothing in the way");
             assert_eq!(done["wished"].is_i64(), expected, "{case}: {done}");
         }
+    }
+
+    /// The mark is what the import goes by: a wish is made with it or not at all.
+    #[test]
+    fn a_wish_of_the_rule_is_never_without_its_mark() {
+        let env = env();
+        env.film(1, "Beispielfilm", 1, (1920, 1080), 100);
+        env.sql(
+            "CREATE TRIGGER stop BEFORE UPDATE OF quality_rule ON wanted
+             BEGIN SELECT RAISE(ABORT, 'the server stops'); END",
+        );
+        assert!(sweep_with(&env.state, |_| Some(u64::MAX / 2)).is_err());
+        assert_eq!(env.q::<i64>("SELECT COUNT(*) FROM wanted"), 0);
+        assert_eq!(env.q::<i64>("SELECT COUNT(*) FROM command"), 0);
+        env.sql("DROP TRIGGER stop");
+        assert!(env.tick()["wished"].is_i64());
+    }
+
+    /// An import that got lost begins again; one that has given up ends the wish, and the film
+    /// stays. The rule waits for neither.
+    #[test]
+    fn an_import_that_does_not_come_is_not_waited_for() {
+        let env = env();
+        env.film(1, "Beispielfilm", 1, (1920, 804), 100);
+        env.film(2, "Anderer Film", 1, (1920, 1080), 50);
+        env.offers(&[(GOOD, 20_000)]);
+        assert!(env.tick()["wished"].is_i64());
+        assert_eq!(env.search(), "downloading");
+        env.completed();
+        let imports = "SELECT COUNT(*) FROM job WHERE kind = 'import' AND state = 'pending'";
+        for _ in 0..2 {
+            assert_eq!(env.tick()["skipped"], "a replacement is still running");
+            assert_eq!(env.q::<i64>(imports), 1);
+        }
+        env.sql("UPDATE job SET state = 'dead' WHERE kind = 'import'");
+        assert!(env.tick()["wished"].is_i64());
+        assert_eq!(env.wished(), 2);
+        let left: String = env.q(
+            "SELECT d.state || ' ' || w.state || ' ' || (SELECT COUNT(*) FROM blocklist)
+             FROM download d JOIN wanted w ON w.id = d.wanted_id WHERE d.error LIKE '%import_failed%'",
+        );
+        assert_eq!(left, "rejected cancelled 0");
+        assert_eq!((env.trashed(), env.files()), (0, 2));
     }
 
     /// The waiting list and the queue say what such an entry is.
@@ -981,6 +1076,9 @@ mod tests {
         ]);
 
         assert!(env.tick()["wished"].is_i64());
+        // The best one among all indexers, not the first that turns up in a feed.
+        let feed = crate::indexers::rss_sync(&env.state).unwrap();
+        assert_eq!(feed["decided"], json!([]));
         assert_eq!(env.search(), "downloading");
         assert_eq!(env.q::<String>("SELECT name FROM download"), GOOD);
         assert_eq!(
@@ -998,6 +1096,10 @@ mod tests {
         assert_eq!(env.q::<String>("SELECT state FROM wanted"), "available");
         assert_eq!((env.trashed(), env.files()), (1, 1));
         assert!(!env.films().join("Beispielfilm.mkv").exists());
+        let new: String = env.q("SELECT rel_path FROM media_file");
+        let fetched = env.dir.path().join(format!("fertig-{download}/{GOOD}.mkv"));
+        let inode = |path: &Path| std::os::unix::fs::MetadataExt::ino(&path.metadata().unwrap());
+        assert_eq!(inode(&env.films().join(new)), inode(&fetched), "not copied");
         assert_eq!(
             env.q::<String>(
                 "SELECT p.position || ' ' || p.watched FROM progress p
@@ -1034,8 +1136,13 @@ mod tests {
                 { "index": 2, "kind": "audio", "codec": "ac3", "language": "en", "default": false },
             ]);
             for (at, fields) in more.as_object().unwrap() {
+                let at = at.parse::<usize>().unwrap();
+                if at == 3 {
+                    let track = json!({ "index": 3, "kind": "video", "default": false });
+                    streams.as_array_mut().unwrap().push(track);
+                }
                 for (name, value) in fields.as_object().unwrap() {
-                    streams[at.parse::<usize>().unwrap()][name] = value.clone();
+                    streams[at][name] = value.clone();
                 }
             }
             let probe = Probe {
@@ -1080,6 +1187,8 @@ mod tests {
             ),
             (vision(5), &["dolby_vision_only"]),
             (vision(8), &[]),
+            (json!({ "3": { "codec": "hevc" } }), &["several_videos"]),
+            (json!({ "3": { "codec": "mjpeg" } }), &[]),
         ] {
             assert_eq!(found(film, film, more.clone()), expected, "{more}");
         }
@@ -1100,6 +1209,29 @@ mod tests {
         let download = env.completed_with(&film[..film.len() / 2]);
         let out = crate::import::run(&env.state, download).unwrap();
         assert_eq!(out["rejected"][0]["rule"], "incomplete", "{out}");
+        assert_eq!((env.trashed(), env.files()), (0, 1));
+    }
+
+    /// What takes the place is what was looked at.
+    #[test]
+    fn a_download_that_changes_meanwhile_does_not_take_its_place() {
+        use std::io::Write;
+        let env = env().probing(|_| ());
+        env.film(1, "Beispielfilm", 1, (1920, 804), 100);
+        env.offers(&[(GOOD, 20_000)]);
+        assert!(env.tick()["wished"].is_i64());
+        assert_eq!(env.search(), "downloading");
+        let script = env.dir.path().join("tools/ffprobe");
+        let mut script = std::fs::OpenOptions::new()
+            .append(true)
+            .open(script)
+            .unwrap();
+        script
+            .write_all(b"for film; do :; done\nprintf x >> \"$film\"\n")
+            .unwrap();
+        drop(script);
+        let error = crate::import::run(&env.state, env.completed()).unwrap_err();
+        assert!(error.contains("changed"), "{error}");
         assert_eq!((env.trashed(), env.files()), (0, 1));
     }
 

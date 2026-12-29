@@ -744,9 +744,12 @@ impl Store {
             .optional()?)
     }
 
+    /// Wishes that take what the indexers list as new. Not those of [`crate::upgrades`]: they are
+    /// searched for once, with all indexers, and end with it.
     pub fn monitored_wishes(&self) -> Result<Vec<Wish>, StoreError> {
         let mut stmt = self.conn().prepare(&format!(
-            "SELECT {WISH_COLUMNS} FROM wanted WHERE state = 'monitored' ORDER BY id"
+            "SELECT {WISH_COLUMNS} FROM wanted WHERE state = 'monitored' AND NOT quality_rule
+             ORDER BY id"
         ))?;
         let rows = stmt.query_map([], wish_from_row)?;
         Ok(rows.collect::<Result<_, _>>()?)

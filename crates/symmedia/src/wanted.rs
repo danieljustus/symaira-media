@@ -470,6 +470,20 @@ impl Store {
         agent_key: Option<i64>,
     ) -> Result<Result<(i64, Option<i64>), Conflict>, StoreError> {
         let tx = self.conn().unchecked_transaction()?;
+        let recorded = self.record_wish(title, note, account_id, auto, agent_key)?;
+        tx.commit()?;
+        Ok(recorded)
+    }
+
+    /// The same inside a transaction of the caller, who writes more with it.
+    pub(crate) fn record_wish(
+        &self,
+        title: &WishTitle,
+        note: &str,
+        account_id: i64,
+        auto: bool,
+        agent_key: Option<i64>,
+    ) -> Result<Result<(i64, Option<i64>), Conflict>, StoreError> {
         if let Some(conflict) = self.wish_conflict(title)? {
             return Ok(Err(conflict));
         }
@@ -479,7 +493,6 @@ impl Store {
         } else {
             None
         };
-        tx.commit()?;
         Ok(Ok((command, wanted)))
     }
 

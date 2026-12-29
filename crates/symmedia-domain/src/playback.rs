@@ -341,7 +341,7 @@ pub struct Refusal {
 }
 
 /// Image-based and cover streams are not the main video.
-fn is_picture(codec: &str) -> bool {
+pub fn is_picture(codec: &str) -> bool {
     matches!(codec, "mjpeg" | "png" | "bmp" | "gif" | "webp")
 }
 

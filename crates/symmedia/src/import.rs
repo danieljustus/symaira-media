@@ -107,6 +107,23 @@ fn later(state: &AppState, download_id: i64) -> Result<Value, String> {
     Ok(json!({ "waiting": "the film is being watched" }))
 }
 
+/// Lets go of a download whose import failed for good: nobody looks after a replacement the server
+/// asked for by itself. The film stays as it is.
+pub(crate) fn give_up(state: &AppState, download_id: i64) -> Result<Value, String> {
+    let download = state
+        .with_store(|s| s.download(download_id))
+        .map_err(store_err)?
+        .map_err(|e| e.to_string())?
+        .ok_or("unknown download")?;
+    refuse(state, &download, &[finding("import_failed", &[])], false)
+}
+
+/// What tells the bytes at a path from others, without reading them.
+fn stamp(path: &Path) -> Option<(u64, u64, u64, i64, i64)> {
+    let m = path.metadata().ok()?;
+    Some((m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec()))
+}
+
 /// Imports one completed download. Blocking. `Err` leaves the download `completed` for the
 /// job's retry; a rejection is `Ok`.
 pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
@@ -218,6 +235,7 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
     // 1. Check every file before anything moves.
     let mut checked = Vec::new();
     for (path, episode) in files {
+        let seen = stamp(&path);
         let probe = match probe::run(state.ffprobe(), &path) {
             Ok(p) => p,
             Err(e) => {
@@ -240,14 +258,14 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
                 .map_err(store_err)?
                 .map_err(|e| e.to_string())?;
             findings.extend(differs);
-            if !crate::keyframes::is_whole(&path) {
+            if !crate::keyframes::is_whole(&path, probe.duration.unwrap_or(0.0)) {
                 findings.push(finding("incomplete", &[]));
             }
         }
         if !findings.is_empty() {
             return reject(state, &download, &findings);
         }
-        checked.push((path, episode, probe));
+        checked.push((path, episode, probe, seen));
     }
 
     // The title in the catalog; a metadata failure is retried by the job.
@@ -273,19 +291,22 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
                 )],
             );
         };
-        for (_, slot, _) in &mut checked {
+        for (_, slot, ..) in &mut checked {
             slot.get_or_insert(episode);
         }
     }
     let may_move = download.protocol == "usenet";
     let mut placed = Vec::new();
-    for (path, episode, probe) in &checked {
+    for (path, episode, probe, seen) in &checked {
         let rel = target_rel(&wish, *episode, path);
         if let Some(original) = &wish.replacement {
             let (stem, ext) = rel.rsplit_once('.').ok_or("target has no extension")?;
             let height = wish.quality_height.ok_or("replacement has no quality")?;
             let rel = format!("{stem} [{height}p symmedia-{}].{ext}", download.id);
-            let staged = StagedAddition::new(&library, &rel, path)?;
+            let staged = StagedAddition::new(&library, &rel, path, may_move)?;
+            if stamp(path) != *seen {
+                return Err("the download changed while it was looked at".into());
+            }
             let swapped = state.with_store(|s| -> Result<Swap, String> {
                 let reason = format!("quality replacement (download {}, file {})", download.id, original.file_id);
                 let legacy_reason = format!("quality replacement (download {})", download.id);
@@ -387,7 +408,7 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
             continue;
         }
         if let (Some(_), Some((season, number))) = (&wish.scope, episode) {
-            let staged = StagedAddition::new(&library, &rel, path)?;
+            let staged = StagedAddition::new(&library, &rel, path, may_move)?;
             state
                 .with_store(|s| -> Result<(), String> {
                     let episode_id = s
@@ -1076,13 +1097,16 @@ fn stage(
     Ok(moved)
 }
 
-/// A verified copy on the destination volume. Copy outside the database lock; publish the file
-/// and attach it to the catalog under that lock before a replacement may trash the original.
+/// The new file on the destination volume, under a hidden name: a second name for a finished
+/// Usenet download, which nobody writes to any more, or else a verified copy. Made outside the
+/// database lock; publish the file and attach it to the catalog under that lock before a
+/// replacement may trash the original.
 struct StagedAddition {
     root: PathBuf,
     target: PathBuf,
     part: PathBuf,
-    digest: String,
+    /// Of a copy.
+    digest: Option<String>,
 }
 
 impl Drop for StagedAddition {
@@ -1092,7 +1116,7 @@ impl Drop for StagedAddition {
 }
 
 impl StagedAddition {
-    fn new(library: &Library, rel: &str, source: &Path) -> Result<Self, String> {
+    fn new(library: &Library, rel: &str, source: &Path, may_link: bool) -> Result<Self, String> {
         use std::path::Component;
         let io = |e: std::io::Error| e.to_string();
         let root = Path::new(&library.path).canonicalize().map_err(io)?;
@@ -1114,7 +1138,16 @@ impl StagedAddition {
         let name = path.file_name().ok_or("target has no name")?;
         let token = auth::new_token().map_err(|e| e.to_string())?;
         let part = dir.join(format!(".symmedia-{token}{PART_SUFFIX}"));
-        let digest = copy_verified(source, &part, &|_| {})?;
+        // Copying 50 GB keeps a hard disk busy for half an hour, and films on it jump half as fast.
+        // A symbolic link is copied: a second name for it would point nowhere tomorrow.
+        let plain = source.symlink_metadata().is_ok_and(|m| m.is_file());
+        let link = || {
+            std::fs::hard_link(source, &part).and_then(|()| std::fs::File::open(&part)?.sync_all())
+        };
+        let linked = may_link && plain && link().is_ok();
+        let digest = (!linked)
+            .then(|| copy_verified(source, &part, &|_| {}))
+            .transpose()?;
         Ok(Self {
             root,
             target: dir.join(name),
@@ -1158,7 +1191,10 @@ impl StagedAddition {
             Err(e)
                 if e.kind() == std::io::ErrorKind::AlreadyExists
                     && self.target.symlink_metadata().is_ok_and(|m| m.is_file())
-                    && sha256_file(&self.target).is_ok_and(|actual| actual == self.digest) => {}
+                    && match &self.digest {
+                        Some(digest) => sha256_file(&self.target).is_ok_and(|d| d == *digest),
+                        None => stamp(&self.target) == stamp(&self.part),
+                    } => {}
             Err(e) => return Err(format!("could not publish without overwriting a file: {e}")),
         }
         let io = |e: std::io::Error| e.to_string();
@@ -1735,6 +1771,28 @@ mod tests {
         assert!(src.exists() && part.exists());
     }
 
+    /// A Usenet download gets a second name, a torrent goes on seeding from a file of its own, and
+    /// what is only a symbolic link is copied: all three outlive the download.
+    #[test]
+    fn a_staged_file_outlives_its_download() {
+        let env = env();
+        let library = env.state.with_store(|s| s.library(1, &Libraries::All));
+        let library = library.unwrap().unwrap().unwrap();
+        let film = env.downloads.join("film.mkv");
+        std::fs::write(&film, b"film").unwrap();
+        let link = env.downloads.join("link.mkv");
+        std::os::unix::fs::symlink(&film, &link).unwrap();
+        let staged = [(&film, true), (&film, false), (&link, true)]
+            .map(|(source, may_link)| StagedAddition::new(&library, "a/b.mkv", source, may_link));
+        let staged = staged.map(Result::unwrap);
+        let same = staged.each_ref().map(|s| stamp(&s.part) == stamp(&film));
+        assert_eq!(same, [true, false, false]);
+        std::fs::remove_file(&film).unwrap();
+        for file in &staged {
+            assert_eq!(std::fs::read(&file.part).unwrap(), b"film");
+        }
+    }
+
     #[test]
     fn movies_take_the_largest_file_and_skip_samples() {
         let dir = tempfile::tempdir().unwrap();
@@ -2108,7 +2166,7 @@ mod tests {
                 "UPDATE wanted SET state = 'downloading', replacement = ?1, command_id = 1",
                 [serde_json::to_string(&old.identity).unwrap()],
             ).unwrap();
-                    StagedAddition::new(&library, new_rel, &source)
+                    StagedAddition::new(&library, new_rel, &source, false)
                         .unwrap()
                         .publish(s, &library, 1, None, new_rel, &probe)
                         .unwrap();

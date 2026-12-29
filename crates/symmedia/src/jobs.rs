@@ -84,7 +84,7 @@ impl Store {
     ) -> Result<i64, StoreError> {
         let id = self.enqueue_job(kind, key, payload, run_after)?;
         self.conn().execute(
-            "UPDATE job SET payload = json_set(payload, '$.again', ?2)
+            "UPDATE job SET payload = json_set(payload, '$.next_run', ?2)
              WHERE id = ?1 AND state = 'leased'",
             [id, run_after],
         )?;
@@ -124,25 +124,27 @@ impl Store {
     /// job).
     pub fn finish_job(&self, job: &Job, result: &Value) -> Result<bool, StoreError> {
         let now = auth::now();
-        let again: Option<Option<i64>> = self
-            .conn()
+        // In one step with the next run: a stop in between would lose it.
+        let tx = self.conn().unchecked_transaction()?;
+        let next: Option<Option<i64>> = tx
             .query_row(
                 "UPDATE job SET state = 'done', result = ?3, last_error = NULL, lease_until = NULL,
                     updated_at = ?4
                  WHERE id = ?1 AND generation = ?2 AND state = 'leased'
-                 RETURNING json_extract(payload, '$.again')",
+                 RETURNING json_extract(payload, '$.next_run')",
                 params![job.id, job.generation, result.to_string(), now],
                 |r| r.get(0),
             )
             .optional()?;
-        if let Some(Some(run_after)) = again {
+        if let Some(Some(run_after)) = next {
             let mut payload = job.payload.clone();
             if let Some(fields) = payload.as_object_mut() {
-                fields.remove("again");
+                fields.remove("next_run");
             }
             self.enqueue_job(&job.kind, &job.key, &payload, run_after.max(now))?;
         }
-        Ok(again.is_some())
+        tx.commit()?;
+        Ok(next.is_some())
     }
 
     /// Records a failed run: back to pending with a delay, or `dead` after the last attempt.
@@ -562,6 +564,20 @@ mod tests {
             assert!(s.claim_job(far).unwrap().is_none());
             assert!(s.finish_job(&job, &json!({})).unwrap());
         }
+        // A match run has a field of its own called "again".
+        let own = json!({ "library_id": 1, "again": true });
+        s.enqueue_job("match", "match:1", &own, 0).unwrap();
+        let job = s.claim_job(far).unwrap().unwrap();
+        assert!(s.finish_job(&job, &json!({})).unwrap());
+        assert!(!s.job_open("match:1").unwrap());
+        // When the next run cannot be queued, this one is not done either.
+        ask();
+        let job = s.claim_job(far).unwrap().unwrap();
+        ask();
+        let stop = "CREATE TRIGGER stop BEFORE INSERT ON job BEGIN SELECT RAISE(ABORT, 'x'); END";
+        s.conn().execute_batch(stop).unwrap();
+        assert!(s.finish_job(&job, &json!({})).is_err());
+        assert_eq!(s.release_leases().unwrap(), 1);
     }
 
     /// Acceptance of phase 1: a restart in the middle of a job runs it again, once, and the
