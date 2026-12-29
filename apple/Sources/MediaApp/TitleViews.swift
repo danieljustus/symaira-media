@@ -99,7 +99,12 @@ struct TitleFactsSections: View {
             informationSection
             languagesSection
         }
+        #if os(tvOS)
+        // Full screen like the audiobook player: a sheet is a third of the TV's width (#87).
+        .fullScreenCover(item: $person) { PersonTitlesSheet(person: $0) }
+        #else
         .sheet(item: $person) { PersonTitlesSheet(person: $0) }
+        #endif
     }
 
     private func heading(_ text: String) -> some View {
@@ -386,29 +391,28 @@ struct PersonTitlesSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var state: SymairaPageLoadState<PersonTitles> = .idle
 
+    #if os(tvOS)
+    /// The navigation bar of a TV sheet lay over the rows (#87): the heading stands above the
+    /// scrolling list, "Done" beside it; Back closes the list as well.
+    var body: some View {
+        VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
+            HStack(spacing: SymairaSpacing.large) {
+                Text(person.name).symairaText(.title).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Button(L("Done")) { dismiss() }.quietButtonStyle()
+            }
+            .padding(.horizontal, SymairaSpacing.xLarge)
+            .focusSection()
+            ScrollView { list }
+        }
+        .padding(.top, SymairaSpacing.medium)
+        .background(SymairaTokens.canvas.ignoresSafeArea())
+        .task { await load() }
+    }
+    #else
     var body: some View {
         NavigationStack {
-            ScrollView {
-                SymairaPageState(state: state, loading: L("Loading the titles…"), retry: { Task { await load() } }) { titles in
-                    let here = titles.results.filter { $0.titleId != nil }
-                    let other = titles.results.filter { $0.titleId == nil }
-                    VStack(alignment: .leading, spacing: SymairaSpacing.large) {
-                        if titles.results.isEmpty {
-                            SymairaPageEmpty(icon: .video, title: L("No Titles Known"), message: L("Wikidata lists no works of this person."))
-                        }
-                        if !here.isEmpty {
-                            Text(L("IN YOUR LIBRARY")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
-                            ForEach(here) { hit in libraryRow(hit) }
-                        }
-                        if !other.isEmpty {
-                            Text(L("NOT HERE YET")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
-                            ForEach(other) { hit in DiscoverRow(hit: hit) }
-                        }
-                    }
-                }
-                .padding(SymairaSpacing.xLarge)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            ScrollView { list }
             .background(SymairaTokens.canvas)
             .navigationTitle(person.name)
             #if os(iOS)
@@ -422,6 +426,29 @@ struct PersonTitlesSheet: View {
         .frame(minWidth: 560, idealWidth: 640, minHeight: 560, idealHeight: 720)
         #endif
         .task { await load() }
+    }
+    #endif
+
+    private var list: some View {
+        SymairaPageState(state: state, loading: L("Loading the titles…"), retry: { Task { await load() } }) { titles in
+            let here = titles.results.filter { $0.titleId != nil }
+            let other = titles.results.filter { $0.titleId == nil }
+            VStack(alignment: .leading, spacing: SymairaSpacing.large) {
+                if titles.results.isEmpty {
+                    SymairaPageEmpty(icon: .video, title: L("No Titles Known"), message: L("Wikidata lists no works of this person."))
+                }
+                if !here.isEmpty {
+                    Text(L("IN YOUR LIBRARY")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
+                    ForEach(here) { hit in libraryRow(hit) }
+                }
+                if !other.isEmpty {
+                    Text(L("NOT HERE YET")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
+                    ForEach(other) { hit in DiscoverRow(hit: hit) }
+                }
+            }
+        }
+        .padding(SymairaSpacing.xLarge)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// A title on the server: cover, name, year and scores; a tap closes the sheet and opens it.
