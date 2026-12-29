@@ -202,6 +202,13 @@ struct Sidebar: View {
                     model.showingWatchlist = false
                     model.destination = destination
                 }
+                .overlay(alignment: showsLabel ? .trailing : .topTrailing) {
+                    if destination == .activity, model.noticeCount > 0 {
+                        SymairaStatusDot(tone: .warning, accessibilityLabel: NoticesSection.count(model.noticeCount))
+                            .padding(SymairaSpacing.small)
+                            .allowsHitTesting(false)
+                    }
+                }
             }
             Spacer()
             if showsLabel {
@@ -311,6 +318,7 @@ struct Workspace: View {
                 } label: {
                     Label { Text(destination.label) } icon: { Image(symairaIcon: destination.icon) }
                 }
+                .badge(destination == .activity ? model.noticeCount : 0)
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -499,11 +507,6 @@ struct HomePage: View {
             }
             .focusSection()
             if case .loaded = state { AwayNotice().topoProtected() }
-            ServerAttentionNotice()
-                .topoProtected()
-            OpenRequestsNotice()
-                .topoProtected()
-                .focusSection()
             SymairaPageState(state: state, loading: L("Loading what you watched…"), retry: { Task { await load() } }) { watching in
                 let entries = ContinueEntry.merged(watching: watching, books: books, video: showsVideo, shows: { model.shows($0) })
                 if !entries.isEmpty {

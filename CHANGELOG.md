@@ -36,6 +36,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - After a film the apps ask for stars and offer to remove it from the server, without switching that
   on first (D128). Settings still has the switch; whoever turned it off is not asked. On the Apple TV
   the player closes by itself at the end of a film or of the last episode.
+- Home in the apps shows titles only (D137): that a service of the server needs a look or requests
+  wait for a decision stands on top of Activity now, which carries the number in the tab bar, a dot in
+  the Mac's sidebar and a bell on the Apple TV.
 
 ### Fixed
 

@@ -88,6 +88,8 @@ public final class AppModel {
     public private(set) var serviceProblems: [ServiceStatus] = []
     /// Requests that wait for this account's decision (D120), read with the account.
     public private(set) var openRequests = 0
+    /// What Activity asks this account to look at or decide (D137), the number on its tab.
+    var noticeCount: Int { serviceProblems.count + openRequests }
     public private(set) var profiles: ProfileList?
     /// False after a call failed to reach the server; the sidebar says so (STATE-4).
     public private(set) var reachable = true
