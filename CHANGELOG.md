@@ -72,6 +72,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   stays in the journal once it worked, and does not add an entry with every try.
 - Web on a phone: the closed menu shows the dot for a service that needs a look, such as a news server
   that does not answer or a full drive. It was only on the entry inside the menu.
+- "Watch Now" in the server app for macOS starts while the title is still being downloaded, as in the
+  Docker image. The FFmpeg in the app had no HTTP, which the server uses on its own machine to hand
+  over a running download, so playback had to wait for the import.
 
 ## [0.13.0] - 2026-12-27
 

@@ -26,6 +26,10 @@ notarize=no
 for f in "$symmedia" "$unrar" "$ffmpeg_dir/bin/ffmpeg" "$ffmpeg_dir/bin/ffprobe"; do
     [ -x "$f" ] || { echo "missing $f (see the header of this script)" >&2; exit 1; }
 done
+# "Watch Now" reads a running download over HTTP on this machine.
+for tool in ffmpeg ffprobe; do
+    "$ffmpeg_dir/bin/$tool" -hide_banner -protocols | grep -q '^ *http$' || { echo "$tool without HTTP, run scripts/build-ffmpeg-macos.sh" >&2; exit 1; }
+done
 # D40: never ship a GPL ffmpeg.
 if "$ffmpeg_dir/bin/ffmpeg" -hide_banner -buildconf | grep -q -- '--enable-gpl'; then echo "GPL ffmpeg refused (D40)" >&2; exit 1; fi
 

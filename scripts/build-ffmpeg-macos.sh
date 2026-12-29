@@ -35,6 +35,7 @@ fetch "$zimg_url" "$zimg_sum" zimg-3.0.6.tar.gz
 tar -xzf "$src/ffmpeg-n9.0.2.tar.gz" -C "$work"
 tar -xzf "$src/zimg-3.0.6.tar.gz" -C "$work"
 jobs=$(sysctl -n hw.ncpu)
+protocols='async cache concat concatf crypto data fd file http md5 pipe subfile tcp tee'
 flags="-arch arm64 -mmacosx-version-min=$min -O2"
 
 # zimg (WTFPL): static library only.
@@ -48,13 +49,17 @@ flags="-arch arm64 -mmacosx-version-min=$min -O2"
 )
 
 # ffmpeg: autodetection off, so only what is listed here gets in. PKG_CONFIG_LIBDIR replaces
-# pkg-config's search path, so Homebrew libraries cannot sneak in.
+# pkg-config's search path, so Homebrew libraries cannot sneak in. Of the network only plain HTTP:
+# the server hands over a running download as an address on this machine ("Watch Now"). The
+# formats named after --disable-demuxer and --disable-muxer would bring UDP and RTP in.
 (
     cd "$work/FFmpeg-n9.0.2"
     PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" ./configure \
         --prefix="$prefix" --cc=clang --arch=arm64 --target-os=darwin \
         --enable-static --disable-shared --disable-autodetect \
-        --disable-doc --disable-ffplay --disable-debug --disable-network \
+        --disable-doc --disable-ffplay --disable-debug \
+        --disable-protocols --enable-protocol="$(echo $protocols | tr ' ' ,)" \
+        --disable-demuxer=rtp,rtsp,sap,sdp --disable-muxer=rtsp,sap \
         --enable-videotoolbox --enable-audiotoolbox --enable-libzimg \
         --enable-zlib --enable-bzlib --enable-iconv --enable-pthreads \
         --pkg-config-flags=--static --extra-libs=-liconv \
@@ -78,6 +83,8 @@ if echo "$conf" | grep -q -- '--enable-nonfree'; then echo "nonfree build refuse
 "$ff" -hide_banner -filters | grep -q ' zscale ' || { echo "no zscale" >&2; exit 1; }
 "$ff" -hide_banner -filters | grep -q ' tonemap ' || { echo "no tonemap" >&2; exit 1; }
 for bin in "$out/bin/ffmpeg" "$out/bin/ffprobe"; do
+    has=$("$bin" -hide_banner -protocols | sed -n 's/^  *//p' | sort -u | tr '\n' ' ')
+    [ "$has" = "$protocols " ] || { echo "$bin: protocols are $has, expected $protocols" >&2; exit 1; }
     if otool -L "$bin" | tail -n +2 | grep -v -e '^\s*/usr/lib/' -e '^\s*/System/Library/'; then
         echo "$bin links a library outside the system" >&2
         exit 1
