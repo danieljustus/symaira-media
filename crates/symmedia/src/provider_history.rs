@@ -270,17 +270,17 @@ impl Store {
         self.conn().execute(
             "UPDATE view_event SET episode_id = (SELECT e.id FROM episode e WHERE e.title_id = ?3
                 AND e.season = view_event.season AND e.number = view_event.episode_number)
-             WHERE profile_id = ?1 AND group_key = ?2 AND episode_id IS NULL
+             WHERE profile_id = ?1 AND group_key = ?2 AND title_id = ?3 AND episode_id IS NULL
                 AND season IS NOT NULL AND episode_number IS NOT NULL",
             params![profile_id, group, title_id],
         )?;
         // Netflix names episodes instead of numbering them: compare names within the season.
         let mut stmt = self.conn().prepare(
             "SELECT id, season, episode_title FROM view_event WHERE profile_id = ?1 AND group_key = ?2
-                AND episode_id IS NULL AND episode_title IS NOT NULL",
+                AND title_id = ?3 AND episode_id IS NULL AND episode_title IS NOT NULL",
         )?;
         let named: Vec<(i64, Option<i64>, String)> = stmt
-            .query_map(params![profile_id, group], |row| {
+            .query_map(params![profile_id, group, title_id], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?
             .collect::<Result<_, _>>()?;
@@ -408,15 +408,24 @@ fn validate(body: &ImportBody) -> Result<(), ApiError> {
 
 const JOB_KIND: &str = "history_match";
 
+/// One job per newest entry: a job that runs has read its groups already, so entries that came
+/// since need another one.
 fn enqueue_lookup(state: &AppState, profile_id: i64) -> Result<(), ApiError> {
     state
-        .with_store(|s| {
+        .with_store(|s| -> Result<(), StoreError> {
+            let newest: i64 = s.conn().query_row(
+                "SELECT COALESCE(MAX(id), 0) FROM view_event
+                 WHERE profile_id = ?1 AND match_state = 'pending'",
+                [profile_id],
+                |r| r.get(0),
+            )?;
             s.enqueue_job(
                 JOB_KIND,
-                &format!("{JOB_KIND}:{profile_id}"),
+                &format!("{JOB_KIND}:{profile_id}:{newest}"),
                 &json!({ "profile_id": profile_id }),
                 auth::now(),
-            )
+            )?;
+            Ok(())
         })?
         .map_err(ApiError::internal)?;
     crate::jobs::wake(state);
@@ -835,6 +844,97 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(count, 1, "duplicates and refused requests add nothing");
+    }
+
+    fn entry(title: &str, episode: i64) -> super::Entry {
+        super::Entry {
+            title: title.into(),
+            kind: Some("episode".into()),
+            season: Some(1),
+            episode: Some(episode),
+            episode_title: Some(format!("Folge {episode}")),
+            watched_at: 1_700_000_000 + episode,
+        }
+    }
+
+    /// #75: the job that runs has read its groups; what arrives now gets its own.
+    #[test]
+    fn an_import_during_the_matching_is_matched_as_well() {
+        let (_dir, state) = state();
+        let store = |title: &str| {
+            let entries = [entry(title, 1)];
+            state
+                .with_store(|s| s.insert_provider_entries(1, "netflix", &entries))
+                .unwrap()
+                .unwrap();
+            super::enqueue_lookup(&state, 1).unwrap();
+        };
+        let claim = || {
+            state
+                .with_store(|s| s.claim_job(crate::auth::now()))
+                .unwrap()
+                .unwrap()
+        };
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO account (id, name, kind, password_hash, status, permissions, created_at)
+                         VALUES (1, 'A', 'owner', 'x', 'active', '{}', 0);
+                     INSERT INTO profile (id, account_id, name) VALUES (1, 1, 'A');",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        store("Erste Serie");
+        let running = claim().expect("the first import is matched");
+        // Asked again without anything new: the running job knows these entries.
+        super::enqueue_lookup(&state, 1).unwrap();
+        assert!(claim().is_none());
+        store("Zweite Serie");
+        let next = claim().expect("the second import does not wait for a third");
+        assert_ne!(running.id, next.id);
+        assert_eq!(next.payload["profile_id"], 1);
+    }
+
+    /// #75: the same name can belong to two titles; assigning what is open leaves the rest alone.
+    #[test]
+    fn assigning_a_group_leaves_entries_of_another_title_alone() {
+        let (_dir, state) = state();
+        state
+            .with_store(|s| {
+                s.conn()
+                    .execute_batch(
+                        "INSERT INTO account (id, name, kind, password_hash, status, permissions, created_at)
+                             VALUES (1, 'A', 'owner', 'x', 'active', '{}', 0);
+                         INSERT INTO profile (id, account_id, name) VALUES (1, 1, 'A');
+                         INSERT INTO title (id, kind, name, created_at, updated_at) VALUES
+                             (1, 'series', 'Serie', 0, 0), (2, 'series', 'Serie', 0, 0);
+                         INSERT INTO episode (id, title_id, season, number, name) VALUES
+                             (21, 2, 1, 1, 'Folge 1'), (22, 2, 1, 2, 'Folge 2'), (23, 2, 1, 3, 'Folge 3');",
+                    )
+                    .unwrap();
+                let mut by_name = entry("Serie", 2);
+                by_name.episode = None;
+                s.insert_provider_entries(1, "netflix", &[entry("Serie", 1), by_name])
+                    .unwrap();
+                let group = super::group_key("episode", "Serie");
+                // Title 1 has no episodes yet, so its entries stay without one.
+                assert_eq!(s.assign_group(1, &group, 1).unwrap(), 2);
+                s.insert_provider_entries(1, "netflix", &[entry("Serie", 3)])
+                    .unwrap();
+                assert_eq!(s.assign_group(1, &group, 2).unwrap(), 1);
+                let mut q = s
+                    .conn()
+                    .prepare("SELECT title_id, episode_id FROM view_event ORDER BY id")
+                    .unwrap();
+                let rows: Vec<(i64, Option<i64>)> = q
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(rows, [(1, None), (1, None), (2, Some(23))]);
+            })
+            .unwrap();
     }
 
     /// The lookup job with real recorded TVmaze answers: an exact single hit is imported into the
