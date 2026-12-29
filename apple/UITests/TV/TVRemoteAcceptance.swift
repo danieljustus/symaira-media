@@ -18,6 +18,11 @@ final class TVRemoteAcceptance: XCTestCase {
             moveFocus(to: demo)
             remote.press(.select)
             chooseProfile("Alex")
+        } else if name.contains("testConnectScreen") {
+            // Signed out without reading a stored pairing; `SIGNIN_BROWSE` searches the network.
+            app.launchArguments = ["--ui-test-demo", "-AppleLanguages", "(de)", "-AppleLocale", "de_DE"]
+            if ProcessInfo.processInfo.environment["SIGNIN_BROWSE"] == nil { app.launchArguments += ["-NoServerBrowse", "YES"] }
+            app.launch()
         } else if name.contains("testPersonTitles") {
             app.launchArguments = ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE", "-NoServerBrowse", "YES"]
             app.launch()
@@ -143,6 +148,70 @@ final class TVRemoteAcceptance: XCTestCase {
         sleep(6)
         XCTAssertTrue(phone.hasFocus, "found servers do not move the focus")
         attach("add-account-first-focus")
+    }
+
+    /// The connect screen with the remote (#26): the demo without credentials, every control, a
+    /// wrong address with a sentence and the retry with the right one. `SIGNIN_BASE` names a
+    /// running test server.
+    func testConnectScreenWithTheRemote() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let base = env["SIGNIN_BASE"] else { throw XCTSkip("no SIGNIN_* environment") }
+        let field = app.textFields["Serveradresse"]
+        let demo = app.buttons["Demo starten"]
+        let byPhone = app.buttons["Mit Telefon anmelden"]
+        let byPassword = app.buttons["Name und Passwort"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        attach("connect-tv")
+        moveFocus(to: demo)
+        moveFocus(to: field)
+        let example = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS '192.168.1.20' OR value CONTAINS '192.168.1.20' OR placeholderValue CONTAINS '192.168.1.20'"))
+        XCTAssertEqual(example.count, 1, "the example occurs once")
+        XCTAssertFalse(byPhone.isEnabled, "no address yet")
+
+        remote.press(.select)
+        app.typeText("127.0.0.1:9")
+        dismissKeyboard()
+        moveFocus(to: byPhone)
+        remote.press(.select)
+        let failure = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'nicht erreichbar'")).firstMatch
+        XCTAssertTrue(failure.waitForExistence(timeout: 30), app.debugDescription)
+        attach("connect-tv-failure")
+
+        moveFocus(to: field)
+        remote.press(.select)
+        app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + base)
+        dismissKeyboard()
+        moveFocus(to: byPassword)
+        moveFocus(to: byPhone)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Scanne den Code mit deinem Telefon"].waitForExistence(timeout: 30), "the second try reaches the server")
+        attach("connect-tv-retried")
+        let back = app.buttons["Zurück"]
+        moveFocus(to: back)
+        remote.press(.select)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        // With an address typed the buttons beside the field are enabled; one press down leads
+        // from each of them to the demo below.
+        for button in [byPhone, byPassword] {
+            moveFocus(to: button)
+            remote.press(.down)
+            XCTAssertTrue(demo.wait(for: \.hasFocus, toEqual: true, timeout: 4), "Down from \(button.label) reaches the demo")
+        }
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Wer schaut?"].waitForExistence(timeout: 20), "the demo opens without credentials")
+    }
+
+    /// Discovery on: the server found in the network is a button the remote reaches (#26).
+    func testConnectScreenFindsAServer() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["SIGNIN_BROWSE"] != nil else { throw XCTSkip("no SIGNIN_BROWSE") }
+        let server = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Symaira Test'")).firstMatch
+        XCTAssertTrue(server.waitForExistence(timeout: 30), app.debugDescription)
+        moveFocus(to: server)
+        attach("connect-tv-found")
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Scanne den Code mit deinem Telefon"].waitForExistence(timeout: 30))
     }
 
     private func signInIfNeeded() throws {

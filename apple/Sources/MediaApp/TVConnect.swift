@@ -98,14 +98,20 @@ struct TVConnectView: View {
                 .disabled(working || AppLink.typedServerURL(address) == nil)
             }
             Divider().padding(.vertical, SymairaSpacing.medium)
-            if adding {
-                Button(L("Cancel")) { model.addingAccount = false }
-                    .disabled(working)
-            } else {
-                Button(L("Start Demo")) { Task { await model.startDemo() } }
-                    .disabled(working)
-                Text(L("The demo plays short clips of open Blender films. It needs no server and sends nothing.")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+            VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
+                if adding {
+                    Button(L("Cancel")) { model.addingAccount = false }
+                        .disabled(working)
+                } else {
+                    Button(L("Start Demo")) { Task { await model.startDemo() } }
+                        .disabled(working)
+                    Text(L("The demo plays short clips of open Blender films. It needs no server and sends nothing.")).symairaText(.caption).foregroundStyle(SymairaTokens.ink3)
+                }
             }
+            // Over the whole width, so Down reaches it from the buttons beside the address too;
+            // with an address typed the remote did not get here at all (#26).
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
         }
     }
 
@@ -191,7 +197,7 @@ struct TVConnectView: View {
         switch error {
         case PairingError.notReady: L("This server is not set up yet. Finish the setup in its web interface first.")
         case PairingError.serverMismatch: L("A different server answers at this address than the link named. Check the address.")
-        case let error as APIError where error.code != nil: model.message(for: error)
+        case let error as APIError: model.message(for: error)
         default: L("The server could not be found in the network. Type its address instead.")
         }
     }
