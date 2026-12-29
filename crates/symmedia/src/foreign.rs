@@ -456,12 +456,21 @@ impl Store {
             .unwrap_or_default())
     }
 
-    /// A complete fetch replaces the rows; a failure only records the attempt.
+    /// A complete fetch replaces the rows; a failure only records the attempt. `false`: the
+    /// source has another address or kind by now, so the answer of `asked` says nothing about it
+    /// and is dropped.
     pub fn record_sync(
         &self,
-        id: i64,
+        asked: &Server,
         result: &Result<Vec<Watched>, String>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<bool, StoreError> {
+        let id = asked.id;
+        if !self
+            .foreign_server(id)?
+            .is_some_and(|now| now.url == asked.url && now.kind == asked.kind)
+        {
+            return Ok(false);
+        }
         let now = auth::now();
         match result {
             Ok(items) => {
@@ -503,7 +512,7 @@ impl Store {
                 )?;
             }
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -519,10 +528,15 @@ pub fn sync(state: &AppState, id: i64) -> Result<Value, String> {
         .ok_or("unknown history source")?;
     let token = token.map_err(|e| e.to_string())?;
     let result = fetch(state.net(), &server, &token);
-    state
-        .with_store(|s| s.record_sync(id, &result))
+    let stored = state
+        .with_store(|s| s.record_sync(&server, &result))
         .map_err(|e| e.message().to_owned())?
         .map_err(|e| e.to_string())?;
+    if !stored {
+        // Saving the new address queued its own sync.
+        let error = "the address changed during the fetch";
+        return Ok(json!({ "server": server.name, "complete": false, "error": error }));
+    }
     match result {
         Ok(items) => {
             let _ = symaira_core_log::default_logger().info(format!(
@@ -882,8 +896,9 @@ mod tests {
             user: "Daniel".into(),
             at,
         };
-        s.record_sync(id, &Ok(vec![w("tt0000001", Some(5)), w("tt0000002", None)]))
-            .unwrap();
+        let asked = s.foreign_server(id).unwrap().unwrap();
+        let both = Ok(vec![w("tt0000001", Some(5)), w("tt0000002", None)]);
+        assert!(s.record_sync(&asked, &both).unwrap());
         let undated = |s: &Store| -> i64 {
             s.conn()
                 .query_row(
@@ -902,8 +917,7 @@ mod tests {
                 [],
             )
             .unwrap();
-        s.record_sync(id, &Ok(vec![w("tt0000001", Some(5)), w("tt0000002", None)]))
-            .unwrap();
+        assert!(s.record_sync(&asked, &both).unwrap());
         assert_eq!(undated(&s), 42);
         let first = s.foreign_server(id).unwrap().unwrap();
         assert_eq!(first.items, 2);
@@ -911,7 +925,7 @@ mod tests {
         s.conn()
             .execute("UPDATE foreign_server SET last_complete_at = 100", [])
             .unwrap();
-        s.record_sync(id, &Err("HTTP 500".into())).unwrap();
+        assert!(s.record_sync(&asked, &Err("HTTP 500".into())).unwrap());
         let after = s.foreign_server(id).unwrap().unwrap();
         assert_eq!(after.last_complete_at, Some(100));
         assert_eq!(after.last_error.as_deref(), Some("HTTP 500"));
@@ -932,5 +946,14 @@ mod tests {
             None
         );
         assert_eq!(s.foreign_secret(id).unwrap(), "tok");
+        // An answer that was still under way from the old one changes nothing (#75).
+        for late in [&both, &Err("HTTP 500".into())] {
+            assert!(!s.record_sync(&asked, late).unwrap());
+        }
+        let now = s.foreign_server(id).unwrap().unwrap();
+        assert_eq!(
+            (now.last_complete_at, now.last_error),
+            (None, after.last_error)
+        );
     }
 }

@@ -61,6 +61,11 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - Built-in torrent engine: a magnet download whose peers do not answer after a restart of the server
   waits and goes on later. It used to fail after two minutes, lose its files and get its release
   blocked, and no other torrent moved until then. The ratio counts what was uploaded before a pause.
+- Taking over from other tools: a blocklist of Radarr or Sonarr with more than 1,000 entries comes
+  over whole; a viewing history imported while another one is being matched is matched too, and
+  assigning a group leaves entries of another title alone; an Audiobookshelf library with audiobooks
+  and e-books creates both libraries or none; what the old address of a Plex, Jellyfin or Emby server
+  still answers no longer counts for the new one.
 
 ## [0.13.0] - 2026-12-27
 
