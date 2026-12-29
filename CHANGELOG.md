@@ -58,6 +58,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - The audiobook player on the Apple TV was a narrow sheet with little more than the cover: play,
   pause and the chapters lay below its edge, and the remote reached none of them. It fills the screen
   now, with the chapters beside the buttons and the focus on play.
+- Built-in torrent engine: a magnet download whose peers do not answer after a restart of the server
+  waits and goes on later. It used to fail after two minutes, lose its files and get its release
+  blocked, and no other torrent moved until then. The ratio counts what was uploaded before a pause.
 
 ## [0.13.0] - 2026-12-27
 

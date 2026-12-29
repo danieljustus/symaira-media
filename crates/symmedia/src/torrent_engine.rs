@@ -8,10 +8,12 @@
 //! runtime keeps the totals in `torrent_job` (librqbit's counters start at 0 in every run) and
 //! pauses the torrent when either limit is reached. Its files stay until the import is done
 //! (torrents are copied into the library, so the library file is never touched), then the
-//! torrent's own folder goes. After a restart the engine adds every active torrent again and
-//! librqbit checks what is already on disk.
+//! torrent's own folder goes. After a restart the engine adds every active torrent again in the
+//! background and librqbit checks what is already on disk; one that cannot be added yet (a magnet
+//! link whose peers do not answer) waits as queued and is tried again. The metadata of a magnet
+//! link is kept once it is known, so a restart needs no peers for it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
@@ -24,8 +26,8 @@ use librqbit::api::TorrentIdOrHash;
 use librqbit::dht::Id20;
 use librqbit::limits::LimitsConfig;
 use librqbit::{
-    AddTorrent, AddTorrentOptions, DhtSessionConfig, ListenerMode, ListenerOptions, Session,
-    SessionOptions, TorrentStatsState,
+    AddTorrent, AddTorrentOptions, DhtSessionConfig, ListenerMode, ListenerOptions, Magnet,
+    ManagedTorrent, Session, SessionOptions, TorrentStatsState,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -39,6 +41,8 @@ pub const DEFAULT_RATIO: f64 = 1.0;
 pub const DEFAULT_SEED_MINUTES: u32 = 1440;
 /// A magnet link needs the torrent's metadata from peers before it is added.
 const MAGNET_TIMEOUT: Duration = Duration::from_secs(120);
+/// Pause between two attempts to add a torrent of an earlier run again.
+const RETRY: Duration = Duration::from_secs(30);
 /// Monitor period; ratio and seed time are checked this often.
 const TICK: Duration = Duration::from_secs(1);
 
@@ -133,6 +137,14 @@ pub struct Engine {
     session: Arc<Session>,
     settings: Settings,
     limits: Arc<Mutex<Limits>>,
+    waiting: Arc<Mutex<HashMap<String, Waiting>>>,
+}
+
+/// An active torrent that is not in the session yet, by info hash.
+struct Waiting {
+    paused: bool,
+    /// Why the last attempt failed.
+    error: Option<String>,
 }
 
 impl Drop for Engine {
@@ -188,40 +200,31 @@ impl Engine {
         self.session.listen_addr().map(|a| a.port())
     }
 
-    fn handle(&self, hash: &str) -> Option<Arc<librqbit::ManagedTorrent>> {
+    fn handle(&self, hash: &str) -> Option<Arc<ManagedTorrent>> {
         let id = Id20::from_str(hash).ok()?;
         self.session.get(TorrentIdOrHash::Hash(id))
     }
 
-    /// Adds a torrent file or magnet link into `dir`; existing data there is checked, not
-    /// overwritten blindly. Returns the info hash.
-    fn add_torrent(
-        &self,
-        source: &[u8],
-        magnet: bool,
-        dir: &Path,
-        paused: bool,
-    ) -> Result<String, String> {
-        let session = self.session.clone();
-        let add = if magnet {
-            AddTorrent::from_url(String::from_utf8_lossy(source).into_owned())
-        } else {
-            AddTorrent::from_bytes(source.to_vec())
-        };
-        let opts = AddTorrentOptions {
-            overwrite: true,
+    /// Adds an active torrent of an earlier run again, in the background: until that worked it
+    /// waits, and everybody else can use the engine.
+    fn bring_back(&self, state: &AppState, job: &TorrentJob, paused: bool) {
+        let rt = lock(&self.rt);
+        let Some(rt) = rt.as_ref() else { return };
+        let mut waiting = lock(&self.waiting);
+        if waiting.contains_key(&job.info_hash) {
+            return;
+        }
+        let entry = Waiting {
             paused,
-            output_folder: Some(dir.to_string_lossy().into_owned()),
-            ..Default::default()
+            error: None,
         };
-        self.block(async move {
-            let added = tokio::time::timeout(MAGNET_TIMEOUT, session.add_torrent(add, Some(opts)))
-                .await
-                .map_err(|_| "no torrent metadata from peers within 120 s".to_owned())?
-                .map_err(|e| format!("{e:#}"))?;
-            let handle = added.into_handle().ok_or("torrent was not added")?;
-            Ok(handle.info_hash().as_string())
-        })?
+        waiting.insert(job.info_hash.clone(), entry);
+        rt.spawn(bring_back(
+            state.clone(),
+            self.session.clone(),
+            self.waiting.clone(),
+            job.clone(),
+        ));
     }
 
     fn delete(&self, hash: &str) {
@@ -238,6 +241,117 @@ impl Engine {
             rt.shutdown_timeout(Duration::from_secs(5));
         }
     }
+}
+
+/// Adds a torrent file or magnet link into `dir`; existing data there is checked, not
+/// overwritten blindly.
+async fn add_torrent(
+    session: &Arc<Session>,
+    source: &[u8],
+    magnet: bool,
+    dir: &Path,
+    paused: bool,
+) -> Result<Arc<ManagedTorrent>, String> {
+    let add = if magnet {
+        AddTorrent::from_url(String::from_utf8_lossy(source).into_owned())
+    } else {
+        AddTorrent::from_bytes(source.to_vec())
+    };
+    let opts = AddTorrentOptions {
+        overwrite: true,
+        paused,
+        output_folder: Some(dir.to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    tokio::time::timeout(MAGNET_TIMEOUT, session.add_torrent(add, Some(opts)))
+        .await
+        .map_err(|_| "no torrent metadata from peers within 120 s".to_owned())?
+        .map_err(|e| format!("{e:#}"))?
+        .into_handle()
+        .ok_or_else(|| "torrent was not added".to_owned())
+}
+
+/// The torrent file behind a magnet link whose metadata is known. A link that picks single files
+/// (`so=`) stays a link: the torrent file does not carry the choice.
+fn metadata_of(magnet: &[u8], handle: &ManagedTorrent) -> Option<Vec<u8>> {
+    let picks_files = Magnet::parse(&String::from_utf8_lossy(magnet))
+        .is_ok_and(|m| m.get_select_only().is_some());
+    if picks_files {
+        return None;
+    }
+    handle.with_metadata(|m| m.torrent_bytes.to_vec()).ok()
+}
+
+/// Tries to add a torrent of an earlier run until it works or nobody waits for it any more. No
+/// attempt that fails says anything about the torrent: it was in the session before, so peers,
+/// network or disk are missing.
+async fn bring_back(
+    state: AppState,
+    session: Arc<Session>,
+    waiting: Arc<Mutex<HashMap<String, Waiting>>>,
+    job: TorrentJob,
+) {
+    let hash = &job.info_hash;
+    loop {
+        let Some(paused) = lock(&waiting).get(hash).map(|w| w.paused) else {
+            return;
+        };
+        let error = match add_torrent(
+            &session,
+            &job.source,
+            job.magnet,
+            Path::new(&job.dir),
+            paused,
+        )
+        .await
+        {
+            Ok(handle) => {
+                if job.magnet
+                    && let Some(torrent) = metadata_of(&job.source, &handle)
+                {
+                    let _ = state.with_store(|s| s.torrent_metadata(hash, &torrent));
+                }
+                let now = lock(&waiting).remove(hash).map(|w| w.paused);
+                let done = match now {
+                    // Removed while it was being added.
+                    None => {
+                        session
+                            .delete(TorrentIdOrHash::Hash(handle.info_hash()), false)
+                            .await
+                    }
+                    Some(p) if p == paused => Ok(()),
+                    Some(true) => session.pause(&handle).await,
+                    Some(false) => session.unpause(&handle).await,
+                };
+                if let Err(e) = done {
+                    let _ = symaira_core_log::default_logger()
+                        .warn(format!("torrent {}: {e:#}", job.name));
+                }
+                return;
+            }
+            Err(e) => e,
+        };
+        if let Some(w) = lock(&waiting).get_mut(hash)
+            && w.error.as_ref() != Some(&error)
+        {
+            let _ = symaira_core_log::default_logger()
+                .warn(format!("torrent {}: cannot resume yet: {error}", job.name));
+            w.error = Some(error);
+        }
+        tokio::time::sleep(RETRY).await;
+    }
+}
+
+/// Info hashes of the torrent downloads somebody paused.
+fn paused_torrents(state: &AppState) -> Result<HashSet<String>, String> {
+    Ok(state
+        .with_store(|s| s.downloads(&["queued", "downloading"]))
+        .map_err(store_err)?
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|d| d.paused && d.protocol == "torrent")
+        .map(|d| d.client_ref)
+        .collect())
 }
 
 fn start(state: &AppState, settings: Settings, limits: Limits) -> Result<Engine, String> {
@@ -302,30 +416,16 @@ fn start(state: &AppState, settings: Settings, limits: Limits) -> Result<Engine,
         session,
         settings,
         limits,
+        waiting: Arc::default(),
     };
     // Torrents of the last run continue where their files are.
-    let (jobs, paused) = state
-        .with_store(|s| -> Result<_, StoreError> {
-            let paused: std::collections::HashSet<_> = s
-                .downloads(&["queued", "downloading"])?
-                .into_iter()
-                .filter(|d| d.paused && d.protocol == "torrent")
-                .map(|d| d.client_ref)
-                .collect();
-            Ok((s.torrent_jobs()?, paused))
-        })
+    let jobs = state
+        .with_store(|s| s.torrent_jobs())
         .map_err(store_err)?
         .map_err(|e| e.to_string())?;
+    let paused = paused_torrents(state)?;
     for job in jobs.iter().filter(|j| j.state == "active") {
-        if let Err(e) = engine.add_torrent(
-            &job.source,
-            job.magnet,
-            Path::new(&job.dir),
-            paused.contains(&job.info_hash),
-        ) {
-            let _ = symaira_core_log::default_logger()
-                .warn(format!("torrent {}: cannot resume: {e}", job.name));
-        }
+        engine.bring_back(state, job, paused.contains(&job.info_hash));
     }
     Ok(engine)
 }
@@ -452,13 +552,31 @@ pub fn add(state: &AppState, c: &Client, name: &str, payload: &Payload) -> Resul
         Payload::Nzb(_) => return Err("torrent takes no NZB files".into()),
     };
     let e = engine(state, c)?;
+    let known = if magnet {
+        crate::downloads::magnet_hash(&String::from_utf8_lossy(&source))
+    } else {
+        crate::downloads::info_hash(&source)
+    };
+    if let Some(hash) = known.filter(|h| lock(&e.waiting).contains_key(h)) {
+        // Already here and waiting for its peers; its folder and files are the ones to go on with.
+        return Ok(hash);
+    }
     let dir = job_dir(&e.settings.download_dir, name)?;
-    let hash = match e.add_torrent(&source, magnet, &dir, false) {
+    let (session, link, folder) = (e.session.clone(), source.clone(), dir.clone());
+    let added = e
+        .block(async move { add_torrent(&session, &link, magnet, &folder, false).await })
+        .and_then(|r| r);
+    let handle = match added {
         Ok(h) => h,
         Err(err) => {
             let _ = std::fs::remove_dir(&dir);
             return Err(err);
         }
+    };
+    let hash = handle.info_hash().as_string();
+    let (source, magnet) = match metadata_of(&source, &handle).filter(|_| magnet) {
+        Some(torrent) => (torrent, false),
+        None => (source, magnet),
     };
     let dir_text = dir.to_string_lossy().into_owned();
     let added = state
@@ -513,8 +631,14 @@ pub fn status(
             }
             item
         } else {
-            let mut item = ItemStatus::new(ItemState::Failed);
-            item.error = Some("the torrent engine no longer has this torrent".into());
+            // Not in the session (yet): that says nothing about the torrent, it waits.
+            if !lock(&e.waiting).contains_key(&job.info_hash) {
+                e.bring_back(state, job, paused_torrents(state)?.contains(&job.info_hash));
+            }
+            let mut item = ItemStatus::new(ItemState::Queued);
+            item.error = lock(&e.waiting)
+                .get(&job.info_hash)
+                .and_then(|w| w.error.clone());
             item
         };
         item.size = item.size.or(job.size);
@@ -526,6 +650,10 @@ pub fn status(
 
 pub fn set_paused(state: &AppState, c: &Client, hash: &str, paused: bool) -> Result<(), String> {
     let e = engine(state, c)?;
+    if let Some(w) = lock(&e.waiting).get_mut(hash) {
+        w.paused = paused;
+        return Ok(());
+    }
     let handle = e.handle(hash).ok_or("unknown torrent")?;
     let session = e.session.clone();
     e.block(async move {
@@ -545,6 +673,7 @@ pub fn remove(state: &AppState, c: &Client, hash: &str, delete_files: bool) -> R
         .map_err(|e| e.to_string())?;
     // Even when the engine cannot start (device missing), the row and files can go.
     if let Ok(e) = engine(state, c) {
+        lock(&e.waiting).remove(hash);
         e.delete(hash);
     }
     let _ = state.with_store(|s| s.delete_torrent_job(hash));
@@ -558,9 +687,24 @@ pub fn remove(state: &AppState, c: &Client, hash: &str, delete_files: bool) -> R
 // Ratio and seed time -----------------------------------------------------------------------
 
 struct Counter {
-    /// Bytes uploaded in earlier runs (librqbit starts at 0).
+    /// Bytes uploaded before librqbit's counter last started at 0: in earlier runs and before
+    /// every pause.
     base: u64,
+    /// librqbit's counter at the last look.
+    seen: u64,
     seed: Duration,
+}
+
+impl Counter {
+    /// Everything uploaded so far, given librqbit's counter now.
+    // ponytail: what goes out between the last look and a pause (up to a second) is not counted.
+    fn uploaded(&mut self, counter: u64) -> u64 {
+        if counter < self.seen {
+            self.base += self.seen;
+        }
+        self.seen = counter;
+        self.base + counter
+    }
 }
 
 async fn monitor(
@@ -594,9 +738,10 @@ async fn monitor(
                 .entry(job.info_hash.clone())
                 .or_insert_with(|| Counter {
                     base: job.uploaded,
+                    seen: 0,
                     seed: Duration::from_secs(job.seed_secs),
                 });
-            let uploaded = c.base + st.uploaded_bytes;
+            let uploaded = c.uploaded(st.uploaded_bytes);
             if st.finished && matches!(st.state, TorrentStatsState::Live) {
                 c.seed += dt;
             }
@@ -712,6 +857,15 @@ impl Store {
              VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6)",
             params![hash, name, dir, source, magnet, auth::now()],
         )? == 1)
+    }
+
+    /// Keeps the torrent file of a magnet link, so the next start needs no peers for it.
+    fn torrent_metadata(&self, hash: &str, torrent: &[u8]) -> Result<(), StoreError> {
+        self.conn().execute(
+            "UPDATE torrent_job SET source = ?2, magnet = 0 WHERE info_hash = ?1",
+            params![hash, torrent],
+        )?;
+        Ok(())
     }
 
     pub fn torrent_jobs(&self) -> Result<Vec<TorrentJob>, StoreError> {
@@ -852,15 +1006,17 @@ mod tests {
         .concat()
     }
 
-    /// An HTTP tracker that answers every announce with the given peers.
-    fn tracker(peers: Vec<SocketAddr>) -> String {
+    type Peers = Arc<Mutex<Vec<SocketAddr>>>;
+
+    /// An HTTP tracker that answers every announce with the peers of that moment.
+    fn tracker(peers: Peers) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
                 let mut buf = [0u8; 4096];
                 let _ = stream.read(&mut buf);
-                let compact: Vec<u8> = peers
+                let compact: Vec<u8> = lock(&peers)
                     .iter()
                     .flat_map(|p| match p {
                         SocketAddr::V4(a) => {
@@ -942,6 +1098,9 @@ mod tests {
         seeder: Arc<Session>,
         seeded: Arc<librqbit::ManagedTorrent>,
         torrent: Vec<u8>,
+        /// Whom the tracker names.
+        peers: Peers,
+        magnet: String,
         _dir: tempfile::TempDir,
     }
 
@@ -967,7 +1126,10 @@ mod tests {
         std::fs::write(dir.path().join(name), content).unwrap();
         let seeder = quiet_session(&rt, dir.path(), upload_bps);
         let addr = seeder.listen_addr().unwrap();
-        let torrent = torrent_file(name, content, &tracker(vec![addr]));
+        let peers: Peers = Arc::new(Mutex::new(vec![addr]));
+        let announce = tracker(peers.clone());
+        let torrent = torrent_file(name, content, &announce);
+        let hash = crate::downloads::info_hash(&torrent).unwrap();
         let seeded = add_to(&rt, &seeder, &torrent, dir.path(), vec![]);
         wait("seeder ready", Duration::from_secs(30), || {
             seeded.stats().finished.then_some(())
@@ -977,6 +1139,8 @@ mod tests {
             seeder,
             seeded,
             torrent,
+            peers,
+            magnet: format!("magnet:?xt=urn:btih:{hash}&dn={name}&tr={announce}"),
             _dir: dir,
         }
     }
@@ -1221,6 +1385,140 @@ mod tests {
         crate::downloads::client_remove(&state, &c, "", &hash, true).unwrap();
         assert!(!dir.exists() && downloads.path().exists());
         assert!(job(&state, &hash).is_none());
+        shutdown(&state);
+    }
+
+    /// #73: a half finished magnet whose peers do not answer after a restart waits with its files,
+    /// leaves the engine to others meanwhile and goes on once a peer is there.
+    #[test]
+    fn a_magnet_without_peers_after_a_restart_waits_and_goes_on() {
+        let content = data(4 * 1024 * 1024);
+        let sw = swarm("Film.mkv", &content, Some(1024 * 1024));
+        let data_dir = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let c = client(downloads.path(), 50.0);
+        let state = AppState::new(Store::open(data_dir.path()).unwrap());
+        let add = |name: &str, payload: &Payload| {
+            crate::downloads::client_add(&state, &c, "", name, payload).unwrap()
+        };
+        let hash = add("Film", &Payload::Magnet(sw.magnet.clone()));
+        wait("progress over 30 %", Duration::from_secs(30), || {
+            status_of(&state, &c, &hash).filter(|s| s.progress > 0.3)
+        });
+        let known = job(&state, &hash).unwrap();
+        assert!(
+            !known.magnet,
+            "the metadata is kept, a restart needs no peers"
+        );
+        assert_eq!(
+            crate::downloads::info_hash(&known.source),
+            Some(hash.clone())
+        );
+        shutdown(&state);
+
+        // A row from before the metadata was kept, and nobody answers.
+        state
+            .with_store(|s| {
+                s.conn().execute(
+                    "UPDATE torrent_job SET source = ?1, magnet = 1",
+                    [sw.magnet.as_bytes()],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let there = std::mem::take(&mut *lock(&sw.peers));
+        let started = Instant::now();
+        let st = status_of(&state, &c, &hash).unwrap();
+        assert_eq!(st.state, ItemState::Queued, "{st:?}");
+        // Somebody else's download goes through meanwhile.
+        let other_content = data(300 * 1024);
+        let other = swarm("Andere.mkv", &other_content, None);
+        let second = add("Andere", &Payload::Torrent(other.torrent.clone()));
+        wait("the other one completed", Duration::from_secs(30), || {
+            status_of(&state, &c, &second).filter(|s| s.state == ItemState::Completed)
+        });
+        assert!(
+            started.elapsed() < Duration::from_secs(45),
+            "the engine was locked for {:?}",
+            started.elapsed()
+        );
+        // Asked for again, paused and resumed while it waits.
+        assert_eq!(add("Film", &Payload::Magnet(sw.magnet.clone())), hash);
+        set_paused(&state, &c, &hash, true).unwrap();
+        set_paused(&state, &c, &hash, false).unwrap();
+        let st = status_of(&state, &c, &hash).unwrap();
+        assert_eq!(st.state, ItemState::Queued, "{st:?}");
+        assert!(Path::new(&known.dir).join("Film.mkv").exists());
+
+        *lock(&sw.peers) = there;
+        wait("completed", Duration::from_secs(90), || {
+            status_of(&state, &c, &hash).filter(|s| s.state == ItemState::Completed)
+        });
+        assert!(
+            std::fs::read(Path::new(&known.dir).join("Film.mkv")).unwrap() == content,
+            "bit-equal"
+        );
+        assert!(!job(&state, &hash).unwrap().magnet);
+        shutdown(&state);
+    }
+
+    /// #73: librqbit counts from 0 again after a pause; the ratio does not.
+    #[test]
+    fn the_ratio_counts_what_was_uploaded_before_a_pause() {
+        let content = data(1024 * 1024);
+        let sw = swarm("Film.mkv", &content, None);
+        let data_dir = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let c = client(downloads.path(), 1.5);
+        let state = AppState::new(Store::open(data_dir.path()).unwrap());
+        let torrent = Payload::Torrent(sw.torrent.clone());
+        let hash = crate::downloads::client_add(&state, &c, "", "Film", &torrent).unwrap();
+        wait("completed", Duration::from_secs(30), || {
+            status_of(&state, &c, &hash).filter(|s| s.state == ItemState::Completed)
+        });
+        // A download row keeps the job readable after seeding ends.
+        state
+            .with_store(|s| {
+                s.conn().execute(
+                    "INSERT INTO download (client_ref, name, protocol, state, created_at, updated_at)
+                     VALUES (?1, 'Film', 'torrent', 'completed', 0, 0)",
+                    [&hash],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        // The original seeder leaves: everything comes from the engine.
+        let (seeder, seeded) = (sw.seeder.clone(), sw.seeded.clone());
+        block_on(&sw.rt, async move { seeder.pause(&seeded).await }).unwrap();
+        let take_all = || {
+            let dir = tempfile::tempdir().unwrap();
+            let leecher = quiet_session(&sw.rt, dir.path(), None);
+            let engine = SocketAddr::from(([127, 0, 0, 1], listen_port(&state).unwrap()));
+            let t = add_to(&sw.rt, &leecher, &sw.torrent, dir.path(), vec![engine]);
+            wait("leecher finished", Duration::from_secs(60), || {
+                t.stats().finished.then_some(())
+            });
+            block_on(&sw.rt, async move { leecher.stop().await });
+        };
+        take_all();
+        // The monitor looks once a second.
+        std::thread::sleep(Duration::from_millis(2500));
+        assert_eq!(
+            job(&state, &hash).unwrap().state,
+            "active",
+            "ratio 1.0 of 1.5"
+        );
+        set_paused(&state, &c, &hash, true).unwrap();
+        std::thread::sleep(Duration::from_millis(2500));
+        set_paused(&state, &c, &hash, false).unwrap();
+        take_all();
+        let seeded = wait("seeded at ratio", Duration::from_secs(20), || {
+            job(&state, &hash).filter(|j| j.state == "seeded")
+        });
+        assert!(
+            seeded.uploaded >= content.len() as u64 * 3 / 2,
+            "{seeded:?}"
+        );
         shutdown(&state);
     }
 
