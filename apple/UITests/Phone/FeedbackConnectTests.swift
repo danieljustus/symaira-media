@@ -72,18 +72,18 @@ final class FeedbackConnectTests: XCTestCase {
     /// Every control is reached by scrolling and lies inside the screen; the demo needs nothing.
     private func largestText(_ words: Words) {
         open(words, largest: true)
-        let screen = app.windows.firstMatch.frame
+        let window = app.windows.firstMatch
         attach("connect-largest-\(words.code)-top")
         let controls = [app.textFields[words.address], app.buttons[words.demo], app.textFields[words.name],
                         app.secureTextFields[words.password], app.switches[words.advanced].firstMatch, app.buttons[words.connect]]
         for (index, control) in controls.enumerated() {
-            for _ in 0..<10 where !control.isHittable { app.swipeUp(velocity: .slow) }
+            for _ in 0..<25 where !control.isHittable { scroll(window, from: 0.7, to: 0.45) }
             XCTAssertTrue(control.isHittable, "\(control) is reached")
-            XCTAssertGreaterThanOrEqual(control.frame.minX, -0.5, "\(control)")
-            XCTAssertLessThanOrEqual(control.frame.maxX, screen.maxX + 0.5, "\(control)")
+            XCTAssertGreaterThanOrEqual(control.frame.minX, window.frame.minX - 0.5, "\(control)")
+            XCTAssertLessThanOrEqual(control.frame.maxX, window.frame.maxX + 0.5, "\(control)")
             attach("connect-largest-\(words.code)-\(index)")
         }
-        for _ in 0..<10 where !app.buttons[words.demo].isHittable { app.swipeDown(velocity: .slow) }
+        for _ in 0..<25 where !app.buttons[words.demo].isHittable { scroll(window, from: 0.45, to: 0.7) }
         app.buttons[words.demo].tap()
         XCTAssertTrue(app.buttons["Alex"].firstMatch.waitForExistence(timeout: 15) || app.tabBars.firstMatch.waitForExistence(timeout: 5),
                       "the demo opens without credentials")
@@ -162,5 +162,15 @@ final class FeedbackConnectTests: XCTestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
+    }
+}
+
+extension XCTestCase {
+    /// Scrolls inside the window: on an iPad it can be smaller than the screen, and a swipe on the
+    /// app then goes past it.
+    @MainActor
+    func scroll(_ window: XCUIElement, from: CGFloat, to: CGFloat) {
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
     }
 }

@@ -126,12 +126,6 @@ final class FeedbackLongTextTests: FeedbackTestCase {
         XCTAssertLessThanOrEqual(time.frame.maxY, tile.frame.maxY + 1, "the time hangs out of the tile")
     }
 
-    /// A swipe on the app does not reach a window that is smaller than the screen.
-    private func scroll(_ window: XCUIElement, from: CGFloat, to: CGFloat) {
-        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
-            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
-    }
-
     /// iPad with resizable windows: in the narrowest window the connect screen fits, and a
     /// Continue tile shows the whole name and time at the largest text size (#18, #26). Needs
     /// Settings > Multitasking & Gestures > Windowed Apps and is skipped without.
@@ -148,6 +142,13 @@ final class FeedbackLongTextTests: FeedbackTestCase {
         let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -4, dy: -4))
         corner.press(forDuration: 0.6, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 1)).withOffset(CGVector(dx: 150, dy: -4)))
         sleep(2)
+        // The iPad keeps the size for every later launch.
+        addTeardownBlock { @MainActor in
+            window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -4, dy: -4))
+                .press(forDuration: 0.6, thenDragTo: window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: before.maxX - window.frame.minX - 2, dy: before.maxY - 2)))
+            sleep(2)
+            print("window again \(window.frame)")
+        }
         print("narrow window \(before) -> \(window.frame)")
         attach("narrow-connect")
         try XCTSkipIf(window.frame.width > 500, "the window cannot be resized (full screen apps)")

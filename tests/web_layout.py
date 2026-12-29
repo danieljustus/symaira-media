@@ -280,7 +280,14 @@ def run(browser, binary, library, data, lang, baseline):
             copy = Path(data).resolve() / 'library'
             shutil.copytree(library, copy)
             server.prepare(api, str(copy))
-            titles = sorted(f"/titles/{t['id']}" for t in api.call('GET', '/api/v1/titles')[1]['titles'])
+
+            def known():
+                return sorted(f"/titles/{t['id']}" for t in api.call('GET', '/api/v1/titles')[1]['titles'])
+
+            # The server is ready with five titles; a larger library is still being matched then.
+            titles = known()
+            while time.sleep(3) or titles != (now := known()):
+                titles = now
             assert len(titles) >= 5, titles
 
             def signed_in(**options):
