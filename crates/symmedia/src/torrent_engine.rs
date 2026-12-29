@@ -681,7 +681,10 @@ pub fn remove(state: &AppState, c: &Client, hash: &str, delete_files: bool) -> R
         .map_err(store_err)?
         .map_err(|e| e.to_string())?;
     // The row first: without it nobody brings the torrent back meanwhile.
-    let _ = state.with_store(|s| s.delete_torrent_job(hash));
+    state
+        .with_store(|s| s.delete_torrent_job(hash))
+        .map_err(store_err)?
+        .map_err(|e| e.to_string())?;
     // Even when the engine cannot start (device missing), the row and files can go.
     if let Ok(e) = engine(state, c) {
         let waiting = lock(&e.waiting).remove(hash);
@@ -701,7 +704,9 @@ pub fn remove(state: &AppState, c: &Client, hash: &str, delete_files: bool) -> R
 
 // Ratio and seed time -----------------------------------------------------------------------
 
-struct Counter<L> {
+struct Counter<T, L> {
+    /// The torrent it counts for. The same one removed and added again is another.
+    torrent: Weak<T>,
     /// Bytes uploaded before the current stretch: in earlier runs and before every pause.
     base: u64,
     /// The stretch between two pauses that was seen last. librqbit counts from 0 in each.
@@ -711,7 +716,7 @@ struct Counter<L> {
     seed: Duration,
 }
 
-impl<L> Counter<L> {
+impl<T, L> Counter<T, L> {
     /// Everything uploaded so far, given the current stretch and its counter; `None` is a pause.
     // ponytail: what goes out between the last look and a pause (up to a second) is not counted.
     fn uploaded(&mut self, now: Option<(&Arc<L>, u64)>) -> u64 {
@@ -732,7 +737,7 @@ async fn monitor(
     limits: Arc<Mutex<Limits>>,
     base: PathBuf,
 ) {
-    let mut counters: HashMap<String, Counter<_>> = HashMap::new();
+    let mut counters: HashMap<String, Counter<_, _>> = HashMap::new();
     let mut last = Instant::now();
     let mut tick: u64 = 0;
     loop {
@@ -745,7 +750,6 @@ async fn monitor(
         let Ok(Ok(jobs)) = state.with_store(|s| s.torrent_jobs()) else {
             continue;
         };
-        // A torrent that was removed and comes again starts anew.
         counters.retain(|hash, _| jobs.iter().any(|j| j.info_hash == *hash));
         for job in jobs.iter().filter(|j| j.state == "active") {
             let Ok(id) = Id20::from_str(&job.info_hash) else {
@@ -755,14 +759,23 @@ async fn monitor(
                 continue;
             };
             let st = h.stats();
-            let c = counters
-                .entry(job.info_hash.clone())
-                .or_insert_with(|| Counter {
-                    base: job.uploaded,
-                    live: Weak::new(),
-                    seen: 0,
-                    seed: Duration::from_secs(job.seed_secs),
-                });
+            let known = counters.remove(&job.info_hash);
+            let c = match known.filter(|c| Weak::as_ptr(&c.torrent) == Arc::as_ptr(&h)) {
+                Some(c) => c,
+                None => {
+                    // Read after the torrent: `jobs` may still hold the row of a removed one.
+                    let row = state.with_store(|s| s.torrent_job(&job.info_hash));
+                    let Ok(Ok(Some(job))) = row else { continue };
+                    Counter {
+                        torrent: Arc::downgrade(&h),
+                        base: job.uploaded,
+                        live: Weak::new(),
+                        seen: 0,
+                        seed: Duration::from_secs(job.seed_secs),
+                    }
+                }
+            };
+            let c = counters.entry(job.info_hash.clone()).or_insert(c);
             let live = h.live();
             let uploaded = c.uploaded(live.as_ref().map(|l| (l, l.get_uploaded_bytes())));
             if st.finished && matches!(st.state, TorrentStatsState::Live) {
@@ -1512,6 +1525,19 @@ mod tests {
         let attempts = lock(&e.waiting)[&hash].task.abort_handle();
         assert!(!attempts.is_finished());
 
+        // A removal that cannot delete the row says so and leaves everything as it is.
+        let sql = |statement: &str| {
+            let done = state.with_store(|s| s.conn().execute_batch(statement));
+            done.unwrap().unwrap();
+        };
+        sql(
+            "CREATE TRIGGER kept BEFORE DELETE ON torrent_job BEGIN SELECT RAISE(ABORT, 'kept'); END;",
+        );
+        assert!(remove(&state, &c, &hash, true).is_err());
+        assert!(old.exists() && !attempts.is_finished());
+        assert!(lock(&e.waiting).contains_key(&hash));
+        sql("DROP TRIGGER kept;");
+
         remove(&state, &c, &hash, true).unwrap();
         assert!(attempts.is_finished(), "nothing of the old one goes on");
         assert!(!old.exists());
@@ -1535,6 +1561,7 @@ mod tests {
     #[test]
     fn a_pause_nobody_saw_is_counted_as_well() {
         let mut c = Counter {
+            torrent: Weak::<()>::new(),
             base: 100,
             live: Weak::new(),
             seen: 0,
@@ -1546,6 +1573,49 @@ mod tests {
         assert_eq!(c.uploaded(Some((&second, 40))), 170, "not 140");
         assert_eq!(c.uploaded(None), 170, "a pause changes nothing");
         assert_eq!(c.uploaded(Some((&second, 45))), 175);
+    }
+
+    /// Somebody downloads the whole torrent from the engine and leaves.
+    fn take_all(state: &AppState, sw: &Swarm) {
+        let dir = tempfile::tempdir().unwrap();
+        let leecher = quiet_session(&sw.rt, dir.path(), None);
+        let engine = SocketAddr::from(([127, 0, 0, 1], listen_port(state).unwrap()));
+        let t = add_to(&sw.rt, &leecher, &sw.torrent, dir.path(), vec![engine]);
+        wait("leecher finished", Duration::from_secs(60), || {
+            t.stats().finished.then_some(())
+        });
+        block_on(&sw.rt, async move { leecher.stop().await });
+    }
+
+    /// #73: removed and added again before the monitor looks: the new one starts at 0.
+    #[test]
+    fn a_torrent_added_again_does_not_inherit_the_upload() {
+        let content = data(1024 * 1024);
+        let sw = swarm("Film.mkv", &content, None);
+        let data_dir = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let c = client(downloads.path(), 1.5);
+        let state = AppState::new(Store::open(data_dir.path()).unwrap());
+        let torrent = Payload::Torrent(sw.torrent.clone());
+        for round in ["first", "again"] {
+            let hash = crate::downloads::client_add(&state, &c, "", "Film", &torrent).unwrap();
+            wait("completed", Duration::from_secs(30), || {
+                status_of(&state, &c, &hash).filter(|s| s.state == ItemState::Completed)
+            });
+            let (seeder, seeded) = (sw.seeder.clone(), sw.seeded.clone());
+            block_on(&sw.rt, async move { seeder.pause(&seeded).await }).unwrap();
+            take_all(&state, &sw);
+            let (seeder, seeded) = (sw.seeder.clone(), sw.seeded.clone());
+            block_on(&sw.rt, async move { seeder.unpause(&seeded).await }).unwrap();
+            // The monitor looks once a second.
+            std::thread::sleep(Duration::from_millis(2500));
+            let state_now = job(&state, &hash).unwrap().state;
+            assert_eq!(state_now, "active", "{round}: ratio 1.0 of 1.5");
+            if round == "first" {
+                remove(&state, &c, &hash, true).unwrap();
+            }
+        }
+        shutdown(&state);
     }
 
     /// #73: librqbit counts from 0 again after a pause; the ratio does not.
@@ -1576,17 +1646,7 @@ mod tests {
         // The original seeder leaves: everything comes from the engine.
         let (seeder, seeded) = (sw.seeder.clone(), sw.seeded.clone());
         block_on(&sw.rt, async move { seeder.pause(&seeded).await }).unwrap();
-        let take_all = || {
-            let dir = tempfile::tempdir().unwrap();
-            let leecher = quiet_session(&sw.rt, dir.path(), None);
-            let engine = SocketAddr::from(([127, 0, 0, 1], listen_port(&state).unwrap()));
-            let t = add_to(&sw.rt, &leecher, &sw.torrent, dir.path(), vec![engine]);
-            wait("leecher finished", Duration::from_secs(60), || {
-                t.stats().finished.then_some(())
-            });
-            block_on(&sw.rt, async move { leecher.stop().await });
-        };
-        take_all();
+        take_all(&state, &sw);
         // The monitor looks once a second.
         std::thread::sleep(Duration::from_millis(2500));
         assert_eq!(
@@ -1597,7 +1657,7 @@ mod tests {
         set_paused(&state, &c, &hash, true).unwrap();
         std::thread::sleep(Duration::from_millis(2500));
         set_paused(&state, &c, &hash, false).unwrap();
-        take_all();
+        take_all(&state, &sw);
         let seeded = wait("seeded at ratio", Duration::from_secs(20), || {
             job(&state, &hash).filter(|j| j.state == "seeded")
         });
