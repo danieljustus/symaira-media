@@ -901,6 +901,8 @@ pub(crate) struct PreviewQuery {
 pub fn preview_json(s: &Store, rule: &RuleRow) -> Result<Value, StoreError> {
     let plan = s.retention_plan(rule)?;
     let mut files = Vec::new();
+    let ids: Vec<i64> = plan.selected.iter().map(|p| p.file_id).collect();
+    let now = s.proposed_files(&ids)?;
     for pick in &plan.selected {
         let row: Option<(String, String, Option<i32>)> = s
             .conn()
@@ -910,8 +912,9 @@ pub fn preview_json(s: &Store, rule: &RuleRow) -> Result<Value, StoreError> {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        if let Some((path, title, year)) = row {
-            files.push(json!({ "file_id": pick.file_id, "title_id": pick.title_id, "title": title,
+        let file = now.iter().find(|f| f.id == pick.file_id);
+        if let (Some((path, title, year)), Some(file)) = (row, file) {
+            files.push(json!({ "file_id": pick.file_id, "file": file, "title_id": pick.title_id, "title": title,
                                "year": year, "path": path, "size": pick.size, "watched_at": pick.watched_at }));
         }
     }
@@ -935,12 +938,21 @@ pub(crate) async fn preview(
 
 #[derive(Deserialize)]
 pub(crate) struct RunInput {
-    /// The files of the preview the person confirmed (`file_id` in `GET /retention/preview`).
-    file_ids: Vec<i64>,
+    /// The files of the preview the person confirmed (`file` in `GET /retention/preview`).
+    files: Vec<ProposedFile>,
+}
+
+/// The numbers of the files that are still what they were when somebody saw or proposed them.
+fn unchanged(s: &Store, seen: &[ProposedFile]) -> Result<Vec<i64>, StoreError> {
+    let ids: Vec<i64> = seen.iter().map(|f| f.id).collect();
+    let mut now = s.proposed_files(&ids)?;
+    now.retain(|f| seen.contains(f));
+    Ok(now.iter().map(|f| f.id).collect())
 }
 
 /// `POST /api/v1/retention/rules/{id}/run`: a person runs the rule now. Moves the files of the
-/// preview that person saw, as far as they are still due; without the list nothing moves (400).
+/// preview that person saw, as far as they are still the same and due; without the list nothing
+/// moves (400).
 /// Recorded as an executed `cleanup` command (ADR 0003: manual confirmation path).
 pub(crate) async fn run_now(
     State(state): State<AppState>,
@@ -954,8 +966,9 @@ pub(crate) async fn run_now(
     let result = tokio::task::spawn_blocking(move || {
         worker.with_store(|s| -> Result<Result<Value, String>, StoreError> {
             let plan = s.retention_plan(&rule)?;
+            let seen = unchanged(s, &body.files)?;
             let due = plan.selected.iter().map(|p| p.file_id);
-            let ids: Vec<i64> = due.filter(|id| body.file_ids.contains(id)).collect();
+            let ids: Vec<i64> = due.filter(|id| seen.contains(id)).collect();
             let reason = format!("rule {} run by hand", rule.name);
             let command = s.propose(
                 "cleanup",
@@ -999,12 +1012,9 @@ pub fn approve_cleanup(
         .ok_or_else(|| ApiError::invalid("rule_id missing"))?;
     let proposed: Vec<ProposedFile> = serde_json::from_value(payload["files"].clone())
         .map_err(|_| crate::commands::proposal_outdated())?;
-    let ids: Vec<i64> = proposed.iter().map(|f| f.id).collect();
     let v = state
         .with_store(|s| {
-            let mut now = s.proposed_files(&ids).map_err(|e| e.to_string())?;
-            now.retain(|f| proposed.contains(f));
-            let ids: Vec<i64> = now.iter().map(|f| f.id).collect();
+            let ids = unchanged(s, &proposed).map_err(|e| e.to_string())?;
             run_rule(s, rule_id, Some(&ids), "approved cleanup proposal")
         })?
         .map_err(|e| ApiError::conflict("cleanup_blocked", e))?;
@@ -1561,19 +1571,27 @@ mod tests {
                 .unwrap()
                 .unwrap();
         };
-        watched(1);
-        watched(2);
+        for n in [1, 2, 4, 5] {
+            watched(n);
+        }
         let (_, html) = page(&app, "/manage/cleanup", Some(&owner)).await;
-        assert!(
-            html.contains(r#"name="file_ids" data-type="json" value="[1,2]""#),
-            "the form sends the files it shows"
-        );
-        // While the page is open one more becomes due, and one of the shown is to be kept.
+        let shown = html
+            .split_once(r#"name="files" data-type="json" value=""#)
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map(|(value, _)| value.replace("&quot;", "\""))
+            .expect("the form sends the files it shows");
+        let shown: Value = serde_json::from_str(&shown).unwrap();
+        assert_eq!(shown.as_array().unwrap().len(), 4, "{shown}");
+        // While the page is open one more becomes due, one of the shown is to be kept, a better
+        // version takes the place of another, and the number of a fourth goes to a new file.
         watched(3);
         state
             .with_store(|s| {
-                s.conn()
-                    .execute("UPDATE title SET keep = 1 WHERE id = 2", [])
+                s.conn().execute_batch(
+                    "UPDATE title SET keep = 1 WHERE id = 2;
+                     UPDATE media_file SET size = 5, mtime = 9 WHERE id = 4;
+                     UPDATE media_file SET rel_path = 'neu.mkv' WHERE id = 5;",
+                )
             })
             .unwrap()
             .unwrap();
@@ -1586,10 +1604,11 @@ mod tests {
             assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
         }
         assert!(film(1).exists() && film(2).exists() && film(3).exists());
-        let (status, answer) = run(json!({"file_ids": [1, 2]})).await;
+        let (status, answer) = run(json!({ "files": shown })).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
         assert_eq!(answer["result"]["trashed"], 1, "{answer}");
-        assert!(!film(1).exists() && film(2).exists() && film(3).exists());
+        assert!(!film(1).exists());
+        assert!([2, 3, 4, 5].iter().all(|n| film(*n).exists()));
     }
 
     #[test]
@@ -1805,8 +1824,8 @@ mod tests {
                 "/api/v1/retention/preview?rule=3".to_owned(),
                 json!(null),
             ),
-            ("POST", format!("{run}/2/run"), json!({"file_ids": [2]})),
-            ("POST", format!("{run}/3/run"), json!({"file_ids": [2]})),
+            ("POST", format!("{run}/2/run"), json!({"files": []})),
+            ("POST", format!("{run}/3/run"), json!({"files": []})),
             (
                 "PUT",
                 format!("{run}/2"),
@@ -1921,8 +1940,11 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
+        let uri = "/api/v1/retention/preview?rule=1";
+        let (_, shown) = call("GET", uri, &helper, json!(null)).await;
+        let files = json!([shown["preview"]["files"][0]["file"]]);
         let uri = format!("{run}/1/run");
-        let (status, body) = call("POST", &uri, &helper, json!({"file_ids": [1]})).await;
+        let (status, body) = call("POST", &uri, &helper, json!({ "files": files })).await;
         assert_eq!(
             (status, &body["result"]["trashed"]),
             (StatusCode::OK, &json!(1))

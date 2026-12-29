@@ -229,7 +229,7 @@ fn preview_block(ctx: &Ctx, rule: &RuleRow, preview: &Value) -> Html {
     let skipped = preview["skipped"].as_array().cloned().unwrap_or_default();
     let count = |r: &str| skipped.iter().filter(|s| s["reason"] == r).count();
     let over = preview["over_limit"].as_u64().unwrap_or(0);
-    let shown: Value = files.iter().map(|f| f["file_id"].clone()).collect();
+    let shown: Value = files.iter().map(|f| f["file"].clone()).collect();
     html! {
         div.preview data-rule=(rule.id) {
             h3 { (c.preview) " · " (files.len()) " · " (size(preview["bytes"].as_i64().unwrap_or(0))) }
@@ -264,7 +264,7 @@ fn preview_block(ctx: &Ctx, rule: &RuleRow, preview: &Value) -> Html {
                 form data-api=(format!("/api/v1/retention/rules/{}/run", rule.id)) data-method="POST"
                     data-next="reload" data-confirm=(c.run_confirm) {
                     // Only what the person sees here goes, not what becomes due meanwhile.
-                    input type="hidden" name="file_ids" data-type="json" value=(shown);
+                    input type="hidden" name="files" data-type="json" value=(shown);
                     button.btn.primary type="submit" { (icon("delete")) (c.run) }
                     p.form-status role="status" aria-live="polite" {}
                 }
