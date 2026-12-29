@@ -336,6 +336,9 @@ dialog p { margin: 0 0 var(--sym-space-lg); }
   .sidebar nav { display: flex; flex-wrap: wrap; gap: var(--sym-space-xs); }
   .navigation[open] { flex-basis: 100%; }
   .navigation > summary { padding: var(--sym-space-sm); }
+  .navigation > summary .nav-dot { display: inline-block; margin-left: var(--sym-space-xs); }
+  /* Open, the menu entry carries the mark itself. */
+  .navigation[open] > summary .nav-dot { display: none; }
   .sidebar-foot { width: 100%; margin: 0; flex-direction: row; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
   .brand { padding: var(--sym-space-sm); }
   .content { padding: var(--sym-space-lg); }

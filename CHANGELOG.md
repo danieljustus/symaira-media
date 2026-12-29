@@ -70,6 +70,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   due while the page was open used to go along unseen. `POST /api/v1/retention/rules/{id}/run` takes
   them as `file_ids` and refuses a call without. A restore or final deletion that failed no longer
   stays in the journal once it worked, and does not add an entry with every try.
+- Web on a phone: the closed menu shows the dot for a service that needs a look, such as a news server
+  that does not answer or a full drive. It was only on the entry inside the menu.
 
 ## [0.13.0] - 2026-12-27
 
