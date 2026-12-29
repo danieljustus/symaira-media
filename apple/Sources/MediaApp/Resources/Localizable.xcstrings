@@ -1111,6 +1111,16 @@
         }
       }
     },
+    "Brightness": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Helligkeit"
+          }
+        }
+      }
+    },
     "CAST AND CREW": {
       "localizations": {
         "de": {
