@@ -244,8 +244,7 @@ final class TVRemoteAcceptance: XCTestCase {
     /// A person's titles on the whole screen (#87): the heading stays above the rows, the remote
     /// reaches every row, Menu returns to the person in the cast row, a title of the library opens
     /// and one that is not here can be requested. Needs the self-made test library on a server
-    /// (`SIGNIN_*`); Derek de Lint acts in "Tears of Steel". `SIGNIN_OTHER_TITLE` names a second
-    /// film of its director Colin Levy of "Sintel" in that library.
+    /// (`SIGNIN_*`); Derek de Lint acts in "Tears of Steel".
     func testPersonTitlesWithTheRemote() throws {
         try signInIfNeeded()
         chooseProfile("Daniel")
@@ -304,9 +303,14 @@ final class TVRemoteAcceptance: XCTestCase {
         attach("person-titles-requested")
         remote.press(.menu)
         XCTAssertTrue(person.wait(for: \.hasFocus, toEqual: true, timeout: 5))
+    }
 
-        guard let other = ProcessInfo.processInfo.environment["SIGNIN_OTHER_TITLE"] else { return }
-        remote.press(.menu)
+    /// A title of the library opens from a person's list (#87). `SIGNIN_OTHER_TITLE` names a second
+    /// film of Colin Levy, the director of "Sintel", in the library of the test server.
+    func testPersonTitlesOpenALibraryTitle() throws {
+        guard let other = ProcessInfo.processInfo.environment["SIGNIN_OTHER_TITLE"] else { throw XCTSkip("no SIGNIN_OTHER_TITLE") }
+        try signInIfNeeded()
+        chooseProfile("Daniel")
         openTitle("Sintel, Film · 2010")
         let director = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Colin Levy'")).firstMatch
         XCTAssertTrue(director.waitForExistence(timeout: 30))

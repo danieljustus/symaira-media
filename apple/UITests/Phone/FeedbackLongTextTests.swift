@@ -111,7 +111,19 @@ final class FeedbackLongTextTests: FeedbackTestCase {
             .allElementsBoundByIndex.map(\.frame).min { $0.height < $1.height }
         print("continue shelf \(shelf ?? .zero) tile \(tile.frame)")
         XCTAssertLessThanOrEqual(tile.frame.maxY, (shelf?.maxY ?? 0) + 1, "the shelf cuts the taller tile")
+        assertTimeIsWhole(in: tile)
         XCTAssertGreaterThanOrEqual(book.frame.width, 250, "text column wider than the cover")
+    }
+
+    /// The time under the name is drawn in full: at this size "Fortsetzen bei 0:07" needs two lines
+    /// of the tile's width, and a line cut off with "…" would be one.
+    private func assertTimeIsWhole(in tile: XCUIElement) {
+        let time = tile.staticTexts["Fortsetzen bei 0:07"].firstMatch
+        XCTAssertTrue(time.exists, "the time is on the tile")
+        print("continue time \(time.frame) tile \(tile.frame)")
+        XCTAssertGreaterThan(time.frame.height, 80, "the time is cut off")
+        XCTAssertGreaterThanOrEqual(time.frame.minY, tile.frame.minY)
+        XCTAssertLessThanOrEqual(time.frame.maxY, tile.frame.maxY + 1, "the time hangs out of the tile")
     }
 
     /// A swipe on the app does not reach a window that is smaller than the screen.
@@ -158,6 +170,7 @@ final class FeedbackLongTextTests: FeedbackTestCase {
         let shelf = app.scrollViews.containing(NSPredicate(format: "label BEGINSWITH 'Sintel' AND label CONTAINS '0:07'"))
             .allElementsBoundByIndex.map(\.frame).min { $0.height < $1.height }
         XCTAssertLessThanOrEqual(tile.frame.maxY, (shelf?.maxY ?? 0) + 1, "the shelf cuts the tile")
+        assertTimeIsWhole(in: tile)
     }
 
     /// A Continue tile is one element of the accessibility tree that names title, position and
