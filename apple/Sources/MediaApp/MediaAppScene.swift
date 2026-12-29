@@ -182,6 +182,8 @@ struct PlayerWindow: View {
     @State private var headerShown = true
     /// Restarts the countdown to hide the header.
     @State private var headerTicket = 0
+    @State private var brightness = ScreenBrightness.device()
+    @Environment(\.scenePhase) private var scenePhase
     private static let headerSeconds: Duration = .seconds(4)
     #endif
 
@@ -281,7 +283,21 @@ struct PlayerWindow: View {
                         .transition(.opacity)
                 }
             }
-            .animation(.easeInOut(duration: 0.2), value: showsFloatingHeader)
+            .overlay(alignment: .leading) {
+                if headerShown, session?.player != nil {
+                    BrightnessSlider(brightness: brightness) { headerTicket += 1 }
+                        .environment(\.colorScheme, .dark)
+                        // In landscape the safe area ends where AVKit's close button begins.
+                        // Upright, "back 10 seconds" is close on a narrow iPhone.
+                        .padding(.leading, verticalSizeClass == .compact ? 0 : SymairaSpacing.small)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: headerShown)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { brightness.leave() } else if phase == .active { brightness.comeBack() }
+            }
+            .onDisappear { brightness.leave() }
             .task(id: headerTicket) {
                 guard headerShown else { return }
                 try? await Task.sleep(for: Self.headerSeconds)

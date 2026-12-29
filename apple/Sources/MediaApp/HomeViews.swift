@@ -202,8 +202,6 @@ struct HomeFeed: View {
                     #endif
                 }
                 if case .loaded = state { AwayNotice() }
-                ServerAttentionNotice()
-                OpenRequestsNotice()
                 continueRow
                 if case let .loaded(titles) = state { arrivedShelf(HomeShelf.arrived(arrived, in: visible(titles))) }
                 // Without a server Tonight fails too; one notice with its retry is enough
@@ -560,7 +558,30 @@ extension AppModel {
     }
 }
 
-/// Tells the owner on Home when an outside service of the server needs a look (D103): a missing
+/// What waits for somebody to do something, first in Activity (D137, TestFlight feedback
+/// AGeXz9L9i_Umn9OUJGnHFkg): Home stays with the titles, the tab carries the number.
+struct NoticesSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if model.noticeCount > 0 {
+            VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
+                Text(L("NOTICES")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
+                ServerAttentionNotice()
+                OpenRequestsNotice()
+            }
+            #if os(tvOS)
+            .focusSection()
+            #endif
+        }
+    }
+
+    static func count(_ count: Int) -> String {
+        count == 1 ? L("1 notice") : String(format: L("%d notices"), count)
+    }
+}
+
+/// Tells the owner when an outside service of the server needs a look (D103): a missing
 /// or refused key costs covers. Keys are entered in the web (Services), never in the app; the
 /// Apple TV has no browser, so it only names the page.
 struct ServerAttentionNotice: View {
@@ -572,7 +593,8 @@ struct ServerAttentionNotice: View {
         let problems = model.serviceProblems
         if !problems.isEmpty {
             VStack(alignment: .leading, spacing: SymairaSpacing.small) {
-                SymairaNotice(message: Self.message(problems), tone: .warning)
+                // The remote scrolls up to it only when it can stop there.
+                SymairaNotice(message: Self.message(problems), tone: .warning).tvFocusStop()
                 #if !os(tvOS)
                 if let url = model.webURL(.services) {
                     Button(L("Open Services in the Browser")) { openURL(url) }

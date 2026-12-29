@@ -23,7 +23,10 @@ struct Workspace: View {
                 Tab(value: TVTab.destination(destination)) {
                     NavigationStack { TVTabContent(destination: destination, active: tab == .destination(destination)) }
                 } label: {
-                    Label { Text(destination.label) } icon: { Image(symairaIcon: destination.icon) }
+                    // tvOS has no badges on tabs: the bell stands for what waits in Activity (D137).
+                    let waits = destination == .activity && model.noticeCount > 0
+                    Label { Text(destination.label) } icon: { Image(symairaIcon: waits ? .notification : destination.icon) }
+                        .accessibilityHint(waits ? NoticesSection.count(model.noticeCount) : "")
                 }
             }
             Tab(value: TVTab.settings) {

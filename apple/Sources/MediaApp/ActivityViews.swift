@@ -4,7 +4,7 @@ import SymmediaKit
 
 // MARK: - Activity (TestFlight feedback build 15)
 
-/// What happens with the wishes: each request with its stage (waiting, accepted, downloading
+/// What waits for a decision or a look (D137), then what happens with the wishes: each request with its stage (waiting, accepted, downloading
 /// with progress, in the library), what the wish quotas have left and the free space of the
 /// libraries. No release names and no download controls: those stay in the web (D34).
 /// Also the history: what was watched, read or heard when (TestFlight feedback build 17); the
@@ -21,6 +21,7 @@ struct ActivityPage: View {
                     scrolls: PageWidth.scrolls, maxWidth: PageWidth.standard) {
             VStack(alignment: .leading, spacing: SymairaSpacing.xLarge) {
                 AwayNotice()
+                NoticesSection()
                 #if os(iOS)
                 if !model.isDemo { downloadsRow }
                 #endif

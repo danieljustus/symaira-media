@@ -477,7 +477,7 @@ struct HistoryView: View {
                                 Text(group.label).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3)
                                 ForEach(group.items) { item in
                                     MarkedTitleRow(titleId: item.titleId, name: item.name, meta: meta(item), badges: badges(item), inLibrary: item.inLibrary,
-                                                   cover: (item.poster, item.kind == .series ? .stack : item.kind == .book ? .bookmark : .video))
+                                                   seen: item, cover: (item.poster, item.kind == .series ? .stack : item.kind == .book ? .bookmark : .video))
                                 }
                             }
                         }
@@ -505,7 +505,8 @@ struct HistoryView: View {
             }
             return (Format.source(source), .informative)
         }
-        if let rating = item.myRating { list.append((Format.stars(rating), .neutral)) }
+        // Outside the library the row has the stars themselves.
+        if item.inLibrary, let rating = item.myRating { list.append((Format.stars(rating), .neutral)) }
         if item.onWatchlist { list.append((L("On the Watchlist"), .neutral)) }
         if !item.inLibrary { list.append((L("Not in the Library"), .warning)) }
         return list
@@ -532,13 +533,16 @@ struct HistoryView: View {
 }
 
 /// A title in the watchlist, history or tonight list; tapping opens the title page. Titles
-/// outside the library have no title page, so their row is plain text (with `remove`, if given).
+/// outside the library have no title page, so their row is plain text with the stars of what was
+/// `seen` (and with `remove`, if given).
 struct MarkedTitleRow: View {
     let titleId: Int
     let name: String
     let meta: String
     let badges: [(String, SymairaTone)]
     var inLibrary = true
+    /// The entry of the history the row stands for.
+    var seen: HistoryItem? = nil
     var remove: (() -> Void)?
     /// A small cover in front of the text; nil shows none (lists without art).
     var cover: (path: String?, icon: SymairaIcon)? = nil
@@ -583,6 +587,7 @@ struct MarkedTitleRow: View {
                     ForEach(badges.indices, id: \.self) { i in StateBadge(badges[i].0, tone: badges[i].1) }
                 }
             }
+            if !inLibrary, let seen { SeenElsewhereStars(titleId: titleId, known: seen) }
         }
     }
 }

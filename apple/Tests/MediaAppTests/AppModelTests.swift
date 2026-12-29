@@ -418,12 +418,13 @@ struct AppModelTests {
         #expect(owner.serviceProblems.map(\.id) == ["tmdb"])
         #expect(owner.webURL(.services)?.absoluteString == "http://192.168.1.20:8484/manage/services")
         let full = ServiceStatus(id: "storage:1", name: "/media/Filme, /media/Serien", state: "low_space", attention: true)
-        #expect(!ServerAttentionNotice.message(owner.serviceProblems + [full]).contains("/media"), "folders mean nothing on Home")
+        #expect(!ServerAttentionNotice.message(owner.serviceProblems + [full]).contains("/media"), "folders mean nothing in an app")
         let guestService = FakeService(rights: ["play"])
         let (guest, _) = model(guestService)
         await guest.start()
         #expect(guest.serviceProblems.isEmpty && !guestService.calls.contains("services"))
         #expect(guest.webURL(.services) == nil)
+        #expect(owner.noticeCount == 1 && guest.noticeCount == 0, "the number on the Activity tab")
     }
 
     /// D122: a tapped notice opens the title over the area in use, before and after the app is
@@ -452,7 +453,7 @@ struct AppModelTests {
         service.wishes = [wish(1, "proposed"), wish(2, "executed"), wish(3, "proposed")]
         let (parent, _) = model(service)
         await parent.start()
-        #expect(parent.openRequests == 2)
+        #expect(parent.openRequests == 2 && parent.noticeCount == 2)
         #expect(parent.webURL(.requests)?.absoluteString == "http://192.168.1.20:8484/requests")
         service.failure = .transport("offline")
         await parent.becameActive()

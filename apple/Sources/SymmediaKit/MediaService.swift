@@ -696,7 +696,10 @@ public struct LiveMediaService: MediaService {
             var tvmazeId: Int?
         }
         struct Answer: Decodable { var titleId: Int }
-        let body = titleId.map { Body(titleId: $0) } ?? Body(kind: kind, wikidataId: wikidataId, tvmazeId: tvmazeId)
+        // One id per kind: a series found through a person carries both, and servers up to 0.13.0
+        // refuse the pair (TestFlight feedback AP-7ZqY-uKGUDjM1w2g8QhU).
+        let body = titleId.map { Body(titleId: $0) }
+            ?? Body(kind: kind, wikidataId: kind == .series ? nil : wikidataId, tvmazeId: kind == .series ? tvmazeId : nil)
         let answer: Answer = try await client.send("POST", "/api/v1/history/manual", body: body)
         return answer.titleId
     }

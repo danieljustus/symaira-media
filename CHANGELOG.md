@@ -43,6 +43,11 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   All of it is optional, on the Apple TV by dictation or typing on the iPhone, and on the web too.
   Only the own profile sees it, even when it shares what it watched. `GET /api/v1/titles/{id}`
   sends `review`, `PUT /api/v1/titles/{id}/review` replaces it. Migration `0061_title_review`.
+- Titles seen elsewhere can be rated on the spot: "Seen" in the search and in the list of a person's
+  titles brings the stars right below, and the preview of a title has the button, too. In the history
+  every title that is not in the library has its stars, those of a provider such as Netflix as well.
+- A brightness slider at the left edge of the player on iPhone and iPad (D138). It shows and hides
+  with the player's controls; afterwards the screen is as bright as before the video.
 
 ### Changed
 
@@ -70,6 +75,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - After a film the apps ask for stars and offer to remove it from the server, without switching that
   on first (D128). Settings still has the switch; whoever turned it off is not asked. On the Apple TV
   the player closes by itself at the end of a film or of the last episode.
+- Home in the apps shows titles only (D137): that a service of the server needs a look or requests
+  wait for a decision stands on top of Activity now, which carries the number in the tab bar, a dot in
+  the Mac's sidebar and a bell on the Apple TV.
 
 ### Fixed
 
@@ -98,6 +106,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   rows went to a folder an Apple TV does not let apps write to; the simulator does, so no test saw
   it. They are posters now: up to three started titles, then the watchlist, "You Might Like" with the
   suggestions for tonight, and what is new.
+- "Seen" on a series in the list of an actor's titles was refused: the app sent two ids where the
+  server wants one. The app sends one now, and the server takes both.
 - The cancel button over a note in a book was an empty circle on the iPhone.
 - The audiobook player on the Apple TV was a narrow sheet with little more than the cover: play,
   pause and the chapters lay below its edge, and the remote reached none of them. It fills the screen
