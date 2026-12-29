@@ -496,6 +496,22 @@ fn probe_file(
     }
 }
 
+/// How the catalog tells whether a file is still the same.
+fn size_and_mtime(meta: &std::fs::Metadata) -> (i64, i64) {
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() as i64);
+    (i64::try_from(meta.len()).unwrap_or(i64::MAX), mtime)
+}
+
+/// Whether another file is at `path` than the one the catalog knows: it was replaced and no scan
+/// has seen that yet. A missing file is not another one.
+pub(crate) fn replaced_on_disk(path: &Path, size: i64, mtime: i64) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| size_and_mtime(&meta) != (size, mtime))
+}
+
 /// Recursively lists files with one of `extensions`. Hidden entries (including
 /// `.symmedia-trash`) and symlinked directories are skipped, so loops cannot occur.
 pub fn walk(root: &Path, extensions: &[&str]) -> std::io::Result<Vec<Found>> {
@@ -554,14 +570,11 @@ fn walk_readable(
                 continue;
             };
             let Some(rel) = rel.to_str() else { continue };
+            let (size, mtime) = size_and_mtime(&meta);
             found.push(Found {
                 rel_path: rel.to_owned(),
-                size: i64::try_from(meta.len()).unwrap_or(i64::MAX),
-                mtime: meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_secs() as i64),
+                size,
+                mtime,
             });
         }
     }

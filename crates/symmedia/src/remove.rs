@@ -239,8 +239,8 @@ pub fn forget(
 }
 
 /// Moves the files to the trash (one journal entry each) and, for `forget`, clears the profile's
-/// traces. A file that cannot be moved stays where it is with an open journal entry, and then
-/// nothing is forgotten. Blocking file IO. Returns what happened for the command's record.
+/// traces. A file that cannot be moved stays where it is with an open journal entry, one that was
+/// replaced since the last scan stays as well, and then nothing is forgotten. Blocking file IO. Returns what happened for the command's record.
 pub fn execute(
     s: &Store,
     libraries: &Libraries,
@@ -264,6 +264,10 @@ pub fn execute(
             s.remove_file_row(file.library_id, &file.rel_path)
                 .map_err(ApiError::internal)?;
             missing += 1;
+            continue;
+        }
+        if crate::library::replaced_on_disk(&path, file.size, file.mtime) {
+            failed.push(json!({ "file_id": file.id, "error": crate::retention::REPLACED }));
             continue;
         }
         let origin = Origin {
@@ -505,10 +509,10 @@ mod tests {
         let media = tempfile::tempdir().unwrap();
         let root = media.path();
         std::fs::create_dir_all(root.join("Urmel")).unwrap();
-        std::fs::write(root.join("Urmel/u.mkv"), b"urmel").unwrap();
+        crate::server::testing::write_old(root.join("Urmel/u.mkv"), b"urmel");
         std::fs::create_dir_all(root.join("Serie")).unwrap();
-        std::fs::write(root.join("Serie/s01e01.mkv"), b"eins").unwrap();
-        std::fs::write(root.join("Serie/s01e02.mkv"), b"zwei!").unwrap();
+        crate::server::testing::write_old(root.join("Serie/s01e01.mkv"), b"eins");
+        crate::server::testing::write_old(root.join("Serie/s01e02.mkv"), b"zwei!");
         sql(
             &state,
             &format!(
@@ -914,6 +918,21 @@ mod tests {
             assert_eq!(body["command"]["result"]["trashed"], json!([]), "{body}");
             assert_eq!(count(&f.state, "SELECT id FROM media_file WHERE title_id = 1"), 1);
         }
+    }
+
+    /// The better version is there already, but no scan has seen it.
+    #[tokio::test]
+    async fn an_approval_leaves_a_file_replaced_since_the_last_scan() {
+        let f = fixture().await;
+        let (_, body) = call(&f.app, "POST", "/api/v1/commands", &f.owner, urmel()).await;
+        let id = body["command"]["id"].as_i64().unwrap();
+        let film = f.media.path().join("Urmel/u.mkv");
+        std::fs::write(&film, b"besser").unwrap();
+        let uri = format!("/api/v1/commands/{id}/approve");
+        let (_, body) = call(&f.app, "POST", &uri, &f.owner, json!(null)).await;
+        assert_eq!(body["command"]["state"], "failed", "{body}");
+        assert_eq!(body["command"]["result"]["failed"][0]["file_id"], 1);
+        assert_eq!(std::fs::read(&film).unwrap(), b"besser");
     }
 
     /// A proposal of a version that did not write down the files says too little to delete by.

@@ -1226,6 +1226,13 @@ pub(crate) mod testing {
         (dir, state)
     }
 
+    /// A media file as rows with `mtime` 0 describe it.
+    pub fn write_old(path: impl AsRef<Path>, content: impl AsRef<[u8]>) {
+        std::fs::write(&path, content).unwrap();
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH).unwrap();
+    }
+
     pub async fn send_raw(app: &Router, request: Request<Body>) -> Response {
         app.clone().oneshot(request).await.unwrap()
     }

@@ -22,7 +22,7 @@ use symmedia_domain::retention::{self as plan, FileFacts, Plan, Rule, Source};
 use crate::accounts::Caller;
 use crate::api::{self, ApiError, JsonBody};
 use crate::auth;
-use crate::library::library_scope;
+use crate::library::{library_scope, replaced_on_disk};
 use crate::remove::ProposedFile;
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
@@ -482,24 +482,33 @@ impl Store {
     }
 }
 
+/// Why a file stays that is no longer the one the catalog knows.
+pub(crate) const REPLACED: &str = "the file was replaced and is not scanned yet";
+
 /// Moves the picked files to the trash, one journal entry each. A failure keeps that file and
-/// goes on with the next; the open entry shows it.
+/// goes on with the next; the open entry shows it. A file replaced since the last scan stays.
 pub fn execute(store: &Store, picks: &[plan::Pick], reason: &str) -> Result<RunReport, StoreError> {
     let mut report = RunReport::default();
     for pick in picks {
-        let row: Option<(i64, String, String)> = store
+        let row: Option<(i64, String, String, i64, i64)> = store
             .conn()
             .query_row(
-                "SELECT l.id, l.path, m.rel_path FROM media_file m JOIN library l ON l.id = m.library_id
-                 WHERE m.id = ?1",
+                "SELECT l.id, l.path, m.rel_path, m.size, m.mtime
+                 FROM media_file m JOIN library l ON l.id = m.library_id WHERE m.id = ?1",
                 [pick.file_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?;
-        let Some((library_id, root, rel)) = row else {
+        let Some((library_id, root, rel, size, mtime)) = row else {
             continue;
         };
         let root = PathBuf::from(root);
+        if replaced_on_disk(&root.join(&rel), size, mtime) {
+            report
+                .failed
+                .push(json!({ "file_id": pick.file_id, "error": REPLACED }));
+            continue;
+        }
         let origin = Origin {
             library_id: Some(library_id),
             title_id: Some(pick.title_id),
@@ -1209,7 +1218,7 @@ mod tests {
         let root = dir.path().join("Filme");
         for name in ["A (2001)", "B (2002)"] {
             std::fs::create_dir_all(root.join(name)).unwrap();
-            std::fs::write(root.join(name).join(format!("{name}.mkv")), name).unwrap();
+            crate::server::testing::write_old(root.join(name).join(format!("{name}.mkv")), name);
         }
         let long_ago = auth::now() - 10 * 86_400;
         store
@@ -1556,7 +1565,7 @@ mod tests {
             .unwrap();
         let film = |n: i64| dir.path().join(format!("{n}.mkv"));
         let watched = |n: i64| {
-            std::fs::write(film(n), b"film").unwrap();
+            crate::server::testing::write_old(film(n), b"film");
             state
                 .with_store(|s| {
                     s.conn().execute_batch(&format!(
@@ -1571,7 +1580,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
         };
-        for n in [1, 2, 4, 5] {
+        for n in [1, 2, 4, 5, 6] {
             watched(n);
         }
         let (_, html) = page(&app, "/manage/cleanup", Some(&owner)).await;
@@ -1581,9 +1590,11 @@ mod tests {
             .map(|(value, _)| value.replace("&quot;", "\""))
             .expect("the form sends the files it shows");
         let shown: Value = serde_json::from_str(&shown).unwrap();
-        assert_eq!(shown.as_array().unwrap().len(), 4, "{shown}");
+        assert_eq!(shown.as_array().unwrap().len(), 5, "{shown}");
         // While the page is open one more becomes due, one of the shown is to be kept, a better
-        // version takes the place of another, and the number of a fourth goes to a new file.
+        // version takes the place of another, and the number of a fourth goes to a new file. The
+        // sixth is replaced as well, but no scan has seen that yet.
+        std::fs::write(film(6), b"besser").unwrap();
         watched(3);
         state
             .with_store(|s| {
@@ -1608,7 +1619,8 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{answer}");
         assert_eq!(answer["result"]["trashed"], 1, "{answer}");
         assert!(!film(1).exists());
-        assert!([2, 3, 4, 5].iter().all(|n| film(*n).exists()));
+        assert!([2, 3, 4, 5, 6].iter().all(|n| film(*n).exists()));
+        assert_eq!(answer["result"]["failed"][0]["file_id"], 6, "{answer}");
     }
 
     #[test]
@@ -1674,7 +1686,7 @@ mod tests {
         let root = dir.path().join("Filme");
         let film = root.join("a.mkv");
         std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(&film, b"film").unwrap();
+        crate::server::testing::write_old(&film, b"film");
         let sql = |statements: &str| {
             let done = state.with_store(|s| s.conn().execute_batch(statements));
             done.unwrap().unwrap();
@@ -1701,7 +1713,11 @@ mod tests {
         for (meanwhile, trashed) in [("UPDATE media_file SET size = 9", 0), ("", 1)] {
             let body = json!({"kind": "cleanup", "reason": "x", "rule_id": 1});
             let made = post("/api/v1/commands", body).await;
-            sql(meanwhile);
+            if !meanwhile.is_empty() {
+                // Scanned already: disk and catalog agree on the new file.
+                crate::server::testing::write_old(&film, b"nine byte");
+                sql(meanwhile);
+            }
             let result = approve(&made["id"]).await;
             assert_eq!(result["trashed"], trashed, "{result}");
             assert_eq!(film.exists(), trashed == 0);
@@ -1734,7 +1750,7 @@ mod tests {
                 for n in [1, 2] {
                     std::fs::create_dir_all(root(n)).unwrap();
                     for name in ["due.mkv", "gone.mkv"] {
-                        std::fs::write(root(n).join(name), b"film").unwrap();
+                        crate::server::testing::write_old(root(n).join(name), b"film");
                     }
                     s.conn()
                         .execute_batch(&format!(
