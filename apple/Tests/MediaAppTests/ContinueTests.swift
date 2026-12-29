@@ -22,6 +22,21 @@ struct ContinueTests {
         #expect(started.actionLabel == L("Resume"))
     }
 
+    /// The tile's one label names each part once, the position of a book too (#18).
+    @Test func theTileReadsNamePositionAndActionOnce() {
+        let video = ContinueEntry.video(item(position: 300, upNext: nil))
+        #expect(video.spoken == "Serie, S1E3 · Drei · \(String(format: L("Resume at %@"), "5:00"))")
+        let book = ContinueEntry.book(ContinueBook(
+            titleId: 2, title: "Die Verwandlung", authors: ["Franz Kafka"], format: .audiobook, fileId: 20,
+            locator: ReadingLocator(), fraction: 0.4, finished: false, updatedAt: 1))
+        let position = String(format: L("%d percent done"), 40)
+        #expect(book.spoken == "Die Verwandlung, Franz Kafka, \(position), \(L("Continue Listening"))")
+        let anonymous = ContinueEntry.book(ContinueBook(
+            titleId: 3, title: "Ohne Autor", authors: [], format: .ebook, fileId: 30,
+            locator: ReadingLocator(), fraction: 0.4, finished: false, updatedAt: 1))
+        #expect(anonymous.spoken == "Ohne Autor, \(position), \(L("Continue Reading"))")
+    }
+
     private func series(upNext: Int?, progress: [WatchProgress]) -> TitleDetail {
         TitleDetail(title: Title(id: 1, kind: .series, name: "Serie", fileCount: 3),
                     episodes: (1...3).map { Episode(id: $0, season: 1, number: $0) },

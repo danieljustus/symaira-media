@@ -98,6 +98,19 @@ enum ContinueEntry: Identifiable {
         }
     }
 
+    /// What VoiceOver reads for the tile, each part once: name, position, action (#18). A video
+    /// caption names the time or "Next Episode" already; a book's caption names the authors, so
+    /// the position of the bar on the picture comes on its own.
+    var spoken: String {
+        switch self {
+        case .video:
+            return "\(name), \(caption)"
+        case let .book(book):
+            let position = book.authors.isEmpty ? [] : [String(format: L("%d percent done"), Int(book.fraction * 100))]
+            return ([name, caption] + position + [actionLabel]).joined(separator: ", ")
+        }
+    }
+
     var actionLabel: String {
         switch self {
         case let .video(item): item.upNext == true ? L("Play") : L("Resume")
@@ -370,7 +383,7 @@ struct ContinueTile: View {
         }
         .buttonStyle(TileButtonStyle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibleName)
+        .accessibilityLabel(entry.spoken)
         .accessibilityAddTraits(.isButton)
         .contextMenu { menu }
     }
@@ -397,11 +410,6 @@ struct ContinueTile: View {
     private var name: String { entry.name }
     private var fraction: Double? { entry.fraction }
     private var caption: String { entry.caption }
-    private var accessibleName: String {
-        // Video captions already say “Resume at …” or “Next Episode”.
-        if case .video = entry { return "\(name), \(caption)" }
-        return "\(name), \(caption), \(entry.actionLabel)"
-    }
 
     @ViewBuilder private var menu: some View { ContinueMenuItems(entry: entry) }
 

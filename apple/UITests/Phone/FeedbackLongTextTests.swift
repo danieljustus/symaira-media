@@ -113,6 +113,27 @@ final class FeedbackLongTextTests: FeedbackTestCase {
         XCTAssertGreaterThanOrEqual(book.frame.width, 250, "text column wider than the cover")
     }
 
+    /// A Continue tile is one element of the accessibility tree that names title, position and
+    /// action, each once; nothing inside it speaks a second time (#18).
+    func testContinueTilesReadEachPartOnce() {
+        open(german, largest: false)
+        let video = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sintel' AND label CONTAINS 'Fortsetzen'"))
+        let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Die Verwandlung' AND label CONTAINS 'Weiterlesen'"))
+        XCTAssertTrue(video.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(book.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(video.count, 1, app.debugDescription)
+        XCTAssertEqual(book.count, 1, app.debugDescription)
+        for (tile, once) in [(video.firstMatch, ["Sintel", "Fortsetzen", "0:07"]),
+                             (book.firstMatch, ["Die Verwandlung", "Prozent geschafft", "Weiterlesen"])] {
+            for part in once {
+                XCTAssertEqual(tile.label.components(separatedBy: part).count, 2, "\(part) once in \(tile.label)")
+            }
+            XCTAssertEqual(tile.descendants(matching: .staticText).count, 0, "no second text in \(tile.label)")
+            XCTAssertEqual(tile.descendants(matching: .progressIndicator).count, 0, "the bar is not read on its own")
+            print("continue tile reads: \(tile.label)")
+        }
+    }
+
     /// The name on a library card is whole at the largest text size, next to a shorter card (#18).
     func testLibraryCardShowsTheWholeName() {
         open(german, largest: true)
