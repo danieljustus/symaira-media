@@ -66,6 +66,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   assigning a group leaves entries of another title alone; an Audiobookshelf library with audiobooks
   and e-books creates both libraries or none; what the old address of a Plex, Jellyfin or Emby server
   still answers no longer counts for the new one.
+- "Clean up now" moves the files of the preview on the page, as far as they are still due. What became
+  due while the page was open used to go along unseen. `POST /api/v1/retention/rules/{id}/run` takes
+  them as `file_ids` and refuses a call without. A restore or final deletion that failed no longer
+  stays in the journal once it worked, and does not add an entry with every try.
 
 ## [0.13.0] - 2026-12-27
 

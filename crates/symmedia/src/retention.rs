@@ -61,6 +61,37 @@ pub struct Origin {
 }
 
 impl Store {
+    /// The entry for a move out of the trash. An earlier attempt that failed is taken up again,
+    /// so a file that cannot be moved has one open entry, however often it is tried.
+    fn journal_begin(
+        &self,
+        op: &str,
+        source: &str,
+        target: &str,
+        reason: &str,
+    ) -> Result<i64, StoreError> {
+        let open: Option<i64> = self.conn().query_row(
+            "SELECT MAX(id) FROM journal WHERE state = 'open' AND operation = ?1 AND source = ?2",
+            [op, source],
+            |r| r.get(0),
+        )?;
+        match open {
+            Some(id) => Ok(id),
+            None => self.journal_insert(op, source, target, reason),
+        }
+    }
+
+    /// The file left the trash: this entry is done, and what failed before for it is settled.
+    fn left_trash(&self, id: i64, trash_path: &str) -> Result<(), StoreError> {
+        self.journal_state(id, "done", None)?;
+        self.conn().execute(
+            "UPDATE journal SET state = 'closed', updated_at = ?2
+             WHERE state = 'open' AND operation IN ('restore', 'delete') AND source = ?1",
+            params![trash_path, auth::now()],
+        )?;
+        Ok(())
+    }
+
     fn journal_state(&self, id: i64, state: &str, error: Option<&str>) -> Result<(), StoreError> {
         self.conn().execute(
             "UPDATE journal SET state = ?2, error = ?3, updated_at = ?4 WHERE id = ?1",
@@ -554,7 +585,7 @@ pub fn restore(store: &Store, journal_id: i64) -> Result<(i64, Option<i64>), Res
         .optional()
         .map_err(StoreError::from)?;
     let (origin, trash_path, library_id) = item.ok_or(RestoreError::NotFound)?;
-    let id = store.journal_insert(
+    let id = store.journal_begin(
         "restore",
         &trash_path,
         &origin,
@@ -575,7 +606,7 @@ pub fn restore(store: &Store, journal_id: i64) -> Result<(i64, Option<i64>), Res
         store.journal_state(id, "open", Some(&error))?;
         return Err(RestoreError::Move { journal: id, error });
     }
-    store.journal_state(id, "done", None)?;
+    store.left_trash(id, &trash_path)?;
     store
         .conn()
         .execute(
@@ -638,7 +669,7 @@ pub fn purge(store: &Store, now: i64) -> Result<Value, StoreError> {
     };
     let (mut deleted, mut failed) = (0, Vec::new());
     for (journal_id, path) in due {
-        let id = store.journal_insert(
+        let id = store.journal_begin(
             "delete",
             &path,
             "",
@@ -653,7 +684,7 @@ pub fn purge(store: &Store, now: i64) -> Result<Value, StoreError> {
                 continue;
             }
         }
-        store.journal_state(id, "done", None)?;
+        store.left_trash(id, &path)?;
         store.conn().execute(
             "UPDATE trash_item SET state = 'deleted' WHERE journal_id = ?1",
             [journal_id],
@@ -902,12 +933,20 @@ pub(crate) async fn preview(
     Ok(api::ok(json!({ "preview": v })))
 }
 
-/// `POST /api/v1/retention/rules/{id}/run`: a person runs the rule now. Recorded as an executed
-/// `cleanup` command with the files of this preview (ADR 0003: manual confirmation path).
+#[derive(Deserialize)]
+pub(crate) struct RunInput {
+    /// The files of the preview the person confirmed (`file_id` in `GET /retention/preview`).
+    file_ids: Vec<i64>,
+}
+
+/// `POST /api/v1/retention/rules/{id}/run`: a person runs the rule now. Moves the files of the
+/// preview that person saw, as far as they are still due; without the list nothing moves (400).
+/// Recorded as an executed `cleanup` command (ADR 0003: manual confirmation path).
 pub(crate) async fn run_now(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     UrlPath(key): UrlPath<String>,
+    JsonBody(body): JsonBody<RunInput>,
 ) -> Result<Json<Value>, ApiError> {
     let rule = existing_rule(&state, &caller, &key)?;
     let worker = state.clone();
@@ -915,7 +954,8 @@ pub(crate) async fn run_now(
     let result = tokio::task::spawn_blocking(move || {
         worker.with_store(|s| -> Result<Result<Value, String>, StoreError> {
             let plan = s.retention_plan(&rule)?;
-            let ids: Vec<i64> = plan.selected.iter().map(|p| p.file_id).collect();
+            let due = plan.selected.iter().map(|p| p.file_id);
+            let ids: Vec<i64> = due.filter(|id| body.file_ids.contains(id)).collect();
             let reason = format!("rule {} run by hand", rule.name);
             let command = s.propose(
                 "cleanup",
@@ -1434,6 +1474,124 @@ mod tests {
         assert_eq!(ops, vec!["delete", "trash", "restore", "trash"]);
     }
 
+    /// #79: one open entry per file and operation, and none once the file has left the trash.
+    #[test]
+    fn a_restore_or_deletion_that_works_settles_the_failed_ones() {
+        let (_dir, store, root) = cleanup_env();
+        let open = || store.journal(Some("open")).unwrap().len();
+        let trashed = |file: i64| {
+            let sql = "SELECT rel_path FROM media_file WHERE id = ?1";
+            let rel: String = store.conn().query_row(sql, [file], |r| r.get(0)).unwrap();
+            let id = trash(&store, &root, &root.join(&rel), "test", Origin::default()).unwrap();
+            let items = store.trash_items(Some("trashed")).unwrap();
+            let item = items.into_iter().find(|i| i.journal_id == id).unwrap();
+            (id, item, root.join(rel))
+        };
+        // An entry of an earlier version, which wrote a new one with every attempt.
+        let old = |op: &str, path: &str| {
+            let id = store.journal_insert(op, path, "", "test").unwrap();
+            store.journal_state(id, "open", Some("test")).unwrap();
+        };
+
+        let (id, item, origin) = trashed(1);
+        old("restore", &item.trash_path);
+        old("restore", "/another/file.mkv");
+        std::fs::write(&origin, b"in the way").unwrap();
+        for _ in 0..2 {
+            assert!(restore(&store, id).is_err());
+            assert_eq!(open(), 2);
+        }
+        std::fs::remove_file(&origin).unwrap();
+        old("restore", &item.trash_path);
+        restore(&store, id).unwrap();
+        assert_eq!(open(), 1, "only the one of the other file");
+
+        // A folder in the place of the file cannot be unlinked.
+        let (_, item, _) = trashed(2);
+        let path = Path::new(&item.trash_path);
+        std::fs::remove_file(path).unwrap();
+        std::fs::create_dir(path).unwrap();
+        for _ in 0..3 {
+            let out = purge(&store, item.deletable_after).unwrap();
+            assert_eq!(out["failed"].as_array().unwrap().len(), 1, "{out}");
+            assert_eq!(open(), 2);
+        }
+        std::fs::remove_dir(path).unwrap();
+        std::fs::write(path, b"film").unwrap();
+        assert_eq!(purge(&store, item.deletable_after).unwrap()["deleted"], 1);
+        assert_eq!(open(), 1, "only the one of the other file");
+    }
+
+    /// #79: a person confirms what the page showed. What became due since stays, what is no longer
+    /// due as well.
+    #[tokio::test]
+    async fn run_now_moves_only_what_the_preview_showed() {
+        use crate::server::router;
+        use crate::server::testing::{owner_token, page, request, send, state};
+
+        let (dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let long_ago = auth::now() - 10 * 86_400;
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(&format!(
+                    "INSERT INTO library (id, name, kind, path, created_at)
+                         VALUES (1, 'Filme', 'movie', '{}', 0);
+                     INSERT INTO retention_rule (id, name, created_at) VALUES (1, 'Gesehen', 0);",
+                    dir.path().display()
+                ))
+            })
+            .unwrap()
+            .unwrap();
+        let film = |n: i64| dir.path().join(format!("{n}.mkv"));
+        let watched = |n: i64| {
+            std::fs::write(film(n), b"film").unwrap();
+            state
+                .with_store(|s| {
+                    s.conn().execute_batch(&format!(
+                        "INSERT INTO title (id, kind, name, created_at, updated_at)
+                             VALUES ({n}, 'movie', 'Film {n}', 0, 0);
+                         INSERT INTO media_file (id, library_id, rel_path, size, mtime, streams, match_state, title_id, scanned_at)
+                             VALUES ({n}, 1, '{n}.mkv', 4, 0, '[]', 'matched', {n}, 0);
+                         INSERT INTO progress (profile_id, file_id, position, duration, watched, updated_at)
+                             SELECT id, {n}, 100, 100, 1, {long_ago} FROM profile;"
+                    ))
+                })
+                .unwrap()
+                .unwrap();
+        };
+        watched(1);
+        watched(2);
+        let (_, html) = page(&app, "/manage/cleanup", Some(&owner)).await;
+        assert!(
+            html.contains(r#"name="file_ids" data-type="json" value="[1,2]""#),
+            "the form sends the files it shows"
+        );
+        // While the page is open one more becomes due, and one of the shown is to be kept.
+        watched(3);
+        state
+            .with_store(|s| {
+                s.conn()
+                    .execute("UPDATE title SET keep = 1 WHERE id = 2", [])
+            })
+            .unwrap()
+            .unwrap();
+        let run = async |body: Value| {
+            let uri = "/api/v1/retention/rules/1/run";
+            send(&app, request("POST", uri, Some(&owner), body)).await
+        };
+        for without in [json!(null), json!({})] {
+            let (status, answer) = run(without).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        }
+        assert!(film(1).exists() && film(2).exists() && film(3).exists());
+        let (status, answer) = run(json!({"file_ids": [1, 2]})).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["result"]["trashed"], 1, "{answer}");
+        assert!(!film(1).exists() && film(2).exists() && film(3).exists());
+    }
+
     #[test]
     fn reconcile_settles_interrupted_moves() {
         let dir = tempfile::tempdir().unwrap();
@@ -1647,8 +1805,8 @@ mod tests {
                 "/api/v1/retention/preview?rule=3".to_owned(),
                 json!(null),
             ),
-            ("POST", format!("{run}/2/run"), json!(null)),
-            ("POST", format!("{run}/3/run"), json!(null)),
+            ("POST", format!("{run}/2/run"), json!({"file_ids": [2]})),
+            ("POST", format!("{run}/3/run"), json!({"file_ids": [2]})),
             (
                 "PUT",
                 format!("{run}/2"),
@@ -1763,7 +1921,8 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        let (status, body) = call("POST", &format!("{run}/1/run"), &helper, json!(null)).await;
+        let uri = format!("{run}/1/run");
+        let (status, body) = call("POST", &uri, &helper, json!({"file_ids": [1]})).await;
         assert_eq!(
             (status, &body["result"]["trashed"]),
             (StatusCode::OK, &json!(1))
