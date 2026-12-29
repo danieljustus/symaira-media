@@ -275,19 +275,28 @@ mod servarr {
     }
 
     pub fn blocklist(net: &dyn Net, url: &str, key: &str) -> Result<Vec<String>, String> {
-        let page = get_json(
-            net,
-            url,
-            "/api/v3/blocklist?page=1&pageSize=1000",
-            "X-Api-Key",
-            key,
-        )?;
-        Ok(page["records"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|r| r["sourceTitle"].as_str().map(str::to_owned))
-            .collect())
+        let mut names = Vec::new();
+        let mut read = 0;
+        for page in 1.. {
+            let path = format!("/api/v3/blocklist?page={page}&pageSize=1000");
+            let answer = get_json(net, url, &path, "X-Api-Key", key)?;
+            let records = answer["records"].as_array().map_or(&[][..], Vec::as_slice);
+            read += records.len() as u64;
+            names.extend(
+                records
+                    .iter()
+                    .filter_map(|r| r["sourceTitle"].as_str().map(str::to_owned)),
+            );
+            let total = answer["totalRecords"].as_u64().unwrap_or(0);
+            if read >= total {
+                break;
+            }
+            if records.is_empty() {
+                // Taking half of it over would let the rest be grabbed again.
+                return Err(format!("blocklist: {read} of {total} entries delivered"));
+            }
+        }
+        Ok(names)
     }
 
     pub fn folders(net: &dyn Net, url: &str, key: &str) -> Result<Vec<String>, String> {
@@ -942,6 +951,34 @@ mod tests {
         assert_eq!(rule("series"), r#"["ger"]"#);
         assert_eq!(rule("book"), "[]");
         assert_eq!(rule("audiobook"), "[]");
+    }
+
+    #[test]
+    fn a_blocklist_is_read_to_its_end() {
+        let records = |from: usize, to: usize| -> Value {
+            (from..to)
+                .map(|n| json!({ "sourceTitle": format!("Release.{n}-GRP") }))
+                .collect()
+        };
+        let page = |n: usize, records: Value| -> (&'static str, String) {
+            let path = [
+                "/api/v3/blocklist?page=1&pageSize=1000",
+                "/api/v3/blocklist?page=2&pageSize=1000",
+            ][n - 1];
+            let body = json!({ "page": n, "totalRecords": 1203, "records": records });
+            (path, body.to_string())
+        };
+        let net = Fake(vec![
+            page(1, records(0, 1000)),
+            page(2, records(1000, 1203)),
+        ]);
+        let names = servarr::blocklist(&net, "http://r:7878", "k").unwrap();
+        assert_eq!(names.len(), 1203);
+        assert_eq!(names[1202], "Release.1202-GRP");
+        // An end before the announced number is not taken for the whole list.
+        let net = Fake(vec![page(1, records(0, 1000)), page(2, json!([]))]);
+        let e = servarr::blocklist(&net, "http://r:7878", "k").unwrap_err();
+        assert_eq!(e, "blocklist: 1000 of 1203 entries delivered");
     }
 
     #[test]
