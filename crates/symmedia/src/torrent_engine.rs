@@ -19,7 +19,7 @@ use std::net::SocketAddr;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use librqbit::api::TorrentIdOrHash;
@@ -145,6 +145,8 @@ struct Waiting {
     paused: bool,
     /// Why the last attempt failed.
     error: Option<String>,
+    /// The attempts to add it; whoever removes the torrent ends them.
+    task: tokio::task::JoinHandle<()>,
 }
 
 impl Drop for Engine {
@@ -207,24 +209,30 @@ impl Engine {
 
     /// Adds an active torrent of an earlier run again, in the background: until that worked it
     /// waits, and everybody else can use the engine.
-    fn bring_back(&self, state: &AppState, job: &TorrentJob, paused: bool) {
+    fn bring_back(&self, state: &AppState, hash: &str, paused: bool) {
         let rt = lock(&self.rt);
         let Some(rt) = rt.as_ref() else { return };
         let mut waiting = lock(&self.waiting);
-        if waiting.contains_key(&job.info_hash) {
+        if waiting.contains_key(hash) {
             return;
         }
-        let entry = Waiting {
-            paused,
-            error: None,
+        // Read here, under the lock: a removal deletes the row first and then looks for attempts.
+        let Ok(Ok(Some(job))) = state.with_store(|s| s.torrent_job(hash)) else {
+            return;
         };
-        waiting.insert(job.info_hash.clone(), entry);
-        rt.spawn(bring_back(
+        // The task starts with this lock, so it finds its entry.
+        let task = rt.spawn(bring_back(
             state.clone(),
             self.session.clone(),
             self.waiting.clone(),
-            job.clone(),
+            job,
         ));
+        let entry = Waiting {
+            paused,
+            error: None,
+            task,
+        };
+        waiting.insert(hash.to_owned(), entry);
     }
 
     fn delete(&self, hash: &str) {
@@ -425,7 +433,7 @@ fn start(state: &AppState, settings: Settings, limits: Limits) -> Result<Engine,
         .map_err(|e| e.to_string())?;
     let paused = paused_torrents(state)?;
     for job in jobs.iter().filter(|j| j.state == "active") {
-        engine.bring_back(state, job, paused.contains(&job.info_hash));
+        engine.bring_back(state, &job.info_hash, paused.contains(&job.info_hash));
     }
     Ok(engine)
 }
@@ -633,7 +641,8 @@ pub fn status(
         } else {
             // Not in the session (yet): that says nothing about the torrent, it waits.
             if !lock(&e.waiting).contains_key(&job.info_hash) {
-                e.bring_back(state, job, paused_torrents(state)?.contains(&job.info_hash));
+                let paused = paused_torrents(state)?.contains(&job.info_hash);
+                e.bring_back(state, &job.info_hash, paused);
             }
             let mut item = ItemStatus::new(ItemState::Queued);
             item.error = lock(&e.waiting)
@@ -671,12 +680,18 @@ pub fn remove(state: &AppState, c: &Client, hash: &str, delete_files: bool) -> R
         .with_store(|s| s.torrent_job(hash))
         .map_err(store_err)?
         .map_err(|e| e.to_string())?;
+    // The row first: without it nobody brings the torrent back meanwhile.
+    let _ = state.with_store(|s| s.delete_torrent_job(hash));
     // Even when the engine cannot start (device missing), the row and files can go.
     if let Ok(e) = engine(state, c) {
-        lock(&e.waiting).remove(hash);
+        let waiting = lock(&e.waiting).remove(hash);
+        if let Some(w) = waiting {
+            // Its end is awaited: the same torrent may be added again right after this.
+            w.task.abort();
+            let _ = e.block(w.task);
+        }
         e.delete(hash);
     }
-    let _ = state.with_store(|s| s.delete_torrent_job(hash));
     if let (true, Some(job)) = (delete_files, job) {
         let base = PathBuf::from(c.options.download_dir.as_deref().unwrap_or("/nonexistent"));
         remove_own_dir(&base, &job.dir)?;
@@ -686,24 +701,28 @@ pub fn remove(state: &AppState, c: &Client, hash: &str, delete_files: bool) -> R
 
 // Ratio and seed time -----------------------------------------------------------------------
 
-struct Counter {
-    /// Bytes uploaded before librqbit's counter last started at 0: in earlier runs and before
-    /// every pause.
+struct Counter<L> {
+    /// Bytes uploaded before the current stretch: in earlier runs and before every pause.
     base: u64,
-    /// librqbit's counter at the last look.
+    /// The stretch between two pauses that was seen last. librqbit counts from 0 in each.
+    live: Weak<L>,
+    /// Its counter at the last look.
     seen: u64,
     seed: Duration,
 }
 
-impl Counter {
-    /// Everything uploaded so far, given librqbit's counter now.
+impl<L> Counter<L> {
+    /// Everything uploaded so far, given the current stretch and its counter; `None` is a pause.
     // ponytail: what goes out between the last look and a pause (up to a second) is not counted.
-    fn uploaded(&mut self, counter: u64) -> u64 {
-        if counter < self.seen {
-            self.base += self.seen;
+    fn uploaded(&mut self, now: Option<(&Arc<L>, u64)>) -> u64 {
+        if let Some((live, counter)) = now {
+            if Weak::as_ptr(&self.live) != Arc::as_ptr(live) {
+                self.base += self.seen;
+                self.live = Arc::downgrade(live);
+            }
+            self.seen = counter;
         }
-        self.seen = counter;
-        self.base + counter
+        self.base + self.seen
     }
 }
 
@@ -713,7 +732,7 @@ async fn monitor(
     limits: Arc<Mutex<Limits>>,
     base: PathBuf,
 ) {
-    let mut counters: HashMap<String, Counter> = HashMap::new();
+    let mut counters: HashMap<String, Counter<_>> = HashMap::new();
     let mut last = Instant::now();
     let mut tick: u64 = 0;
     loop {
@@ -726,6 +745,8 @@ async fn monitor(
         let Ok(Ok(jobs)) = state.with_store(|s| s.torrent_jobs()) else {
             continue;
         };
+        // A torrent that was removed and comes again starts anew.
+        counters.retain(|hash, _| jobs.iter().any(|j| j.info_hash == *hash));
         for job in jobs.iter().filter(|j| j.state == "active") {
             let Ok(id) = Id20::from_str(&job.info_hash) else {
                 continue;
@@ -738,10 +759,12 @@ async fn monitor(
                 .entry(job.info_hash.clone())
                 .or_insert_with(|| Counter {
                     base: job.uploaded,
+                    live: Weak::new(),
                     seen: 0,
                     seed: Duration::from_secs(job.seed_secs),
                 });
-            let uploaded = c.uploaded(st.uploaded_bytes);
+            let live = h.live();
+            let uploaded = c.uploaded(live.as_ref().map(|l| (l, l.get_uploaded_bytes())));
             if st.finished && matches!(st.state, TorrentStatsState::Live) {
                 c.seed += dt;
             }
@@ -1460,6 +1483,69 @@ mod tests {
         );
         assert!(!job(&state, &hash).unwrap().magnet);
         shutdown(&state);
+    }
+
+    /// #73: a torrent that is removed while it waits leaves no attempt behind that could touch the
+    /// same one when it is added again.
+    #[test]
+    fn removing_a_waiting_torrent_ends_its_attempts() {
+        let content = data(300 * 1024);
+        let sw = swarm("Film.mkv", &content, None);
+        let there = std::mem::take(&mut *lock(&sw.peers));
+        let data_dir = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let c = client(downloads.path(), 50.0);
+        let state = AppState::new(Store::open(data_dir.path()).unwrap());
+        let hash = crate::downloads::info_hash(&sw.torrent).unwrap();
+        let old = downloads.path().join("Alt");
+        std::fs::create_dir(&old).unwrap();
+        state
+            .with_store(|s| {
+                let dir = old.to_string_lossy();
+                s.add_torrent_job(&hash, "Film", &dir, sw.magnet.as_bytes(), true)
+            })
+            .unwrap()
+            .unwrap();
+        let st = status_of(&state, &c, &hash).unwrap();
+        assert_eq!(st.state, ItemState::Queued, "{st:?}");
+        let e = engine(&state, &c).unwrap();
+        let attempts = lock(&e.waiting)[&hash].task.abort_handle();
+        assert!(!attempts.is_finished());
+
+        remove(&state, &c, &hash, true).unwrap();
+        assert!(attempts.is_finished(), "nothing of the old one goes on");
+        assert!(!old.exists());
+        // Somebody who read the row before cannot bring it back either.
+        e.bring_back(&state, &hash, false);
+        assert!(lock(&e.waiting).is_empty());
+
+        *lock(&sw.peers) = there;
+        let torrent = Payload::Torrent(sw.torrent.clone());
+        let again = crate::downloads::client_add(&state, &c, "", "Film", &torrent).unwrap();
+        assert_eq!(again, hash);
+        wait("completed", Duration::from_secs(30), || {
+            status_of(&state, &c, &hash).filter(|s| s.state == ItemState::Completed)
+        });
+        let dir = job(&state, &hash).unwrap().dir;
+        assert!(std::fs::read(Path::new(&dir).join("Film.mkv")).unwrap() == content);
+        shutdown(&state);
+    }
+
+    /// #73: a pause and its end between two looks, after which more went out than before.
+    #[test]
+    fn a_pause_nobody_saw_is_counted_as_well() {
+        let mut c = Counter {
+            base: 100,
+            live: Weak::new(),
+            seen: 0,
+            seed: Duration::ZERO,
+        };
+        let (first, second) = (Arc::new(()), Arc::new(()));
+        assert_eq!(c.uploaded(Some((&first, 10))), 110);
+        assert_eq!(c.uploaded(Some((&first, 30))), 130);
+        assert_eq!(c.uploaded(Some((&second, 40))), 170, "not 140");
+        assert_eq!(c.uploaded(None), 170, "a pause changes nothing");
+        assert_eq!(c.uploaded(Some((&second, 45))), 175);
     }
 
     /// #73: librqbit counts from 0 again after a pause; the ratio does not.
