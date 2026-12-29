@@ -285,9 +285,14 @@ def run(browser, binary, library, data, lang, baseline):
                 return sorted(f"/titles/{t['id']}" for t in api.call('GET', '/api/v1/titles')[1]['titles'])
 
             # The server is ready with five titles; a larger library is still being matched then.
-            titles = known()
-            while time.sleep(3) or titles != (now := known()):
-                titles = now
+            titles = []
+            for _ in range(60):
+                before, titles = titles, known()
+                if titles == before:
+                    break
+                time.sleep(3)
+            else:
+                raise SystemExit('the library is still being matched')
             assert len(titles) >= 5, titles
 
             def signed_in(**options):

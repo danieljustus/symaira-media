@@ -70,7 +70,7 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   What became due while the page was open used to go along unseen, and so did a better version that had
   taken the place of an old one. `POST /api/v1/retention/rules/{id}/run` takes the `file` of every row
   of the preview as `files` and refuses a call without. No cleanup and no removal from the app moves a
-  file that was replaced on the disk since the last scan. A restore or final deletion that failed no longer
+  file whose size or time on the disk has changed since the last scan. A restore or final deletion that failed no longer
   stays in the journal once it worked, and does not add an entry with every try.
 - Web on a phone: the closed menu shows the dot for a service that needs a look, such as a news server
   that does not answer or a full drive. It was only on the entry inside the menu.
