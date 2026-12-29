@@ -707,7 +707,7 @@ pub(crate) fn is_whole(path: &Path, seconds: f64) -> bool {
         let last = matroska_cues(path)?.pop();
         // The last picture one can start from: seconds before the end, or up to three minutes when
         // the sound goes on (158 s in one of 75 films of a real library, 2026-12-29).
-        let near = |p: SeekPoint| p.time + (seconds * 0.03).max(15.0) >= seconds;
+        let near = |p: SeekPoint| p.pos < size && p.time + (seconds * 0.03).max(15.0) >= seconds;
         Ok(end <= size && last.is_some_and(near))
     };
     whole().unwrap_or(false)
@@ -790,6 +790,8 @@ pub(crate) mod tests {
         };
         let (first, cluster) = (head(0, 0).len(), el(CLUSTER, &[0; 20]));
         let head = head(first, first + cluster.len());
+        let half = el(SEGMENT, &[head.clone(), cluster.clone()].concat());
+        assert!(!whole("neu verpackt", &[el(EBML, &[]), half].concat()));
         let film = el(SEGMENT, &[head, cluster.clone(), cluster.clone()].concat());
         let film = [el(EBML, &[]), film].concat();
         assert!(whole("vorn", &film));

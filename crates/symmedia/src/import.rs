@@ -286,6 +286,8 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
     }
     let may_move = download.protocol == "usenet";
     let mut placed = Vec::new();
+    // Files of the download that got a second name in the library.
+    let mut linked = Vec::new();
     for (path, episode, probe, seen) in &checked {
         let rel = target_rel(&wish, *episode, path);
         if let Some(original) = &wish.replacement {
@@ -296,6 +298,7 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
             if stamp(path) != *seen {
                 return Err("the download changed while it was looked at".into());
             }
+            linked.extend(staged.digest.is_none().then_some(path));
             let swapped = state.with_store(|s| -> Result<Swap, String> {
                 let reason = format!("quality replacement (download {}, file {})", download.id, original.file_id);
                 let legacy_reason = format!("quality replacement (download {})", download.id);
@@ -398,6 +401,7 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
         }
         if let (Some(_), Some((season, number))) = (&wish.scope, episode) {
             let staged = StagedAddition::new(&library, &rel, path, may_move)?;
+            linked.extend(staged.digest.is_none().then_some(path));
             state
                 .with_store(|s| -> Result<(), String> {
                     let episode_id = s
@@ -481,11 +485,14 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
     if more {
         crate::indexers::enqueue_search(state, wish.id);
     }
-    if may_move {
-        // The film goes by its name in the library only, also when the client cannot be reached.
-        for (path, ..) in &checked {
+    // Nothing that is done to the download later reaches the film, also when the client is away.
+    // Its last name always stays: a client may load straight to where the film belongs.
+    for path in linked {
+        if path.symlink_metadata().is_ok_and(|m| m.nlink() > 1) {
             let _ = std::fs::remove_file(path);
         }
+    }
+    if may_move {
         // The client's history entry and leftovers (NFO, par2) go; the video is in the library.
         tidy_client(state, &download);
     }
@@ -2299,6 +2306,40 @@ mod tests {
             q::<i64>(&env, "SELECT COUNT(*) FROM trash_item WHERE title_id = 1"),
             1
         );
+    }
+
+    /// A client can sort what it loads into the library by itself, under the very name it gets
+    /// there. That name is the only one.
+    #[test]
+    fn what_was_loaded_straight_into_the_library_stays_there() {
+        let series = "UPDATE library SET kind = 'series';
+             UPDATE title SET kind = 'series', name = 'Serie', wikidata_id = NULL, tvmaze_id = 7;
+             UPDATE wanted SET kind = 'series', name = 'Serie', wikidata_id = NULL, tvmaze_id = 7,
+                 scope = '{\"season\":1,\"episode\":2,\"episodes\":[2],\"library_id\":1}';
+             INSERT INTO episode (id, title_id, season, number) VALUES (2, 1, 1, 2);";
+        for (setup, name, rel) in [
+            ("", "Big.Buck.Bunny.2008.German.DL.720p.WEB.h264-A", TARGET),
+            (
+                series,
+                "Serie.S01E02.German.720p.WEB.h264-B",
+                "Serie/Staffel 01/Serie - S01E02.mkv",
+            ),
+        ] {
+            let env = env();
+            let (id, source) = completed(&env, name, "usenet", b"film");
+            let film = env.root.join(rel);
+            std::fs::create_dir_all(film.parent().unwrap()).unwrap();
+            std::fs::rename(&source, &film).unwrap();
+            let there = format!("UPDATE download SET local_path = '{}';", film.display());
+            env.state
+                .with_store(|s| s.conn().execute_batch(&(there + setup)))
+                .unwrap()
+                .unwrap();
+            let out = run(&env.state, id).unwrap();
+            assert_eq!(out["imported"][0]["rel_path"], rel, "{out}");
+            assert_eq!(std::fs::read(&film).unwrap(), b"film");
+            assert_eq!(q::<String>(&env, "SELECT rel_path FROM media_file"), rel);
+        }
     }
 
     /// A better version takes the place of the file, not of what people did with the film.
