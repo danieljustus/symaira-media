@@ -78,7 +78,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - The Mac server menu notices when setup in the browser is complete. On Apple TV a person's titles
   fill the screen without the heading covering rows, and the remote can reach the demo after typing
   an address. Discovery no longer hides the address field while you edit it on iPhone, iPad and Mac.
-  VoiceOver reads book progress even when the Continue tile shows an author.
+  VoiceOver reads book progress even when the Continue tile shows an author, and names the fields of
+  the connect screen also once they are filled. At the largest text sizes the controls of that screen
+  stand below their text, so no word breaks in the middle.
 
 ## [0.13.0] - 2026-12-27
 

@@ -1,4 +1,5 @@
 @testable import MediaApp
+import SwiftUI
 @testable import SymmediaKit
 import Testing
 
@@ -35,6 +36,20 @@ struct ContinueTests {
             titleId: 3, title: "Ohne Autor", authors: [], format: .ebook, fileId: 30,
             locator: ReadingLocator(), fraction: 0.4, finished: false, updatedAt: 1))
         #expect(anonymous.spoken == "Ohne Autor, \(position), \(L("Continue Reading"))")
+    }
+
+    /// At accessibility sizes the tile grows until the name is whole, on the Mac too, whose text
+    /// does not grow by itself (#18).
+    @Test func aLongNameIsWholeAtAccessibilitySizes() throws {
+        let entry = ContinueEntry.video(ContinueItem(
+            fileId: 1, position: 7, duration: 600, watched: false, updatedAt: 1, titleId: 1,
+            title: "Sintel und die außergewöhnlich lange Reise zur Weltraumforschungsgesellschaft am Ende der Milchstraße",
+            kind: .movie))
+        func height(_ size: DynamicTypeSize) throws -> Int {
+            let tile = ContinueTile(entry: entry).environment(AppModel(store: MemoryCredentialStore())).dynamicTypeSize(size)
+            return try #require(ImageRenderer(content: tile).cgImage).height
+        }
+        #expect(try height(.accessibility5) > height(.large) + 10)
     }
 
     private func series(upNext: Int?, progress: [WatchProgress]) -> TitleDetail {

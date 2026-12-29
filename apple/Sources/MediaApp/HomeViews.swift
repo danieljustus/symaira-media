@@ -368,6 +368,8 @@ struct ContinueTile: View {
                                 .padding(.horizontal, SymairaSpacing.small)
                                 .padding(.vertical, SymairaSpacing.xSmall)
                                 .background(SymairaTokens.surface.opacity(0.75))
+                                // Else the button says "13 %" after the label that names the position (#18).
+                                .accessibilityHidden(true)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: SymairaRadius.control, style: .continuous))
@@ -382,9 +384,7 @@ struct ContinueTile: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .buttonStyle(TileButtonStyle())
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(entry.spoken)
-        .accessibilityAddTraits(.isButton)
         .contextMenu { menu }
     }
 
