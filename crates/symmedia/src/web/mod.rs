@@ -358,7 +358,13 @@ pub(crate) fn shell(ctx: &Ctx, head: Head<'_>, content: Html) -> Response {
             aside.sidebar {
                 a.brand href="/" { (icon("video")) span { (t.app) } }
                 details.navigation open {
-                    summary { (t.nav_main) }
+                    summary {
+                        (t.nav_main)
+                        // Phones collapse the menu; a service that needs a look still shows.
+                        @if services_attention {
+                            span.nav-dot role="img" aria-label=(format!("{}: {}", t.svc.nav, t.svc.attention_label)) {}
+                        }
+                    }
                     nav aria-label=(t.nav_main) {
                         (link(Nav::Library, "/", "library", t.nav_library))
                         @if ctx.has(Permission::Discover) {
@@ -567,7 +573,8 @@ mod tests {
         let (_, html) = page(&app, "/", Some(&owner)).await;
         assert!(html.contains("/manage/services#tmdb"), "{html}");
         // D103: the sidebar marks "Services", which says what is missing and takes the key.
-        assert!(html.contains("nav-dot"));
+        // Also on the collapsed menu's own control, which is all a phone shows.
+        assert_eq!(html.matches("nav-dot").count(), 2);
         let (_, html) = page(&app, "/manage/services", Some(&owner)).await;
         assert!(html.contains(r#"name="tmdb_api_key""#));
         assert!(html.contains("Movies without a picture file next to them have no cover"));
