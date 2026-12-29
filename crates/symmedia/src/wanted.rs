@@ -2234,7 +2234,9 @@ pub(crate) mod tests {
                 .with_store(|s| s.conn().execute(sql, [id]))
                 .unwrap()
                 .unwrap();
-            let sql = "UPDATE wanted SET last_search_at = created_at WHERE id = ?1";
+            // A while ago.
+            let sql = "UPDATE wanted SET created_at = created_at - 600,
+                           last_search_at = created_at - 600 WHERE id = ?1";
             state
                 .with_store(|s| s.conn().execute(sql, [id]))
                 .unwrap()
@@ -2262,7 +2264,7 @@ pub(crate) mod tests {
         );
         assert_eq!(row(wish), ("monitored".into(), true, true, None, 1));
         // Pressed again it is only followed; it cannot be removed, and its page offers nothing.
-        let (_, again) = call("POST", "/api/v1/watch-now".into(), watch).await;
+        let (_, again) = call("POST", "/api/v1/watch-now".into(), watch.clone()).await;
         assert_eq!(again["wanted_id"], json!(wish));
         assert_eq!(row(wish).4, 1);
         let uri = format!("/api/v1/watch-now/{wish}");
@@ -2282,6 +2284,15 @@ pub(crate) mod tests {
             (&body["state"], &body["kept"]),
             (&json!("not_found"), &json!(true))
         );
+        // Pressed once more right after a search: there is nothing new, and indexers count.
+        let sql = "UPDATE wanted SET last_search_at = ?2 WHERE id = ?1";
+        state
+            .with_store(|s| s.conn().execute(sql, [wish, auth::now() - 60]))
+            .unwrap()
+            .unwrap();
+        let (_, body) = call("POST", "/api/v1/watch-now".into(), watch).await;
+        assert_eq!(body["state"], json!("not_found"));
+        assert_eq!(row(wish), ("monitored".into(), false, false, None, 0));
 
         let series = json!({"kind": "series", "tvmaze_id": 42});
         let (status, body) = call("POST", "/api/v1/wanted".into(), series).await;
@@ -2306,15 +2317,22 @@ pub(crate) mod tests {
             (&json!(true), &json!(true))
         );
 
-        // An unkept one that nobody watched goes after a day, one that stays becomes ordinary.
-        let sql = "UPDATE wanted SET created_at = 0";
-        state
-            .with_store(|s| s.conn().execute(sql, []))
-            .unwrap()
-            .unwrap();
-        crate::watch_now::expire(&state);
-        let (now, on, stays, ..) = row(beside);
-        assert_eq!((now.as_str(), on, stays), ("monitored", false, false));
+        // An unkept one that nobody watched goes a day after the press, one that stays becomes
+        // ordinary; how long it was wished before says nothing.
+        for (time, stays_on) in [("created_at", true), ("updated_at", false)] {
+            let sql = format!("UPDATE wanted SET {time} = 0");
+            state
+                .with_store(|s| s.conn().execute(&sql, []))
+                .unwrap()
+                .unwrap();
+            crate::watch_now::expire(&state);
+            let (now, on, stays, ..) = row(beside);
+            assert_eq!(
+                (now.as_str(), on, stays),
+                ("monitored", stays_on, stays_on),
+                "{time}"
+            );
+        }
     }
 
     /// A title comes once for everybody: somebody else's wish is watched, too, and stays theirs.

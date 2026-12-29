@@ -27,8 +27,11 @@ use crate::server::AppState;
 use crate::store::{Store, StoreError};
 use crate::wanted::{Conflict, WishTitle};
 
-/// An unkept film goes this long after its wish and the last playback, whichever is later.
+/// An unkept film goes this long after the press, its last version or the last playback,
+/// whichever is later.
 const KEEP_UNWATCHED: i64 = 24 * 3600;
+/// A wish searched for within this time is not searched for again by a press.
+const JUST_SEARCHED: i64 = 5 * 60;
 /// Versions one watch-now wish tries at most.
 pub const MAX_ATTEMPTS: i64 = 6;
 
@@ -415,7 +418,8 @@ pub(crate) async fn create(
 /// The wish to follow for a title that is wished already, and whether to search for it now. It
 /// may be somebody else's: a title comes once for everybody, and whoever asks here could have
 /// wished it without approval. It stays theirs, keeping and removing included ([`may_change`]);
-/// one for a library the caller does not wish into is left alone.
+/// one for a library the caller does not wish into is left alone. One searched for a moment ago
+/// is not searched for again: indexers count.
 fn watch_wished(s: &Store, title: &WishTitle, account: i64) -> Result<(i64, bool), StoreError> {
     s.free_lost_wishes(auth::now())?;
     let series = title.kind == RequestKind::Series;
@@ -425,7 +429,8 @@ fn watch_wished(s: &Store, title: &WishTitle, account: i64) -> Result<(i64, bool
     let wished: Option<(i64, bool)> = s
         .conn()
         .query_row(
-            "SELECT id, state = 'downloading' OR watch_now FROM wanted
+            "SELECT id, state = 'downloading' OR watch_now OR coalesce(last_search_at > ?8, 0)
+             FROM wanted
              WHERE state IN ('monitored', 'downloading') AND replacement IS NULL
              AND ((NOT ?1 AND kind = 'movie' AND wikidata_id = ?2)
                OR (?1 AND kind = 'series' AND tvmaze_id = ?3
@@ -440,7 +445,8 @@ fn watch_wished(s: &Store, title: &WishTitle, account: i64) -> Result<(i64, bool
                 scope.map(|s| s.season),
                 scope.and_then(|s| s.episode),
                 default_library,
-                library
+                library,
+                auth::now() - JUST_SEARCHED
             ],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -693,7 +699,7 @@ pub fn expire(state: &AppState) {
         .with_store(|s| -> Result<Vec<i64>, StoreError> {
             let mut st = s.conn().prepare(
                 "SELECT w.id FROM wanted w
-                 WHERE w.watch_now AND w.state IN ('monitored', 'downloading') AND w.created_at < ?1
+                 WHERE w.watch_now AND w.state IN ('monitored', 'downloading') AND w.updated_at < ?1
                    AND NOT EXISTS (
                        SELECT 1 FROM download d JOIN media_file f ON f.stream_download_id = d.id
                        WHERE d.wanted_id = w.id AND (
