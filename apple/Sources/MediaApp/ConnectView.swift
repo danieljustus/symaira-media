@@ -35,7 +35,7 @@ struct ConnectView: View {
                 }
                 serverCard
                 SymairaCardSection(L("No Server Yet?"), footer: L("The demo plays short clips of open Blender films. It needs no server and sends nothing.")) {
-                    SymairaFormRow(L("Try Without a Server"), description: L("Library, playback, profiles and requests with demo content.")) {
+                    ConnectRow(L("Try Without a Server"), description: L("Library, playback, profiles and requests with demo content.")) {
                         Button(L("Start Demo")) { Task { await model.startDemo() } }
                             .symairaButtonStyle(.secondary)
                             .disabled(working)
@@ -103,7 +103,7 @@ struct ConnectView: View {
             // A server found while somebody types must not take the field away (#26).
             if browser.servers.isEmpty || showAdvanced || !address.isEmpty || typed || addressFocused {
                 SymairaFormDivider()
-                SymairaFormRow(L("Address"), description: L("Only needed when the server is not listed.")) {
+                ConnectRow(L("Address"), description: L("Only needed when the server is not listed.")) {
                     TextField(L("192.168.1.20:8484"), text: $address)
                         .textFieldStyle(.symaira)
                         .frame(maxWidth: 260)
@@ -140,30 +140,35 @@ struct ConnectView: View {
             }
             switch method {
             case .code:
-                SymairaFormRow(L("Code"), description: L("Eight characters, for example K7QD-2MXA.")) {
+                ConnectRow(L("Code"), description: L("Eight characters, for example K7QD-2MXA.")) {
                     TextField(L("XXXX-XXXX"), text: $code)
                         .textFieldStyle(.symaira)
                         .frame(maxWidth: 180)
                         .accessibilityLabel(L("Pairing code"))
                 }
             case .password:
-                SymairaFormRow(L("Name")) {
+                ConnectRow(L("Name")) {
+                    // Without a label a field is only named by its placeholder, and that goes with the
+                    // first letter (#26).
                     TextField(L("Name"), text: $name).textFieldStyle(.symaira).frame(maxWidth: 240)
                         .textContentType(.username)
+                        .accessibilityLabel(L("Name"))
                 }
-                SymairaFormRow(L("Password")) {
+                ConnectRow(L("Password")) {
                     SecureField(L("Password"), text: $password).textFieldStyle(.symaira).frame(maxWidth: 240)
                         .textContentType(.password)
+                        .accessibilityLabel(L("Password"))
                 }
                 if needsTotp {
-                    SymairaFormRow(L("Authenticator Code"), description: L("Six digits from your authenticator app.")) {
+                    ConnectRow(L("Authenticator Code"), description: L("Six digits from your authenticator app.")) {
                         TextField(L("123456"), text: $totp).textFieldStyle(.symaira).frame(maxWidth: 140)
                             .textContentType(.oneTimeCode)
+                            .accessibilityLabel(L("Authenticator Code"))
                     }
                 }
             }
             SymairaFormDivider()
-            SymairaFormRow(L("Advanced"), description: L("Address and one-time code from the web.")) {
+            ConnectRow(L("Advanced"), description: L("Address and one-time code from the web.")) {
                 Toggle(L("Advanced"), isOn: $showAdvanced.animation())
                     .labelsHidden()
                     #if !os(tvOS)
@@ -244,6 +249,33 @@ struct ConnectView: View {
                 : model.message(for: error)
         } catch {
             failure = L("The server could not be found in the network. Type its address instead.")
+        }
+    }
+}
+
+/// A form row whose control stands below its text at accessibility sizes: beside it the text had
+/// so little room that words broke in the middle (#26).
+// ponytail: goes once the row in CoreKit does this itself.
+private struct ConnectRow<Control: View>: View {
+    let label: String
+    let description: String?
+    let control: Control
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    init(_ label: String, description: String? = nil, @ViewBuilder control: () -> Control) {
+        self.label = label
+        self.description = description
+        self.control = control()
+    }
+
+    var body: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 0) {
+                SymairaFormRow(label, description: description) { EmptyView() }
+                control.padding(.bottom, SymairaSpacing.small)
+            }
+        } else {
+            SymairaFormRow(label, description: description) { control }
         }
     }
 }
