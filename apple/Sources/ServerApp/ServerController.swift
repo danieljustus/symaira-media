@@ -164,6 +164,13 @@ public final class ServerController {
         supervisor.onStateChange = { [weak self] state in
             Task { @MainActor in self?.daemonChanged(state) }
         }
+        // The setup happens in the browser and the server does not tell: ask when the menu opens.
+        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.needsSetup else { return }
+                Task { await self.refresh() }
+            }
+        }
         // Quit from the Dock, AppleScript, logout or shutdown: stop the server on the way out.
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.stop() }
@@ -246,9 +253,10 @@ public final class ServerController {
         }
     }
 
-    /// Refreshes the server info (setup finished, name changed).
+    /// Asks whether the setup is done while the server still waits for its owner (#77). Without an
+    /// answer, or when the server was stopped in the meantime, the status stays as it is.
     public func refresh() async {
-        guard isRunning, let data = try? await fetch(layout.discoveryURL), let info = Self.decode(data) else { return }
+        guard needsSetup, let data = try? await fetch(layout.discoveryURL), let info = Self.decode(data), needsSetup else { return }
         status = .running(info)
     }
 

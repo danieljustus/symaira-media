@@ -12,6 +12,10 @@ struct ConnectView: View {
     @State private var browser = ServerBrowser()
     @State private var chosen: FoundServer?
     @State private var address = ""
+    /// Somebody typed an address: its field stays, also while emptied to start over, until a
+    /// server is selected.
+    @State private var typed = false
+    @FocusState private var addressFocused: Bool
     @State private var method: Method = .password
     @State private var showAdvanced = false
     @State private var code = ""
@@ -64,7 +68,7 @@ struct ConnectView: View {
         .onDisappear { browser.stop() }
         .onChange(of: browser.servers) { _, servers in
             // One server in the network: nothing to choose (D76).
-            if chosen == nil, address.isEmpty, servers.count == 1, let only = servers.first {
+            if chosen == nil, address.isEmpty, !typed, servers.count == 1, let only = servers.first {
                 choose(only)
             }
         }
@@ -96,15 +100,17 @@ struct ConnectView: View {
                 }
             }
             // The address is needed only when no server shows up; otherwise it waits under Advanced.
-            if browser.servers.isEmpty || showAdvanced || !address.isEmpty {
+            // A server found while somebody types must not take the field away (#26).
+            if browser.servers.isEmpty || showAdvanced || !address.isEmpty || typed || addressFocused {
                 SymairaFormDivider()
                 SymairaFormRow(L("Address"), description: L("Only needed when the server is not listed.")) {
                     TextField(L("192.168.1.20:8484"), text: $address)
                         .textFieldStyle(.symaira)
                         .frame(maxWidth: 260)
                         .accessibilityLabel(L("Server address"))
+                        .focused($addressFocused)
                         .onChange(of: address) { _, text in
-                            if !text.isEmpty { chosen = nil; expectedServerId = nil }
+                            if !text.isEmpty { typed = true; chosen = nil; expectedServerId = nil }
                         }
                 }
             }
@@ -114,6 +120,7 @@ struct ConnectView: View {
     private func choose(_ server: FoundServer) {
         chosen = server
         address = ""
+        typed = false
         expectedServerId = server.serverId
     }
 

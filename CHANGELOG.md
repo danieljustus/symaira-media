@@ -75,6 +75,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - "Watch Now" in the server app for macOS starts while the title is still being downloaded, as in the
   Docker image. The FFmpeg in the app had no HTTP, which the server uses on its own machine to hand
   over a running download, so playback had to wait for the import.
+- The Mac server menu notices when setup in the browser is complete. On Apple TV a person's titles
+  fill the screen without the heading covering rows, and the remote can reach the demo after typing
+  an address. Discovery no longer hides the address field while you edit it on iPhone, iPad and Mac.
+  VoiceOver reads book progress even when the Continue tile shows an author.
 
 ## [0.13.0] - 2026-12-27
 

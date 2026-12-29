@@ -18,6 +18,14 @@ final class TVRemoteAcceptance: XCTestCase {
             moveFocus(to: demo)
             remote.press(.select)
             chooseProfile("Alex")
+        } else if name.contains("testConnectScreen") {
+            // Signed out without reading a stored pairing; `SIGNIN_BROWSE` searches the network.
+            app.launchArguments = ["--ui-test-demo", "-AppleLanguages", "(de)", "-AppleLocale", "de_DE"]
+            if ProcessInfo.processInfo.environment["SIGNIN_BROWSE"] == nil { app.launchArguments += ["-NoServerBrowse", "YES"] }
+            app.launch()
+        } else if name.contains("testPersonTitles") {
+            app.launchArguments = ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE", "-NoServerBrowse", "YES"]
+            app.launch()
         } else if name.contains("testWhoIsWatching") {
             // These start on "Who's watching?" themselves, against the demo or a test server.
             app.launchArguments = ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE"]
@@ -142,6 +150,70 @@ final class TVRemoteAcceptance: XCTestCase {
         attach("add-account-first-focus")
     }
 
+    /// The connect screen with the remote (#26): the demo without credentials, every control, a
+    /// wrong address with a sentence and the retry with the right one. `SIGNIN_BASE` names a
+    /// running test server.
+    func testConnectScreenWithTheRemote() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let base = env["SIGNIN_BASE"] else { throw XCTSkip("no SIGNIN_* environment") }
+        let field = app.textFields["Serveradresse"]
+        let demo = app.buttons["Demo starten"]
+        let byPhone = app.buttons["Mit Telefon anmelden"]
+        let byPassword = app.buttons["Name und Passwort"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        attach("connect-tv")
+        moveFocus(to: demo)
+        moveFocus(to: field)
+        let example = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS '192.168.1.20' OR value CONTAINS '192.168.1.20' OR placeholderValue CONTAINS '192.168.1.20'"))
+        XCTAssertEqual(example.count, 1, "the example occurs once")
+        XCTAssertFalse(byPhone.isEnabled, "no address yet")
+
+        remote.press(.select)
+        app.typeText("127.0.0.1:9")
+        dismissKeyboard()
+        moveFocus(to: byPhone)
+        remote.press(.select)
+        let failure = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'nicht erreichbar'")).firstMatch
+        XCTAssertTrue(failure.waitForExistence(timeout: 30), app.debugDescription)
+        attach("connect-tv-failure")
+
+        moveFocus(to: field)
+        remote.press(.select)
+        app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + base)
+        dismissKeyboard()
+        moveFocus(to: byPassword)
+        moveFocus(to: byPhone)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Scanne den Code mit deinem Telefon"].waitForExistence(timeout: 30), "the second try reaches the server")
+        attach("connect-tv-retried")
+        let back = app.buttons["Zurück"]
+        moveFocus(to: back)
+        remote.press(.select)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        // With an address typed the buttons beside the field are enabled; one press down leads
+        // from each of them to the demo below.
+        for button in [byPhone, byPassword] {
+            moveFocus(to: button)
+            remote.press(.down)
+            XCTAssertTrue(demo.wait(for: \.hasFocus, toEqual: true, timeout: 4), "Down from \(button.label) reaches the demo")
+        }
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Wer schaut?"].waitForExistence(timeout: 20), "the demo opens without credentials")
+    }
+
+    /// Discovery on: the server found in the network is a button the remote reaches (#26).
+    func testConnectScreenFindsAServer() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["SIGNIN_BROWSE"] != nil else { throw XCTSkip("no SIGNIN_BROWSE") }
+        let server = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Symaira Test'")).firstMatch
+        XCTAssertTrue(server.waitForExistence(timeout: 30), app.debugDescription)
+        moveFocus(to: server)
+        attach("connect-tv-found")
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Scanne den Code mit deinem Telefon"].waitForExistence(timeout: 30))
+    }
+
     private func signInIfNeeded() throws {
         let field = app.textFields["Serveradresse"]
         guard field.waitForExistence(timeout: 10) else { return }  // already signed in
@@ -167,6 +239,111 @@ final class TVRemoteAcceptance: XCTestCase {
         // The facts line under the genres (D86); a score may follow the length.
         let facts = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '2010 · 1 Min.'")).firstMatch
         XCTAssertTrue(facts.waitForExistence(timeout: 10))
+    }
+
+    /// A person's titles on the whole screen (#87): the heading stays above the rows, the remote
+    /// reaches every row, Menu returns to the person in the cast row, a title of the library opens
+    /// and one that is not here can be requested. Needs the self-made test library on a server
+    /// (`SIGNIN_*`); Derek de Lint acts in "Tears of Steel". `SIGNIN_OTHER_TITLE` names a second
+    /// film of its director Colin Levy of "Sintel" in that library.
+    func testPersonTitlesWithTheRemote() throws {
+        try signInIfNeeded()
+        chooseProfile("Daniel")
+        openTitle("Tears of Steel, Film · 2012")
+        let person = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Derek de Lint'")).firstMatch
+        XCTAssertTrue(person.waitForExistence(timeout: 30), "the cast comes from Wikidata")
+        moveFocus(to: person)
+        remote.press(.select)
+        let heading = app.staticTexts["Derek de Lint"].firstMatch
+        XCTAssertTrue(app.buttons["Anfragen"].firstMatch.waitForExistence(timeout: 90))
+        sleep(2)
+        attach("person-titles-open")
+        continueAfterFailure = true
+        let own = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tears of Steel, Film'")).firstMatch
+        XCTAssertGreaterThan(own.frame.width, app.windows.firstMatch.frame.width * 0.8, "the list uses the screen")
+        // The rows scroll below the heading, not under it.
+        let lists = app.scrollViews.containing(.button, identifier: "Anfragen").allElementsBoundByIndex.map(\.frame)
+        let list = try XCTUnwrap(lists.min { $0.height < $1.height })
+        XCTAssertGreaterThanOrEqual(list.minY, heading.frame.maxY, "the list \(list) reaches under the heading \(heading.frame)")
+
+        // Down to the end, one snapshot per press: which row has the focus, and where.
+        var rows: [String] = []
+        var reached: Set<Int> = []
+        var last = ""
+        var still = 0
+        var covered: [String] = []
+        for press in 0..<200 where still < 3 {
+            remote.press(.down)
+            usleep(600_000)
+            let found = try focusInPersonList()
+            rows = found.rows
+            if let row = found.row { reached.insert(row) }
+            if found.focused.frame.minY < heading.frame.maxY { covered.append("\(found.focused.label) \(found.focused.frame)") }
+            let now = "\(found.focused.label) \(found.row ?? -1) \(found.focused.frame)"
+            still = now == last ? still + 1 : 0
+            last = now
+            if press == 8 { attach("person-titles-scrolled") }
+        }
+        attach("person-titles-end")
+        print("PERSON rows \(rows.count), reached \(reached.count): \(rows.prefix(6))")
+        XCTAssertGreaterThan(rows.count, 20, "a long list")
+        XCTAssertEqual(reached.sorted(), Array(rows.indices), "rows the remote did not reach: \(rows.indices.filter { !reached.contains($0) }.map { rows[$0] })")
+        XCTAssertTrue(covered.isEmpty, "the heading lies over the focused row: \(covered)")
+
+        remote.press(.menu)
+        XCTAssertTrue(app.buttons["Fertig"].waitForNonExistence(timeout: 5), "Menu closes the list")
+        XCTAssertTrue(person.wait(for: \.hasFocus, toEqual: true, timeout: 5), "back on the person in the cast row")
+
+        // One that is not here is requested from the list.
+        remote.press(.select)
+        let request = app.buttons["Anfragen"].firstMatch
+        XCTAssertTrue(request.waitForExistence(timeout: 60))
+        moveFocus(to: request)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Angefragt"].waitForExistence(timeout: 30), "badge after the request")
+        attach("person-titles-requested")
+        remote.press(.menu)
+        XCTAssertTrue(person.wait(for: \.hasFocus, toEqual: true, timeout: 5))
+
+        guard let other = ProcessInfo.processInfo.environment["SIGNIN_OTHER_TITLE"] else { return }
+        remote.press(.menu)
+        openTitle("Sintel, Film · 2010")
+        let director = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Colin Levy'")).firstMatch
+        XCTAssertTrue(director.waitForExistence(timeout: 30))
+        moveFocus(to: director)
+        remote.press(.select)
+        let hit = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", other + ", Film")).firstMatch
+        XCTAssertTrue(hit.waitForExistence(timeout: 60))
+        moveFocus(to: hit)
+        attach("person-titles-library-row")
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["Fertig"].waitForNonExistence(timeout: 5), "the list closes")
+        XCTAssertTrue(app.staticTexts[other].firstMatch.waitForExistence(timeout: 15), "its title page opened")
+        XCTAssertTrue(primaryAction().waitForExistence(timeout: 15))
+        sleep(1)
+        attach("person-titles-library-opened")
+    }
+
+    /// The rows of a person's list in order (every row starts with a button named after its title)
+    /// and the row the focus is in.
+    private func focusInPersonList() throws -> (rows: [String], row: Int?, focused: XCUIElementSnapshot) {
+        let actions: Set<String> = ["Fertig", "Anfragen", "Wird angefragt…", "Gesehen", "Als woanders gesehen markieren", "Staffeln und Folgen anfragen"]
+        var rows: [String] = []
+        var row: Int?
+        var focused: XCUIElementSnapshot?
+        func walk(_ element: XCUIElementSnapshot) {
+            if element.elementType == .button, !element.label.isEmpty, !actions.contains(element.label), rows.last != element.label {
+                rows.append(element.label)
+            }
+            if element.hasFocus, focused == nil {
+                focused = element
+                // "Done" stands above the list.
+                if element.label != "Fertig" { row = rows.indices.last }
+            }
+            element.children.forEach(walk)
+        }
+        walk(try app.snapshot())
+        return (rows, row, try XCTUnwrap(focused, "nothing has the focus"))
     }
 
     /// Start, jump, leave and resume: the position goes to the server and comes back.

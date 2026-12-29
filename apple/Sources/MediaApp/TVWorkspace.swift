@@ -280,7 +280,7 @@ struct TVContinueShelf: View {
                         .topoProtected(hill: true)
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("\(entry.name), \(entry.caption)")
+                    .accessibilityLabel(entry.spoken)
                     .contextMenu { ContinueMenuItems(entry: entry) }
                 }
             }

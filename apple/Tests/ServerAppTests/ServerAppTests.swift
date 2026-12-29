@@ -1,6 +1,9 @@
 #if os(macOS)
+import AppKit
 import Foundation
 @testable import ServerApp
+import SwiftUI
+import SymairaUpdateCheck
 import Testing
 
 struct FixedKey: SecretKeySource {
@@ -130,10 +133,172 @@ struct ServerAppTests {
         #expect(log.contains(message))
     }
 
+    /// The setup happens in the browser; the next opening of the menu shows it (#77).
+    @Test func openingTheMenuAfterTheSetupOffersToOpen() async throws {
+        let answers = Answers(discovery)
+        let server = ServerController(layout: layout(try helpers(script: "exec sleep 30")), keys: FixedKey()) { _ in try answers.next() }
+        defer { server.stop() }
+        server.start()
+        try await waitFor { server.needsSetup }
+        let menu = serverMenu(server)
+        #expect(titles(menu).contains(L("Finish Setup in the Browser…")))
+
+        // Not answering at that moment leaves the menu as it is.
+        answers.set(nil)
+        var asked = answers.asked
+        open(menu)
+        try await waitFor { answers.asked > asked }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(server.needsSetup)
+        #expect(titles(menu).contains(L("Finish Setup in the Browser…")))
+
+        // The owner exists now.
+        answers.set(discovery(pairing: true))
+        open(menu)
+        try await waitFor { titles(menu).contains(L("Open Symaira Media…")) }
+        #expect(!titles(menu).contains(L("Finish Setup in the Browser…")))
+
+        // Nothing asks any more once the setup is done.
+        asked = answers.asked
+        open(menu)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(answers.asked == asked)
+    }
+
+    @Test func anAnswerAfterStoppingDoesNotBringTheServerBack() async throws {
+        let answers = Answers(discovery)
+        let server = ServerController(layout: layout(try helpers(script: "exec sleep 30")), keys: FixedKey()) { _ in
+            let data = try answers.next()
+            try? await Task.sleep(for: .milliseconds(200))
+            return data
+        }
+        server.start()
+        try await waitFor { server.needsSetup }
+        let asked = answers.asked
+        let refresh = Task { await server.refresh() }
+        try await waitFor { answers.asked > asked }
+        server.stop()
+        await refresh.value
+        #expect(server.status == .stopped)
+    }
+
+    /// The recovery stands at the first level of the menu, a retry only where one helps, and a
+    /// server stopped on purpose offers none (#25).
+    @Test func theMenuOffersTheRecoveryThatFitsTheFailure() throws {
+        let missing = ServerController(layout: layout(FileManager.default.temporaryDirectory.appendingPathComponent("empty-\(UUID().uuidString)")),
+                                       keys: FixedKey()) { _ in discovery }
+        missing.start()
+        var menu = serverMenu(missing)
+        #expect(titles(menu)[1] == L("Show Server Downloads…"))
+        #expect(menu.items[1].isEnabled)
+        #expect(!titles(menu).contains(L("Restart Server")) && !titles(menu).contains(L("Start Server")))
+        #expect(advanced(menu).contains(L("Start Server")), "a way back without quitting")
+
+        let locked = ServerController(layout: layout(try helpers(script: "exec sleep 30")), keys: FailingKey()) { _ in discovery }
+        locked.start()
+        menu = serverMenu(locked)
+        #expect(titles(menu)[1] == L("Show Log in Finder"))
+        #expect(menu.items[1].isEnabled, "the log names the reason")
+        #expect(!titles(menu).contains(L("Restart Server")))
+
+        locked.stop()
+        menu = serverMenu(locked)
+        #expect(titles(menu).first == L("Server stopped"))
+        #expect(!titles(menu).contains(L("Show Log in Finder")) && !titles(menu).contains(L("Restart Server")))
+        #expect(advanced(menu).contains(L("Start Server")))
+    }
+
+    /// One retry at the first level; while it starts there is no second one, and it ends with the
+    /// new error or with a running server (#25).
+    @Test func retryingFromTheMenuEndsWithTheNewErrorOrRunning() async throws {
+        let dir = try helpers(script: """
+        here=$(dirname "$0")
+        [ -f "$here/fixed" ] && exec sleep 30
+        cat "$here/reason" >&2
+        exit 1
+        """)
+        let reason = dir.appendingPathComponent("reason"), fixed = dir.appendingPathComponent("fixed")
+        try "database is locked\n".write(to: reason, atomically: true, encoding: .utf8)
+        let server = ServerController(layout: layout(dir), keys: FixedKey()) { _ in
+            guard FileManager.default.fileExists(atPath: fixed.path) else { throw URLError(.cannotConnectToHost) }
+            return discovery
+        }
+        defer { server.stop() }
+        server.start()
+        try await waitFor(seconds: 15) { server.status == .failed("database is locked", .retry) }
+        let menu = serverMenu(server)
+        #expect(titles(menu).filter { $0 == L("Restart Server") }.count == 1)
+        #expect(titles(menu).firstIndex(of: L("Restart Server")) == 1)
+
+        try "the disk is full\n".write(to: reason, atomically: true, encoding: .utf8)
+        menu.performActionForItem(at: 1)
+        try await waitFor { server.status == .starting }
+        try await waitFor { !advanced(menu).contains(L("Restart Server")) && !advanced(menu).contains(L("Start Server")) }
+        #expect(!titles(menu).contains(L("Restart Server")), "no second start while one runs")
+        try await waitFor(seconds: 20) { server.status == .failed("the disk is full", .retry) }
+        try await waitFor { titles(menu).first == String(format: L("Server stopped: %@"), "the disk is full") }
+
+        FileManager.default.createFile(atPath: fixed.path, contents: nil)
+        menu.performActionForItem(at: try #require(titles(menu).firstIndex(of: L("Restart Server"))))
+        try await waitFor(seconds: 15) { server.isRunning }
+        try await waitFor { !titles(menu).contains(L("Restart Server")) }
+        #expect(advanced(menu).contains(L("Restart Server")), "running: restart waits under Advanced")
+    }
+
     @Test func onlyPrivateAddressesAreOffered() {
         #expect(Addresses.isPrivate172("172.16.0.4") && Addresses.isPrivate172("172.31.9.1"))
         #expect(!Addresses.isPrivate172("172.32.0.1") && !Addresses.isPrivate172("8.8.8.8"))
     }
+}
+
+func discovery(pairing: Bool) -> Data {
+    Data(String(decoding: discovery, as: UTF8.self).replacingOccurrences(of: #""pairing":false"#, with: #""pairing":\#(pairing)"#).utf8)
+}
+
+/// A discovery route whose answer the test changes; nil is a server that does not answer.
+final class Answers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data: Data?
+    private var count = 0
+    init(_ data: Data?) { self.data = data }
+    func set(_ data: Data?) { lock.withLock { self.data = data } }
+    var asked: Int { lock.withLock { count } }
+    func next() throws -> Data {
+        try lock.withLock {
+            count += 1
+            guard let data else { throw URLError(.cannotConnectToHost) }
+            return data
+        }
+    }
+}
+
+/// The menu bar menu as AppKit builds it from the real view.
+@MainActor
+func serverMenu(_ server: ServerController) -> NSMenu {
+    _ = NSApplication.shared
+    let updates = AppUpdateChecker(checker: UpdateChecker(owner: "example", repo: "example"),
+                                   store: UserDefaultsSkippedVersionStore(key: "serverapp-test-skipped"),
+                                   currentVersion: { "0.0.0" })
+    return NSHostingMenu(rootView: ServerMenu(server: server, updates: updates, autoUpdateCheck: .constant(false)))
+}
+
+/// What AppKit announces when the person opens the menu.
+@MainActor
+func open(_ menu: NSMenu) {
+    NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+}
+
+@MainActor
+func titles(_ menu: NSMenu) -> [String] {
+    menu.update()
+    return menu.items.map(\.title)
+}
+
+@MainActor
+func advanced(_ menu: NSMenu) -> [String] {
+    menu.update()
+    guard let submenu = menu.items.first(where: { $0.title == L("Advanced") })?.submenu else { return [] }
+    return titles(submenu)
 }
 
 final class Counter: @unchecked Sendable {
