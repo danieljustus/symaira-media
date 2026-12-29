@@ -392,8 +392,9 @@ pub(crate) fn source_id(
     tvmaze_id: Option<i64>,
 ) -> Result<String, ApiError> {
     match (kind, wikidata_id, tvmaze_id) {
-        (LibraryKind::Movie, Some(q), None) if is_qid(q) => Ok(q.to_owned()),
-        (LibraryKind::Series, None, Some(id)) if id > 0 => Ok(id.to_string()),
+        // A title found through a person carries both ids; the one of its kind counts.
+        (LibraryKind::Movie, Some(q), _) if is_qid(q) => Ok(q.to_owned()),
+        (LibraryKind::Series, _, Some(id)) if id > 0 => Ok(id.to_string()),
         (LibraryKind::Movie, _, _) => Err(ApiError::invalid(
             "films are confirmed with a wikidata_id such as Q42",
         )),
@@ -526,6 +527,18 @@ mod tests {
     use crate::metadata::recorded::Recorded;
     use crate::server::testing::*;
     use crate::server::{AppState, router};
+
+    /// TestFlight feedback AP-7ZqY-uKGUDjM1w2g8QhU: "Seen" on a series of an actor was refused,
+    /// because Wikidata names its TVmaze id beside its own.
+    #[test]
+    fn the_id_of_the_kind_counts() {
+        use crate::library::LibraryKind::{Movie, Series};
+        let id = |kind, wikidata, tvmaze| super::source_id(kind, wikidata, tvmaze).ok();
+        assert_eq!(id(Series, Some("Q1"), Some(5)).as_deref(), Some("5"));
+        assert_eq!(id(Movie, Some("Q1"), Some(5)).as_deref(), Some("Q1"));
+        assert_eq!(id(Movie, None, Some(5)), None);
+        assert_eq!(id(Series, Some("Q1"), None), None);
+    }
 
     const FIXTURE: &str = include_str!("../tests/fixtures/metadata_recorded.json");
 

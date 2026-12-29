@@ -463,6 +463,7 @@ struct ClientTests {
         #expect(try await service.markSeen(titleId: 3, kind: .movie, wikidataId: "Q1", tvmazeId: nil) == 12)
         #expect(try await service.markSeen(titleId: nil, kind: .series, wikidataId: nil, tvmazeId: 82) == 12)
         try await service.unmarkSeen(titleId: 3)
+        #expect(try await service.markSeen(titleId: nil, kind: .series, wikidataId: "Q1", tvmazeId: 82) == 12)
         let requests = StubProtocol.requests("manual")
         func body(_ i: Int) throws -> [String: Any] {
             try JSONSerialization.jsonObject(with: requests[i].httpBody ?? Data()) as? [String: Any] ?? [:]
@@ -472,5 +473,6 @@ struct ClientTests {
         #expect(try body(1)["tvmaze_id"] as? Int == 82)
         #expect(requests[2].httpMethod == "DELETE")
         #expect(requests[2].url?.path == "/api/v1/history/manual/3")
+        #expect(try body(3).keys.sorted() == ["kind", "tvmaze_id"], "a server refuses a series with two ids")
     }
 }

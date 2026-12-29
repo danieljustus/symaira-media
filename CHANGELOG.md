@@ -20,6 +20,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   All of it is optional, on the Apple TV by dictation or typing on the iPhone, and on the web too.
   Only the own profile sees it, even when it shares what it watched. `GET /api/v1/titles/{id}`
   sends `review`, `PUT /api/v1/titles/{id}/review` replaces it. Migration `0061_title_review`.
+- Titles seen elsewhere can be rated on the spot: "Seen" in the search and in the list of a person's
+  titles brings the stars right below, and the preview of a title has the button, too. In the history
+  every title that is not in the library has its stars, those of a provider such as Netflix as well.
 
 ### Changed
 
@@ -44,6 +47,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   rows went to a folder an Apple TV does not let apps write to; the simulator does, so no test saw
   it. They are posters now: up to three started titles, then the watchlist, "You Might Like" with the
   suggestions for tonight, and what is new.
+- "Seen" on a series in the list of an actor's titles was refused: the app sent two ids where the
+  server wants one. The app sends one now, and the server takes both.
 - The cancel button over a note in a book was an empty circle on the iPhone.
 - The audiobook player on the Apple TV was a narrow sheet with little more than the cover: play,
   pause and the chapters lay below its edge, and the remote reached none of them. It fills the screen
