@@ -901,6 +901,11 @@ pub(crate) async fn create_libraries(
         return Err(ApiError::invalid("this library holds no books"));
     }
     let ids = state.with_store(|s| -> Result<Vec<i64>, ApiError> {
+        // Both or none: a first one left behind would be in the way of the next try.
+        let tx = s
+            .conn()
+            .unchecked_transaction()
+            .map_err(ApiError::internal)?;
         let mut ids = Vec::new();
         for (kind, name, path) in &wanted {
             let id = s
@@ -911,6 +916,7 @@ pub(crate) async fn create_libraries(
                 })?;
             ids.push(id);
         }
+        tx.commit().map_err(ApiError::internal)?;
         Ok(ids)
     })??;
     for id in &ids {
@@ -1491,6 +1497,23 @@ mod tests {
         let library = server["libraries"][0]["id"].as_str().unwrap().to_owned();
         let users = server["users"].as_array().unwrap().clone();
         assert_eq!(users.len(), 2);
+
+        // The folder for the e-books is taken: neither of the two is created.
+        let count = |sql: &'static str| -> i64 {
+            state
+                .with_store(|s| s.conn().query_row(sql, [], |r| r.get(0)))
+                .unwrap()
+                .unwrap()
+        };
+        let same = tree.path().join("audio");
+        let (status, answer) = call(
+            "POST",
+            format!("{base}/libraries"),
+            json!({"abs_library_id": library, "path": same, "ebook_path": same}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert_eq!(count("SELECT COUNT(*) FROM library"), 0);
 
         // Audiobooks here, e-books apart: two libraries, both scanned.
         let (status, made) = call(
