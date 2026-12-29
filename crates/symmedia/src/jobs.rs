@@ -74,7 +74,7 @@ impl Store {
     }
 
     /// The same for work that has become more than it was: a job that is running already does not
-    /// know, so it runs once more when it is done.
+    /// know, so it runs once more when it is done, not before `run_after`.
     pub fn enqueue_job_again(
         &self,
         kind: &str,
@@ -84,9 +84,9 @@ impl Store {
     ) -> Result<i64, StoreError> {
         let id = self.enqueue_job(kind, key, payload, run_after)?;
         self.conn().execute(
-            "UPDATE job SET payload = json_set(payload, '$.again', 1)
+            "UPDATE job SET payload = json_set(payload, '$.again', ?2)
              WHERE id = ?1 AND state = 'leased'",
-            [id],
+            [id, run_after],
         )?;
         Ok(id)
     }
@@ -124,23 +124,23 @@ impl Store {
     /// job).
     pub fn finish_job(&self, job: &Job, result: &Value) -> Result<bool, StoreError> {
         let now = auth::now();
-        let again: Option<bool> = self
+        let again: Option<Option<i64>> = self
             .conn()
             .query_row(
                 "UPDATE job SET state = 'done', result = ?3, last_error = NULL, lease_until = NULL,
                     updated_at = ?4
                  WHERE id = ?1 AND generation = ?2 AND state = 'leased'
-                 RETURNING json_extract(payload, '$.again') IS NOT NULL",
+                 RETURNING json_extract(payload, '$.again')",
                 params![job.id, job.generation, result.to_string(), now],
                 |r| r.get(0),
             )
             .optional()?;
-        if again == Some(true) {
+        if let Some(Some(run_after)) = again {
             let mut payload = job.payload.clone();
             if let Some(fields) = payload.as_object_mut() {
                 fields.remove("again");
             }
-            self.enqueue_job(&job.kind, &job.key, &payload, now)?;
+            self.enqueue_job(&job.kind, &job.key, &payload, run_after.max(now))?;
         }
         Ok(again.is_some())
     }
@@ -347,6 +347,7 @@ async fn execute(state: &AppState, job: &Job) -> Result<Value, String> {
                 .ok_or("missing wanted_id")?;
             let worker = state.clone();
             return tokio::task::spawn_blocking(move || {
+                crate::upgrades::limit(&worker, wanted_id);
                 match crate::indexers::search_wanted(&worker, wanted_id) {
                     Ok(report) => {
                         // Hand the choice over; a failed handover leaves the decision for

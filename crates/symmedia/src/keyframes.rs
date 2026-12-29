@@ -692,6 +692,13 @@ pub fn index(path: &Path) -> io::Result<Vec<SeekPoint>> {
     matroska_cues(path).or_else(|_| mp4_keyframes(path))
 }
 
+/// Whether a film is there up to the last picture its index names. The head tells the full length
+/// also when the rest is missing; the index then lies behind the end of the file or points there.
+pub(crate) fn is_whole(path: &Path) -> bool {
+    let size = path.metadata().map_or(0, |m| m.len());
+    index(path).is_ok_and(|points| points.last().is_some_and(|p| p.pos < size))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -732,6 +739,41 @@ pub(crate) mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/keyframes_2s.mp4"
     );
+
+    /// A film cut off somewhere still tells its full length. Its index is gone when it was at the
+    /// end, and names pictures that are not there when it is at the beginning.
+    #[test]
+    fn a_film_without_its_end_is_not_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let whole = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            is_whole(&path)
+        };
+        for sample in [SAMPLE, SAMPLE_MP4] {
+            let film = std::fs::read(sample).unwrap();
+            assert!(whole("ganz", &film), "{sample}");
+            assert!(!whole("halb", &film[..film.len() / 2]), "{sample}");
+        }
+        let cue = |time: u8, cluster: usize| {
+            let at = el(CUE_CLUSTER_POSITION, &[cluster as u8]);
+            let place = el(CUE_TRACK_POSITIONS, &[el(CUE_TRACK, &[1]), at].concat());
+            el(CUE_POINT, &[el(CUE_TIME, &[time]), place].concat())
+        };
+        let video = [el(TRACK_NUMBER, &[1]), el(TRACK_TYPE, &[1])].concat();
+        let head = |first: usize, second: usize| {
+            let cues = el(CUES, &[cue(0, first), cue(2, second)].concat());
+            [el(TRACKS, &el(TRACK_ENTRY, &video)), cues].concat()
+        };
+        let (first, cluster) = (head(0, 0).len(), el(CLUSTER, &[0; 20]));
+        let head = head(first, first + cluster.len());
+        let film = el(SEGMENT, &[head, cluster.clone(), cluster.clone()].concat());
+        let film = [el(EBML, &[]), film].concat();
+        assert!(whole("vorn", &film));
+        assert!(!whole("vorn halb", &film[..film.len() - cluster.len()]));
+        assert!(!whole("leer", b""));
+        assert!(!is_whole(&dir.path().join("weg")));
+    }
 
     /// Times and places as `ffprobe -show_entries packet=pts_time,pos,flags` lists them; the file
     /// has B-frames, so its first picture is stored later than it is shown.

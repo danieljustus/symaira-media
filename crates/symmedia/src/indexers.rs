@@ -4,7 +4,7 @@
 //! and grab limits close it with a reason and an end. The API key comes from the secret store per request and is
 //! replaced by `{apikey}` in every stored link and by `***` in every message (R22).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -692,6 +692,23 @@ impl Wish {
             .transpose()
     }
 
+    /// How many episodes the seasons have, as far as that is known: a wish for a season lists
+    /// all of them, held ones too, and the catalog knows those of a series that is there.
+    fn season_lengths(&self, s: &Store) -> Result<BTreeMap<u32, u32>, StoreError> {
+        if let Some(scope) = &self.scope {
+            let whole = scope.episode.is_none() && !scope.episodes.is_empty();
+            let length = whole.then_some((scope.season, scope.episodes.len() as u32));
+            return Ok(length.into_iter().collect());
+        }
+        let mut stmt = s.conn().prepare(
+            "SELECT e.season, COUNT(DISTINCT e.number)
+             FROM episode e JOIN title t ON t.id = e.title_id
+             WHERE t.tvmaze_id = ?1 AND e.airdate <= date('now') GROUP BY e.season",
+        )?;
+        let rows = stmt.query_map([self.tvmaze], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub(crate) fn matches_scope(&self, name: &str, episodes: Option<&[u32]>) -> bool {
         if self.scope.is_none() && self.replacement.is_none() {
             return true;
@@ -1138,19 +1155,26 @@ fn decide_and_record(
     run: &str,
     found: Vec<(Candidate, ReleaseMeta)>,
 ) -> Result<(usize, Vec<String>), String> {
+    let (season_episodes, held_languages) = state
+        .with_store(|s| -> Result<_, StoreError> {
+            let raised = wish.replacement.as_ref().filter(|_| wish.quality_rule);
+            let held = match raised {
+                Some(original) => crate::upgrades::held_languages(s, original.file_id)?,
+                None => Vec::new(),
+            };
+            Ok((wish.season_lengths(s)?, held))
+        })
+        .map_err(|e| e.message().to_owned())?
+        .map_err(|e| e.to_string())?;
     let target = Target {
         names: vec![wish.name.clone()],
         year: wish.year,
         series: wish.series,
         season: wish.scope.as_ref().map(|scope| scope.season),
         episode: wish.scope.as_ref().and_then(|scope| scope.episode),
-        // A scope for a whole season lists all of its episodes, held ones too.
-        season_episodes: wish
-            .scope
-            .as_ref()
-            .filter(|scope| scope.episode.is_none() && !scope.episodes.is_empty())
-            .map(|scope| scope.episodes.len() as u32),
+        season_episodes,
         unattended: wish.quality_rule,
+        held_languages,
         original_language: wish.original_language.clone(),
     };
     let kind = if wish.series { "series" } else { "movie" };
@@ -1213,6 +1237,11 @@ fn decide_and_record(
                     return Ok(None);
                 };
                 crate::rules::requested_quality(&mut rules, wish.quality_height);
+                if wish.quality_rule {
+                    // The room for it was measured with this limit.
+                    let max = crate::upgrades::DEFAULT_MAX_MB;
+                    rules.profile.max_size_mb.get_or_insert(max);
+                }
                 crate::rules::decide_with_rules(s, &rules, &target, None, candidates).map(Some)
             })
             .map_err(|e| e.message().to_owned())?
@@ -3133,6 +3162,41 @@ mod tests {
             })
             .unwrap();
         assert_eq!(settled, (0, 1));
+    }
+
+    /// How large a season pack may be depends on how many episodes it can hold: those the wish
+    /// names, else those of the catalog that have aired.
+    #[test]
+    fn season_lengths_come_from_the_wish_or_the_catalog() {
+        let (_dir, state) = setup(Arc::new(FakeIndexer::new(100, false)));
+        let lengths = |scope: Value| {
+            let read = state.with_store(|s| {
+                let mut wish = s.wish_for_search(1).unwrap().unwrap();
+                wish.tvmaze = Some(42);
+                wish.scope = serde_json::from_value(scope).unwrap();
+                wish.season_lengths(s).unwrap()
+            });
+            read.unwrap().into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(lengths(json!(null)), []);
+        state
+            .with_store(|s| {
+                s.conn()
+                    .execute_batch(
+                        "INSERT INTO title (id, kind, name, tvmaze_id, created_at, updated_at)
+                             VALUES (9, 'series', 'Serie 42', 42, 0, 0);
+                         INSERT INTO episode (title_id, season, number, airdate) VALUES
+                             (9, 1, 1, '2020-01-01'), (9, 1, 2, '2020-01-08'),
+                             (9, 2, 1, '2021-01-01'), (9, 2, 2, '2999-01-01'), (9, 3, 1, NULL);",
+                    )
+                    .unwrap();
+            })
+            .unwrap();
+        assert_eq!(lengths(json!(null)), [(1, 2), (2, 1)]);
+        let season = json!({ "season": 2, "episode": null, "episodes": [1, 2, 3] });
+        assert_eq!(lengths(season), [(2, 3)]);
+        let episode = json!({ "season": 2, "episode": 1, "episodes": [1] });
+        assert_eq!(lengths(episode), []);
     }
 
     /// Issue #10: an episode counted through without seasons is the nth regular episode.

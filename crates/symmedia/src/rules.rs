@@ -370,8 +370,9 @@ impl Store {
                             series,
                             season: None,
                             episode: None,
-                            season_episodes: None,
+                            season_episodes: Default::default(),
                             unattended: false,
+                            held_languages: Vec::new(),
                             original_language: r.get(3)?,
                         },
                     ))

@@ -392,6 +392,10 @@ pub const DE: AcqTexts = AcqTexts {
         ("no_audio", "keine Tonspur"),
         ("drm_protected", "kopiergeschützt"),
         ("unreadable", "Datei nicht lesbar"),
+        ("length", "andere Länge"),
+        ("incomplete", "das Ende fehlt"),
+        ("language_lost", "eine Sprache der vorhandenen Datei fehlt"),
+        ("original_changed", "die vorhandene Datei hat sich geändert"),
     ],
     sources: [
         (Source::Cam, "Kino-Mitschnitt"),
@@ -421,6 +425,7 @@ pub const DE: AcqTexts = AcqTexts {
         ("languages", "Sprachen"),
         ("dub", "Art"),
         ("existing", "vorhanden"),
+        ("file", "neue Datei"),
         ("until", "bis"),
         ("size_mb", "Größe MB"),
         ("min_mb", "mindestens MB"),
@@ -652,6 +657,13 @@ pub const EN: AcqTexts = AcqTexts {
         ("no_audio", "no audio track"),
         ("drm_protected", "copy protected"),
         ("unreadable", "file unreadable"),
+        ("length", "different length"),
+        ("incomplete", "the end is missing"),
+        (
+            "language_lost",
+            "a language of the existing file is missing",
+        ),
+        ("original_changed", "the existing file has changed"),
     ],
     sources: [
         (Source::Cam, "Cinema recording"),
@@ -681,6 +693,7 @@ pub const EN: AcqTexts = AcqTexts {
         ("languages", "languages"),
         ("dub", "kind"),
         ("existing", "existing"),
+        ("file", "new file"),
         ("until", "until"),
         ("size_mb", "size MB"),
         ("min_mb", "at least MB"),
@@ -859,8 +872,9 @@ fn check_section(ctx: &Ctx, q: &CheckQuery) -> Result<Html, PageError> {
             series: kind == "series",
             season: number(&q.season),
             episode: number(&q.episode),
-            season_episodes: None,
+            season_episodes: Default::default(),
             unattended: false,
+            held_languages: Vec::new(),
             original_language: None,
         };
         let candidates = names

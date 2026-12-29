@@ -82,12 +82,14 @@ pub struct Target {
     pub series: bool,
     pub season: Option<u32>,
     pub episode: Option<u32>,
-    /// How many episodes a season pack of the wished season holds, when the scope knows; size
-    /// limits and starved 2160p then count per episode.
-    pub season_episodes: Option<u32>,
+    /// How many episodes the seasons have, as far as that is known; size limits and starved
+    /// 2160p of a season pack then count per episode.
+    pub season_episodes: BTreeMap<u32, u32>,
     /// The server replaces a file by itself: the new one must really be what its name says, so
     /// upscales, starved 2160p and Dolby Vision without an HDR10 base are rejected.
     pub unattended: bool,
+    /// The languages one can hear the file in that is to be replaced (ISO 639-2/B).
+    pub held_languages: Vec<String>,
     /// Original language of the title (ISO 639-2/B) when known. A release without a language
     /// tag carries it: a German production named only by its title is German, not English.
     pub original_language: Option<String>,
@@ -179,6 +181,10 @@ fn resolution_points(height: u32, preferred: u32) -> i64 {
     300 - (step(height) - step(preferred)).abs() * 100
 }
 
+/// Episodes of a season pack nobody knows the length of, at most: with it a pack is only too
+/// large for a limit per episode when it is far beyond.
+const LONGEST_SEASON: u64 = 30;
+
 /// What one film or episode of a release weighs, and whether it is an episode. A season pack
 /// says nothing about one episode unless the target knows how many it holds.
 fn item_size(target: &Target, release: &Release, size_mb: Option<u64>) -> Option<(u64, bool)> {
@@ -187,11 +193,10 @@ fn item_size(target: &Target, release: &Release, size_mb: Option<u64>) -> Option
         return Some((size, false));
     }
     let count = match release.episodes.len() as u64 {
-        0 => u64::from(
-            target
-                .season_episodes
-                .filter(|_| release.is_season_pack())?,
-        ),
+        0 => {
+            let season = release.season.filter(|_| release.is_season_pack());
+            u64::from(*target.season_episodes.get(&season?)?)
+        }
         count => count,
     };
     (count > 0).then(|| (size / count, true))
@@ -581,10 +586,31 @@ fn evaluate_release(
                     ));
                 }
             }
-            None => to_verify.push("size".into()),
+            None => match p.max_size_mb.map(|m| u64::from(m) * LONGEST_SEASON) {
+                Some(max) if total > max => no.push(Finding::new(
+                    "size_too_large",
+                    &[("size_mb", total.to_string()), ("max_mb", max.to_string())],
+                )),
+                _ => to_verify.push("size".into()),
+            },
         }
     }
     if target.unattended {
+        // "DL" stands for one more language than the name tells; whether it is the right one,
+        // the import hears.
+        let several = match release.language_evidence {
+            LanguageEvidence::Multi => usize::MAX,
+            _ => usize::from(release.dual_language),
+        };
+        let lost: Vec<String> = target
+            .held_languages
+            .iter()
+            .filter(|l| !release.languages.contains(l))
+            .cloned()
+            .collect();
+        if lost.len() > several {
+            no.push(Finding::new("language_lost", &[("languages", list(&lost))]));
+        }
         if release.upscaled {
             no.push(Finding::new("upscaled", &[]));
         }
@@ -1159,6 +1185,50 @@ mod tests {
         }
     }
 
+    /// Whoever hears a film in two languages today still does afterwards.
+    #[test]
+    fn an_unattended_replacement_keeps_the_languages() {
+        let held = |languages: &[&str]| Target {
+            unattended: true,
+            held_languages: languages.iter().map(|l| (*l).to_owned()).collect(),
+            ..movie("Beispielfilm", 2020)
+        };
+        let release =
+            |tags: &str| format!("Beispielfilm.2020.{tags}.2160p.UHD.BluRay.HDR.x265-GRP");
+        for (languages, tags, kept) in [
+            (&["ger"][..], "German", true),
+            (&["ger", "eng"], "German", false),
+            (&["ger", "eng"], "German.DL", true),
+            (&["ger", "eng"], "German.English", true),
+            (&["ger", "jpn"], "German.English", false),
+            (&["ger", "jpn", "eng"], "German.DL", false),
+            (&["ger", "jpn", "eng"], "MULTi", true),
+            (&[], "German", true),
+        ] {
+            let v = evaluate(
+                &rules(),
+                &held(languages),
+                None,
+                None,
+                sized(&release(tags), 30_000),
+            );
+            let expected: &[&str] = if kept { &[] } else { &["language_lost"] };
+            assert_eq!(rejected_by(&v), expected, "{languages:?} {tags}");
+        }
+        let person = Target {
+            unattended: false,
+            ..held(&["ger", "eng"])
+        };
+        let v = evaluate(
+            &rules(),
+            &person,
+            None,
+            None,
+            sized(&release("German"), 30_000),
+        );
+        assert!(v.accepted(), "a person may wish it");
+    }
+
     /// Dolby Vision alone counts little, with an HDR10 base more than HDR10; AV1 costs 60.
     #[test]
     fn picture_format_and_av1() {
@@ -1245,11 +1315,10 @@ mod tests {
         let mut limited = rules();
         limited.profile.min_size_mb = Some(500);
         limited.profile.max_size_mb = Some(4000);
-        let series = |season_episodes| Target {
+        let series = |count: Option<u32>| Target {
             names: vec!["Beispielserie".into()],
             series: true,
-            season: Some(1),
-            season_episodes,
+            season_episodes: count.map(|c| (1, c)).into_iter().collect(),
             ..Target::default()
         };
         const PACK: &str = "Beispielserie.S01.German.1080p.WEB.h264-GRP";
@@ -1269,6 +1338,7 @@ mod tests {
             (PACK, Some(10), 3000, Some("size_too_small"), false),
             (PACK, None, 50_000, None, true),
             (PACK, Some(0), 50_000, None, true),
+            (PACK, None, 130_000, Some("size_too_large"), false),
         ] {
             let target = if name == FILM {
                 movie("Beispielfilm", 2020)

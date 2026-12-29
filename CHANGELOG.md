@@ -29,8 +29,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   limit the size per film or episode. More profiles can be added, and each film and series library
   picks one (`PUT /api/v1/libraries/{id}/quality-profile`). On request the server replaces films
   below the profile's target with better versions, one at a time, only with enough space and while no
-  indexer is paused; the old file goes to the trash (D133). It is off until somebody switches it on.
-  Migration `0062_quality_upgrades`.
+  indexer is paused; the old file goes to the trash (D133). Only the same film in full length and with
+  every language takes its place, and not while somebody watches it. It is off until somebody switches
+  it on. Migration `0062_quality_upgrades`.
 - Pictures over the timeline (D126): scrubbing through a film or an episode shows the scene at the
   place the remote or the finger is at, on the Apple TV, and wherever Apple's player shows them. The
   server makes them while something plays, a few KB each, and keeps them for 30 days after the last

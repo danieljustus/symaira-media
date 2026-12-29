@@ -66,6 +66,8 @@ struct Wish {
     quality_height: Option<u32>,
     scope: Option<crate::wanted_scope::SeriesScope>,
     replacement: Option<crate::replacement::Replacement>,
+    /// The server asked for the replacement by itself ([`crate::upgrades`]).
+    quality_rule: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -77,6 +79,32 @@ pub struct Placed {
 
 fn store_err(e: crate::api::ApiError) -> String {
     e.message().to_owned()
+}
+
+/// What became of the file a replacement is for.
+enum Swap {
+    /// It is in the trash, under this journal entry.
+    Done(i64),
+    /// Somebody may be watching it.
+    InUse,
+    /// It is not the one the wish was made for any more.
+    Changed,
+}
+
+/// Tries again in a while: somebody watches the film whose file is to be swapped.
+fn later(state: &AppState, download_id: i64) -> Result<Value, String> {
+    state
+        .with_store(|s| {
+            s.enqueue_job_again(
+                "import",
+                &format!("import:{download_id}"),
+                &json!({ "download_id": download_id }),
+                auth::now() + crate::upgrades::TICK,
+            )
+        })
+        .map_err(store_err)?
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "waiting": "the film is being watched" }))
 }
 
 /// Imports one completed download. Blocking. `Err` leaves the download `completed` for the
@@ -102,6 +130,15 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
     let wish = wish.ok_or("the download has no wish; import it by hand")?;
     if let Some(format) = wish.format {
         return run_book(state, &download, &wish, format);
+    }
+    let raised = wish.replacement.as_ref().filter(|_| wish.quality_rule);
+    if let Some(original) = raised
+        && state
+            .with_store(|s| crate::upgrades::in_use(s, original.title_id))
+            .map_err(store_err)?
+            .map_err(|e| e.to_string())?
+    {
+        return later(state, download.id);
     }
     let (library, rules) = library_for(state, &wish)?;
     let source = PathBuf::from(
@@ -197,6 +234,16 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
         {
             findings.push(finding("resolution", &[("expected", expected.to_string())]));
         }
+        if let Some(original) = raised {
+            let differs = state
+                .with_store(|s| crate::upgrades::differs(s, original.file_id, &probe))
+                .map_err(store_err)?
+                .map_err(|e| e.to_string())?;
+            findings.extend(differs);
+            if !crate::keyframes::is_whole(&path) {
+                findings.push(finding("incomplete", &[]));
+            }
+        }
         if !findings.is_empty() {
             return reject(state, &download, &findings);
         }
@@ -239,7 +286,7 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
             let height = wish.quality_height.ok_or("replacement has no quality")?;
             let rel = format!("{stem} [{height}p symmedia-{}].{ext}", download.id);
             let staged = StagedAddition::new(&library, &rel, path)?;
-            let journal = state.with_store(|s| -> Result<i64, String> {
+            let swapped = state.with_store(|s| -> Result<Swap, String> {
                 let reason = format!("quality replacement (download {}, file {})", download.id, original.file_id);
                 let legacy_reason = format!("quality replacement (download {})", download.id);
                 retention::reconcile(s).map_err(|e| e.to_string())?;
@@ -300,10 +347,15 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
                             params![original.file_id, library.id, old_rel.to_string_lossy(), title_id],
                         ).map_err(|e| e.to_string())?;
                     }
-                    return Ok(journal);
+                    return Ok(Swap::Done(journal));
                 }
-                let old = original.current(s).map_err(|e| e.to_string())?
-                    .ok_or("the original file changed after the request")?;
+                // Checking and copying took a while.
+                if wish.quality_rule && crate::upgrades::in_use(s, title_id).map_err(|e| e.to_string())? {
+                    return Ok(Swap::InUse);
+                }
+                let Some(old) = original.current(s).map_err(|e| e.to_string())? else {
+                    return Ok(Swap::Changed);
+                };
                 if old.rel == rel || old.identity.title_id != title_id || old.root != staged.root {
                     return Err("the replacement no longer matches the original library or title".into());
                 }
@@ -316,8 +368,17 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
                     .and_then(|places| s.take_over_places(new, &places))
                     .and_then(|()| s.remove_file_row(library.id, &old.rel))
                     .map_err(|e| e.to_string())?;
-                Ok(journal)
+                Ok(Swap::Done(journal))
             }).map_err(store_err)??;
+            let journal = match swapped {
+                Swap::Done(journal) => journal,
+                Swap::InUse => return later(state, download.id),
+                // Nobody waits for it, so nobody would clear it away: the rule would stand still.
+                Swap::Changed if wish.quality_rule => {
+                    return refuse(state, &download, &[finding("original_changed", &[])], false);
+                }
+                Swap::Changed => return Err("the original file changed after the request".into()),
+            };
             placed.push(Placed {
                 rel_path: rel,
                 moved: false,
@@ -434,7 +495,8 @@ fn wish_by_id(s: &Store, id: i64) -> rusqlite::Result<Option<Wish>> {
         .query_row(
             "SELECT id, kind, name, year, wikidata_id, tvmaze_id, title_id, format,
                     authors, (SELECT json_extract(payload, '$.quality_height')
-                              FROM command WHERE id = wanted.command_id), scope, replacement
+                              FROM command WHERE id = wanted.command_id), scope, replacement,
+                    quality_rule
              FROM wanted WHERE id = ?1",
             [id],
             |r| {
@@ -455,6 +517,7 @@ fn wish_by_id(s: &Store, id: i64) -> rusqlite::Result<Option<Wish>> {
                     quality_height: r.get(9)?,
                     scope: crate::wanted_scope::json_column(r, 10)?,
                     replacement: crate::wanted_scope::json_column(r, 11)?,
+                    quality_rule: r.get(12)?,
                 })
             },
         )
@@ -687,20 +750,34 @@ pub fn summary(findings: &[Finding]) -> String {
 
 /// Blocks the release, removes the download with its files and searches again.
 fn reject(state: &AppState, d: &Download, findings: &[Finding]) -> Result<Value, String> {
+    refuse(state, d, findings, true)
+}
+
+/// The same; without `blame` it is not the release that is wrong: it is not blocked, and the
+/// wish ends with it.
+fn refuse(
+    state: &AppState,
+    d: &Download,
+    findings: &[Finding],
+    blame: bool,
+) -> Result<Value, String> {
     let reason = format!("import rejected: {}", summary(findings));
     state
         .with_store(|s| -> Result<(), StoreError> {
             let now = auth::now();
-            s.block_release(&d.name, d.wanted_id, &reason, None, None)?;
+            if blame {
+                s.block_release(&d.name, d.wanted_id, &reason, None, None)?;
+            }
             s.conn().execute(
                 "UPDATE download SET state = 'rejected', error = ?2, updated_at = ?3 WHERE id = ?1",
                 params![d.id, reason, now],
             )?;
             if let Some(w) = d.wanted_id {
                 s.conn().execute(
-                    "UPDATE wanted SET state = 'monitored', updated_at = ?2
+                    "UPDATE wanted SET state = CASE WHEN ?3 THEN 'monitored' ELSE 'cancelled' END,
+                         updated_at = ?2
                      WHERE id = ?1 AND state = 'downloading'",
-                    params![w, now],
+                    params![w, now, blame],
                 )?;
             }
             Ok(())
@@ -709,14 +786,17 @@ fn reject(state: &AppState, d: &Download, findings: &[Finding]) -> Result<Value,
         .map_err(|e| e.to_string())?;
     tidy_client(state, d);
     crate::usenet_stream::sweep(state);
-    let _ = symaira_core_log::default_logger()
-        .warn(format!("download {}: {reason}; release blocked", d.id));
+    let _ = symaira_core_log::default_logger().warn(format!(
+        "download {}: {reason}{}",
+        d.id,
+        if blame { "; release blocked" } else { "" }
+    ));
     crate::status::emit(
         state,
         "import",
         json!({ "download_id": d.id, "state": "rejected", "reason": reason }),
     );
-    if let Some(w) = d.wanted_id {
+    if let Some(w) = d.wanted_id.filter(|_| blame) {
         crate::indexers::enqueue_search(state, w);
     }
     Ok(json!({ "rejected": findings, "reason": reason }))
@@ -1616,6 +1696,7 @@ mod tests {
             quality_height: None,
             scope: None,
             replacement: None,
+            quality_rule: false,
         };
         assert_eq!(
             target_rel(&movie, None, Path::new("/dl/x/Alien.Romulus.2024.MKV")),
