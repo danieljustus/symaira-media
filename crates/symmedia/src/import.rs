@@ -1311,7 +1311,7 @@ fn place(
         })
         .map_err(|e| undo(store_err(e)))?
         .map_err(|e| undo(e.to_string()))?
-        .map_err(&undo)?;
+        .map_err(undo)?;
 
     std::fs::rename(&part, &target).map_err(|e| undo(format!("final rename failed: {e}")))?;
     let meta = std::fs::metadata(&target).map_err(|e| e.to_string())?;
@@ -1475,7 +1475,7 @@ fn place_book_file(
             })
             .map_err(|e| undo(store_err(e)))?
             .map_err(|e| undo(e.to_string()))?
-            .map_err(&undo)?;
+            .map_err(undo)?;
     }
     std::fs::rename(&part, &target).map_err(|e| undo(format!("final rename failed: {e}")))?;
     Ok(moved)
