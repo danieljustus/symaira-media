@@ -479,6 +479,7 @@ struct HomePage: View {
     @State private var titlesLoaded = false
     /// What the server suggests for tonight, for the Home Screen; the page here asks for itself.
     @State private var suggested: [Int] = []
+    @FocusState private var onWatchlistHeading: Bool
 
     private var showsVideo: Bool {
         model.mediaShelves.contains(.movies) || model.mediaShelves.contains(.series)
@@ -538,7 +539,12 @@ struct HomePage: View {
                         }
                     }
                     .buttonStyle(TVTitleButtonStyle(selected: false))
+                    .focused($onWatchlistHeading)
+                    .accessibilityLabel(L("Open Watchlist"))
                     .topoProtected()
+                    // Down from any column of the row above stops on the heading (#76).
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .focusSection()
                     TVPosterShelf(items: onWatchlist.map(TVPosterShelf.Item.init(title:)))
                 }
             }
@@ -548,6 +554,12 @@ struct HomePage: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: model.reloadToken) { await load() }
         .onChange(of: model.audiobook.progressRevision) { _, _ in Task { await loadContinue() } }
+        // Back from the whole list, the remote is on its heading again (D125).
+        .onChange(of: model.showingWatchlist) { _, shown in
+            guard !shown, model.destination == .home else { return }
+            // The page becomes focusable again in this update; set the focus in the next one.
+            Task { @MainActor in onWatchlistHeading = true }
+        }
     }
 
     @ViewBuilder private func shelf(_ heading: String, titles: [TitleSummary]) -> some View {

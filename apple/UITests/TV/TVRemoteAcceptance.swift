@@ -633,6 +633,82 @@ final class TVRemoteAcceptance: XCTestCase {
         attach("tour-10-settings")
     }
 
+    // MARK: - The watchlist heading (#76)
+
+    /// #76: going down from any column of the row above stops on the heading of the watchlist,
+    /// and Menu brings the remote back to it. Needs a test server with the self-made library.
+    func testWatchlistHeadingFromEveryColumn() async throws {
+        let server = try await TestServer.signedIn()
+        try await server.watchlist(only: ["Big Buck Bunny", "Sprite Fright"])
+        // With two films on the watchlist, "Tonight" above it offers the whole small library.
+        try await server.forgetPlaces()
+        try relaunch()
+
+        let heading = app.buttons.matching(NSPredicate(
+            format: "label == 'Merkliste öffnen' OR label BEGINSWITH[c] 'Merkliste'")).firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 30))
+        attach("watchlist-home")
+        var columns: [String] = []
+        for column in 0..<6 {
+            moveFocus(to: heading)
+            remote.press(.up)
+            for _ in 0..<6 { remote.press(.left) }
+            for _ in 0..<column { remote.press(.right) }
+            sleep(1)
+            let start = focused().label
+            if columns.contains(start) { break }
+            columns.append(start)
+            attach("watchlist-column-\(column)")
+            remote.press(.down)
+            XCTAssertTrue(heading.wait(for: \.hasFocus, toEqual: true, timeout: 3),
+                          "down from column \(column), \(start), passed the heading: \(focused().label)")
+        }
+        print("WATCHLIST columns above the heading: \(columns)")
+        XCTAssertGreaterThan(columns.count, 2, "the row above has several columns")
+
+        // The shelves below stay reachable.
+        moveFocus(to: heading)
+        let place = heading.frame
+        remote.press(.down)
+        sleep(1)
+        let tile = focused().label
+        XCTAssertTrue(tile.hasPrefix("Big Buck Bunny") || tile.hasPrefix("Sprite Fright"), "a watchlist tile, not \(tile)")
+        remote.press(.down)
+        sleep(1)
+        XCTAssertFalse(heading.hasFocus)
+        XCTAssertNotEqual(focused().label, tile, "on to the shelf below")
+        attach("watchlist-below")
+
+        // Back from the whole list: the same place (D125).
+        moveFocus(to: heading)
+        sleep(1)
+        let before = heading.frame
+        XCTAssertEqual(before.minX, place.minX)
+        remote.press(.select)
+        XCTAssertTrue(heading.waitForNonExistence(timeout: 10), "the whole list covers Home")
+        sleep(1)
+        attach("watchlist-page")
+        remote.press(.menu)
+        XCTAssertTrue(heading.wait(for: \.hasFocus, toEqual: true, timeout: 6), "back on the heading: \(focused().label)")
+        sleep(1)
+        XCTAssertEqual(heading.frame, before, "Home stands where it was")
+        attach("watchlist-back")
+    }
+
+    private func focused() -> XCUIElement {
+        app.descendants(matching: .any).element(matching: NSPredicate(format: "hasFocus == true"))
+    }
+
+    /// A fresh start, signed in and on Home, after the test set the server up.
+    private func relaunch() throws {
+        app.terminate()
+        app.launch()
+        try signInIfNeeded()
+        chooseProfile("Daniel")
+        XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 30), app.debugDescription)
+        sleep(2)
+    }
+
     // MARK: - Remote helpers
 
     private func chooseProfile(_ name: String) {

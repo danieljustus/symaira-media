@@ -262,6 +262,7 @@ targets:
     platform: tvOS
     sources:
       - path: UITests/TV
+      - path: UITests/Shared
     dependencies:
       - target: SymairaMediaTV
     settings:
@@ -276,6 +277,7 @@ targets:
     platform: iOS
     sources:
       - path: UITests/Phone
+      - path: UITests/Shared
     dependencies:
       - target: SymairaMedia
     settings:
