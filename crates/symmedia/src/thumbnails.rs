@@ -177,7 +177,8 @@ impl Film {
         encode.extend(["-output_ts_offset".into(), format!("{TS_OFFSET:.0}")]);
         encode.extend(strings(&["-map", "0:0", "-frames:v", "1", "-vf"]));
         let filters = playback::sdr_filters(&self.video, Some(self.size), self.tonemap);
-        encode.extend([filters, "-c:v".into(), self.encoder.clone()]);
+        encode.push(filters);
+        encode.extend(playback::encoder_args(&self.encoder));
         encode.extend(strings(&[
             "-profile:v",
             "high",

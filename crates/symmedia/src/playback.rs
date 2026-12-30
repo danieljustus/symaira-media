@@ -97,6 +97,17 @@ pub fn detect_encoder(ffmpeg: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The H.264 encoder and what it needs. VideoToolbox in ffmpeg 9 stops at closed captions it is
+/// to carry over ("Unexpected end of SEI NAL Unit"), so it leaves them out; libopenh264 never
+/// takes them.
+pub(crate) fn encoder_args(encoder: &str) -> Vec<String> {
+    let mut a = vec!["-c:v".to_owned(), encoder.to_owned()];
+    if encoder == "h264_videotoolbox" {
+        a.extend(["-a53cc", "0"].map(String::from));
+    }
+    a
+}
+
 /// Whether ffmpeg offers the filters for HDR to SDR tone mapping (`zscale` needs libzimg).
 pub fn detect_tonemap(ffmpeg: &Path) -> bool {
     let Ok(output) = Command::new(ffmpeg)
@@ -1708,7 +1719,9 @@ fn variant(file: &PlayableFile, play: &PlayRow, segments: &[Segment]) -> Variant
         height,
         frame_rate: video.and_then(|v| v.frame_rate),
         range,
-        captions: video.is_none_or(|v| v.closed_captions != Some(false)),
+        // An encoded picture has lost them, see `encoder_args`.
+        captions: play.mode != Mode::VideoTranscode
+            && video.is_none_or(|v| v.closed_captions != Some(false)),
         peak_bps: peak,
         average_bps: average,
     }
@@ -2058,13 +2071,10 @@ pub fn segment_args(
         Mode::VideoTranscode => {
             let kbps = play.transcode_kbps();
             let size = eye_size(video).map(|(w, h)| decision::transcode_size(w, h));
+            a.extend(encoder_args(
+                transcoding.encoder.as_deref().unwrap_or("libopenh264"),
+            ));
             a.extend([
-                "-c:v".into(),
-                transcoding
-                    .encoder
-                    .as_deref()
-                    .unwrap_or("libopenh264")
-                    .into(),
                 "-b:v".into(),
                 format!("{kbps}k"),
                 "-maxrate".into(),
@@ -4198,6 +4208,8 @@ mod tests {
         };
         let quick = args(&encode, &hdr, true, &toolbox);
         assert!(quick.starts_with("-nostdin -v error -hwaccel videotoolbox -to 18.000 -i /m/a.mkv -to 18.148 -i /m/a.mkv"), "{quick}");
+        assert_has(&quick, "-c:v h264_videotoolbox -a53cc 0 -b:v 16000k");
+        assert!(!mapped.contains("a53cc"), "libopenh264 does not know it");
         // Sound the device plays itself is copied beside a transcoded picture, from its own input.
         let copied = args(&play(Mode::VideoTranscode, None), &hdr, false, &toolbox);
         assert_has(
@@ -4214,6 +4226,28 @@ mod tests {
             &args(&encode, &ou, true, &Transcoding::default()),
             &format!("-vf crop=iw:ih/2:0:0,scale=1920:1080,format=yuv420p,{SDR_FRAMES},setsar=1"),
         );
+    }
+
+    /// #81: captions stay in a picture that is passed on; an encoded one has none to offer.
+    #[test]
+    fn only_a_picture_passed_on_keeps_its_captions() {
+        let captioned = stream(json!({"index": 0, "kind": "video", "codec": "h264",
+            "default": true, "closed_captions": true}));
+        let file = PlayableFile {
+            id: 1,
+            library_id: 1,
+            path: "/m/a.mkv".into(),
+            size: 0,
+            mtime: 0,
+            container: "matroska".into(),
+            duration: 14.0,
+            streams: vec![captioned],
+            languages: Vec::new(),
+            stream: None,
+        };
+        for (mode, captions) in [(Mode::Remux, true), (Mode::VideoTranscode, false)] {
+            assert_eq!(variant(&file, &play(mode, None), &[]).captions, captions);
+        }
     }
 
     #[test]
