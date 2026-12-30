@@ -224,7 +224,7 @@ async function followWatchNow(card) {
         return;
       }
     }
-    await new Promise(resolve => setTimeout(resolve, 2000));
+    await new Promise(resolve => setTimeout(resolve, 500));
   }
 }
 const watchNowCard = document.querySelector("[data-watch-now]");
@@ -289,6 +289,20 @@ document.addEventListener("submit", async (event) => {
   } finally {
     setBusy(button, false);
   }
+});
+
+// Presets (quality profiles) fill their form; nothing is saved before the form's own button.
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-preset]");
+  const form = button?.form;
+  if (!form) return;
+  for (const [name, value] of Object.entries(JSON.parse(button.dataset.preset))) {
+    for (const el of form.querySelectorAll(`[name="${name}"]`)) {
+      if (el.type !== "checkbox") el.value = value;
+      else el.checked = Array.isArray(value) ? value.includes(el.value) : value;
+    }
+  }
+  show(form.querySelector(".preset-status"), button.dataset.filled, "positive");
 });
 
 // A switch that applies at once (advanced view, D76) sends its form on change.

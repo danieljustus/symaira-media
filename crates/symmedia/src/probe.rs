@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
-use symmedia_domain::playback::Stereo;
+use symmedia_domain::playback::{DolbyVision, Stereo};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -41,6 +41,10 @@ pub struct Stream {
     pub pix_fmt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color_transfer: Option<String>,
+    /// Where a sound track begins, in seconds: the server counts its samples from there. Rows from
+    /// before lack it; those with sound it has to decode are probed again by the next scan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<f64>,
     /// Frames per second of a video stream, `0` when ffprobe does not know. AVPlayer refuses 4K
     /// HDR variants without `FRAME-RATE` (M3 phase 4). Rows from before lack it and are probed
     /// again by the next scan (`library::file_index`).
@@ -50,7 +54,63 @@ pub struct Stream {
     /// the next scan (`library::file_index`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stereo: Option<Stereo>,
+    /// HDR metadata that changes with the picture, looked for in every 10-bit video. Rows from
+    /// before lack it and are probed again by the next scan (`library::file_index`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamic_hdr: Option<DynamicHdr>,
+    /// HEVC of the High tier, as on UHD discs: players compare it with what a playlist announces.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub high_tier: bool,
+    /// The file marks a sound track as commentary or for people who hear or see badly.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub aside: bool,
+    /// HEVC in an MP4 file as `hev1`, with the parameter sets inside the samples.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sets_in_samples: bool,
     pub default: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DynamicHdr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dolby_vision: Option<DolbyVision>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hdr10_plus: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
+}
+
+impl Stream {
+    pub fn dolby_vision(&self) -> Option<DolbyVision> {
+        self.dynamic_hdr?.dolby_vision
+    }
+
+    pub fn hdr10_plus(&self) -> bool {
+        self.dynamic_hdr.is_some_and(|h| h.hdr10_plus)
+    }
+
+    /// A sound track that is not the film's own sound, by its mark or its name.
+    pub fn is_aside(&self) -> bool {
+        const WORDS: [&str; 12] = [
+            "commentary",
+            "comments",
+            "kommentar",
+            "audiokommentar",
+            "audiodeskription",
+            "description",
+            "descriptive",
+            "hörfilm",
+            "ad",
+            "isolated",
+            "karaoke",
+            "neusynchro",
+        ];
+        let title = self.title.as_deref().unwrap_or_default().to_lowercase();
+        let mut words = title.split(|c: char| !c.is_alphanumeric());
+        self.aside || words.any(|w| WORDS.contains(&w))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -118,9 +178,11 @@ struct RawStream {
     level: Option<i32>,
     channels: Option<u32>,
     sample_rate: Option<String>,
+    start_time: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
     pix_fmt: Option<String>,
+    codec_tag_string: Option<String>,
     color_transfer: Option<String>,
     avg_frame_rate: Option<String>,
     r_frame_rate: Option<String>,
@@ -137,12 +199,30 @@ struct RawSideData {
     side_data_type: Option<String>,
     #[serde(rename = "type")]
     kind: Option<String>,
+    dv_profile: Option<u8>,
+    dv_level: Option<u8>,
+    rpu_present_flag: Option<u8>,
+    dv_bl_signal_compatibility_id: Option<u8>,
+}
+
+impl RawSideData {
+    fn dolby_vision(&self) -> Option<DolbyVision> {
+        (self.rpu_present_flag == Some(1)).then_some(DolbyVision {
+            profile: self.dv_profile?,
+            level: self.dv_level?,
+            base: self.dv_bl_signal_compatibility_id.unwrap_or(0),
+        })
+    }
 }
 
 #[derive(Deserialize, Default)]
+#[serde(default)]
 struct RawDisposition {
-    #[serde(default)]
     default: u8,
+    comment: u8,
+    hearing_impaired: u8,
+    visual_impaired: u8,
+    karaoke: u8,
 }
 
 #[derive(Deserialize, Default)]
@@ -186,9 +266,14 @@ pub fn parse(output: &[u8]) -> Result<Probe, ProbeError> {
                     .and_then(|d| d.kind.as_deref());
                 Stereo::from_probe(side, s.tags.stereo_mode.as_deref())
             });
-            (s, kind, frame_rate, stereo)
+            let ten_bit = s.pix_fmt.as_deref().is_some_and(|f| f.contains("10"));
+            let dynamic_hdr = (kind == StreamKind::Video && ten_bit).then(|| DynamicHdr {
+                dolby_vision: s.side_data_list.iter().find_map(RawSideData::dolby_vision),
+                hdr10_plus: false,
+            });
+            (s, kind, frame_rate, stereo, dynamic_hdr)
         })
-        .map(|(s, kind, frame_rate, stereo)| Stream {
+        .map(|(s, kind, frame_rate, stereo, dynamic_hdr)| Stream {
             index: s.index,
             kind,
             codec: s.codec_name.unwrap_or_else(|| "unknown".into()),
@@ -204,8 +289,21 @@ pub fn parse(output: &[u8]) -> Result<Probe, ProbeError> {
             height: s.height,
             pix_fmt: s.pix_fmt,
             color_transfer: s.color_transfer,
+            start: (kind == StreamKind::Audio)
+                .then(|| s.start_time.and_then(|t| t.parse().ok()).unwrap_or(0.0)),
             frame_rate,
             stereo,
+            dynamic_hdr,
+            high_tier: false,
+            aside: kind == StreamKind::Audio
+                && [
+                    s.disposition.comment,
+                    s.disposition.hearing_impaired,
+                    s.disposition.visual_impaired,
+                    s.disposition.karaoke,
+                ]
+                .contains(&1),
+            sets_in_samples: matches!(s.codec_tag_string.as_deref(), Some("hev1" | "dvhe")),
             default: s.disposition.default == 1,
         })
         .collect();
@@ -260,19 +358,90 @@ pub fn run_with_timeout(
     file: &Path,
     timeout: std::time::Duration,
 ) -> Result<Probe, ProbeError> {
+    let args = ["-show_format", "-show_streams", "-show_chapters"];
+    let mut probe = parse(&answer(ffprobe, &args, file, timeout)?)?;
+    let hevc = |s: &&mut Stream| s.kind == StreamKind::Video && s.codec == "hevc";
+    if let Some(video) = probe.streams.iter_mut().find(hevc) {
+        // Only the pictures themselves carry HDR10+, and only they say whether a remux kept the
+        // Dolby Vision its container still names: announced without it, AVPlayer stays black.
+        let stream = video.index.to_string();
+        let args = [
+            "-select_streams",
+            &stream,
+            "-read_intervals",
+            "%+#1",
+            "-show_data",
+            "-show_entries",
+            "stream=extradata:frame_side_data=side_data_type",
+        ];
+        let first = answer(ffprobe, &args, file, timeout).ok();
+        let first = first.map(|out| first_picture(&out)).unwrap_or_default();
+        let has = |part: &str| first.kinds.iter().any(|k| k.contains(part));
+        video.high_tier = first.high_tier;
+        if video.dynamic_hdr.is_some() {
+            video.dynamic_hdr = Some(DynamicHdr {
+                dolby_vision: video.dolby_vision().filter(|_| has("Dolby Vision")),
+                hdr10_plus: has("2094-40") || has("HDR10+"),
+            });
+        }
+    }
+    Ok(probe)
+}
+
+/// What the beginning of a HEVC stream says beyond the container.
+#[derive(Default)]
+struct FirstPicture {
+    /// Kinds of side data of the first picture.
+    kinds: Vec<String>,
+    high_tier: bool,
+}
+
+/// Reads `ffprobe -show_data -show_entries stream=extradata:frame_side_data` output.
+fn first_picture(output: &[u8]) -> FirstPicture {
+    #[derive(Deserialize)]
+    struct Raw {
+        #[serde(default)]
+        frames: Vec<Frame>,
+        #[serde(default)]
+        streams: Vec<Extra>,
+    }
+    #[derive(Deserialize)]
+    struct Frame {
+        #[serde(default)]
+        side_data_list: Vec<RawSideData>,
+    }
+    #[derive(Deserialize)]
+    struct Extra {
+        extradata: Option<String>,
+    }
+    let Ok(raw) = serde_json::from_slice::<Raw>(output) else {
+        return FirstPicture::default();
+    };
+    // A hex dump, "00000000: 0122 2000 ...": the configuration record starts with its version, the
+    // next byte holds the tier in bit 5. Parameter sets without a record start with zeros.
+    let dump = raw.streams.into_iter().find_map(|s| s.extradata);
+    let record = dump.as_deref().and_then(|d| d.split_once(": 01"));
+    let second = record.and_then(|(_, rest)| u8::from_str_radix(rest.get(..2)?, 16).ok());
+    let data = raw.frames.into_iter().flat_map(|f| f.side_data_list);
+    FirstPicture {
+        kinds: data.filter_map(|d| d.side_data_type).collect(),
+        high_tier: second.is_some_and(|b| b & 0x20 != 0),
+    }
+}
+
+fn answer(
+    ffprobe: &Path,
+    args: &[&str],
+    file: &Path,
+    timeout: std::time::Duration,
+) -> Result<Vec<u8>, ProbeError> {
     /// A file's stream and chapter list is kilobytes; a crafted file with thousands of streams
     /// must not turn the answer into an unbounded allocation.
     const MAX_PROBE: u64 = 16 << 20;
     let mut child = Command::new(ffprobe)
-        .args([
-            "-v",
-            "error",
-            "-show_format",
-            "-show_streams",
-            "-show_chapters",
-            "-of",
-            "json",
-        ])
+        .args(["-v", "error"])
+        .args(args)
+        .args(["-of", "json"])
         .arg(file)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -312,7 +481,7 @@ pub fn run_with_timeout(
             message
         }));
     }
-    parse(&answer)
+    Ok(answer)
 }
 
 #[cfg(test)]
@@ -429,6 +598,89 @@ mod tests {
             parse(out).unwrap().streams[0].stereo,
             Some(Stereo::TopBottom)
         );
+    }
+
+    /// Streams as the server's ffprobe reports them: a WEB-DL with Dolby Vision 8.1, a commentary
+    /// and an MP4 with `hev1`.
+    #[test]
+    fn dynamic_hdr_and_side_tracks_are_recognised() {
+        let out = br#"{"streams":[{"index":0,"codec_type":"video","codec_name":"hevc",
+            "codec_tag_string":"[0][0][0][0]","pix_fmt":"yuv420p10le","color_transfer":"smpte2084",
+            "side_data_list":[{"side_data_type":"DOVI configuration record","dv_version_major":1,
+            "dv_version_minor":0,"dv_profile":8,"dv_level":6,"rpu_present_flag":1,
+            "el_present_flag":0,"bl_present_flag":1,"dv_bl_signal_compatibility_id":1}]},
+            {"index":1,"codec_type":"audio","codec_name":"eac3","start_time":"0.007000",
+             "disposition":{"default":1}},
+            {"index":2,"codec_type":"audio","codec_name":"ac3","disposition":{"comment":1}},
+            {"index":3,"codec_type":"audio","codec_name":"ac3","tags":{"title":"Deutsch (AD)"}},
+            {"index":4,"codec_type":"video","codec_name":"hevc","codec_tag_string":"hev1",
+             "pix_fmt":"yuv420p"}]}"#;
+        let streams = parse(out).unwrap().streams;
+        let dv = streams[0].dolby_vision().unwrap();
+        assert_eq!((dv.profile, dv.level, dv.base), (8, 6, 1));
+        assert!(!streams[0].hdr10_plus() && !streams[0].sets_in_samples);
+        let aside: Vec<bool> = streams[1..4].iter().map(Stream::is_aside).collect();
+        assert_eq!(aside, [false, true, true]);
+        assert_eq!(
+            (streams[1].start, streams[2].start),
+            (Some(0.007), Some(0.0))
+        );
+        assert_eq!(streams[4].dynamic_hdr, None, "8 bits hold no HDR");
+        assert!(streams[4].sets_in_samples);
+        // Stored and read again; rows without the fields still read.
+        let stored = serde_json::to_string(&streams).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Vec<Stream>>(&stored).unwrap(),
+            streams
+        );
+        // As ffprobe prints them: the configuration record of a High tier stream, one of the Main
+        // tier, and parameter sets without a record.
+        let first = |extradata: &str| {
+            first_picture(
+                serde_json::json!({"streams": [{"extradata": extradata}], "frames": [{"side_data_list": [
+                    {"side_data_type": "Mastering display metadata"},
+                    {"side_data_type": "HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}]}]})
+                .to_string()
+                .as_bytes(),
+            )
+        };
+        let high = first("\n00000000: 0122 2000 0000 9000 0000 0000 99f0 00fc  .\" ............\n");
+        assert!(high.high_tier && high.kinds.len() == 2);
+        assert!(
+            !first("\n00000000: 0102 2000 0000 9000 0000 0000 99f0 00fc  .. ............\n")
+                .high_tier
+        );
+        assert!(
+            !first("\n00000000: 0000 0001 4001 0c01 ffff 2220 0000 0300  ....@.....\\\" ....\n")
+                .high_tier
+        );
+        assert!(first_picture(b"nonsense").kinds.is_empty());
+    }
+
+    /// The pictures have the last word: a remux that lost them keeps the container's record.
+    #[cfg(unix)]
+    #[test]
+    fn dolby_vision_counts_only_when_the_pictures_carry_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("ffprobe");
+        let probed = |picture: &str| {
+            let streams = r#"{"streams":[{"index":0,"codec_type":"video","codec_name":"hevc","pix_fmt":"yuv420p10le","color_transfer":"smpte2084","side_data_list":[{"side_data_type":"DOVI configuration record","dv_profile":8,"dv_level":6,"rpu_present_flag":1,"dv_bl_signal_compatibility_id":1}]}]}"#;
+            let frames = format!(
+                r#"{{"frames":[{{"side_data_list":[{{"side_data_type":"{picture}"}}]}}]}}"#
+            );
+            std::fs::write(
+                &script,
+                format!("#!/bin/sh\ncase \"$*\" in *read_intervals*) echo '{frames}';; *) echo '{streams}';; esac\n"),
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            run(&script, Path::new("x.mkv")).unwrap().streams.remove(0)
+        };
+        let kept = probed("Dolby Vision RPU Data");
+        assert!(kept.dolby_vision().is_some() && !kept.hdr10_plus());
+        let lost = probed("HDR Dynamic Metadata SMPTE2094-40 (HDR10+)");
+        assert!(lost.dolby_vision().is_none() && lost.hdr10_plus());
     }
 
     #[test]

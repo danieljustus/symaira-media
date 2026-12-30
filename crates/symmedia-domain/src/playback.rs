@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::subtitles::{Track, Wanted};
 
 /// Target segment length in seconds; real segments start on seekable keyframes.
-pub const TARGET_SEGMENT: f64 = 6.0;
+pub const TARGET_SEGMENT: f64 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +58,10 @@ pub struct Capabilities {
     /// Can show HDR (PQ, HLG); otherwise HDR video needs a transcode.
     #[serde(default)]
     pub hdr: bool,
+    /// Channels of decoded sound the output takes. Unknown counts as stereo: behind an old ARC
+    /// connection only a Dolby bitstream carries more than two.
+    #[serde(default)]
+    pub pcm_channels: Option<u32>,
     /// The subtitles the playlist shall list.
     #[serde(default)]
     pub subtitles: Wanted,
@@ -84,6 +88,7 @@ impl Default for Capabilities {
             audio: default_audio(),
             hls: true,
             hdr: false,
+            pcm_channels: None,
             subtitles: Wanted::None,
         }
     }
@@ -101,6 +106,138 @@ pub struct StreamInfo {
     pub sample_rate: Option<u32>,
     /// How a video stream packs its picture; `None` when the row predates the field.
     pub stereo: Option<Stereo>,
+    /// Codec profile as ffprobe names it (`DTS-HD MA`, `Dolby Digital Plus + Dolby Atmos`).
+    pub profile: Option<String>,
+    pub channels: Option<u32>,
+    pub dolby_vision: Option<DolbyVision>,
+    /// Commentary, audio description and the like: never chosen by itself.
+    pub aside: bool,
+    /// An MP4 file keeps the parameter sets inside the samples (`hev1`), which AVPlayer refuses.
+    pub sets_in_samples: bool,
+}
+
+/// Dolby Vision configuration of a video stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DolbyVision {
+    pub profile: u8,
+    pub level: u8,
+    /// What a player without Dolby Vision sees: 1 HDR10, 2 SDR, 4 HLG, 0 nothing usable.
+    pub base: u8,
+}
+
+impl DolbyVision {
+    /// Profile 5 has no picture for other players, every frame is Dolby Vision's own colours.
+    pub fn is_alone(self) -> bool {
+        self.profile == 5
+    }
+
+    /// Announced beside the base layer: Apple's players take 8.1 (HDR10) and 8.4 (HLG).
+    fn supplement(self) -> Option<String> {
+        let brand = match (self.profile, self.base) {
+            (8, 1) => "db1p",
+            (8, 4) => "db4h",
+            _ => return None,
+        };
+        Some(format!("dvh1.08.{:02}/{brand}", self.level))
+    }
+
+    /// The stream keeps its Dolby Vision on the way to the player. The second layer of a UHD
+    /// Blu-ray (profile 7) has no place in HLS; its HDR10 picture plays without it.
+    pub fn is_kept(self) -> bool {
+        self.is_alone() || self.supplement().is_some()
+    }
+}
+
+/// Sound the server makes when a device cannot play the track as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sound {
+    /// All channels without loss.
+    Flac,
+    /// 5.1 for everything that takes surround sound as a Dolby bitstream.
+    Eac3,
+    /// Stereo for browsers and slow connections.
+    Aac,
+}
+
+impl Sound {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Flac => "flac",
+            Self::Eac3 => "eac3",
+            Self::Aac => "aac",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Self::Flac, Self::Eac3, Self::Aac]
+            .into_iter()
+            .find(|f| f.as_str() == s)
+    }
+
+    /// `CODECS` value.
+    pub fn codec(self) -> &'static str {
+        match self {
+            Self::Flac => "fLaC",
+            Self::Eac3 => "ec-3",
+            Self::Aac => "mp4a.40.2",
+        }
+    }
+
+    /// Samples in one packet.
+    pub fn frame(self) -> i64 {
+        match self {
+            Self::Flac => 4096,
+            Self::Eac3 => 1536,
+            Self::Aac => 1024,
+        }
+    }
+
+    /// Channels of the made track. FLAC in fMP4 cannot name its speakers and Apple's players
+    /// assume the usual ones for the number, so rare layouts (6.1, 7.1 wide) are filed into 5.1
+    /// or 7.1 before.
+    pub fn channels(self, source: u32) -> u32 {
+        match (self, source) {
+            (Self::Aac, _) | (Self::Flac, 2) => 2,
+            (Self::Flac, 0 | 1) => 1,
+            (Self::Flac, 7..) => 8,
+            (Self::Flac | Self::Eac3, _) => 6,
+        }
+    }
+
+    /// The same as ffmpeg names the layout.
+    pub fn layout(self, source: u32) -> &'static str {
+        match self.channels(source) {
+            1 => "mono",
+            2 => "stereo",
+            8 => "7.1",
+            _ => "5.1(side)",
+        }
+    }
+
+    /// Data rate asked of the encoder; the most FLAC can need (24 bits at 48 kHz). 1024 kbit/s is
+    /// the largest frame E-AC-3 has, streaming services send up to 768.
+    pub fn kbps(self, source: u32, remote: bool) -> u64 {
+        match self {
+            Self::Flac => u64::from(self.channels(source)) * 1152,
+            Self::Eac3 if remote => 640,
+            Self::Eac3 => 1024,
+            Self::Aac => 256,
+        }
+    }
+
+    /// The best a device gets from a track it cannot play.
+    fn choose(track: &StreamInfo, caps: &Capabilities, remote: bool) -> Self {
+        let plays = |codec: &str| caps.audio.iter().any(|c| c == codec);
+        let surround = track.channels.unwrap_or(2) > 2;
+        if plays("flac") && !remote && (!surround || caps.pcm_channels.unwrap_or(2) > 2) {
+            Self::Flac
+        } else if plays("eac3") && surround {
+            Self::Eac3
+        } else {
+            Self::Aac
+        }
+    }
 }
 
 /// Picture packing of a video stream. Stereoscopic 3D files carry both eyes in one frame; flat
@@ -193,6 +330,8 @@ pub struct Decision {
     pub audio: Option<u32>,
     /// Video bitrate cap for a transcode, kbit/s.
     pub video_kbps: Option<u32>,
+    /// What the sound becomes; `None` plays the track as it is.
+    pub sound: Option<Sound>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -202,30 +341,69 @@ pub struct Refusal {
 }
 
 /// Image-based and cover streams are not the main video.
-fn is_picture(codec: &str) -> bool {
+pub fn is_picture(codec: &str) -> bool {
     matches!(codec, "mjpeg" | "png" | "bmp" | "gif" | "webp")
 }
 
-/// First audio stream in the preferred languages, else the default one, else the first.
-pub fn pick_audio<'a>(streams: &'a [StreamInfo], preferred: &[String]) -> Option<&'a StreamInfo> {
-    let audio: Vec<&StreamInfo> = streams
+/// The best track in the first preferred language the file has, else in the language of its
+/// default track, else of its first one. Discs often put a plain track first and the better one of
+/// the same language behind it. Of equal tracks the first one wins.
+pub fn pick_audio<'a>(
+    streams: &'a [StreamInfo],
+    preferred: &[String],
+    caps: &Capabilities,
+) -> Option<&'a StreamInfo> {
+    let all = || streams.iter().filter(|s| s.kind == StreamKind::Audio);
+    let main: Vec<&StreamInfo> = match all().filter(|s| !s.aside).collect::<Vec<_>>() {
+        none if none.is_empty() => all().collect(),
+        main => main,
+    };
+    let language = preferred
         .iter()
-        .filter(|s| s.kind == StreamKind::Audio)
-        .collect();
-    preferred
-        .iter()
-        .find_map(|lang| {
-            audio
-                .iter()
-                .find(|s| s.language.as_deref() == Some(lang.as_str()))
+        .find(|lang| {
+            main.iter()
+                .any(|s| s.language.as_deref() == Some(lang.as_str()))
         })
-        .or_else(|| audio.iter().find(|s| s.default))
-        .or_else(|| audio.first())
-        .copied()
+        .cloned()
+        .or_else(|| {
+            let usual = main.iter().find(|s| s.default).or(main.first())?;
+            usual.language.clone()
+        });
+    let plays = |codec: &str| caps.audio.iter().any(|c| c == codec);
+    let surround =
+        plays("eac3") || plays("ac3") || plays("flac") && caps.pcm_channels.unwrap_or(2) > 2;
+    let rank = |s: &StreamInfo| {
+        let channels = s.channels.unwrap_or(2);
+        if surround {
+            (u8::from(channels > 2), sound_rank(s), channels)
+        } else {
+            // It ends as stereo either way: a track the device plays itself loses nothing.
+            (u8::from(plays(&s.codec)), 0, 0)
+        }
+    };
+    let same = main.into_iter().filter(|s| s.language == language);
+    same.reduce(|best, s| if rank(s) > rank(best) { s } else { best })
 }
 
-fn is_hdr(transfer: Option<&str>) -> bool {
-    matches!(transfer, Some("smpte2084" | "arib-std-b67"))
+/// Order of the sound formats. Atmos in E-AC-3 first: it reaches the player untouched, height
+/// channels and all, which no decoded track can offer.
+fn sound_rank(track: &StreamInfo) -> u8 {
+    let profile = track.profile.as_deref().unwrap_or_default();
+    match track.codec.as_str() {
+        "eac3" if profile.contains("Atmos") => 7,
+        "truehd" | "mlp" | "flac" | "alac" => 6,
+        "dts" if profile.contains("MA") => 6,
+        pcm if pcm.starts_with("pcm_") => 6,
+        "dts" if profile.contains("HRA") => 5,
+        "eac3" => 4,
+        "dts" => 3,
+        "ac3" => 2,
+        _ => 1,
+    }
+}
+
+fn is_hdr(video: &StreamInfo) -> bool {
+    video_range(video.color_transfer.as_deref(), video.dolby_vision) != "SDR"
 }
 
 pub fn decide(
@@ -244,7 +422,7 @@ pub fn decide(
             reason: "no_video_stream".into(),
         });
     };
-    let audio = pick_audio(&file.streams, preferred_audio);
+    let audio = pick_audio(&file.streams, preferred_audio, caps);
     let first_audio = file
         .streams
         .iter()
@@ -253,7 +431,7 @@ pub fn decide(
     let has = |list: &[String], codec: &str| list.iter().any(|c| c == codec);
     let mut video_problem = if !has(&caps.video, &video.codec) {
         Some(format!("video_codec_{}", video.codec))
-    } else if is_hdr(video.color_transfer.as_deref()) && !caps.hdr {
+    } else if is_hdr(video) && !caps.hdr {
         Some("hdr_not_supported".to_owned())
     } else if video.stereo.is_some_and(Stereo::is_packed) {
         Some("stereo_3d".to_owned())
@@ -267,13 +445,21 @@ pub fn decide(
         video_problem.get_or_insert_with(|| "remote_bitrate_limit".to_owned());
         video_kbps = Some(cap.saturating_sub(256).max(500));
     }
+    // Matroska timestamps round AC-3 frames at 44.1 kHz to milliseconds, leaving gaps in HLS.
+    let ragged = |a: &StreamInfo| {
+        file.container.starts_with("matroska") && a.codec == "ac3" && a.sample_rate == Some(44_100)
+    };
     let audio_ok = audio.is_none_or(|a| has(&caps.audio, &a.codec));
+    let sound = audio
+        .filter(|a| !audio_ok || ragged(a))
+        .map(|a| Sound::choose(a, caps, policy.remote));
     let decision = |mode: Mode, reason: String| Decision {
         mode,
         reason,
         video: video.index,
         audio: audio.map(|a| a.index),
         video_kbps,
+        sound,
     };
     if let Some(problem) = video_problem {
         if !policy.may_transcode_video {
@@ -290,8 +476,9 @@ pub fn decide(
         }
         return Ok(decision(Mode::VideoTranscode, problem));
     }
+    let plain_mp4 = is_mp4(&file.container) && !video.sets_in_samples;
     if !caps.hls {
-        let direct = is_mp4(&file.container)
+        let direct = plain_mp4
             && has(&caps.containers, "mp4")
             && audio_ok
             && audio.map(|a| a.index) == first_audio;
@@ -311,7 +498,7 @@ pub fn decide(
             format!("audio_codec_{codec}"),
         ));
     }
-    if is_mp4(&file.container) && has(&caps.containers, "mp4") {
+    if plain_mp4 && has(&caps.containers, "mp4") {
         if audio.map(|a| a.index) != first_audio {
             return Ok(decision(Mode::Remux, "audio_track_selection".into()));
         }
@@ -321,10 +508,7 @@ pub fn decide(
         return Ok(decision(Mode::Direct, "compatible_file".into()));
     }
     let container = file.container.split(',').next().unwrap_or("unknown");
-    // Matroska timestamps round AC-3 frames at 44.1 kHz to milliseconds, leaving gaps in HLS.
-    if container == "matroska"
-        && audio.is_some_and(|a| a.codec == "ac3" && a.sample_rate == Some(44_100))
-    {
+    if audio.is_some_and(ragged) {
         return Ok(decision(Mode::AudioTranscode, "ac3_matroska_timing".into()));
     }
     Ok(decision(Mode::Remux, format!("container_{container}")))
@@ -334,11 +518,14 @@ fn is_mp4(container: &str) -> bool {
     container.split(',').any(|c| c == "mp4" || c == "mov")
 }
 
-/// One HLS segment: start time and duration in seconds, plus its byte size if known.
+/// One HLS segment: start time and duration in seconds, its place in the file and its byte size
+/// if known.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Segment {
     pub start: f64,
     pub duration: f64,
+    /// Where its first picture begins, see [`SeekPoint`].
+    pub pos: u64,
     pub bytes: Option<u64>,
 }
 
@@ -357,6 +544,9 @@ pub fn plan_segments(points: &[SeekPoint], duration: f64, file_size: u64) -> Vec
             break;
         }
         match starts.last() {
+            // The first segment has all from the beginning on, also the sound and the pictures
+            // shown before the first listed one.
+            None if p.time < TARGET_SEGMENT => starts.push(SeekPoint { time: 0.0, ..*p }),
             None => starts.push(*p),
             Some(last) if p.time - last.time >= TARGET_SEGMENT => starts.push(*p),
             Some(_) => {}
@@ -378,10 +568,30 @@ pub fn plan_segments(points: &[SeekPoint], duration: f64, file_size: u64) -> Vec
         out.push(Segment {
             start: s.time,
             duration: end - s.time,
+            pos: s.pos,
             bytes: (end_pos > s.pos).then(|| end_pos - s.pos),
         });
     }
     out
+}
+
+/// Pictures over the timeline are at least this many seconds apart, about 1,200 per film.
+const PICTURE_EVERY: f64 = 6.0;
+
+/// The stretches of the film that share a picture over the timeline: neighbouring segments,
+/// because pictures need not be as close to each other.
+pub fn plan_pictures(segments: &[Segment]) -> Vec<Segment> {
+    let mut plan: Vec<Segment> = Vec::new();
+    for next in segments {
+        match plan.last_mut() {
+            Some(last) if last.duration < PICTURE_EVERY => {
+                last.duration = next.start + next.duration - last.start;
+                last.bytes = last.bytes.zip(next.bytes).map(|(a, b)| a + b);
+            }
+            _ => plan.push(*next),
+        }
+    }
+    plan
 }
 
 /// Highest HEVC level Apple's HLS authoring specification allows (rule 1.6b: Main 10, Level
@@ -389,8 +599,13 @@ pub fn plan_segments(points: &[SeekPoint], duration: f64, file_size: u64) -> Vec
 /// 6.2), so copy modes rewrite a higher level to this one and the playlist announces it.
 pub const HLS_MAX_HEVC_LEVEL: i32 = 153;
 
-/// RFC 6381 codec string for HLS `CODECS`, as spike S1 derived it.
-pub fn codec_string(codec: &str, profile: Option<&str>, level: Option<i32>) -> Option<String> {
+/// RFC 6381 codec string for HLS `CODECS`, as spike S1 derived it. `high_tier` only counts for HEVC.
+pub fn codec_string(
+    codec: &str,
+    profile: Option<&str>,
+    level: Option<i32>,
+    high_tier: bool,
+) -> Option<String> {
     match codec {
         "h264" => {
             let p = match profile {
@@ -404,9 +619,10 @@ pub fn codec_string(codec: &str, profile: Option<&str>, level: Option<i32>) -> O
         "hevc" => {
             let main10 = profile.is_some_and(|p| p.contains("10"));
             Some(format!(
-                "hvc1.{}.{}.L{}.90",
+                "hvc1.{}.{}.{}{}.90",
                 if main10 { 2 } else { 1 },
                 if main10 { 4 } else { 6 },
+                if high_tier { 'H' } else { 'L' },
                 level.unwrap_or(120).min(HLS_MAX_HEVC_LEVEL)
             ))
         }
@@ -420,12 +636,34 @@ pub fn codec_string(codec: &str, profile: Option<&str>, level: Option<i32>) -> O
     }
 }
 
-pub fn video_range(transfer: Option<&str>) -> &'static str {
-    match transfer {
-        Some("smpte2084") => "PQ",
-        Some("arib-std-b67") => "HLG",
+pub fn video_range(transfer: Option<&str>, dolby_vision: Option<DolbyVision>) -> &'static str {
+    match (transfer, dolby_vision) {
+        // Such files often name no transfer curve; the players know it from the profile.
+        (_, Some(dv)) if dv.is_alone() => "PQ",
+        (Some("smpte2084"), _) => "PQ",
+        (Some("arib-std-b67"), _) => "HLG",
         _ => "SDR",
     }
+}
+
+/// `CODECS` and `SUPPLEMENTAL-CODECS` of a copied HEVC stream with dynamic HDR metadata: `base` is
+/// its plain codec string.
+pub fn hdr_codecs(
+    base: String,
+    dolby_vision: Option<DolbyVision>,
+    hdr10_plus: bool,
+) -> (String, Vec<String>) {
+    if let Some(dv) = dolby_vision.filter(|dv| dv.is_alone()) {
+        return (format!("dvh1.05.{:02}", dv.level), Vec::new());
+    }
+    let mut more: Vec<String> = dolby_vision
+        .and_then(DolbyVision::supplement)
+        .into_iter()
+        .collect();
+    if hdr10_plus {
+        more.push(format!("{base}/cdm4"));
+    }
+    (base, more)
 }
 
 /// Picture size of a video transcode: fitted into 1920x1080 with the aspect kept, never larger
@@ -451,6 +689,8 @@ pub const TRANSCODE_VIDEO_CODEC: &str = "avc1.64002A";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Variant {
     pub codecs: Vec<String>,
+    /// Better pictures inside the same stream (`SUPPLEMENTAL-CODECS`): Dolby Vision, HDR10+.
+    pub supplemental: Vec<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     /// Frames per second; AVPlayer refuses 4K HDR without `FRAME-RATE` (M3 phase 4).
@@ -469,11 +709,17 @@ pub struct Renditions {
     pub initial: Option<u32>,
     /// Language of the sound inside the stream (BCP 47): players weigh subtitles against it.
     pub audio: Option<String>,
+    /// Its channels as `CHANNELS` names them, `16/JOC` for Dolby Atmos.
+    pub channels: Option<String>,
     /// The page shows the subtitles itself; the playlist does not list them.
     pub apart: bool,
 }
 
 impl Renditions {
+    fn names_sound(&self) -> bool {
+        self.audio.is_some() || self.channels.is_some()
+    }
+
     /// The `EXT-X-MEDIA` lines.
     fn lines(&self) -> String {
         // Quoted strings of a playlist hold neither quotes nor line breaks.
@@ -486,12 +732,19 @@ impl Renditions {
         let yes = |b: bool| if b { "YES" } else { "NO" };
         let kind = |t: &Track| (t.language.clone(), t.forced, t.sdh);
         let mut out = String::new();
-        if let Some(audio) = &self.audio {
-            let audio = quoted(audio);
+        if self.names_sound() {
+            let name = quoted(self.audio.as_deref().unwrap_or("Audio"));
             out.push_str(&format!(
-                "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"sound\",NAME=\"{audio}\",LANGUAGE=\"{audio}\",\
-                 DEFAULT=YES,AUTOSELECT=YES\n"
+                "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"sound\",NAME=\"{name}\""
             ));
+            if self.audio.is_some() {
+                out.push_str(&format!(",LANGUAGE=\"{name}\""));
+            }
+            out.push_str(",DEFAULT=YES,AUTOSELECT=YES");
+            if let Some(channels) = &self.channels {
+                out.push_str(&format!(",CHANNELS=\"{}\"", quoted(channels)));
+            }
+            out.push('\n');
         }
         for (i, t) in self.subtitles.iter().enumerate() {
             // Players pick by language and kind (RFC 8216, 4.3.4.1.1); a second track of the same
@@ -532,6 +785,12 @@ pub fn master_playlist(variant: &Variant, media_uri: &str, renditions: &Renditio
     if !variant.codecs.is_empty() {
         attrs.push(format!("CODECS=\"{}\"", variant.codecs.join(",")));
     }
+    if !variant.supplemental.is_empty() {
+        attrs.push(format!(
+            "SUPPLEMENTAL-CODECS=\"{}\"",
+            variant.supplemental.join(",")
+        ));
+    }
     if let (Some(w), Some(h)) = (variant.width, variant.height) {
         attrs.push(format!("RESOLUTION={w}x{h}"));
     }
@@ -541,15 +800,23 @@ pub fn master_playlist(variant: &Variant, media_uri: &str, renditions: &Renditio
     attrs.push(format!("VIDEO-RANGE={}", variant.range));
     let mut lines = String::new();
     match renditions {
-        Renditions { subtitles, .. } if subtitles.is_empty() => {}
+        // Stereo without subtitles: nothing to say beyond the stream itself.
+        Renditions {
+            subtitles,
+            channels,
+            apart,
+            ..
+        } if subtitles.is_empty() && (*apart || channels.is_none()) => {}
         // Without this Safari adds a nameless track of its own and turns the page's off.
         Renditions { apart: true, .. } => attrs.push("CLOSED-CAPTIONS=NONE".to_owned()),
         _ => {
             lines = renditions.lines();
-            if renditions.audio.is_some() {
+            if renditions.names_sound() {
                 attrs.push("AUDIO=\"sound\"".to_owned());
             }
-            attrs.push("SUBTITLES=\"subs\"".to_owned());
+            if !renditions.subtitles.is_empty() {
+                attrs.push("SUBTITLES=\"subs\"".to_owned());
+            }
         }
     }
     format!(
@@ -677,7 +944,176 @@ mod tests {
             color_transfer: None,
             sample_rate: None,
             stereo: None,
+            profile: None,
+            channels: None,
+            dolby_vision: None,
+            aside: false,
+            sets_in_samples: false,
         }
+    }
+
+    /// The best sound of the wanted language, whatever its place in the file.
+    #[test]
+    fn the_better_track_of_a_language_plays() {
+        let mut file = mkv(
+            "hevc",
+            &[
+                ("ac3", "ger"),
+                ("dts", "ger"),
+                ("aac", "ger"),
+                ("eac3", "eng"),
+                ("eac3", "ger"),
+                ("truehd", "eng"),
+            ],
+        );
+        for (i, channels) in [6, 6, 2, 6, 6, 8].into_iter().enumerate() {
+            file.streams[i + 1].channels = Some(channels);
+        }
+        let german = ["deu".to_owned(), "ger".to_owned()];
+        let pick = |file: &FileInfo, caps: &Capabilities| {
+            pick_audio(&file.streams, &german, caps).unwrap().index
+        };
+        assert_eq!(pick(&file, &safari()), 5, "E-AC-3 before DTS and AC-3");
+        file.streams[2].profile = Some("DTS-HD MA".into());
+        assert_eq!(pick(&file, &safari()), 2, "lossless before lossy");
+        file.streams[5].profile = Some("Dolby Digital Plus + Dolby Atmos".into());
+        assert_eq!(pick(&file, &safari()), 5, "Atmos as it is before all");
+        file.streams[5].aside = true;
+        assert_eq!(pick(&file, &safari()), 2, "never the commentary");
+        // A browser without surround sound: the track it plays itself.
+        let browser = Capabilities::default();
+        assert_eq!(pick(&file, &browser), 3);
+        // Equal tracks, or no better one: the first, as the disc has it.
+        let same = mkv("h264", &[("ac3", "ger"), ("ac3", "ger")]);
+        assert_eq!(pick(&same, &safari()), 1);
+        // Neither language nor default: the first track's language, and its best track.
+        file.streams[1].language = None;
+        file.streams[5].language = None;
+        file.streams[5].aside = false;
+        assert_eq!(pick_audio(&file.streams, &[], &safari()).unwrap().index, 5);
+        // Nothing but a commentary is better than silence.
+        let mut only = mkv("h264", &[("ac3", "ger")]);
+        only.streams[1].aside = true;
+        assert_eq!(pick(&only, &safari()), 1);
+    }
+
+    #[test]
+    fn sound_a_device_cannot_play_becomes_the_best_it_can() {
+        let mut film = mkv("hevc", &[("dts", "ger")]);
+        film.streams[1].channels = Some(8);
+        let sound = |file: &FileInfo, caps: &Capabilities, remote| {
+            let policy = Policy {
+                remote,
+                ..allowed()
+            };
+            decide(file, caps, &[], &policy).unwrap().sound
+        };
+        let mut device = safari();
+        assert_eq!(sound(&film, &device, false), Some(Sound::Eac3));
+        device.audio.push("flac".into());
+        assert_eq!(
+            sound(&film, &device, false),
+            Some(Sound::Eac3),
+            "nobody knows whether decoded surround sound gets out"
+        );
+        device.pcm_channels = Some(8);
+        assert_eq!(sound(&film, &device, false), Some(Sound::Flac));
+        assert_eq!(
+            sound(&film, &device, true),
+            Some(Sound::Eac3),
+            "mobile data"
+        );
+        assert_eq!(
+            sound(
+                &film,
+                &Capabilities {
+                    video: vec!["hevc".into()],
+                    ..Capabilities::default()
+                },
+                false
+            ),
+            Some(Sound::Aac)
+        );
+        film.streams[1].channels = Some(2);
+        device.pcm_channels = None;
+        assert_eq!(
+            sound(&film, &device, false),
+            Some(Sound::Flac),
+            "stereo always fits"
+        );
+        assert_eq!(sound(&film, &device, true), Some(Sound::Aac));
+        film.streams[1].codec = "eac3".into();
+        assert_eq!(sound(&film, &device, false), None, "as it is");
+        // 24 bits at 48 kHz, and the largest frame E-AC-3 has.
+        assert_eq!(Sound::Flac.kbps(8, false), 9216);
+        assert_eq!(
+            (Sound::Eac3.kbps(8, false), Sound::Eac3.kbps(8, true)),
+            (1024, 640)
+        );
+        let layouts = [1, 2, 3, 6, 7, 8].map(|n| Sound::Flac.layout(n));
+        assert_eq!(
+            layouts,
+            ["mono", "stereo", "5.1(side)", "5.1(side)", "7.1", "7.1"]
+        );
+        assert_eq!(
+            (Sound::Eac3.layout(8), Sound::Aac.layout(8)),
+            ("5.1(side)", "stereo")
+        );
+    }
+
+    /// Dolby Vision 8 and HDR10+ ride on an HDR10 or HLG picture, profile 5 has none.
+    #[test]
+    fn dynamic_hdr_is_announced_beside_the_base_layer() {
+        let dv = |profile, base| {
+            Some(DolbyVision {
+                profile,
+                level: 6,
+                base,
+            })
+        };
+        let base = || "hvc1.2.4.L150.90".to_owned();
+        let more = |dv, plus| hdr_codecs(base(), dv, plus).1;
+        assert_eq!(more(dv(8, 1), false), ["dvh1.08.06/db1p"]);
+        assert_eq!(more(dv(8, 4), false), ["dvh1.08.06/db4h"]);
+        assert_eq!(
+            more(dv(8, 1), true),
+            ["dvh1.08.06/db1p", "hvc1.2.4.L150.90/cdm4"]
+        );
+        assert!(more(dv(7, 6), false).is_empty() && more(dv(8, 2), false).is_empty());
+        assert_eq!(
+            hdr_codecs(base(), dv(5, 0), false),
+            ("dvh1.05.06".to_owned(), Vec::new())
+        );
+        assert_eq!(video_range(None, dv(5, 0)), "PQ");
+        assert_eq!(video_range(Some("arib-std-b67"), dv(8, 4)), "HLG");
+        let kept = |profile, base| dv(profile, base).unwrap().is_kept();
+        assert!(kept(5, 0) && kept(8, 1) && kept(8, 4) && !kept(7, 6) && !kept(8, 2));
+
+        let mut film = mkv("hevc", &[("eac3", "ger")]);
+        film.streams[0].dolby_vision = dv(5, 0);
+        assert_eq!(
+            decide(&film, &safari(), &[], &allowed()).unwrap().mode,
+            Mode::Remux
+        );
+        let dark = Capabilities {
+            hdr: false,
+            ..safari()
+        };
+        assert_eq!(
+            decide(&film, &dark, &[], &allowed()).unwrap().reason,
+            "hdr_not_supported"
+        );
+    }
+
+    /// AVPlayer plays `hev1` in an MP4 file as sound without a picture; a remux makes it `hvc1`.
+    #[test]
+    fn an_mp4_with_its_parameter_sets_in_the_samples_is_remuxed() {
+        let mut file = mkv("hevc", &[("aac", "ger")]);
+        file.container = "mov,mp4,m4a,3gp,3g2,mj2".into();
+        let mode = |file: &FileInfo| decide(file, &safari(), &[], &allowed()).unwrap().mode;
+        assert_eq!(mode(&file), Mode::Direct);
+        file.streams[0].sets_in_samples = true;
+        assert_eq!(mode(&file), Mode::Remux);
     }
 
     #[test]
@@ -749,6 +1185,7 @@ mod tests {
             audio: vec!["aac".into(), "ac3".into(), "eac3".into()],
             hls: true,
             hdr: true,
+            pcm_channels: None,
             subtitles: Wanted::All,
         }
     }
@@ -874,38 +1311,54 @@ mod tests {
             .collect();
         let segs = plan_segments(&points, 100.0, 10_000);
         let starts: Vec<f64> = segs.iter().map(|s| s.start).collect();
-        assert_eq!(starts, vec![0.0, 6.0, 12.5, 19.0]);
-        assert_eq!(segs[0].bytes, Some(3000));
-        assert!((segs[3].duration - 81.0).abs() < 1e-9);
-        assert_eq!(segs[3].bytes, Some(10_000 - 7000));
+        assert_eq!(starts, vec![0.0, 4.0, 8.0, 12.5, 19.0]);
+        assert_eq!(segs[0].bytes, Some(2000));
+        assert!((segs[4].duration - 81.0).abs() < 1e-9);
+        assert_eq!(segs[4].bytes, Some(10_000 - 7000));
+        // A film that begins with an open group: its index names no place for the first second.
+        let place = |time, pos| SeekPoint { time, pos };
+        let open = plan_segments(&[place(0.959, 5), place(3.962, 9)], 10.0, 100);
+        let first = (open[0].start, open[0].duration, open[0].pos);
+        assert_eq!((first, open.len()), ((0.0, 3.962, 5), 2));
+        let pictures = plan_pictures(&segs);
+        let starts: Vec<f64> = pictures.iter().map(|s| s.start).collect();
+        assert_eq!(starts, vec![0.0, 8.0, 19.0]);
+        let last = pictures.last().unwrap();
+        assert_eq!((pictures[0].duration, last.duration), (8.0, 81.0));
         let playlist = media_playlist(&segs);
         assert!(playlist.contains("#EXT-X-TARGETDURATION:81\n"));
-        assert!(playlist.contains("#EXTINF:6.500,\n2.m4s\n"));
+        assert!(playlist.contains("#EXTINF:4.500,\n2.m4s\n"));
         assert!(playlist.ends_with("#EXT-X-ENDLIST\n"));
     }
 
     #[test]
     fn codec_strings_match_spike_s1() {
         assert_eq!(
-            codec_string("h264", Some("High"), Some(41)).unwrap(),
+            codec_string("h264", Some("High"), Some(41), false).unwrap(),
             "avc1.640029"
         );
         assert_eq!(
-            codec_string("hevc", Some("Main 10"), Some(150)).unwrap(),
+            codec_string("hevc", Some("Main 10"), Some(150), false).unwrap(),
             "hvc1.2.4.L150.90"
         );
-        assert_eq!(codec_string("eac3", None, None).unwrap(), "ec-3");
+        assert_eq!(codec_string("eac3", None, None, false).unwrap(), "ec-3");
         assert_eq!(
-            codec_string("hevc", Some("Main 10"), Some(186)).unwrap(),
+            codec_string("hevc", Some("Main 10"), Some(153), true).unwrap(),
+            "hvc1.2.4.H153.90",
+            "a UHD disc"
+        );
+        assert_eq!(
+            codec_string("hevc", Some("Main 10"), Some(186), false).unwrap(),
             "hvc1.2.4.L153.90"
         );
         let master = master_playlist(
             &Variant {
                 codecs: vec!["hvc1.2.4.L150.90".into(), "ac-3".into()],
+                supplemental: vec!["dvh1.08.06/db1p".into()],
                 width: Some(3840),
                 height: Some(1600),
                 frame_rate: Some(24000.0 / 1001.0),
-                range: video_range(Some("smpte2084")),
+                range: video_range(Some("smpte2084"), None),
                 peak_bps: 30_000_000,
                 average_bps: 12_000_000,
             },
@@ -913,7 +1366,7 @@ mod tests {
             &Renditions::default(),
         );
         assert!(master.contains(
-            "BANDWIDTH=30000000,AVERAGE-BANDWIDTH=12000000,CODECS=\"hvc1.2.4.L150.90,ac-3\",RESOLUTION=3840x1600,FRAME-RATE=23.976,VIDEO-RANGE=PQ\nmedia.m3u8"
+            "BANDWIDTH=30000000,AVERAGE-BANDWIDTH=12000000,CODECS=\"hvc1.2.4.L150.90,ac-3\",SUPPLEMENTAL-CODECS=\"dvh1.08.06/db1p\",RESOLUTION=3840x1600,FRAME-RATE=23.976,VIDEO-RANGE=PQ\nmedia.m3u8"
         ));
     }
 
@@ -921,6 +1374,7 @@ mod tests {
     fn subtitles_join_the_playlists_without_touching_others() {
         let variant = Variant {
             codecs: vec!["avc1.640029".into()],
+            supplemental: Vec::new(),
             width: None,
             height: None,
             frame_rate: None,
@@ -945,6 +1399,7 @@ mod tests {
             subtitles: tracks.to_vec(),
             initial: Some(0),
             audio: Some("de".into()),
+            channels: None,
             apart: false,
         };
         assert_eq!(
@@ -981,9 +1436,21 @@ mod tests {
             plain,
             "a playlist without subtitles stays as it was"
         );
+        let atmos = Renditions {
+            channels: Some("16/JOC".into()),
+            ..Renditions::default()
+        };
+        assert_eq!(
+            master_playlist(&variant, "media.m3u8", &atmos),
+            plain
+                .replace("#EXT-X-STREAM-INF", "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"sound\",NAME=\"Audio\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"16/JOC\"\n#EXT-X-STREAM-INF")
+                .replace("=SDR", "=SDR,AUDIO=\"sound\""),
+            "surround sound is named also without subtitles"
+        );
         let segments = [Segment {
             start: 0.0,
             duration: 6.5,
+            pos: 0,
             bytes: None,
         }];
         assert_eq!(

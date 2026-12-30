@@ -1077,6 +1077,10 @@ const DE: Texts = Texts {
             "Die Datenquelle ist gerade nicht erreichbar. Versuche es später erneut.",
         ),
         (
+            "no_space",
+            "Auf dem Server ist kein Platz mehr frei. Die Seite „Dienste“ zeigt, welches Laufwerk voll ist.",
+        ),
+        (
             "title_not_found",
             "Unter dieser Kennung wurde kein Titel gefunden.",
         ),
@@ -1657,6 +1661,10 @@ const EN: Texts = Texts {
         (
             "adapter_unavailable",
             "The data source is not reachable right now. Try again later.",
+        ),
+        (
+            "no_space",
+            "The server has no space left. The \"Services\" page shows which drive is full.",
         ),
         (
             "title_not_found",

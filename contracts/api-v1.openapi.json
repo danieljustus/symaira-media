@@ -699,6 +699,9 @@
           "watch_now": {
             "type": "boolean"
           },
+          "watch_now_episodes": {
+            "type": "boolean"
+          },
           "watched_marks": {
             "type": "boolean"
           }
@@ -712,6 +715,7 @@
           "schema_version",
           "search_filters",
           "watch_now",
+          "watch_now_episodes",
           "watched_marks"
         ],
         "type": "object"
@@ -5325,6 +5329,48 @@
         "x-symmedia-access": "library.edit"
       }
     },
+    "/api/v1/libraries/{key}/quality-profile": {
+      "put": {
+        "operationId": "putLibrariesByKeyQualityProfile",
+        "parameters": [
+          {
+            "description": "`key` of the route pattern `/api/v1/libraries/{key}/quality-profile`",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Success. No sample answer is recorded yet: add a golden case in `crates/symmedia/src/api_contract.rs`."
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "libraries"
+        ],
+        "x-symmedia-access": "acquisition.manage"
+      }
+    },
     "/api/v1/libraries/{key}/scan": {
       "post": {
         "operationId": "postLibrariesByKeyScan",
@@ -8065,7 +8111,10 @@
         "tags": [
           "watch-now"
         ],
-        "x-symmedia-access": "request.auto.movie"
+        "x-symmedia-access": [
+          "request.auto.movie",
+          "request.auto.series"
+        ]
       }
     },
     "/api/v1/watch-now/{key}": {
@@ -8104,7 +8153,10 @@
         "tags": [
           "watch-now"
         ],
-        "x-symmedia-access": "request.auto.movie"
+        "x-symmedia-access": [
+          "request.auto.movie",
+          "request.auto.series"
+        ]
       },
       "get": {
         "operationId": "getWatchNowByKey",
@@ -8141,7 +8193,10 @@
         "tags": [
           "watch-now"
         ],
-        "x-symmedia-access": "request.auto.movie"
+        "x-symmedia-access": [
+          "request.auto.movie",
+          "request.auto.series"
+        ]
       }
     },
     "/api/v1/watch-now/{key}/keep": {
@@ -8183,7 +8238,10 @@
         "tags": [
           "watch-now"
         ],
-        "x-symmedia-access": "request.auto.movie"
+        "x-symmedia-access": [
+          "request.auto.movie",
+          "request.auto.series"
+        ]
       }
     },
     "/api/v1/watch-sessions": {

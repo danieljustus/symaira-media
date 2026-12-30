@@ -56,7 +56,7 @@ pub struct AppState {
     /// Tries to leave a child profile, per account.
     unlock_attempts: Arc<crate::devices::UnlockAttempts>,
     /// Segments being cut or just cut, shared by concurrent and repeated requests (M3).
-    rendered: Arc<playback::Rendered>,
+    pub(crate) rendered: Arc<playback::Rendered>,
     /// Media folder the setup fills with one subfolder per kind (D76); `None` skips that.
     media_root: Option<Arc<PathBuf>>,
     /// Data directory: where fetched cover art is kept. `None` (tests) turns the artwork jobs off.
@@ -69,6 +69,10 @@ pub struct AppState {
     eapi: Arc<crate::eapi::Runtime>,
     /// Refused calls in a row per indexer (#48); empty again after a restart.
     indexer_refusals: Arc<Mutex<std::collections::HashMap<i64, u32>>>,
+    /// NZB files fetched last, so that none is asked for twice.
+    pub(crate) taken: Arc<Mutex<crate::indexers::Taken>>,
+    /// Titles somebody has just looked at.
+    looked: Arc<Mutex<crate::wanted::Looked>>,
 }
 
 impl AppState {
@@ -99,7 +103,13 @@ impl AppState {
             services,
             eapi: Arc::default(),
             indexer_refusals: Arc::default(),
+            taken: Arc::default(),
+            looked: Arc::default(),
         }
+    }
+
+    pub(crate) fn looked(&self) -> std::sync::MutexGuard<'_, crate::wanted::Looked> {
+        self.looked.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn indexer_refusals(&self) -> &Mutex<std::collections::HashMap<i64, u32>> {
@@ -554,6 +564,10 @@ fn api_routes() -> Router<AppState> {
         .route(
             "/api/v1/quality-profiles/{key}",
             put(crate::rules::update_quality_profile),
+        )
+        .route(
+            "/api/v1/libraries/{key}/quality-profile",
+            put(crate::rules::set_library_quality),
         )
         .route("/api/v1/decisions/preview", post(crate::rules::preview))
         .route("/api/v1/decisions", get(crate::rules::list_decisions))
@@ -1084,6 +1098,17 @@ async fn me(
                 .has(symmedia_domain::permissions::Permission::RequestAutoMovie)
             && crate::watch_now::available(&state)
     );
+    // The same for single episodes; older servers know films only.
+    payload["watch_now_episodes"] = json!(
+        caller.agent_key.is_none()
+            && caller
+                .effective
+                .has(symmedia_domain::permissions::Permission::RequestSeries)
+            && caller
+                .effective
+                .has(symmedia_domain::permissions::Permission::RequestAutoSeries)
+            && crate::watch_now::available(&state)
+    );
     // The searches know the sort orders and filters (#58, #60); older servers ignore them, so the
     // apps offer them only then.
     payload["search_filters"] = json!(true);
@@ -1165,6 +1190,8 @@ pub async fn serve(
     crate::indexers::enqueue_rss(&state, crate::indexers::RSS_INTERVAL);
     // Wishes whose first search found nothing are searched again after a day (#91).
     crate::indexers::enqueue_research(&state, 60);
+    // Films below a profile's target are replaced one by one when it says so.
+    crate::upgrades::enqueue(&state, 60);
     crate::watch::spawn(state.clone());
     serve_router(listener, router(state), shutdown, DRAIN).await
 }

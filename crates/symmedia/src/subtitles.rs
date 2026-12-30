@@ -1,10 +1,12 @@
 //! Subtitles during playback (R12): text tracks inside the file and `.srt` or `.vtt` files beside
 //! it, as WebVTT cut like the video segments.
 //!
-//! Nothing is extracted ahead: for one text track ffmpeg reads the whole film. The seek points of
-//! the video segments name the clusters of a Matroska file, so a subtitle segment reads the block
-//! headers of just these clusters (measured on a 1 GB film: 0.1 MB instead of 1 GB). Picture
-//! subtitles (PGS, VobSub) carry no text and are not offered.
+//! Nothing is extracted ahead: for one text track ffmpeg reads the whole film. The index of a
+//! Matroska file names the place of every subtitle, so a segment reads just its own, and nothing
+//! at all when it has none. Files whose index lacks them (13 of 497 in a real library) get the
+//! block headers of the segment's clusters read, hundreds of places that kept a USB disk busy for
+//! up to 1.7 s while the player waited for the picture (2026-12-27). Picture subtitles (PGS,
+//! VobSub) carry no text and are not offered.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -18,23 +20,23 @@ use symmedia_domain::playback::{Renditions, SeekPoint, Segment};
 use symmedia_domain::subtitles::{self as text, Cue, Track, Wanted};
 
 use crate::keyframes::{
-    CLUSTER, INFO, Reader, TIMESTAMP_SCALE, TRACK_ENTRY, TRACK_NUMBER, TRACK_TYPE, TRACKS, invalid,
+    self, CLUSTER, CLUSTER_TIME, INFO, Line, Reader, TIMESTAMP_SCALE, TRACK_ENTRY, TRACK_NUMBER,
+    TRACK_TYPE, TRACKS, invalid,
 };
 use crate::languages;
 use crate::playback::{PlayableFile, TS_OFFSET, run_ffmpeg};
 use crate::probe::{Stream, StreamKind};
 
 const SUBTITLE_TRACK: u64 = 0x11;
-const CODEC_ID: u32 = 0x86;
+pub(crate) const CODEC_ID: u32 = 0x86;
 const LANGUAGE: u32 = 0x22_B59C;
 const LANGUAGE_BCP47: u32 = 0x22_B59D;
 const NAME: u32 = 0x536E;
 const FLAG_FORCED: u32 = 0x55AA;
 const FLAG_HEARING_IMPAIRED: u32 = 0x55AB;
 const CONTENT_ENCODINGS: u32 = 0x6D80;
-const CLUSTER_TIME: u32 = 0xE7;
-const SIMPLE_BLOCK: u32 = 0xA3;
-const BLOCK_GROUP: u32 = 0xA0;
+pub(crate) const SIMPLE_BLOCK: u32 = 0xA3;
+pub(crate) const BLOCK_GROUP: u32 = 0xA0;
 const BLOCK: u32 = 0xA1;
 const BLOCK_DURATION: u32 = 0x9B;
 
@@ -116,6 +118,7 @@ impl Choice {
                 .collect(),
             initial: self.initial,
             audio: self.audio.clone(),
+            channels: None,
             apart: wanted == Wanted::Apart,
         }
     }
@@ -390,37 +393,18 @@ fn matroska_cues<R: Read + Seek>(
             return Err(invalid("no cluster at the seek point"));
         };
         let Some(size) = size else { break };
-        let (mut block, mut duration) = (None, None);
-        match id {
-            CLUSTER_TIME => {
-                *time = r.uint(size)?.min(i64::MAX as u64) as i64;
-                if seconds(*time) >= until {
-                    break;
-                }
+        if id == CLUSTER_TIME {
+            *time = r.uint(size)?.min(i64::MAX as u64) as i64;
+            if seconds(*time) >= until {
+                break;
             }
-            SIMPLE_BLOCK => block = payload(&mut r, at, size, number)?,
-            BLOCK_GROUP => r.children(at + size, |r, id, size, at| {
-                match id {
-                    BLOCK => block = payload(r, at, size, number)?,
-                    BLOCK_DURATION => duration = Some(r.uint(size)?),
-                    _ => {}
-                }
-                // The first child is the block: a group of another track is done.
-                Ok(id != BLOCK || block.is_some())
-            })?,
-            _ => {}
         }
-        if let Some((relative, bytes)) = block {
+        if let Some((relative, bytes, duration)) = block(&mut r, (id, size, at), number)? {
             let Some(left) = bytes_left.checked_sub(bytes.len()) else {
                 break;
             };
             bytes_left = left;
-            let raw = String::from_utf8_lossy(&bytes);
-            let (text, top) = if ass {
-                text::ass_text(text::ass_field(&raw).unwrap_or_default())
-            } else {
-                text::srt_text(&raw)
-            };
+            let (text, top) = plain(&bytes, ass);
             if !text.is_empty() {
                 let start = seconds(time.saturating_add(relative));
                 found.push(Cue {
@@ -442,6 +426,112 @@ fn matroska_cues<R: Read + Seek>(
         }
     }
     Ok(found)
+}
+
+/// Time in the cluster, content and duration of a block element of track `number`; `None` for any
+/// other track or element.
+type Block = (i64, Vec<u8>, Option<u64>);
+
+fn block<R: Read + Seek>(
+    r: &mut Reader<R>,
+    (id, size, at): (u32, u64, u64),
+    number: u64,
+) -> io::Result<Option<Block>> {
+    let (mut found, mut duration) = (None, None);
+    match id {
+        SIMPLE_BLOCK => found = payload(r, at, size, number)?,
+        BLOCK_GROUP => r.children(at + size, |r, id, size, at| {
+            match id {
+                BLOCK => found = payload(r, at, size, number)?,
+                BLOCK_DURATION => duration = Some(r.uint(size)?),
+                _ => {}
+            }
+            // The first child is the block: a group of another track is done.
+            Ok(id != BLOCK || found.is_some())
+        })?,
+        _ => {}
+    }
+    Ok(found.map(|(time, bytes)| (time, bytes, duration)))
+}
+
+/// Text of a subtitle block, and whether it belongs to the top of the picture.
+fn plain(bytes: &[u8], ass: bool) -> (String, bool) {
+    let raw = String::from_utf8_lossy(bytes);
+    if ass {
+        text::ass_text(text::ass_field(&raw).unwrap_or_default())
+    } else {
+        text::srt_text(&raw)
+    }
+}
+
+/// The subtitles of one track that show between `from` and `to`, from the places in the index.
+fn indexed_cues(
+    source: impl Read + Seek,
+    lines: &[Line],
+    (from, to): (f64, f64),
+    (number, ass): (u64, bool),
+) -> io::Result<Vec<Cue>> {
+    let mut r = Reader {
+        inner: BufReader::with_capacity(HEADER_READ, source),
+    };
+    let (mut found, mut bytes_left) = (Vec::new(), MAX_SEGMENT);
+    let mut cluster = None;
+    for line in lines.iter().filter(|l| l.start < to && l.end > from) {
+        let start = match cluster {
+            Some((at, start)) if at == line.cluster => start,
+            _ => {
+                r.seek(line.cluster)?;
+                let (id, _, start) = r.header()?;
+                if id != CLUSTER {
+                    return Err(invalid("no cluster where the index says"));
+                }
+                cluster = Some((line.cluster, start));
+                start
+            }
+        };
+        r.seek(start.saturating_add(line.block))?;
+        let (id, size, at) = r.header()?;
+        let size = size.ok_or_else(|| invalid("block without size"))?;
+        let (_, bytes, _) = block(&mut r, (id, size, at), number)?
+            .ok_or_else(|| invalid("no subtitle where the index says"))?;
+        let Some(left) = bytes_left.checked_sub(bytes.len()) else {
+            break;
+        };
+        bytes_left = left;
+        let (text, top) = plain(&bytes, ass);
+        if !text.is_empty() {
+            found.push(Cue {
+                start: line.start,
+                end: line.end,
+                text,
+                top,
+            });
+        }
+    }
+    found.sort_by(|a, b| a.start.total_cmp(&b.start));
+    Ok(found)
+}
+
+/// A track of a file as it is now, and what the index says about it.
+type Indexed = ((i64, u64, i64, u64), Option<Arc<Vec<Line>>>);
+
+/// Where the index of a Matroska file says the subtitles of a track are, `None` when it does not.
+/// Read once per playback: every segment asks.
+fn lines(file: &PlayableFile, number: u64) -> Option<Arc<Vec<Line>>> {
+    static LINES: Mutex<VecDeque<Indexed>> = Mutex::new(VecDeque::new());
+    let key = (file.id, file.size, file.mtime, number);
+    // Held while reading: the segments a player asks for at once shall not all read the index.
+    let mut cache = LINES.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((_, lines)) = cache.iter().find(|(k, _)| *k == key) {
+        return lines.clone();
+    }
+    let read = File::open(&file.path).and_then(|f| keyframes::matroska_lines(f, number));
+    let lines = read.ok().map(Arc::new);
+    if cache.len() == CACHED_TRACKS {
+        cache.pop_front();
+    }
+    cache.push_back((key, lines.clone()));
+    lines
 }
 
 /// Time in the cluster and content of a block of track `number`; `None` for any other track.
@@ -557,10 +647,19 @@ pub fn segment(
     let (from, to) = (segment.start, segment.start + segment.duration);
     let cues = match &subtitle.source {
         Source::Matroska { number, ass, scale } => {
+            if let Some(lines) = lines(file, *number) {
+                let found = File::open(&file.path)
+                    .and_then(|f| indexed_cues(f, &lines, (from, to), (*number, *ass)));
+                if let Ok(cues) = found {
+                    return Ok(text::webvtt(&cues, from, to, TS_OFFSET));
+                }
+            }
             let before = segments[index.saturating_sub(1)].start;
+            // The first place may be later than the film's start.
             let start = points
                 .iter()
                 .rfind(|p| p.time <= before)
+                .or(points.first())
                 .ok_or("no seek point")?;
             let source = File::open(&file.path).map_err(|e| e.to_string())?;
             Arc::new(
@@ -882,6 +981,51 @@ mod tests {
         assert!(matroska_cues(io::Cursor::new(&bytes), 3, 6.0, german).is_err());
     }
 
+    /// A real file (see the fixture README): two subtitle tracks, every line in the index. The
+    /// quick way finds what reading the clusters finds, and reads nothing where nothing shows.
+    #[test]
+    fn a_segment_reads_just_its_subtitles_with_the_help_of_the_index() {
+        const SAMPLE: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/subtitles_indexed.mkv"
+        );
+        let bytes = std::fs::read(SAMPLE).unwrap();
+        let points = keyframes::matroska_cues(Path::new(SAMPLE)).unwrap();
+        for (number, ass, count) in [(2, false, 5), (3, true, 3)] {
+            let lines = keyframes::matroska_lines(io::Cursor::new(&bytes), number).unwrap();
+            assert_eq!(lines.len(), count);
+            let unit = (number, ass, 1_000_000);
+            let all = matroska_cues(io::Cursor::new(&bytes), points[0].pos, 60.0, unit).unwrap();
+            assert_eq!(all.len(), count);
+            for (from, to) in [(0.0, 6.0), (6.0, 12.0), (12.0, 18.0), (18.0, 24.0)] {
+                let found =
+                    indexed_cues(io::Cursor::new(&bytes), &lines, (from, to), (number, ass));
+                let shown = |cues: &[Cue]| text::webvtt(cues, from, to, TS_OFFSET);
+                assert_eq!(
+                    shown(&found.unwrap()),
+                    shown(&all),
+                    "track {number}, {from} s"
+                );
+            }
+        }
+        let lines = keyframes::matroska_lines(io::Cursor::new(&bytes), 2).unwrap();
+        let read = std::rc::Rc::new(std::cell::Cell::new(0));
+        let source = || Counting(io::Cursor::new(&bytes), read.clone());
+        assert!(
+            indexed_cues(source(), &lines, (13.0, 18.0), (2, false))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(read.get(), 0);
+        // No list for the pictures, and an index that lies is none: the caller reads the clusters.
+        assert!(keyframes::matroska_lines(io::Cursor::new(&bytes), 7).is_err());
+        let wrong = [Line {
+            block: 1,
+            ..lines[0]
+        }];
+        assert!(indexed_cues(source(), &wrong, (0.0, 6.0), (2, false)).is_err());
+    }
+
     #[test]
     fn a_file_made_of_subtitles_does_not_fill_the_memory() {
         let mut cluster = uint(CLUSTER_TIME, 0);
@@ -930,6 +1074,12 @@ mod tests {
         }
         assert!(!vtt(beside, 2).contains("-->"));
         assert!(segment(&file, &found[0], &points, &segments, 3, none).is_err());
+        // A film that begins with pictures from before its first place.
+        let mut late = points.clone();
+        late[0].time = 0.96;
+        let read = |index| segment(&file, &found[0], &late, &segments, index, none).unwrap();
+        assert_eq!([read(0), read(1)], [vtt(0, 0), vtt(0, 1)]);
+        assert!(read(0).contains("Eins"));
         assert!(
             whole(&file, &found[beside], none)
                 .unwrap()

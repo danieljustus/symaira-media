@@ -556,6 +556,8 @@ public final class AppModel {
     /// Xcode and self-built apps offer it. Hidden until the check has run.
     public private(set) var appStoreBuild = true
     public var canWatchNow: Bool { !isDemo && !appStoreBuild && me?.watchNow == true }
+    /// The same for a single episode.
+    public var canWatchEpisodesNow: Bool { !isDemo && !appStoreBuild && me?.watchNowEpisodes == true }
 
     /// The server sorts and filters searches (#58, #60); older ones ignore the parameters.
     public var hasSearchFilters: Bool { me?.searchFilters == true }
@@ -1201,6 +1203,7 @@ public final class AppModel {
         case "request_quota_reached": L("You have used all your requests for now.")
         case "already_requested", "already_wanted": L("This title was already requested.")
         case "already_present": L("This title is already in the library.")
+        case "no_space": L("The server has no space left. Ask the server owner to make room.")
         case "too_many_attempts": L("Too many wrong codes. Wait five minutes and create a new code in the web interface.")
         case "pairing_code_invalid": L("The code is wrong, used or expired. Create a new one in the web interface.")
         case "second_factor_required": L("Enter the code from your authenticator app.")

@@ -9,6 +9,29 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Added
 
+- Sound as it is in the file (D131). What an Apple device cannot play itself (DTS, TrueHD, PCM)
+  used to become stereo with 192 kbit/s. At home it is lossless now, with all channels, where the
+  device can put them out, otherwise Dolby Digital Plus 5.1. Of several tracks in a language the
+  best one plays. Dolby Vision, HDR10+ and Atmos reach devices that know them. Devices say how many
+  channels they can put out with `capabilities.pcm_channels`. What a device does not play after all
+  the apps ask for again with simpler sound, then without HDR, instead of showing an error.
+- Single episodes can be watched now, on all platforms, also of a series that is wished already; the
+  wish stays (D134). `POST /api/v1/watch-now` takes `tvmaze_id`, `season` and `episode`, and
+  `GET /api/v1/me` says `watch_now_episodes`.
+- What plays while it downloads: MP4, M4V and MOV too, single episodes, sets with a password from the
+  NZB or the release name, 7z archives, archives in archives and files without an extension (D134).
+  When a version does not play, "Watch Now" takes the next one by itself, up to six
+  (`attempt` in `GET /api/v1/watch-now/{id}`).
+- Each indexer says whether its releases may play while they download (D136), because some forbid
+  streaming in their rules. With it off they only download, and "Watch Now" takes versions from
+  others. It is on until somebody turns it off. Migration `0066_indexer_streaming`.
+- Quality profiles come with three presets, Economy, Standard and Cinema (4K up to 40 GB a film), and
+  limit the size per film or episode. More profiles can be added, and each film and series library
+  picks one (`PUT /api/v1/libraries/{id}/quality-profile`). On request the server replaces films
+  below the profile's target with better versions, one at a time, only with enough space and while no
+  indexer is paused; the old file goes to the trash (D133). Only the same film in full length and with
+  every language takes its place, and not while somebody watches it. It is off until somebody switches
+  it on. Migration `0062_quality_upgrades`.
 - Pictures over the timeline (D126): scrubbing through a film or an episode shows the scene at the
   place the remote or the finger is at, on the Apple TV, and wherever Apple's player shows them. The
   server makes them while something plays, a few KB each, and keeps them for 30 days after the last
@@ -28,6 +51,20 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Changed
 
+- The page of a title opens at once in the apps, too. Facts older than a month made it wait up to
+  four seconds for Wikidata; they are shown now and renewed for the next time.
+- Films start and jump about twice as fast (D132). Segments are 3 s instead of 6 s, go out
+  while they are cut, and are cut ahead once for everybody. The server hands ffmpeg each one in a
+  single pass; it used to read 4 to 10 s of film too much for the sound, 25 to 60 MB in 4K. Opening
+  a title page or a title in "Continue" brings its place into memory. Subtitles come from the index of
+  the file, and pictures over the timeline wait while somebody watches.
+- "Watch Now" starts within seconds, and a jump into a part that is not there yet takes about one
+  (D135). While somebody watches the server asks for no more articles at once than the line needs,
+  asks a second time for one that is late, and starts a RAR set of any size from the heads of four
+  volumes. It looks a title up once, asks the indexers at the same time and fetches the same NZB only
+  once. A drive without space is said at once instead of never.
+- Releases are chosen by picture and sound (D133): data rate, HDR, Dolby Vision and the sound format
+  count, upscaled versions and 4K in a few GB have no advantage over 1080p any more.
 - "What shall we watch tonight?" suggests (D127). What fits the genres a profile watches and what
   critics like comes first, each title with its genre and scores; a title rated below three stars
   does not count for its genres. It used to be the newest titles, all "New in the library". On Home a
@@ -44,6 +81,23 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ### Fixed
 
+- HEVC films whose pictures refer deep to each other, most 4K ones, had up to three pictures at a
+  wrong time every few seconds, a small judder.
+- Films whose sound ends before the picture hung in the last seconds, and those whose sound begins
+  late skipped their beginning: Apple's player goes by the sound. The server fills in silence now.
+- The timeline of films that begin with pictures from before their first key frame was up to a second
+  off, and subtitles with it after a jump.
+- A jump in a film that was still downloading could hang for 90 s and go on without sound: picture
+  and sound are read at two places, and only one of them was served.
+- Archives with a password failed after the whole download although the password was in the NZB. A
+  release that no password opens ends with the first article.
+- Releases in 7z archives, in archives within archives and with names that only look like an
+  extension ended with "no video file".
+- SABnzbd says "Completed" a moment before it names the folder and missing articles. A download seen
+  in that moment ended with "the client reported no path", or a damaged one counted as whole.
+- A wish could stand on "downloading" for good when the server stopped just as its download failed:
+  nothing searched for it again, and "Watch Now" said there was nothing. Such wishes are searched
+  again.
 - After deleting a film, the next one could come with the deleted film's subtitles, and with odd
   characters while subtitles were off. The server keeps the subtitles of a playback in memory under
   its number, and the numbers of deleted playbacks were given out again; they no longer are. All

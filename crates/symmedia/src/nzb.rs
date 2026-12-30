@@ -23,14 +23,29 @@ pub struct File {
 
 impl File {
     /// The file name: the quoted part of the subject (`[1/9] - "a.rar" yEnc (1/14)`), else the
-    /// subject without the trailing `yEnc (x/y)`.
+    /// subject without the trailing `yEnc (x/y)` or `(x/y)`.
     pub fn name(&self) -> String {
         if let Some(quoted) = self.quoted_name() {
             return quoted.to_owned();
         }
         let s = self.subject.as_str();
-        let s = s.find(" yEnc").map_or(s, |at| &s[..at]);
-        s.trim().to_owned()
+        let s = s.find(" yEnc").map_or(s, |at| &s[..at]).trim();
+        let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+        let counter = |c: &str| {
+            c.split_once('/')
+                .is_some_and(|(x, y)| number(x) && number(y))
+        };
+        let bare = s.strip_suffix(')').and_then(|s| s.rsplit_once('('));
+        let name = bare.filter(|(_, c)| counter(c)).map_or(s, |(name, _)| name);
+        name.trim().to_owned()
+    }
+
+    /// The file name when the subject tells it for sure: quoted, or nothing else is in it.
+    pub fn told_name(&self) -> Option<String> {
+        let name = self.name();
+        let alone =
+            !name.contains(char::is_whitespace) && crate::library::extension(&name).is_some();
+        (alone || self.quoted_name().is_some()).then_some(name)
     }
 
     /// The last quoted part of the subject: posters that quote the release first name the
@@ -65,8 +80,8 @@ impl File {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Nzb {
     pub files: Vec<File>,
-    /// `<meta type="password">`: the archive is encrypted (rejected in phase 4).
-    pub password: Option<String>,
+    /// `<meta type="password">`, in the order given: what may open an encrypted archive.
+    pub passwords: Vec<String>,
 }
 
 impl Nzb {
@@ -76,6 +91,8 @@ impl Nzb {
 }
 
 const MAX_FILES: usize = 10_000;
+const MAX_PASSWORDS: usize = 8;
+const MAX_PASSWORD: usize = 256;
 const MAX_SEGMENTS: usize = 2_000_000;
 
 #[derive(PartialEq)]
@@ -84,6 +101,30 @@ enum In {
     Group,
     Segment,
     Password,
+}
+
+/// Adds a password to those to try: once each, bounded.
+pub fn add_password(passwords: &mut Vec<String>, password: &str) {
+    let password = password.trim();
+    if !password.is_empty()
+        && password.len() <= MAX_PASSWORD
+        && passwords.len() < MAX_PASSWORDS
+        && passwords.iter().all(|p| p != password)
+    {
+        passwords.push(password.to_owned());
+    }
+}
+
+/// A release name without the `{{password}}` posters append to it, and that password.
+pub fn split_password(name: &str) -> (String, Option<&str>) {
+    let Some((open, close)) = name.find("{{").zip(name.rfind("}}")) else {
+        return (name.to_owned(), None);
+    };
+    if close < open + 2 {
+        return (name.to_owned(), None);
+    }
+    let rest = format!("{}{}", &name[..open], &name[close + 2..]);
+    (rest.trim().to_owned(), Some(&name[open + 2..close]))
 }
 
 fn attr(e: &quick_xml::events::BytesStart<'_>, key: &str) -> Result<Option<String>, String> {
@@ -187,10 +228,7 @@ pub fn parse(xml: &[u8]) -> Result<Nzb, String> {
                     inside = In::Nothing;
                 }
                 "meta" if inside == In::Password => {
-                    let p = text.trim();
-                    if !p.is_empty() {
-                        nzb.password = Some(p.to_owned());
-                    }
+                    add_password(&mut nzb.passwords, &text);
                     inside = In::Nothing;
                 }
                 _ => {}
@@ -224,7 +262,8 @@ mod tests {
         let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE nzb PUBLIC "-//newzBin//DTD NZB 1.1//EN" "http://www.newzbin.com/DTD/nzb/nzb-1.1.dtd">
 <nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
- <head><meta type="title">Film</meta><meta type="password">geheim &amp; mehr</meta></head>
+ <head><meta type="title">Film</meta><meta type="password">geheim &amp; mehr</meta>
+   <meta type="password">zweites</meta><meta type="password">zweites</meta></head>
  <file poster="p" date="1" subject="[1/3] - &quot;Film.part1.rar&quot; yEnc (1/2)">
   <groups><group>alt.binaries.test</group></groups>
   <segments>
@@ -238,7 +277,7 @@ mod tests {
  <file subject="leer"><segments/></file>
 </nzb>"#;
         let nzb = parse(xml).unwrap();
-        assert_eq!(nzb.password.as_deref(), Some("geheim & mehr"));
+        assert_eq!(nzb.passwords, ["geheim & mehr", "zweites"]);
         assert_eq!(nzb.files.len(), 2, "empty files are dropped");
         let f = &nzb.files[0];
         assert_eq!(f.name(), "Film.part1.rar");
@@ -270,6 +309,41 @@ mod tests {
         assert_eq!(file("plain.mkv yEnc (1/2)").quoted_name(), None);
     }
 
+    /// Without quotes a counter at the end hid the extension: the server fetched all repair
+    /// volumes of such posts and took them for data.
+    #[test]
+    fn a_name_without_quotes_ends_before_its_counter() {
+        let file = |subject: &str| File {
+            subject: subject.into(),
+            groups: Vec::new(),
+            segments: Vec::new(),
+        };
+        let told = |subject: &str| file(subject).told_name();
+        assert_eq!(
+            told("film.2010-hd.mkv (1/0)").as_deref(),
+            Some("film.2010-hd.mkv")
+        );
+        assert_eq!(told("film.mkv yEnc (1/550)").as_deref(), Some("film.mkv"));
+        assert_eq!(
+            told(r#""My film.mkv" (1/9)"#).as_deref(),
+            Some("My film.mkv")
+        );
+        assert!(file("film.mkv.vol003+004.par2 (1/0)").is_repair_volume());
+        assert!(file("film.mkv.par2 (1/0)").is_par2());
+        // Nothing sure: the yEnc header says it.
+        for unsure in [
+            "a1b2c3 (1/7)",
+            "[1/9] My film.mkv (1/7)",
+            "Film (2010)",
+            "(1/2)",
+            "",
+        ] {
+            assert_eq!(told(unsure), None, "{unsure}");
+        }
+        assert_eq!(file("Film (2010)").name(), "Film (2010)");
+        assert_eq!(file("Film (1/a)").name(), "Film (1/a)");
+    }
+
     #[test]
     fn contract_fixture_parses() {
         // Written by tests/contract/make_fixtures.py (same shape as the contract NZBs).
@@ -278,6 +352,24 @@ mod tests {
         let nzb = parse(xml).unwrap();
         assert_eq!(nzb.files[0].name(), "Sintel.mkv");
         assert_eq!(nzb.files[0].segments.len(), 2);
+    }
+
+    #[test]
+    fn a_password_in_the_release_name_is_split_off() {
+        assert_eq!(
+            split_password("Film.2026.1080p{{ge{}heim}}"),
+            ("Film.2026.1080p".to_owned(), Some("ge{}heim"))
+        );
+        for plain in ["Film.2026", "Film{{", "}}{{x", "Film}"] {
+            assert_eq!(split_password(plain), (plain.to_owned(), None));
+        }
+        let mut all = Vec::new();
+        for p in ["a", " a ", "", "b", &"x".repeat(MAX_PASSWORD + 1)] {
+            add_password(&mut all, p);
+        }
+        assert_eq!(all, ["a", "b"]);
+        (0..20).for_each(|i| add_password(&mut all, &i.to_string()));
+        assert_eq!(all.len(), MAX_PASSWORDS);
     }
 
     #[test]

@@ -96,7 +96,8 @@ async fn request_download_pause_resume_import_stop_and_replace() {
             fixtures.join("releases.json").to_str().unwrap(),
         ],
     );
-    let library = dir.path().join("library");
+    // Without links: on a Mac the folder for temporary files is one, the server stores the target.
+    let library = dir.path().canonicalize().unwrap().join("library");
     std::fs::create_dir(&library).unwrap();
     let state = AppState::new(Store::open(dir.path()).unwrap()).with_metadata(Arc::new(Metadata));
     let app = router(state.clone());
@@ -273,6 +274,11 @@ async fn request_download_pause_resume_import_stop_and_replace() {
         })
         .unwrap();
     let replace_path = format!("/api/v1/titles/{title}/replace-quality");
+    // The page offers it in the advanced view (D76).
+    state
+        .with_store(|s| s.conn().execute("UPDATE account SET advanced_ui = 1", []))
+        .unwrap()
+        .unwrap();
     let (status, html) = page(&app, &format!("/titles/{title}"), Some(&owner)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(&replace_path) && html.contains("name=\"quality_height\""));

@@ -1,0 +1,4 @@
+# Test fixtures
+
+- `ffprobe_sample_mkv.json`: real `ffprobe -v error -show_format -show_streams -of json` output (FFmpeg 9.0.2, 2026-11-09) for a generated 1 s MKV: H.264 320x180, AAC mono `ger` (default), AAC 5.1 `eng`, SubRip `ger`. Only `format.filename` was normalized to `sample.mkv`.
+- `metadata_recorded.json`: real TVmaze and Wikidata API responses for the phase 5 match test. Search and entity requests are replayed from the spike S7 HTTP cache (recorded 2026-11-09); title details, `haswbstatement:P8600` lookups and episode lists were captured live on 2026-11-09. Reduced, not altered: Wikidata entities keep labels, aliases, sitelink keys and the claims the matcher reads (P31, P57, P345,

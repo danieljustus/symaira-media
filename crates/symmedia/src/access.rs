@@ -262,6 +262,11 @@ pub const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/api/v1/quality-profiles", ACQUISITION),
     ("POST", "/api/v1/quality-profiles", ACQUISITION),
     ("PUT", "/api/v1/quality-profiles/{key}", ACQUISITION),
+    (
+        "PUT",
+        "/api/v1/libraries/{key}/quality-profile",
+        ACQUISITION,
+    ),
     ("POST", "/api/v1/decisions/preview", ACQUISITION),
     ("GET", "/api/v1/decisions", ACQUISITION),
     ("GET", "/api/v1/blocklist", ACQUISITION),
@@ -388,7 +393,9 @@ const LIBRARY_EDIT: Access = Access::Requires(Permission::LibraryEdit);
 const LIBRARY_DELETE: Access = Access::Requires(Permission::LibraryDelete);
 const PLAY: Access = Access::Requires(Permission::Play);
 const ACQUISITION: Access = Access::Requires(Permission::AcquisitionManage);
-const WATCH_NOW: Access = Access::Requires(Permission::RequestAutoMovie);
+/// Films and episodes; the handler checks the right of the kind asked for.
+const WATCH_NOW: Access =
+    Access::AnyOf(&[Permission::RequestAutoMovie, Permission::RequestAutoSeries]);
 const REQUEST: Access = Access::AnyOf(&[
     Permission::RequestMovie,
     Permission::RequestSeries,

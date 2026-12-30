@@ -162,6 +162,17 @@ pub(crate) async fn get_title(
     let mut title = title;
     if caller.agent_key.is_some() {
         title.for_agent();
+    } else if let Some(file) = match title.summary.kind.as_str() {
+        "movie" => files.first().map(|f| f.id),
+        _ => up_next,
+    } {
+        let place = progress.iter().find(|p| p.file_id == file && !p.watched);
+        crate::warm::up(
+            &state,
+            &caller.effective,
+            file,
+            place.map_or(0.0, |p| p.position),
+        );
     }
     let age = crate::ratings::title_age(&ratings, &country);
     let formats = crate::book_works::formats(&files);
@@ -199,12 +210,21 @@ pub(crate) async fn get_title(
     if !household.is_empty() {
         body["household"] = json!(household);
     }
-    // Watch now (D108): fetched only to watch it; the page offers to keep or remove it.
+    // Watch now (D108): fetched only to watch it; the page offers to keep or remove it. A film
+    // names its wish on the title, a series on each episode.
     if caller.agent_key.is_none()
         && caller.effective.has(Permission::RequestAutoMovie)
         && let Some(wish) = crate::watch_now::open_for_title(&state, id)
     {
         body["watch_now_id"] = json!(wish);
+    }
+    if caller.agent_key.is_none() && caller.effective.has(Permission::RequestAutoSeries) {
+        let open = crate::watch_now::open_episodes(&state, id);
+        for episode in body["episodes"].as_array_mut().into_iter().flatten() {
+            if let Some((_, wish)) = open.iter().find(|(e, _)| episode["id"] == *e) {
+                episode["watch_now_id"] = json!(wish);
+            }
+        }
     }
     if let Some(mut facts) = facts {
         // Open data only, and no portraits for agents (ADR 0006).

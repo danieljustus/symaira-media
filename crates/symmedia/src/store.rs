@@ -249,8 +249,24 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0061_title_review.sql"),
     ),
     (
+        "0062_quality_upgrades.sql",
+        include_str!("../migrations/0062_quality_upgrades.sql"),
+    ),
+    (
         "0063_play_session_identity.sql",
         include_str!("../migrations/0063_play_session_identity.sql"),
+    ),
+    (
+        "0064_play_sound.sql",
+        include_str!("../migrations/0064_play_sound.sql"),
+    ),
+    (
+        "0065_watch_wished.sql",
+        include_str!("../migrations/0065_watch_wished.sql"),
+    ),
+    (
+        "0066_indexer_streaming.sql",
+        include_str!("../migrations/0066_indexer_streaming.sql"),
     ),
 ];
 

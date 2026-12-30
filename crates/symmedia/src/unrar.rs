@@ -1,4 +1,4 @@
-//! RAR extraction in its own process (#51, D94).
+//! RAR and 7z extraction in its own process (#51, D94).
 //!
 //! Archives from Usenet are foreign input, and the RAR parser holds a lot of unsafe code. The
 //! server therefore never parses them itself: it opens the volumes, hands their descriptors to the
@@ -11,18 +11,26 @@
 //! `/dev/fd/N` opens the file again, and for a file on an external volume that open waits for the
 //! removable volume permission forever (#14). Received descriptors need no open at all.
 //!
+//! The password of an encrypted archive goes over the same socket ahead of the descriptors (a
+//! big endian `u32` length, then the bytes; empty for none), never in the arguments or the
+//! environment.
+//!
 //! Frames on the helper's stdout: one tag byte, a big endian `u32` length, the body.
 
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, IoSlice, IoSliceMut, Read, Write};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::fs::FileExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
+
+use crate::rar_layout::{NO_PASSWORD, WRONG_PASSWORD};
+use crate::sevenz;
 
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
@@ -40,6 +48,8 @@ const IDLE: Duration = Duration::from_secs(300);
 const MAX_NAME: usize = 4096;
 const MAX_CHUNK: usize = 1 << 20;
 const MAX_MESSAGE: usize = 4096;
+/// Longest password taken over.
+const MAX_PASSWORD: usize = 256;
 
 /// A member starts; body: its name.
 const FILE: u8 = b'F';
@@ -62,12 +72,26 @@ pub fn default_helper() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(HELPER))
 }
 
-/// Extracts the RAR `volumes` (first volume first) into `dir` through the `helper`.
-pub fn extract(helper: &Path, dir: &Path, volumes: &[PathBuf]) -> Result<(), String> {
-    run(helper, dir, volumes, IDLE)
+/// Extracts the RAR or 7z `volumes` (first volume first) into `dir` through the `helper`, with
+/// the `password` when the archive is encrypted. A wrong one fails with
+/// [`WRONG_PASSWORD`](crate::rar_layout::WRONG_PASSWORD), a missing one with
+/// [`NO_PASSWORD`](crate::rar_layout::NO_PASSWORD).
+pub fn extract(
+    helper: &Path,
+    dir: &Path,
+    volumes: &[PathBuf],
+    password: Option<&str>,
+) -> Result<(), String> {
+    run(helper, dir, volumes, password, IDLE)
 }
 
-fn run(helper: &Path, dir: &Path, volumes: &[PathBuf], idle: Duration) -> Result<(), String> {
+fn run(
+    helper: &Path,
+    dir: &Path,
+    volumes: &[PathBuf],
+    password: Option<&str>,
+    idle: Duration,
+) -> Result<(), String> {
     let files = volumes
         .iter()
         .map(|volume| File::open(volume).map_err(|e| format!("RAR: {}: {e}", volume.display())))
@@ -82,7 +106,8 @@ fn run(helper: &Path, dir: &Path, volumes: &[PathBuf], idle: Duration) -> Result
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("RAR: extraction helper {}: {e}", helper.display()))?;
-    let sent = send_volumes(&ours, &files);
+    let sent = send_password(&ours, password.unwrap_or_default())
+        .and_then(|()| send_volumes(&ours, &files));
     drop(ours);
     drop(files);
     let stdout = child.stdout.take();
@@ -145,6 +170,30 @@ impl<R: Read> Read for Watched<R> {
         }
         Ok(n)
     }
+}
+
+fn send_password(mut socket: &UnixStream, password: &str) -> Result<(), String> {
+    let len = u32::try_from(password.len()).map_err(|_| "RAR: password too long")?;
+    socket
+        .write_all(&len.to_be_bytes())
+        .and_then(|()| socket.write_all(password.as_bytes()))
+        .map_err(|e| format!("RAR: {e}"))
+}
+
+/// Reads exactly the password, so none of the descriptor messages behind it is consumed.
+fn receive_password(mut socket: &UnixStream) -> Result<Option<String>, String> {
+    let bad = |_| "RAR: the password did not arrive".to_owned();
+    let mut len = [0u8; 4];
+    socket.read_exact(&mut len).map_err(bad)?;
+    let len = u32::from_be_bytes(len) as usize;
+    if len > MAX_PASSWORD {
+        return Err("RAR: password too long".to_owned());
+    }
+    let mut password = vec![0u8; len];
+    socket.read_exact(&mut password).map_err(bad)?;
+    let password =
+        String::from_utf8(password).map_err(|_| "RAR: the password is not UTF-8".to_owned())?;
+    Ok((!password.is_empty()).then_some(password))
 }
 
 /// Sends the volume descriptors in order, a few per message with one byte each.
@@ -287,8 +336,8 @@ impl<W: Write> Write for Chunks<'_, W> {
     }
 }
 
-/// The helper: `symmedia-unrar <volume count>`, volume descriptors on the socket on stdin,
-/// frames on stdout.
+/// The helper: `symmedia-unrar <volume count>`, password and volume descriptors on the socket
+/// on stdin, frames on stdout.
 pub fn helper_main() -> ExitCode {
     let count = std::env::args()
         .nth(1)
@@ -313,18 +362,42 @@ fn stream_archive(count: usize, out: &mut impl Write) -> Result<(), String> {
     if count == 0 {
         return Err("RAR: no volumes".to_owned());
     }
-    let volumes = receive_volumes(io::stdin().as_fd())?;
+    // Not `io::stdin()`: it buffers, and a read past the password would drop descriptors.
+    let socket = UnixStream::from(
+        io::stdin()
+            .as_fd()
+            .try_clone_to_owned()
+            .map_err(|e| format!("RAR: {e}"))?,
+    );
+    let password = receive_password(&socket)?;
+    let volumes = receive_volumes(&socket)?;
     if volumes.len() != count {
         return Err(format!(
             "RAR: expected {count} volumes, received {}",
             volumes.len()
         ));
     }
-    let readers = volumes
+    let mut head = [0u8; 6];
+    if volumes[0].read_at(&mut head, 0).is_ok() && sevenz::is_7z(&head) {
+        return stream_7z(volumes, password.as_deref(), out);
+    }
+    let refuse = |e: unrar_rs::RarError| refuse(&e, password.is_some());
+    let mut readers = volumes
         .into_iter()
-        .map(|f| Box::new(f) as Box<dyn unrar_rs::ReadSeek>)
-        .collect();
-    let mut archive = unrar_rs::RarArchive::open_volumes(readers).map_err(|e| refuse(&e))?;
+        .map(|f| Box::new(f) as Box<dyn unrar_rs::ReadSeek>);
+    let mut archive = match &password {
+        None => unrar_rs::RarArchive::open_volumes(readers.collect()).map_err(refuse)?,
+        // Encrypted headers are read with the password already.
+        Some(password) => {
+            let first = readers.next().ok_or("RAR: no volumes")?;
+            let mut archive =
+                unrar_rs::RarArchive::open_with_password(first, password).map_err(refuse)?;
+            for (i, reader) in readers.enumerate() {
+                archive.add_volume(i + 1, reader).map_err(refuse)?;
+            }
+            archive
+        }
+    };
     let members: Vec<(usize, unrar_rs::MemberInfo)> = archive.entries().enumerate().collect();
     let io = |e: io::Error| format!("RAR: {e}");
     for (i, member) in members {
@@ -332,20 +405,64 @@ fn stream_archive(count: usize, out: &mut impl Write) -> Result<(), String> {
             continue;
         }
         frame(out, FILE, member.name.as_bytes()).map_err(io)?;
-        let entry = archive.by_index(i).map_err(|e| refuse(&e))?;
-        entry.copy_to(&mut Chunks(out)).map_err(|e| refuse(&e))?;
+        let entry = archive.by_index(i).map_err(refuse)?;
+        entry.copy_to(&mut Chunks(out)).map_err(|e| {
+            // Without a password check in the headers (RAR4), a wrong one shows only as
+            // a checksum that does not match.
+            if member.is_encrypted
+                && password.is_some()
+                && matches!(e, unrar_rs::RarError::DataCrcMismatch { .. })
+            {
+                WRONG_PASSWORD.to_owned()
+            } else {
+                refuse(e)
+            }
+        })?;
         frame(out, END, b"").map_err(io)?;
     }
     Ok(())
 }
 
-fn refuse(e: &unrar_rs::RarError) -> String {
+fn stream_7z(parts: Vec<File>, password: Option<&str>, out: &mut impl Write) -> Result<(), String> {
+    let refuse = |e: sevenz_rust2::Error| sevenz::refuse(&e, password.is_some());
+    let archive = sevenz::Joined::new(parts).map_err(|e| format!("7z: {e}"))?;
+    let key = password.map_or_else(sevenz_rust2::Password::empty, Into::into);
+    let mut archive =
+        sevenz_rust2::ArchiveReader::new_with_memory_limit(archive, key, sevenz::MEMORY_KB)
+            .map_err(refuse)?;
+    let table = archive.archive();
+    let locked = (0..table.files.len()).any(|i| table.is_file_encrypted(i));
+    let result = archive.for_each_entries(|entry, data| {
+        if !entry.is_directory && !entry.is_anti_item {
+            frame(out, FILE, entry.name.replace('\\', "/").as_bytes())?;
+            io::copy(data, &mut Chunks(out))?;
+            frame(out, END, b"")?;
+        }
+        Ok(true)
+    });
+    result.map_err(|e| match e {
+        // Stored data has no password check of its own: a wrong one shows as a checksum.
+        sevenz_rust2::Error::ChecksumVerificationFailed if locked => WRONG_PASSWORD.to_owned(),
+        e => refuse(e),
+    })
+}
+
+fn refuse(e: &unrar_rs::RarError, had_password: bool) -> String {
     use unrar_rs::RarError;
     match e {
+        RarError::EncryptedArchive | RarError::EncryptedMember { .. } if !had_password => {
+            NO_PASSWORD.to_owned()
+        }
         RarError::EncryptedArchive
         | RarError::EncryptedMember { .. }
         | RarError::InvalidPassword
-        | RarError::WrongPassword { .. } => "encrypted archive".to_owned(),
+        | RarError::WrongPassword { .. } => WRONG_PASSWORD.to_owned(),
+        // RAR4 headers carry no password check: a wrong one reads as damage.
+        RarError::CorruptArchive { detail }
+            if had_password && detail.contains("wrong password") =>
+        {
+            WRONG_PASSWORD.to_owned()
+        }
         other => format!("RAR: {other}"),
     }
 }
@@ -454,6 +571,7 @@ mod tests {
             Path::new("/bin/sleep"),
             dir.path(),
             &volumes,
+            None,
             Duration::from_millis(200),
         )
         .unwrap_err();

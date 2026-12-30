@@ -2121,6 +2121,16 @@
         }
       }
     },
+    "Fetched only to watch it. Unless you keep it, the episode is removed after a day nobody watches it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur zum Schauen geholt. Ohne „Behalten“ wird die Folge nach einem Tag ohne Ansehen wieder entfernt."
+          }
+        }
+      }
+    },
     "Fetched only to watch it. Unless you keep it, the film is removed after a day nobody watches it.": {
       "localizations": {
         "de": {
@@ -6051,6 +6061,36 @@
         }
       }
     },
+    "The episode is requested and stays.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Folge ist angefragt und bleibt."
+          }
+        }
+      }
+    },
+    "The episode stays only if you keep it on the page of the series afterwards.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Folge bleibt nur, wenn du sie danach auf der Seite der Serie behältst."
+          }
+        }
+      }
+    },
+    "The episode was removed.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Folge wurde entfernt."
+          }
+        }
+      }
+    },
     "The files go to the server's trash. The title stays in your history with your rating.": {
       "localizations": {
         "de": {
@@ -6217,6 +6257,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Der Server hat noch keine Buchbibliothek. Lege eine in der Weboberfläche an."
+          }
+        }
+      }
+    },
+    "The server has no space left. Ask the server owner to make room.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf dem Server ist kein Platz mehr frei. Bitte den Eigentümer, Platz zu schaffen."
           }
         }
       }
@@ -7187,6 +7237,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Abspann ansehen"
+          }
+        }
+      }
+    },
+    "Watch First Episode": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erste Folge schauen"
           }
         }
       }

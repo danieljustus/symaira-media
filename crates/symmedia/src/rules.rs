@@ -19,6 +19,7 @@ use symmedia_domain::release::{Source, VideoCodec};
 use crate::accounts::Caller;
 use crate::api::{self, ApiError, JsonBody};
 use crate::auth;
+use crate::nzb::split_password;
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
 
@@ -116,7 +117,8 @@ fn device_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DeviceProfile> {
 }
 
 const QUALITY_COLUMNS: &str = "id, name, min_height, max_height, preferred_height,
-    upgrade_until_height, forbidden_sources, allow_poor_dubs, prefer_hevc, min_size_mb, max_size_mb";
+    upgrade_until_height, forbidden_sources, allow_poor_dubs, prefer_hevc, min_size_mb, max_size_mb,
+    replace_existing";
 
 fn quality_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NamedQualityProfile> {
     Ok(NamedQualityProfile {
@@ -132,13 +134,15 @@ fn quality_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NamedQualityProfi
             prefer_hevc: r.get(8)?,
             min_size_mb: r.get(9)?,
             max_size_mb: r.get(10)?,
+            replace_existing: r.get(11)?,
         },
     })
 }
 
-/// The lowercased name, so the same release from another indexer stays blocked.
+/// The lowercased name, so the same release from another indexer stays blocked, also when only
+/// one of them lists its password.
 pub fn release_key(name: &str) -> String {
-    name.trim().to_lowercase()
+    split_password(name.trim()).0.to_lowercase()
 }
 
 impl Store {
@@ -220,8 +224,8 @@ impl Store {
                 .execute(
                     "INSERT INTO quality_profile (name, min_height, max_height, preferred_height,
                      upgrade_until_height, forbidden_sources, allow_poor_dubs, prefer_hevc,
-                     min_size_mb, max_size_mb, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                     min_size_mb, max_size_mb, created_at, replace_existing)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                     params![
                         p.name,
                         q.min_height,
@@ -233,7 +237,8 @@ impl Store {
                         q.prefer_hevc,
                         q.min_size_mb,
                         q.max_size_mb,
-                        auth::now()
+                        auth::now(),
+                        q.replace_existing
                     ],
                 )
                 .map(|_| self.conn().last_insert_rowid())
@@ -242,8 +247,8 @@ impl Store {
                 .execute(
                     "UPDATE quality_profile SET name = ?2, min_height = ?3, max_height = ?4,
                      preferred_height = ?5, upgrade_until_height = ?6, forbidden_sources = ?7,
-                     allow_poor_dubs = ?8, prefer_hevc = ?9, min_size_mb = ?10, max_size_mb = ?11
-                     WHERE id = ?1",
+                     allow_poor_dubs = ?8, prefer_hevc = ?9, min_size_mb = ?10, max_size_mb = ?11,
+                     replace_existing = ?12 WHERE id = ?1",
                     params![
                         p.id,
                         p.name,
@@ -255,7 +260,8 @@ impl Store {
                         q.allow_poor_dubs,
                         q.prefer_hevc,
                         q.min_size_mb,
-                        q.max_size_mb
+                        q.max_size_mb,
+                        q.replace_existing
                     ],
                 )
                 .map(|n| if n == 1 { p.id } else { 0 })
@@ -266,6 +272,27 @@ impl Store {
             Err(e) if crate::invitations::is_unique_violation(&e) => Ok(Err(())),
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// The profile each library uses: its own, else the first one.
+    pub fn library_quality(&self, library: i64) -> Result<Option<i64>, StoreError> {
+        let sql = "SELECT id FROM quality_profile
+             ORDER BY id = (SELECT quality_profile_id FROM library WHERE id = ?1) DESC, id LIMIT 1";
+        Ok(self
+            .conn()
+            .query_row(sql, [library], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// `false` when there is no such profile, or it says nothing about this kind of library.
+    pub fn set_library_quality(&self, library: i64, profile: i64) -> Result<bool, StoreError> {
+        let changed = self.conn().execute(
+            "UPDATE library SET quality_profile_id = ?2
+             WHERE id = ?1 AND kind IN ('movie', 'series')
+               AND EXISTS (SELECT 1 FROM quality_profile WHERE id = ?2)",
+            params![library, profile],
+        )?;
+        Ok(changed == 1)
     }
 
     /// Rules for a library kind: the first library of that kind gives the languages and its
@@ -343,6 +370,9 @@ impl Store {
                             series,
                             season: None,
                             episode: None,
+                            season_episodes: Default::default(),
+                            unattended: false,
+                            held_languages: Vec::new(),
                             original_language: r.get(3)?,
                         },
                     ))
@@ -476,7 +506,7 @@ impl Store {
                 wanted_id: r.get(1)?,
                 run_id: r.get(2)?,
                 indexer: r.get(3)?,
-                name: r.get(4)?,
+                name: split_password(&r.get::<_, String>(4)?).0,
                 size_mb: r.get(5)?,
                 outcome: r.get(6)?,
                 rules: parse(r.get(7)?),
@@ -763,6 +793,8 @@ async fn save_quality(
     {
         Ok(id) => {
             body.id = id;
+            // The switch starts the job that replaces films; without it this does nothing.
+            crate::upgrades::enqueue(&state, 60);
             Ok(body)
         }
         Err(()) => Err(taken()),
@@ -797,6 +829,31 @@ pub(crate) async fn update_quality_profile(
     }
     let saved = save_quality(state, body, id).await?;
     Ok(api::ok(json!({ "quality_profile": saved })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LibraryQuality {
+    quality_profile_id: i64,
+}
+
+pub(crate) async fn set_library_quality(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Path(key): Path<String>,
+    JsonBody(body): JsonBody<LibraryQuality>,
+) -> Result<StatusCode, ApiError> {
+    let id = api::parse_id(&key)?;
+    let set = state.with_store(|s| -> Result<bool, StoreError> {
+        Ok(s.library(id, &caller.effective.libraries)?.is_some()
+            && s.set_library_quality(id, body.quality_profile_id)?)
+    })?;
+    if !set.map_err(ApiError::internal)? {
+        return Err(ApiError::not_found());
+    }
+    // The profile may be one that replaces films.
+    crate::upgrades::enqueue(&state, 60);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

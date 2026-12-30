@@ -2,17 +2,21 @@
 //! rules, edit quality and device profiles, keep the blocklist. The check is a GET form and
 //! renders on the server: it stores nothing and needs no script.
 
+use std::collections::HashSet;
+
 use axum::extract::Query;
 use axum::response::Response;
 use maud::{Html, html};
 use serde::Deserialize;
-use symmedia_domain::decision::{Candidate, Finding, Target, Verdict};
+use serde_json::{Value, json};
+use symmedia_domain::decision::{Candidate, Finding, QualityProfile, Target, Verdict};
 use symmedia_domain::release::{Source, VideoCodec};
 
 use super::pages::{api_form, field};
 use super::{Ctx, Head, Nav, PageError, icon, shell};
 use crate::downloads::{Client, Download};
 use crate::indexers::Indexer;
+use crate::library::LibraryKind;
 use crate::rules::{BlockEntry, DeviceProfile, NamedQualityProfile, StoredDecision};
 
 pub struct AcqTexts {
@@ -36,6 +40,16 @@ pub struct AcqTexts {
     pub points: &'static str,
     pub verify: &'static str,
     pub quality_heading: &'static str,
+    pub quality_per_library: &'static str,
+    pub add_quality: &'static str,
+    pub presets: &'static str,
+    pub preset_cinema: &'static str,
+    pub preset_standard: &'static str,
+    pub preset_saving: &'static str,
+    pub preset_filled: &'static str,
+    pub replace_existing: &'static str,
+    pub replace_existing_hint: &'static str,
+    pub raising_quality: &'static str,
     pub min_height: &'static str,
     pub max_height: &'static str,
     pub preferred_height: &'static str,
@@ -138,6 +152,9 @@ pub struct AcqTexts {
     pub default_language: &'static str,
     pub default_language_hint: &'static str,
     pub default_language_none: &'static str,
+    pub streaming: &'static str,
+    pub streaming_hint: &'static str,
+    pub streaming_off: &'static str,
     pub states: &'static [(&'static str, &'static str)],
     /// Rule ids from the decision with a readable label.
     pub rules: &'static [(&'static str, &'static str)],
@@ -201,6 +218,16 @@ pub const DE: AcqTexts = AcqTexts {
     points: "Punkte",
     verify: "Beim Import geprüft",
     quality_heading: "Qualitätsprofile",
+    quality_per_library: "Welches Profil gilt wo",
+    add_quality: "Qualitätsprofil anlegen",
+    presets: "Vorlagen",
+    preset_cinema: "Kino (4K, HDR)",
+    preset_standard: "Standard (1080p)",
+    preset_saving: "Sparsam",
+    preset_filled: "Ausgefüllt, noch nicht gespeichert.",
+    replace_existing: "Vorhandene Filme nach und nach ersetzen, wenn es eine bessere Fassung gibt",
+    replace_existing_hint: "Höchstens ein Film auf einmal, nur mit genug freiem Platz über der Reserve und wenn kein Indexer pausiert; die alte Datei kommt in den Papierkorb.",
+    raising_quality: "Qualität anheben",
     min_height: "Mindestens",
     max_height: "Höchstens",
     preferred_height: "Bevorzugt",
@@ -303,6 +330,9 @@ pub const DE: AcqTexts = AcqTexts {
     default_language: "Sprache ohne Sprachkürzel",
     default_language_hint: "Für Indexer mit nur einer Sprache: Veröffentlichungen ohne Sprachangabe im Namen gelten als diese Sprache.",
     default_language_none: "keine, Originalsprache vermuten",
+    streaming: "Spielt schon beim Laden",
+    streaming_hint: "Ausschalten, wenn der Indexer das Streamen verbietet: Was von dort kommt, spielt dann erst nach dem Laden, und „Jetzt schauen“ lässt es aus.",
+    streaming_off: "spielt erst nach dem Laden",
     states: &[
         ("queued", "wartet"),
         ("downloading", "lädt"),
@@ -338,12 +368,35 @@ pub const DE: AcqTexts = AcqTexts {
         ("dual_language", "zweisprachig"),
         ("languages_unknown", "Sprachen unbekannt"),
         ("fixed_release", "korrigiertes Release"),
+        ("upscaled", "hochgerechnet, nicht echt aufgelöst"),
+        ("uhd_too_small", "zu klein für echtes 4K"),
+        ("data_rate", "Datenrate"),
+        ("hdr", "HDR"),
+        ("hdr10_plus", "HDR10+"),
+        ("dolby_vision", "Dolby Vision"),
+        (
+            "dolby_vision_only",
+            "Dolby Vision ohne HDR10-Basis: falsche Farben ohne HDR",
+        ),
+        (
+            "av1_converted",
+            "Video-Codec AV1: muss für die meisten Geräte umgewandelt werden",
+        ),
+        ("size", "Größe je Folge"),
+        ("audio", "Ton"),
+        ("atmos", "Dolby Atmos"),
+        ("surround", "Raumklang"),
         ("languages", "Sprachen"),
         ("no_video_file", "keine Videodatei gefunden"),
         ("no_book_file", "keine Buchdatei gefunden"),
         ("no_audio", "keine Tonspur"),
         ("drm_protected", "kopiergeschützt"),
         ("unreadable", "Datei nicht lesbar"),
+        ("length", "andere Länge"),
+        ("incomplete", "das Ende fehlt"),
+        ("several_videos", "mehrere Bildspuren"),
+        ("language_lost", "eine Sprache der vorhandenen Datei fehlt"),
+        ("original_changed", "die vorhandene Datei hat sich geändert"),
     ],
     sources: [
         (Source::Cam, "Kino-Mitschnitt"),
@@ -373,9 +426,14 @@ pub const DE: AcqTexts = AcqTexts {
         ("languages", "Sprachen"),
         ("dub", "Art"),
         ("existing", "vorhanden"),
+        ("file", "neue Datei"),
         ("until", "bis"),
         ("size_mb", "Größe MB"),
         ("min_mb", "mindestens MB"),
+        ("good_mb", "gut ab MB"),
+        ("counts_as", "zählt als"),
+        ("audio", "Ton"),
+        ("channels", "Kanäle"),
         ("max_mb", "höchstens MB"),
     ],
     value_words: &[
@@ -385,6 +443,12 @@ pub const DE: AcqTexts = AcqTexts {
         ("german_title_dl", "deutscher Titel mit DL"),
         ("tagged", "im Namen genannt"),
         ("line", "Line Dub"),
+        ("aac", "AAC/MP3"),
+        ("ac3", "Dolby Digital"),
+        ("dts", "DTS"),
+        ("eac3", "Dolby Digital Plus"),
+        ("dts_hd", "DTS-HD"),
+        ("lossless", "verlustfrei"),
         ("mic", "Mic Dub"),
         ("series", "Serie"),
         ("movie", "Film"),
@@ -420,6 +484,16 @@ pub const EN: AcqTexts = AcqTexts {
     points: "points",
     verify: "Checked on import",
     quality_heading: "Quality profiles",
+    quality_per_library: "Which profile applies where",
+    add_quality: "Add quality profile",
+    presets: "Presets",
+    preset_cinema: "Cinema (4K, HDR)",
+    preset_standard: "Standard (1080p)",
+    preset_saving: "Economy",
+    preset_filled: "Filled in, not saved yet.",
+    replace_existing: "Replace films you already have, one by one, when a better version exists",
+    replace_existing_hint: "One film at a time, only with enough free space above the reserve and while no indexer is paused; the old file goes to the trash.",
+    raising_quality: "Raising quality",
     min_height: "At least",
     max_height: "At most",
     preferred_height: "Preferred",
@@ -522,6 +596,9 @@ pub const EN: AcqTexts = AcqTexts {
     default_language: "Language without a tag",
     default_language_hint: "For indexers with one language: releases without a language in the name count as this language.",
     default_language_none: "none, assume the original language",
+    streaming: "Plays while it downloads",
+    streaming_hint: "Turn it off when the indexer forbids streaming: what comes from there then plays once it is downloaded, and “Watch Now” leaves it out.",
+    streaming_off: "plays once downloaded",
     states: &[
         ("queued", "waiting"),
         ("downloading", "downloading"),
@@ -557,12 +634,38 @@ pub const EN: AcqTexts = AcqTexts {
         ("dual_language", "dual language"),
         ("languages_unknown", "languages unknown"),
         ("fixed_release", "fixed release"),
+        ("upscaled", "upscaled, not native resolution"),
+        ("uhd_too_small", "too small for real 4K"),
+        ("data_rate", "data rate"),
+        ("hdr", "HDR"),
+        ("hdr10_plus", "HDR10+"),
+        ("dolby_vision", "Dolby Vision"),
+        (
+            "dolby_vision_only",
+            "Dolby Vision without HDR10 base: wrong colours without HDR",
+        ),
+        (
+            "av1_converted",
+            "video codec AV1: must be converted for most devices",
+        ),
+        ("size", "size per episode"),
+        ("audio", "sound"),
+        ("atmos", "Dolby Atmos"),
+        ("surround", "surround"),
         ("languages", "languages"),
         ("no_video_file", "no video file found"),
         ("no_book_file", "no book file found"),
         ("no_audio", "no audio track"),
         ("drm_protected", "copy protected"),
         ("unreadable", "file unreadable"),
+        ("length", "different length"),
+        ("incomplete", "the end is missing"),
+        ("several_videos", "several video tracks"),
+        (
+            "language_lost",
+            "a language of the existing file is missing",
+        ),
+        ("original_changed", "the existing file has changed"),
     ],
     sources: [
         (Source::Cam, "Cinema recording"),
@@ -592,9 +695,14 @@ pub const EN: AcqTexts = AcqTexts {
         ("languages", "languages"),
         ("dub", "kind"),
         ("existing", "existing"),
+        ("file", "new file"),
         ("until", "until"),
         ("size_mb", "size MB"),
         ("min_mb", "at least MB"),
+        ("good_mb", "good from MB"),
+        ("counts_as", "counts as"),
+        ("audio", "sound"),
+        ("channels", "channels"),
         ("max_mb", "at most MB"),
     ],
     value_words: &[
@@ -604,6 +712,12 @@ pub const EN: AcqTexts = AcqTexts {
         ("german_title_dl", "German title with DL"),
         ("tagged", "named in the release"),
         ("line", "line dub"),
+        ("aac", "AAC/MP3"),
+        ("ac3", "Dolby Digital"),
+        ("dts", "DTS"),
+        ("eac3", "Dolby Digital Plus"),
+        ("dts_hd", "DTS-HD"),
+        ("lossless", "lossless"),
         ("mic", "mic dub"),
         ("series", "series"),
         ("movie", "movie"),
@@ -652,7 +766,15 @@ fn height_select(name: &str, selected: u32) -> Html {
 }
 
 fn finding_text(a: &AcqTexts, f: &Finding) -> String {
-    const HEIGHT_KEYS: [&str; 6] = ["height", "preferred", "min", "max", "existing", "until"];
+    const HEIGHT_KEYS: [&str; 7] = [
+        "height",
+        "preferred",
+        "min",
+        "max",
+        "existing",
+        "until",
+        "counts_as",
+    ];
     let values: Vec<String> = f
         .values
         .iter()
@@ -752,6 +874,9 @@ fn check_section(ctx: &Ctx, q: &CheckQuery) -> Result<Html, PageError> {
             series: kind == "series",
             season: number(&q.season),
             episode: number(&q.episode),
+            season_episodes: Default::default(),
+            unattended: false,
+            held_languages: Vec::new(),
             original_language: None,
         };
         let candidates = names
@@ -811,15 +936,69 @@ fn check_section(ctx: &Ctx, q: &CheckQuery) -> Result<Html, PageError> {
     })
 }
 
+/// The quality presets of the editor: the fields each one fills. Nothing is saved until the
+/// form is; fields a preset does not name stay as they are.
+fn quality_presets(a: &AcqTexts) -> [(&'static str, Value); 3] {
+    let fill = |min: u32, preferred: u32, max: u32, prefer_hevc: bool, max_size_mb: Value| {
+        json!({
+            "min_height": min,
+            "preferred_height": preferred,
+            "max_height": max,
+            "upgrade_until_height": preferred,
+            "prefer_hevc": prefer_hevc,
+            "min_size_mb": "",
+            "max_size_mb": max_size_mb,
+        })
+    };
+    let d = QualityProfile::default();
+    let mut standard = fill(
+        d.min_height,
+        d.preferred_height,
+        d.max_height,
+        d.prefer_hevc,
+        json!(""),
+    );
+    // "Standard" is what a new server has, exclusions included.
+    standard["forbidden_sources"] = json!(d.forbidden_sources);
+    standard["allow_poor_dubs"] = json!(d.allow_poor_dubs);
+    [
+        (
+            // From 720p on: a title that exists in nothing better still comes, and is replaced
+            // once something better does.
+            a.preset_cinema,
+            fill(720, 2160, 2160, false, json!(40 * 1024)),
+        ),
+        (a.preset_standard, standard),
+        (
+            a.preset_saving,
+            fill(720, 1080, 1080, true, json!(6 * 1024)),
+        ),
+    ]
+}
+
+/// The form of a profile; without a number it adds one.
 fn quality_form(ctx: &Ctx, p: &NamedQualityProfile) -> Html {
     let a = ctx.t.acq;
     let q = &p.profile;
+    let api = "/api/v1/quality-profiles";
+    let (api, method, next) = match p.id {
+        0 => (api.to_owned(), "POST", "reload"),
+        id => (format!("{api}/{id}"), "PUT", "saved"),
+    };
     api_form(
-        &format!("/api/v1/quality-profiles/{}", p.id),
-        "PUT",
-        "saved",
+        &api,
+        method,
+        next,
         html! {
             (field(ctx.t.name, None, html! { input type="text" name="name" value=(p.name) maxlength="80" required; }))
+            div.row role="group" aria-label=(a.presets) {
+                span.caption { (a.presets) }
+                @for (label, values) in quality_presets(a) {
+                    button.btn.secondary.small type="button" data-preset=(values.to_string())
+                        data-filled=(a.preset_filled) { (label) }
+                }
+            }
+            p.caption.preset-status role="status" aria-live="polite" {}
             div.row {
                 (field(a.min_height, None, height_select("min_height", q.min_height)))
                 (field(a.preferred_height, None, height_select("preferred_height", q.preferred_height)))
@@ -839,6 +1018,8 @@ fn quality_form(ctx: &Ctx, p: &NamedQualityProfile) -> Html {
             }
             label.check { input type="checkbox" name="allow_poor_dubs" checked[q.allow_poor_dubs]; span { (a.allow_poor_dubs) } }
             label.check { input type="checkbox" name="prefer_hevc" checked[q.prefer_hevc]; span { (a.prefer_hevc) } }
+            label.check { input type="checkbox" name="replace_existing" checked[q.replace_existing]; span { (a.replace_existing) } }
+            p.field-hint { (a.replace_existing_hint) }
             div.row {
                 (field(a.min_size, None, html! { input type="number" name="min_size_mb" data-type="int" min="0" value=[q.min_size_mb]; }))
                 (field(a.max_size, None, html! { input type="number" name="max_size_mb" data-type="int" min="0" value=[q.max_size_mb]; }))
@@ -846,6 +1027,55 @@ fn quality_form(ctx: &Ctx, p: &NamedQualityProfile) -> Html {
             button.btn.primary type="submit" { (icon("confirm")) (a.save) }
         },
     )
+}
+
+/// The profiles, and once there are several which library uses which: films and episodes differ
+/// in what a good size is.
+fn quality_section(ctx: &Ctx, profiles: &[NamedQualityProfile]) -> Result<Html, PageError> {
+    let a = ctx.t.acq;
+    let scope = ctx.caller()?.effective.libraries.clone();
+    let libraries = ctx.store(|s| {
+        let mut used = Vec::new();
+        for library in s.list_libraries(&scope)? {
+            if matches!(library.kind, LibraryKind::Movie | LibraryKind::Series) {
+                let profile = s.library_quality(library.id)?;
+                used.push((library, profile));
+            }
+        }
+        Ok(used)
+    })?;
+    let new = NamedQualityProfile {
+        id: 0,
+        name: String::new(),
+        profile: QualityProfile::default(),
+    };
+    Ok(html! {
+        @for p in profiles { (quality_form(ctx, p)) }
+        @if profiles.len() > 1 && !libraries.is_empty() {
+            h3.section-label { (a.quality_per_library) }
+            @for (library, used) in &libraries {
+                (api_form(
+                    &format!("/api/v1/libraries/{}/quality-profile", library.id),
+                    "PUT",
+                    "saved",
+                    html! {
+                        (field(&library.name, None, html! {
+                            select name="quality_profile_id" data-type="int" {
+                                @for p in profiles {
+                                    option value=(p.id) selected[*used == Some(p.id)] { (p.name) }
+                                }
+                            }
+                        }))
+                        button.btn.secondary type="submit" { (a.save) }
+                    },
+                ))
+            }
+        }
+        details {
+            summary { (a.add_quality) }
+            (quality_form(ctx, &new))
+        }
+    })
 }
 
 pub(crate) fn device_section(ctx: &Ctx, devices: &[DeviceProfile]) -> Html {
@@ -1069,6 +1299,8 @@ fn indexer_fields(ctx: &Ctx, ix: Option<&Indexer>) -> Html {
                 }
             }
         }))
+        label.check { input type="checkbox" name="streaming" checked[ix.is_none_or(|i| i.streaming)]; span { (a.streaming) } }
+        p.caption { (a.streaming_hint) }
         label.check { input type="checkbox" name="enabled" checked[ix.is_none_or(|i| i.enabled)]; span { (a.enabled) } }
     }
 }
@@ -1110,7 +1342,7 @@ fn indexers_section(ctx: &Ctx, indexers: &[Indexer]) -> Html {
                             tr data-indexer=(ix.name) {
                                 td {
                                     strong { (ix.name) }
-                                    p.caption { (ix.protocol.as_str()) " · " span.code { (ix.url) } @if !ix.enabled { " · " (ctx.t.acq.enabled) ": –" } }
+                                    p.caption { (ix.protocol.as_str()) " · " span.code { (ix.url) } @if !ix.streaming { " · " (a.streaming_off) } @if !ix.enabled { " · " (ctx.t.acq.enabled) ": –" } }
                                 }
                                 td { (indexer_status(ctx, ix, now)) }
                                 td.usage {
@@ -1379,7 +1611,7 @@ pub(super) fn download_controls(ctx: &Ctx, id: i64, paused: bool) -> Html {
     }
 }
 
-fn queue_section(ctx: &Ctx, downloads: &[Download]) -> Html {
+fn queue_section(ctx: &Ctx, downloads: &[Download], raising: &HashSet<i64>) -> Html {
     let a = ctx.t.acq;
     html! {
         section.card #download-queue data-live-section aria-labelledby="queue-heading" {
@@ -1394,6 +1626,9 @@ fn queue_section(ctx: &Ctx, downloads: &[Download]) -> Html {
                             tr data-state=(d.state) {
                                 td {
                                     (release_name(&d.name))
+                                    @if d.wanted_id.is_some_and(|w| raising.contains(&w)) {
+                                        " " span.badge { (a.raising_quality) }
+                                    }
                                     p.caption {
                                         (d.client_name.as_deref().unwrap_or("–")) " · " time data-ts=(d.created_at) {}
                                         @if ctx.advanced() && let Some(path) = d.imported_path.as_ref().or(d.local_path.as_ref()) { br; span.code { (path) } }
@@ -1601,10 +1836,17 @@ pub(crate) async fn page(ctx: Ctx, Query(q): Query<CheckQuery>) -> Result<Respon
         ));
     }
     let check = check_section(&ctx, &q)?;
+    let raising: HashSet<i64> = ctx.store(|s| {
+        let mut stmt = s
+            .conn()
+            .prepare("SELECT id FROM wanted WHERE quality_rule = 1")?;
+        let ids = stmt.query_map([], |r| r.get(0))?;
+        Ok(ids.collect::<Result<_, _>>()?)
+    })?;
     let quality = ctx.store(|s| s.default_download_height())?;
     let de = ctx.lang == super::Lang::De;
     let content = html! {
-        (queue_section(&ctx, &downloads))
+        (queue_section(&ctx, &downloads, &raising))
         (indexers_section(&ctx, &indexers))
         @if ctx.advanced() {
             (sources_section(&ctx, &sources))
@@ -1626,7 +1868,7 @@ pub(crate) async fn page(ctx: Ctx, Query(q): Query<CheckQuery>) -> Result<Respon
                 }))
                 button.btn.primary type="submit" { (a.save) }
             }))
-            @for p in &profiles { (quality_form(&ctx, p)) }
+            (quality_section(&ctx, &profiles)?)
         }
         (device_section(&ctx, &devices))
         (blocklist_section(&ctx, &blocklist))
@@ -1650,6 +1892,156 @@ mod tests {
 
     use crate::server::router;
     use crate::server::testing::*;
+
+    /// The presets fill the form of a profile; what they fill in is what the server accepts,
+    /// and only "Speichern" sends it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn quality_presets_are_buttons_that_fill_a_saveable_profile() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let (status, html) = page(&app, "/manage/acquisition", Some(&owner)).await;
+        assert_eq!(status, StatusCode::OK);
+        for label in ["Cinema (4K, HDR)", "Standard (1080p)", "Economy"] {
+            assert!(html.contains(label), "{label}");
+        }
+        assert!(html.contains("type=\"button\" data-preset="), "{html}");
+        let presets = super::quality_presets(&super::DE);
+        let mut saved = Vec::new();
+        for (_, values) in presets {
+            let mut body = json!({ "name": "Standard" });
+            // app.js leaves empty number fields out of what it sends.
+            for (field, value) in values.as_object().unwrap() {
+                if value != "" {
+                    body[field] = value.clone();
+                }
+            }
+            for field in ["forbidden_sources", "allow_poor_dubs"] {
+                if body.get(field).is_none() {
+                    body[field] = if field == "forbidden_sources" {
+                        json!([])
+                    } else {
+                        json!(false)
+                    };
+                }
+            }
+            let uri = "/api/v1/quality-profiles/1";
+            let (status, answer) = send(&app, request("PUT", uri, Some(&owner), body)).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            let p = &answer["quality_profile"];
+            saved.push((
+                p["min_height"].clone(),
+                p["preferred_height"].clone(),
+                p["max_height"].clone(),
+                p["upgrade_until_height"].clone(),
+                p["prefer_hevc"].clone(),
+                p["max_size_mb"].clone(),
+            ));
+        }
+        assert_eq!(
+            saved,
+            [
+                (
+                    json!(720),
+                    json!(2160),
+                    json!(2160),
+                    json!(2160),
+                    json!(false),
+                    json!(40960)
+                ),
+                (
+                    json!(720),
+                    json!(1080),
+                    json!(2160),
+                    json!(1080),
+                    json!(false),
+                    Value::Null
+                ),
+                (
+                    json!(720),
+                    json!(1080),
+                    json!(1080),
+                    json!(1080),
+                    json!(true),
+                    json!(6144)
+                ),
+            ]
+        );
+        // The switch to replace films starts the job that does it.
+        let jobs = || -> i64 {
+            state
+                .with_store(|s| {
+                    s.conn().query_row(
+                        "SELECT COUNT(*) FROM job WHERE kind = 'quality_upgrade'",
+                        [],
+                        |r| r.get(0),
+                    )
+                })
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(jobs(), 0);
+        let mut body = json!({
+            "name": "Standard", "min_height": 720, "preferred_height": 1080, "max_height": 2160,
+            "upgrade_until_height": 1080, "forbidden_sources": [], "allow_poor_dubs": false,
+            "prefer_hevc": false,
+        });
+        body["replace_existing"] = json!(true);
+        let uri = "/api/v1/quality-profiles/1";
+        let (status, answer) = send(&app, request("PUT", uri, Some(&owner), body)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["quality_profile"]["replace_existing"], true);
+        assert_eq!(jobs(), 1);
+        let (_, html) = page(&app, "/manage/acquisition", Some(&owner)).await;
+        assert!(html.contains("name=\"replace_existing\" checked"), "{html}");
+    }
+
+    /// With a second profile each film and series library picks one, and the rules follow it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_library_picks_its_quality_profile() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let media = tempfile::tempdir().unwrap();
+        let mut ids = Vec::new();
+        for kind in ["movie", "series", "book"] {
+            let folder = media.path().join(kind);
+            std::fs::create_dir(&folder).unwrap();
+            let body = json!({"name": kind, "kind": kind, "path": folder});
+            let made = request("POST", "/api/v1/libraries", Some(&owner), body);
+            ids.push(send(&app, made).await.1["id"].as_i64().unwrap());
+        }
+        let picker = "/quality-profile\"";
+        let (_, html) = page(&app, "/manage/acquisition", Some(&owner)).await;
+        assert!(!html.contains(picker), "one profile, nothing to pick");
+
+        let cinema = json!({
+            "name": "Kino", "min_height": 720, "preferred_height": 2160, "max_height": 2160,
+            "upgrade_until_height": 2160, "forbidden_sources": [], "allow_poor_dubs": false,
+            "prefer_hevc": false, "max_size_mb": 40960,
+        });
+        let add = request("POST", "/api/v1/quality-profiles", Some(&owner), cinema);
+        let (status, answer) = send(&app, add).await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+        let cinema = &answer["quality_profile"]["id"];
+        let pick = async |library: i64, profile: &Value| {
+            let uri = format!("/api/v1/libraries/{library}/quality-profile");
+            let body = json!({ "quality_profile_id": profile });
+            send(&app, request("PUT", &uri, Some(&owner), body)).await.0
+        };
+        assert_eq!(pick(ids[0], cinema).await, StatusCode::NO_CONTENT);
+        assert_eq!(pick(ids[0], &json!(99)).await, StatusCode::NOT_FOUND);
+        assert_eq!(pick(ids[2], cinema).await, StatusCode::NOT_FOUND, "books");
+        let limit = |kind| {
+            let rules = state.with_store(|s| s.rules_for(kind, None)).unwrap();
+            rules.unwrap().unwrap().1.profile.max_size_mb
+        };
+        assert_eq!((limit("movie"), limit("series")), (Some(40960), None));
+        let (_, html) = page(&app, "/manage/acquisition", Some(&owner)).await;
+        assert_eq!(html.matches(picker).count(), 2, "{html}");
+        let chosen = format!("value=\"{cinema}\" selected>Kino");
+        assert_eq!(html.matches(&chosen).count(), 1, "{html}");
+    }
 
     /// The blocklist names the rule in words and keeps hundreds of old entries folded away, so
     /// the setup page stays short (UI review: a 45,000 px blocklist).

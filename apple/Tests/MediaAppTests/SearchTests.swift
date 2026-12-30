@@ -36,6 +36,18 @@ import Testing
             #expect(WatchNowSection.hint(kept) != WatchNowSection.hint(new))
         }
         #expect(!WatchNowSection.offersActions(WatchNowStatus(wantedId: 1, state: "searching", kept: false)))
+        // Episodes have words of their own, and what was not shown yet cannot be watched.
+        for state in ["gone", "searching"] {
+            for kept in [true, false] {
+                let status = WatchNowStatus(wantedId: 1, state: state, kept: kept)
+                #expect(WatchNowSection.hint(status) != WatchNowSection.hint(status, episode: true))
+                #expect((WatchNowSection.line(status) == WatchNowSection.line(status, episode: true)) == (state != "gone"))
+            }
+        }
+        var episode = Episode(id: 1, season: 1, number: 2, name: nil, airdate: "2026-12-27")
+        #expect(episode.aired(by: "2026-12-27") && !episode.aired(by: "2026-12-26"))
+        episode.airdate = nil
+        #expect(episode.aired(by: "2026-12-26"))
     }
 
     @Test func aBookWithoutAnIdIsWishedByName() {

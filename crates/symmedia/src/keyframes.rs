@@ -31,10 +31,15 @@ const CUE_TIME: u32 = 0xB3;
 const CUE_TRACK_POSITIONS: u32 = 0xB7;
 const CUE_TRACK: u32 = 0xF7;
 const CUE_CLUSTER_POSITION: u32 = 0xF1;
+const CUE_RELATIVE_POSITION: u32 = 0xF0;
+const CUE_DURATION: u32 = 0xB2;
 pub(crate) const CLUSTER: u32 = 0x1F43_B675;
+pub(crate) const CLUSTER_TIME: u32 = 0xE7;
 
 /// Cues larger than this are not trusted (corrupt sizes); real ones are kilobytes to a few megabytes.
 const MAX_CUES: u64 = 64 << 20;
+/// Subtitles of one track; a long film has 3,000, signs in animated ones ten times that.
+const MAX_LINES: usize = 200_000;
 /// Further seek heads followed from the first ones; real files link one, rarely two.
 const MAX_SEEK_HEADS: usize = 8;
 /// Largest MP4 index read; long films in high quality have about 10 MB.
@@ -113,8 +118,13 @@ impl<R: Read + Seek> Reader<R> {
         Ok(value)
     }
 
+    /// Stays in the buffer when it can. `BufReader::seek` throws it away every time: reading the
+    /// index of a film went over it thousands of times (0.25 s on an Intel Mac mini, 2026-12-27).
     pub(crate) fn seek(&mut self, pos: u64) -> io::Result<()> {
-        self.inner.seek(SeekFrom::Start(pos)).map(|_| ())
+        let here = self.inner.stream_position()?;
+        let away = i128::from(pos) - i128::from(here);
+        let away = i64::try_from(away).map_err(|_| invalid("position out of range"))?;
+        self.inner.seek_relative(away)
     }
 
     /// Goes to the content of the file's segment; its start and end.
@@ -169,6 +179,23 @@ pub fn matroska_cues_in(source: impl Read + Seek) -> io::Result<Vec<SeekPoint>> 
     let mut r = Reader {
         inner: BufReader::new(source),
     };
+    let sheet = cue_sheet(&mut r)?;
+    r.seek(sheet.start)?;
+    read_cues(&mut r, sheet.end, sheet.segment, sheet.scale, sheet.video)
+}
+
+/// The index of a Matroska file.
+struct CueSheet {
+    start: u64,
+    end: u64,
+    /// Where the positions in it count from.
+    segment: u64,
+    scale: u64,
+    /// Number of the first video track.
+    video: u64,
+}
+
+fn cue_sheet<R: Read + Seek>(r: &mut Reader<R>) -> io::Result<CueSheet> {
     let (segment, end) = r.segment()?;
     let (mut scale, mut video, mut inline) = (1_000_000u64, None, None);
     let mut seeks = Seeks::default();
@@ -216,7 +243,7 @@ pub fn matroska_cues_in(source: impl Read + Seek) -> io::Result<Vec<SeekPoint>> 
         let (id, size, start) = r.header()?;
         if id == SEEK_HEAD {
             let size = size.ok_or_else(|| invalid("seek head without size"))?;
-            seek_head(&mut r, start + size, segment, &mut seeks)?;
+            seek_head(r, start + size, segment, &mut seeks)?;
         }
     }
     let (start, size) = match inline {
@@ -233,8 +260,83 @@ pub fn matroska_cues_in(source: impl Read + Seek) -> io::Result<Vec<SeekPoint>> 
     if size > MAX_CUES {
         return Err(invalid("cues too large"));
     }
-    r.seek(start)?;
-    read_cues(&mut r, start + size, segment, scale, video)
+    Ok(CueSheet {
+        start,
+        end: start + size,
+        segment,
+        scale,
+        video,
+    })
+}
+
+/// A subtitle listed in the index of a Matroska file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Line {
+    /// Seconds.
+    pub(crate) start: f64,
+    pub(crate) end: f64,
+    /// Place of its cluster, and of its block behind the cluster's header.
+    pub(crate) cluster: u64,
+    pub(crate) block: u64,
+}
+
+/// The subtitles of one track as the index lists them, in the order of their start. mkvmerge and
+/// ffmpeg write every one of them with its place and duration (484 of the 497 files with text
+/// subtitles in a real library, 2026-12-27); an error when anything is missing.
+pub(crate) fn matroska_lines(source: impl Read + Seek, track: u64) -> io::Result<Vec<Line>> {
+    let mut r = Reader {
+        inner: BufReader::with_capacity(1 << 16, source),
+    };
+    let sheet = cue_sheet(&mut r)?;
+    r.seek(sheet.start)?;
+    let seconds = |t: u64| t as f64 * sheet.scale as f64 / 1e9;
+    let mut lines = Vec::new();
+    r.children(sheet.end, |r, id, size, start| {
+        if id != CUE_POINT {
+            return Ok(true);
+        }
+        let mut time = None;
+        r.children(start + size, |r, id, size, start| {
+            if id == CUE_TIME {
+                time = Some(r.uint(size)?);
+            }
+            if id != CUE_TRACK_POSITIONS {
+                return Ok(true);
+            }
+            let (mut number, mut cluster, mut block, mut duration) = (None, None, None, None);
+            r.children(start + size, |r, id, size, _| {
+                match id {
+                    CUE_TRACK => number = Some(r.uint(size)?),
+                    CUE_CLUSTER_POSITION => cluster = Some(r.uint(size)?),
+                    CUE_RELATIVE_POSITION => block = Some(r.uint(size)?),
+                    CUE_DURATION => duration = Some(r.uint(size)?),
+                    _ => {}
+                }
+                Ok(true)
+            })?;
+            if number != Some(track) {
+                return Ok(true);
+            }
+            let (Some(time), Some(cluster), Some(block), Some(duration)) =
+                (time, cluster, block, duration)
+            else {
+                return Err(invalid("a subtitle without place or duration in the index"));
+            };
+            lines.push(Line {
+                start: seconds(time),
+                end: seconds(time.saturating_add(duration)),
+                cluster: sheet.segment.saturating_add(cluster),
+                block,
+            });
+            Ok(true)
+        })?;
+        Ok(lines.len() <= MAX_LINES)
+    })?;
+    if lines.is_empty() || lines.len() > MAX_LINES {
+        return Err(invalid("no usable list of subtitles in the index"));
+    }
+    lines.sort_by(|a, b| a.start.total_cmp(&b.start));
+    Ok(lines)
 }
 
 /// Where a seek head says the cues and further seek heads are (absolute positions).
@@ -332,7 +434,13 @@ fn read_cues<R: Read + Seek>(
 /// the packets. A packet scan reads the whole film for the same answer, over a minute on a hard
 /// disk. What ffmpeg would read differently is an error: fragments, cuts, open-GOP lists.
 pub fn mp4_keyframes(path: &Path) -> io::Result<Vec<SeekPoint>> {
-    mp4_points(&mp4_index(File::open(path)?)?).map_err(|e| invalid(&e))
+    mp4_keyframes_in(File::open(path)?)
+}
+
+/// [`mp4_keyframes`] from any source, such as a film that is still downloading (D99). Only
+/// the box headers and the index are read.
+pub fn mp4_keyframes_in(source: impl Read + Seek) -> io::Result<Vec<SeekPoint>> {
+    mp4_points(&mp4_index(source)?).map_err(|e| invalid(&e))
 }
 
 /// Content of the `moov` box, which lies before or after the pictures.
@@ -584,6 +692,27 @@ pub fn index(path: &Path) -> io::Result<Vec<SeekPoint>> {
     matroska_cues(path).or_else(|_| mp4_keyframes(path))
 }
 
+/// Whether a film of this length is there to its end. The head tells the full length also when
+/// the rest is missing; then the segment reaches beyond the file, or the index ends early.
+// ponytail: only Matroska files that tell their size, an MP4 counts as cut; films in 4K are
+// hardly ever one. Going over its boxes would do, a last one may be of open size, too.
+pub(crate) fn is_whole(path: &Path, seconds: f64) -> bool {
+    let whole = || -> io::Result<bool> {
+        let file = File::open(path)?;
+        let size = file.metadata()?.len();
+        let mut film = Reader {
+            inner: BufReader::new(file),
+        };
+        let (_, end) = film.segment()?;
+        let last = matroska_cues(path)?.pop();
+        // The last picture one can start from: seconds before the end, or up to three minutes when
+        // the sound goes on (158 s in one of 75 films of a real library, 2026-12-29).
+        let near = |p: SeekPoint| p.pos < size && p.time + (seconds * 0.03).max(15.0) >= seconds;
+        Ok(end <= size && last.is_some_and(near))
+    };
+    whole().unwrap_or(false)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -624,6 +753,53 @@ pub(crate) mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/keyframes_2s.mp4"
     );
+
+    /// A film cut off somewhere still tells its full length. Its index is gone when it was at the
+    /// end, and names pictures that are not there when it is at the beginning.
+    #[test]
+    fn a_film_without_its_end_is_not_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let whole_for = |name: &str, bytes: &[u8], seconds: f64| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            is_whole(&path, seconds)
+        };
+        let whole = |name: &str, bytes: &[u8]| whole_for(name, bytes, 10.0);
+        let film = std::fs::read(SAMPLE).unwrap();
+        assert!(whole("ganz", &film));
+        assert!(!whole("halb", &film[..film.len() / 2]));
+        assert!(!whole("fast", &film[..film.len() - 1]));
+        // The pictures end long before the film does.
+        assert!(!whole_for("kurz", &film, 60.0));
+        // Of a segment that does not tell its size nobody knows whether it is all there.
+        let segment = SEGMENT.to_be_bytes();
+        let at = film.windows(4).position(|w| w == segment).unwrap() + 4;
+        let mut open = film.clone();
+        open[at..at + 8].copy_from_slice(&[1, 255, 255, 255, 255, 255, 255, 255]);
+        assert_eq!(film[at], 1);
+        assert!(!whole("offen", &open));
+        let cue = |time: u8, cluster: usize| {
+            let at = el(CUE_CLUSTER_POSITION, &[cluster as u8]);
+            let place = el(CUE_TRACK_POSITIONS, &[el(CUE_TRACK, &[1]), at].concat());
+            el(CUE_POINT, &[el(CUE_TIME, &[time]), place].concat())
+        };
+        let video = [el(TRACK_NUMBER, &[1]), el(TRACK_TYPE, &[1])].concat();
+        let head = |first: usize, second: usize| {
+            let cues = el(CUES, &[cue(0, first), cue(2, second)].concat());
+            [el(TRACKS, &el(TRACK_ENTRY, &video)), cues].concat()
+        };
+        let (first, cluster) = (head(0, 0).len(), el(CLUSTER, &[0; 20]));
+        let head = head(first, first + cluster.len());
+        let half = el(SEGMENT, &[head.clone(), cluster.clone()].concat());
+        assert!(!whole("neu verpackt", &[el(EBML, &[]), half].concat()));
+        let film = el(SEGMENT, &[head, cluster.clone(), cluster.clone()].concat());
+        let film = [el(EBML, &[]), film].concat();
+        assert!(whole("vorn", &film));
+        assert!(!whole("vorn halb", &film[..film.len() - cluster.len()]));
+        assert!(!whole("vorn fast", &film[..film.len() - 1]));
+        assert!(!whole("leer", b""));
+        assert!(!is_whole(&dir.path().join("weg"), 10.0));
+    }
 
     /// Times and places as `ffprobe -show_entries packet=pts_time,pos,flags` lists them; the file
     /// has B-frames, so its first picture is stored later than it is shown.

@@ -42,6 +42,8 @@ webpki-roots = "=1.0.12"
 # Usenet post-processing (M2b phase 4, D73): pure Rust crypto, no aws-lc C library.
 par2-rs = { version = "=0.15.2", default-features = false, features = ["crypto-rust"] }
 unrar-rs = { version = "=0.16.12", default-features = false, features = ["crypto-rust"] }
+# 7z archives: some posters pack films in them. Apache-2.0, crypto already in the tree.
+sevenz-rust2 = { version = "=0.30.0", default-features = false, features = ["aes256"] }
 # Volumes as file descriptors for the extraction helper (#51, D94) without unsafe code. Apache-2.0.
 # Built-in torrent engine (M2b phase 5, spike S9): no default features, rustls only.
 librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }

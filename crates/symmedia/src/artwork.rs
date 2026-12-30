@@ -4816,7 +4816,8 @@ mod tests {
         assert_eq!(again["facts"], expected_facts());
         assert_eq!(calls(), 3, "second view from the cache table");
         // Facts cached in an older shape (no version: before people carried their Wikidata id
-        // and the reception) are fetched again once.
+        // and the reception) are fetched again once. The page shows them at once and does not
+        // wait; the next one has the new ones.
         env.state
             .with_store(|s| {
                 s.conn().execute(
@@ -4826,6 +4827,21 @@ mod tests {
             })
             .unwrap()
             .unwrap();
+        let (_, known) = get(&app, "/api/v1/titles/1", &owner).await;
+        assert_eq!(known["facts"]["version"], json!(0), "{}", known["facts"]);
+        let version = || {
+            let sql = "SELECT facts ->> '$.version' FROM title_facts WHERE title_id = 1";
+            env.state
+                .with_store(|s| s.conn().query_row(sql, [], |r| r.get::<_, Option<i64>>(0)))
+                .unwrap()
+                .unwrap()
+        };
+        for _ in 0..1_000 {
+            if version().is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
         let (_, upgraded) = get(&app, "/api/v1/titles/1", &owner).await;
         assert_eq!(upgraded["facts"], expected_facts());
         assert_eq!(calls(), 6, "old cache shape fetched again");

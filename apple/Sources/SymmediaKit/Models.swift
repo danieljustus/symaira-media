@@ -93,6 +93,8 @@ public struct Me: Codable, Sendable, Hashable {
     /// The server can play a film right away for this account ("Watch Now", D108); older
     /// servers never send it.
     public var watchNow: Bool? = nil
+    /// The same for a single episode; older servers know only films.
+    public var watchNowEpisodes: Bool? = nil
     /// The searches take sort orders and filters (#58, #60); older servers never send it and
     /// would ignore them.
     public var searchFilters: Bool? = nil
@@ -202,6 +204,11 @@ public struct Episode: Codable, Sendable, Hashable, Identifiable {
     public var airdate: String?
     /// TVmaze score, 0 to 10; none from older servers or for episodes with too few votes.
     public var score: Double? = nil
+    /// The episode was fetched only to watch it (D108): the wish to keep or remove it.
+    public var watchNowId: Int? = nil
+
+    /// Whether it was shown by `day` (`2026-12-27`); one without a date counts as shown.
+    public func aired(by day: String) -> Bool { airdate.map { $0 <= day } ?? true }
 }
 
 public struct MediaStream: Codable, Sendable, Hashable {
@@ -453,6 +460,9 @@ public struct DeviceCapabilities: Codable, Sendable, Hashable {
     public var audio: [String]
     public var hls: Bool
     public var hdr: Bool
+    /// Channels of decoded sound the output takes; none counts as stereo. With more than two the
+    /// server sends surround sound without loss, otherwise as Dolby Digital Plus.
+    public var pcmChannels: Int? = nil
     /// The subtitles the stream shall list (R12); none unless asked for, older servers ignore it.
     public var subtitles: SubtitleList? = nil
 
@@ -742,8 +752,14 @@ public struct FormatStatus: Codable, Sendable, Hashable {
     }
 }
 
-/// Where a "Watch Now" film stands (D108): `searching`, then `not_found` or `loading`, then
-/// `ready` (with `fileId`) or `failed`; `gone` once removed. `kept` once it stays.
+/// What "Watch Now" plays (D108).
+public enum WatchNowTarget: Sendable, Hashable {
+    case film(wikidataId: String)
+    case episode(tvmazeId: Int, season: Int, number: Int)
+}
+
+/// Where a "Watch Now" film or episode stands (D108): `searching`, then `not_found` or
+/// `loading`, then `ready` (with `fileId`) or `failed`; `gone` once removed. `kept` when it stays.
 public struct WatchNowStatus: Codable, Sendable, Hashable {
     public var wantedId: Int
     public var state: String

@@ -1226,6 +1226,9 @@ struct EpisodeList: View {
                                     highlighted: entry.episode != nil && entry.episode?.id == model.openEpisode, download: (detail, entry.file),
                                     score: entry.episode?.score)
                                 .id(Self.rowId(entry.episode?.id ?? -entry.file.id))
+                            if let wish = entry.episode?.watchNowId, model.canWatchEpisodesNow {
+                                WatchNowKeepCard(wantedId: wish, episode: true) { _ in model.reload() }.id(wish)
+                            }
                         case let .missing(episode):
                             MissingEpisodeRow(episode: episode, tvmazeId: requestId, highlighted: episode.id == model.openEpisode)
                                 .id(Self.rowId(episode.id))
@@ -1366,7 +1369,8 @@ struct FileRow: View {
 }
 
 /// An episode the server has no file for: marked as such and, for accounts that may request
-/// series, requested onto the server with one press (TestFlight feedback AGRPDvk3fHUQNeyPoMpAPR8).
+/// series, watched right away (D108) or requested onto the server with one press (TestFlight
+/// feedback AGRPDvk3fHUQNeyPoMpAPR8).
 struct MissingEpisodeRow: View {
     let episode: Episode
     /// The series' TVmaze id when the account may request it; `nil` hides the button.
@@ -1375,12 +1379,23 @@ struct MissingEpisodeRow: View {
     @Environment(AppModel.self) private var model
     @State private var working = false
     @State private var requested = false
+    @State private var watching = false
     @State private var failure: String?
 
     var body: some View {
         // Without a button the remote still has to reach the row (D88).
-        if tvmazeId == nil { row.tvFocusStop() } else { row }
+        if let tvmazeId {
+            row
+            if watching {
+                WatchNowSection(target: .episode(tvmazeId: tvmazeId, season: episode.season, number: episode.number),
+                                pressed: true, ended: { watching = false })
+            }
+        } else {
+            row.tvFocusStop()
+        }
     }
+
+    private static var today: String { Date.now.formatted(.iso8601.year().month().day()) }
 
     private var row: some View {
         TextActionRow {
@@ -1393,8 +1408,19 @@ struct MissingEpisodeRow: View {
             }
         } actions: {
             if let tvmazeId {
-                // Stays after the request: a button that vanished or turned disabled would throw
+                // Both stay after a press: a button that vanished or turned disabled would throw
                 // the remote's focus back to the top of the page (D88).
+                if model.canWatchEpisodesNow, episode.aired(by: Self.today) {
+                    Button { watching = true } label: {
+                        Label { Text(L("Watch Now")) } icon: { Image(symairaIcon: .play) }
+                    }
+                    // gui-review: allow ICON-2 the Label's title is the accessibility label
+                    .labelStyle(.iconOnly)
+                    .quietButtonStyle()
+                    #if !os(tvOS)
+                    .disabled(watching)
+                    #endif
+                }
                 Button {
                     guard !working, !requested else { return }
                     Task { await request(tvmazeId) }

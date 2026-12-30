@@ -4,6 +4,9 @@
 //! acquisition watch for the title. Every wish counts against the account's quota (rolling
 //! window) unless it was rejected.
 
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -17,7 +20,7 @@ use symmedia_domain::permissions::{Libraries, Permission, PermissionSet, Request
 use crate::accounts::Caller;
 use crate::api::{self, ApiError, JsonBody};
 use crate::auth;
-use crate::metadata::{Catalog, DISCOVER_LIMIT, Kind, MetaError, TitleInfo};
+use crate::metadata::{Catalog, DISCOVER_LIMIT, EpisodeInfo, Kind, MetaError, TitleInfo};
 use crate::replacement::Replacement;
 use crate::search_filter::{DiscoverFilter, DiscoverInput};
 use crate::server::AppState;
@@ -109,6 +112,9 @@ pub struct Wanted {
     /// Wished only to watch it now (D108): fetched as watched, removed unless kept.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub watch_now: bool,
+    /// Made by the server to replace a film by a better version.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quality_rule: bool,
 }
 
 /// A wish as a request: the command plus the title it names.
@@ -136,6 +142,9 @@ pub struct WishRequest {
     pub title_id: Option<i64>,
     /// An open wish made only to watch the film now (D108): it ends after a day unless kept.
     pub watch_now: bool,
+    /// Made by the server to replace a film by a better version.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quality_rule: bool,
 }
 
 /// Why a wish cannot be made; the code goes to the client.
@@ -190,7 +199,8 @@ fn kind_str(kind: RequestKind) -> &'static str {
 
 const WANTED_COLUMNS: &str = "w.id, w.kind, w.name, w.year, w.wikidata_id, w.tvmaze_id, w.state,
     a.name, w.title_id, w.created_at, w.format, w.authors, w.scope, w.last_search_at,
-    w.last_search_candidates, w.last_search_accepted, w.watch_now";
+    w.last_search_candidates, w.last_search_accepted, w.watch_now AND NOT w.watch_keep,
+    w.quality_rule";
 
 fn wanted_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Wanted> {
     Ok(Wanted {
@@ -211,6 +221,7 @@ fn wanted_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Wanted> {
         last_search_candidates: r.get(14)?,
         last_search_accepted: r.get(15)?,
         watch_now: r.get(16)?,
+        quality_rule: r.get(17)?,
     })
 }
 
@@ -251,7 +262,7 @@ impl Store {
             Some(scope) => scope.missing(self, mz)?.is_empty(),
             None => self.conn().query_row(
                 "SELECT EXISTS (SELECT 1 FROM title t JOIN media_file f ON f.title_id = t.id
-                 WHERE (t.wikidata_id = ?1 OR t.tvmaze_id = ?2)
+                 WHERE (t.wikidata_id = ?1 OR t.tvmaze_id = ?2) AND f.stream_download_id IS NULL
                    AND (?3 = '' OR json_extract(f.book, '$.format') = ?3))",
                 params![wd, mz, fmt],
                 |r| r.get(0),
@@ -400,7 +411,9 @@ impl Store {
         Ok(self.conn().query_row(
             "SELECT COUNT(*), MIN(created_at) FROM command
              WHERE kind = 'wanted' AND account_id = ?1 AND created_at >= ?3
-               AND json_extract(payload, '$.kind') = ?2 AND state <> 'rejected'",
+               AND json_extract(payload, '$.kind') = ?2 AND state <> 'rejected'
+               AND NOT EXISTS (SELECT 1 FROM wanted w
+                               WHERE w.command_id = command.id AND w.quality_rule = 1)",
             params![account_id, kind_str(kind), since],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?)
@@ -457,26 +470,67 @@ impl Store {
         agent_key: Option<i64>,
     ) -> Result<Result<(i64, Option<i64>), Conflict>, StoreError> {
         let tx = self.conn().unchecked_transaction()?;
+        let recorded = self.record_wish(title, note, account_id, auto, agent_key)?;
+        tx.commit()?;
+        Ok(recorded)
+    }
+
+    /// The same inside a transaction of the caller, who writes more with it.
+    pub(crate) fn record_wish(
+        &self,
+        title: &WishTitle,
+        note: &str,
+        account_id: i64,
+        auto: bool,
+        agent_key: Option<i64>,
+    ) -> Result<Result<(i64, Option<i64>), Conflict>, StoreError> {
         if let Some(conflict) = self.wish_conflict(title)? {
             return Ok(Err(conflict));
         }
-        let payload = serde_json::to_value(title)?;
-        let command = self.propose("wanted", &payload, note, account_id, agent_key)?;
+        let command = self.propose_wish(title, note, account_id, agent_key)?;
         let wanted = if auto {
-            let id = self.insert_wanted(title, Some(account_id), command)?;
-            self.transition(
-                command,
-                "proposed",
-                "executed",
-                account_id,
-                Some(&json!({ "wanted_id": id, "auto": true })),
-            )?;
-            Some(id)
+            Some(self.approve_own_wish(title, account_id, command)?)
         } else {
             None
         };
-        tx.commit()?;
         Ok(Ok((command, wanted)))
+    }
+
+    fn propose_wish(
+        &self,
+        title: &WishTitle,
+        note: &str,
+        account_id: i64,
+        agent_key: Option<i64>,
+    ) -> Result<i64, StoreError> {
+        let payload = serde_json::to_value(title)?;
+        self.propose("wanted", &payload, note, account_id, agent_key)
+    }
+
+    fn approve_own_wish(
+        &self,
+        title: &WishTitle,
+        account_id: i64,
+        command: i64,
+    ) -> Result<i64, StoreError> {
+        let id = self.insert_wanted(title, Some(account_id), command)?;
+        let result = json!({ "wanted_id": id, "auto": true });
+        self.transition(command, "proposed", "executed", account_id, Some(&result))?;
+        Ok(id)
+    }
+
+    /// Records a wish beside one that covers it too, approved by its author: an episode watched
+    /// now of a series that is wished as a whole. Returns the wanted id.
+    pub(crate) fn create_wish_beside(
+        &self,
+        title: &WishTitle,
+        account_id: i64,
+    ) -> Result<i64, StoreError> {
+        let tx = self.conn().unchecked_transaction()?;
+        let command = self.propose_wish(title, "", account_id, None)?;
+        let id = self.approve_own_wish(title, account_id, command)?;
+        tx.commit()?;
+        Ok(id)
     }
 
     /// Approves an open request: creates the wanted row, or fails it if the title arrived or
@@ -593,7 +647,9 @@ impl Store {
     pub fn wanted_list(&self, account_id: Option<i64>) -> Result<Vec<Wanted>, StoreError> {
         let mut stmt = self.conn().prepare(&format!(
             "SELECT {WANTED_COLUMNS} FROM wanted w LEFT JOIN account a ON a.id = w.account_id
-             WHERE ?1 IS NULL OR w.account_id = ?1 ORDER BY w.id DESC LIMIT 500"
+             WHERE (?1 IS NULL OR w.account_id = ?1)
+               AND NOT (w.quality_rule = 1 AND w.state = 'cancelled')
+             ORDER BY w.id DESC LIMIT 500"
         ))?;
         let rows = stmt.query_map([account_id], wanted_from_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -621,7 +677,9 @@ impl Store {
                      ELSE active.state END,
                 CASE WHEN active.updated_at >= unixepoch() - 30 AND NOT active.paused
                      THEN active.eta_seconds END,
-                coalesce(w.watch_now AND w.state IN ('monitored', 'downloading'), 0)
+                coalesce(w.watch_now AND NOT w.watch_keep
+                         AND w.state IN ('monitored', 'downloading'), 0),
+                coalesce(w.quality_rule, 0)
              FROM command c LEFT JOIN account a ON a.id = c.account_id
              LEFT JOIN account d ON d.id = c.decided_by
              LEFT JOIN wanted w ON w.id = (SELECT MAX(id) FROM wanted WHERE command_id = c.id)
@@ -632,6 +690,7 @@ impl Store {
              )
              WHERE c.kind = 'wanted' AND (?1 IS NULL OR c.account_id = ?1)
                AND (?2 IS NULL OR c.state = ?2)
+               AND NOT coalesce(w.quality_rule = 1 AND w.state = 'cancelled', 0)
              ORDER BY c.id DESC LIMIT 500",
         )?;
         let rows = stmt.query_map(params![account_id, state, self.shadow_mode()?], |r| {
@@ -662,6 +721,7 @@ impl Store {
                 download_state: r.get(13)?,
                 eta_seconds: r.get(14)?,
                 watch_now: r.get(15)?,
+                quality_rule: r.get(16)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -690,7 +750,7 @@ pub fn check_quota(
     Ok(Ok(()))
 }
 
-fn rights_for(kind: RequestKind) -> (Permission, Permission) {
+pub(crate) fn rights_for(kind: RequestKind) -> (Permission, Permission) {
     let auto = match kind {
         RequestKind::Movie => Permission::RequestAutoMovie,
         RequestKind::Series => Permission::RequestAutoSeries,
@@ -746,6 +806,99 @@ fn manual_book(
     })
 }
 
+/// What the open sources said about a title a moment ago, by language and id. Whoever presses
+/// "watch now" has just looked at the title, and the start waits for every question asked twice:
+/// a series takes four, half a second apart.
+#[derive(Default)]
+pub(crate) struct Looked {
+    films: Recent<WishTitle>,
+    series: Recent<(TitleInfo, Vec<EpisodeInfo>)>,
+}
+
+struct Recent<T>(VecDeque<(Instant, String, T)>);
+
+impl<T> Default for Recent<T> {
+    fn default() -> Self {
+        Self(VecDeque::new())
+    }
+}
+
+impl<T: Clone> Recent<T> {
+    const HOLDS: Duration = Duration::from_secs(15 * 60);
+    const MOST: usize = 100;
+
+    fn get(&self, key: &str) -> Option<T> {
+        let mut found = self.0.iter().rev().filter(|(_, k, _)| k == key);
+        let (at, _, value) = found.next()?;
+        (at.elapsed() < Self::HOLDS).then(|| value.clone())
+    }
+
+    fn keep(&mut self, key: String, value: T) {
+        self.0.retain(|(_, k, _)| *k != key);
+        self.0.push_back((Instant::now(), key, value));
+        if self.0.len() > Self::MOST {
+            self.0.pop_front();
+        }
+    }
+}
+
+/// Details and episodes of a series, from memory when somebody has just looked at it.
+fn series_details(
+    state: &AppState,
+    language: &str,
+    id: i64,
+) -> Result<(TitleInfo, Vec<EpisodeInfo>), ApiError> {
+    let key = format!("{language} {id}");
+    let kept = state.looked().series.get(&key);
+    if let Some(details) = kept {
+        return Ok(details);
+    }
+    let details = Catalog::new(state.metadata(), language)
+        .series_details(id)
+        .map_err(meta_error)?
+        .ok_or_else(ApiError::not_found)?;
+    state.looked().series.keep(key, details.clone());
+    Ok(details)
+}
+
+impl Store {
+    /// An episode the library lists, with or without a file: no source has to be asked for it.
+    fn listed_episode(
+        &self,
+        tvmaze: i64,
+        season: u32,
+        episode: u32,
+    ) -> Result<Option<WishTitle>, StoreError> {
+        let title = self.conn().query_row(
+            "SELECT t.name, t.year, t.wikidata_id, t.imdb_id FROM title t
+             JOIN episode e ON e.title_id = t.id AND e.season = ?2 AND e.number = ?3
+             WHERE t.kind = 'series' AND t.tvmaze_id = ?1",
+            params![tvmaze, season, episode],
+            |r| {
+                Ok(WishTitle {
+                    kind: RequestKind::Series,
+                    name: r.get(0)?,
+                    year: r.get(1)?,
+                    wikidata_id: r.get(2)?,
+                    tvmaze_id: Some(tvmaze),
+                    imdb_id: r.get(3)?,
+                    format: None,
+                    authors: Vec::new(),
+                    quality_height: None,
+                    scope: Some(SeriesScope {
+                        season,
+                        episode: Some(episode),
+                        episodes: vec![episode],
+                        library_id: None,
+                    }),
+                    replacement: None,
+                })
+            },
+        );
+        Ok(title.optional()?)
+    }
+}
+
 /// Looks the title up at its source; blocking network calls run off the async workers.
 pub(crate) async fn lookup(
     state: &AppState,
@@ -798,13 +951,21 @@ pub(crate) async fn lookup(
                 if !valid_qid(&qid) {
                     return Err(ApiError::invalid("wikidata_id must look like Q123"));
                 }
+                let kept = state.looked().films.get(&format!("{language} {qid}"));
+                if let Some(title) = kept {
+                    return Ok(title);
+                }
                 catalog.movie_details(&qid).map_err(meta_error)?
             }
             (RequestKind::Series, _, Some(id)) if id > 0 => {
-                let (info, choices) = catalog
-                    .series_details(id)
-                    .map_err(meta_error)?
-                    .ok_or_else(ApiError::not_found)?;
+                if let (Some(season), Some(episode)) = (season, episode)
+                    && let Some(title) = state
+                        .with_store(|s| s.listed_episode(id, season, episode))?
+                        .map_err(ApiError::internal)?
+                {
+                    return Ok(title);
+                }
+                let (info, choices) = series_details(&state, &language, id)?;
                 let mut title = WishTitle::from_info(kind, info);
                 if let Some(season) = season {
                     let mut episodes: Vec<_> = choices
@@ -848,7 +1009,7 @@ pub(crate) async fn lookup(
 pub(crate) async fn series_choices(
     state: &AppState,
     id: i64,
-) -> Result<(TitleInfo, Vec<crate::metadata::EpisodeInfo>), ApiError> {
+) -> Result<(TitleInfo, Vec<EpisodeInfo>), ApiError> {
     if id <= 0 {
         return Err(ApiError::not_found());
     }
@@ -856,14 +1017,9 @@ pub(crate) async fn series_choices(
         .with_store(|s| s.language())?
         .map_err(ApiError::internal)?;
     let worker = state.clone();
-    tokio::task::spawn_blocking(move || {
-        Catalog::new(worker.metadata(), &language)
-            .series_details(id)
-            .map_err(meta_error)?
-            .ok_or_else(ApiError::not_found)
-    })
-    .await
-    .map_err(ApiError::internal)?
+    tokio::task::spawn_blocking(move || series_details(&worker, &language, id))
+        .await
+        .map_err(ApiError::internal)?
 }
 
 pub(crate) async fn series_episodes(
@@ -932,7 +1088,7 @@ fn set_request_quality(
     Ok(())
 }
 
-fn bind_series_library(
+pub(crate) fn bind_series_library(
     s: &Store,
     title: &mut WishTitle,
     libraries: &Libraries,
@@ -1387,6 +1543,7 @@ fn annotate(
     tmdb: bool,
 ) -> Result<Vec<DiscoverHit>, ApiError> {
     state.with_store(|s| -> Result<Vec<DiscoverHit>, ApiError> {
+        let language = s.language().map_err(ApiError::internal)?;
         found
             .into_iter()
             .map(|f| {
@@ -1408,6 +1565,12 @@ fn annotate(
                     scope: None,
                     replacement: None,
                 };
+                if let (RequestKind::Movie, Some(qid)) = (kind, &f.wikidata_id) {
+                    let mut film = title.clone();
+                    film.imdb_id = f.extra.imdb_id.clone();
+                    let key = format!("{language} {qid}");
+                    state.looked().films.keep(key, film);
+                }
                 let (status, formats) = if kind == RequestKind::Book {
                     let formats = s.formats_of(&title).map_err(ApiError::internal)?;
                     let all_taken = formats.iter().all(|f| f.status.is_some());
@@ -1885,34 +2048,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// D108: "Jetzt schauen" needs the built-in engine, a news server and a Usenet indexer;
-    /// it makes an auto wish marked `watch_now`, searches at once and a second press follows
-    /// the same wish. Its page follows it.
-    #[tokio::test]
-    async fn watch_now_wishes_a_film_and_follows_it() {
-        use crate::server::testing::*;
-        let (_dir, state) = state();
-        let state = state.with_metadata(std::sync::Arc::new(FakeSource));
-        let app = crate::server::router(state.clone());
-        let owner = owner_token(&app).await;
-        let press = || {
-            let (app, owner) = (app.clone(), owner.clone());
-            async move {
-                send(
-                    &app,
-                    request(
-                        "POST",
-                        "/api/v1/watch-now",
-                        Some(&owner),
-                        json!({"wikidata_id": "Q7"}),
-                    ),
-                )
-                .await
-            }
-        };
-        let (status, body) = press().await;
-        assert_eq!(status, StatusCode::CONFLICT, "{body}");
-        assert_eq!(body["error"]["code"], json!("watch_now_unavailable"));
+    /// The built-in engine, a news server and a Usenet indexer, all out of reach.
+    fn can_watch_now(state: &AppState) {
         state
             .with_store(|s| {
                 s.save_usenet_server(
@@ -1940,6 +2077,39 @@ pub(crate) mod tests {
             })
             .unwrap()
             .unwrap();
+    }
+
+    /// D108: "Jetzt schauen" needs the built-in engine, a news server and a Usenet indexer;
+    /// it makes an auto wish marked `watch_now`, searches at once and a second press follows
+    /// the same wish. Its page follows it.
+    #[tokio::test]
+    async fn watch_now_wishes_a_film_and_follows_it() {
+        use crate::server::testing::*;
+        let (_dir, state) = state();
+        let state = state.with_metadata(std::sync::Arc::new(FakeSource));
+        // The searches stay queued; run, they find nothing.
+        crate::jobs::hold(&state);
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        let press = || {
+            let (app, owner) = (app.clone(), owner.clone());
+            async move {
+                send(
+                    &app,
+                    request(
+                        "POST",
+                        "/api/v1/watch-now",
+                        Some(&owner),
+                        json!({"wikidata_id": "Q7"}),
+                    ),
+                )
+                .await
+            }
+        };
+        let (status, body) = press().await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error"]["code"], json!("watch_now_unavailable"));
+        can_watch_now(&state);
         let (status, body) = press().await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
         assert_eq!(body["state"], json!("searching"));
@@ -2007,6 +2177,350 @@ pub(crate) mod tests {
         let path = format!("/api/v1/watch-now/{}", body["wanted_id"]);
         let (status, _) = from_app("DELETE", path, json!(null)).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
+
+        // One episode, named like a wish; a second press follows it, its page names it.
+        let episode = |body: Value| from_app("POST", "/api/v1/watch-now".into(), body);
+        let second = json!({"kind": "series", "tvmaze_id": 42, "season": 1, "episode": 2});
+        let (status, body) = episode(second.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let id = body["wanted_id"].clone();
+        let (_, again) = episode(json!({"tvmaze_id": 42, "season": 1, "episode": 2})).await;
+        assert_eq!(again["wanted_id"], id);
+        let (status, _) = episode(json!({"tvmaze_id": 42, "season": 1})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "a whole season");
+        let (status, body) = from_app("GET", format!("/api/v1/watch-now/{id}"), json!(null)).await;
+        assert_eq!(
+            (status, &body["state"]),
+            (StatusCode::OK, &json!("searching"))
+        );
+        let (status, markup) = page(&app, &format!("/watch-now/{id}"), Some(&owner)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(markup.contains("Serie 42 S01E02"), "{markup}");
+        // A season wish covers its episodes.
+        let (status, _) = from_app(
+            "POST",
+            "/api/v1/wanted".into(),
+            json!({"kind": "series", "tvmaze_id": 42, "season": 2}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (status, body) = episode(json!({"tvmaze_id": 42, "season": 2, "episode": 1})).await;
+        assert_eq!((status, &body["kept"]), (StatusCode::CREATED, &json!(true)));
+        let (_, markup) = page(&app, "/discover?series=42", Some(&owner)).await;
+        assert!(
+            markup.contains("data-api=\"/api/v1/watch-now\""),
+            "{markup}"
+        );
+    }
+
+    /// What is wished already is watched now, too, and stays: a film through its wish, an episode
+    /// of a series wished as a whole through one beside it. When nothing plays, or it does, the
+    /// wish is an ordinary one again.
+    #[tokio::test]
+    async fn what_is_wished_already_is_watched_and_stays() {
+        use crate::server::testing::*;
+        let (_dir, state) = state();
+        let state = state.with_metadata(std::sync::Arc::new(FakeSource));
+        crate::jobs::hold(&state);
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        can_watch_now(&state);
+        let call = |method: &'static str, uri: String, body: Value| {
+            let (app, owner) = (app.clone(), owner.clone());
+            async move { send(&app, request(method, &uri, Some(&owner), body)).await }
+        };
+        let row = |id: i64| {
+            let sql = "SELECT state, watch_now, watch_keep, scope,
+                           (SELECT count(*) FROM job WHERE key = 'search:' || wanted.id
+                            AND state = 'pending')
+                       FROM wanted WHERE id = ?1";
+            type Row = (String, bool, bool, Option<String>, i64);
+            let read = |r: &rusqlite::Row<'_>| -> rusqlite::Result<Row> {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            };
+            let row = state.with_store(|s| s.conn().query_row(sql, [id], read));
+            row.unwrap().unwrap()
+        };
+        let searched = |id: i64| {
+            let sql = "UPDATE job SET state = 'done' WHERE key = 'search:' || ?1";
+            state
+                .with_store(|s| s.conn().execute(sql, [id]))
+                .unwrap()
+                .unwrap();
+            // A while ago.
+            let sql = "UPDATE wanted SET created_at = created_at - 600,
+                           last_search_at = created_at - 600 WHERE id = ?1";
+            state
+                .with_store(|s| s.conn().execute(sql, [id]))
+                .unwrap()
+                .unwrap();
+        };
+
+        let film = json!({"kind": "movie", "wikidata_id": "Q7"});
+        let (status, body) = call("POST", "/api/v1/wanted".into(), film).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let wish = 1;
+        searched(wish);
+        // Its last download failed, and the server stopped before it said so.
+        let sql = "UPDATE wanted SET state = 'downloading' WHERE id = ?1";
+        state
+            .with_store(|s| s.conn().execute(sql, [wish]))
+            .unwrap()
+            .unwrap();
+        let watch = json!({"wikidata_id": "Q7"});
+        let (status, body) = call("POST", "/api/v1/watch-now".into(), watch.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["wanted_id"], json!(wish));
+        assert_eq!(
+            (&body["state"], &body["kept"]),
+            (&json!("searching"), &json!(true))
+        );
+        assert_eq!(row(wish), ("monitored".into(), true, true, None, 1));
+        // Pressed again it is only followed; it cannot be removed, and its page offers nothing.
+        let (_, again) = call("POST", "/api/v1/watch-now".into(), watch.clone()).await;
+        assert_eq!(again["wanted_id"], json!(wish));
+        assert_eq!(row(wish).4, 1);
+        let uri = format!("/api/v1/watch-now/{wish}");
+        let (status, body) = call("DELETE", uri.clone(), json!(null)).await;
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (StatusCode::CONFLICT, &json!("watch_now_kept"))
+        );
+        let (_, body) = call("GET", "/api/v1/requests".into(), json!(null)).await;
+        assert_eq!(body["requests"][0]["watch_now"], json!(false));
+        // Nothing plays.
+        searched(wish);
+        assert!(crate::watch_now::settle(&state, wish) && !crate::watch_now::settle(&state, wish));
+        assert_eq!(row(wish), ("monitored".into(), false, false, None, 0));
+        let (_, body) = call("GET", uri, json!(null)).await;
+        assert_eq!(
+            (&body["state"], &body["kept"]),
+            (&json!("not_found"), &json!(true))
+        );
+        // Pressed once more right after a search: there is nothing new, and indexers count.
+        let sql = "UPDATE wanted SET last_search_at = ?2 WHERE id = ?1";
+        state
+            .with_store(|s| s.conn().execute(sql, [wish, auth::now() - 60]))
+            .unwrap()
+            .unwrap();
+        let (_, body) = call("POST", "/api/v1/watch-now".into(), watch).await;
+        assert_eq!(body["state"], json!("not_found"));
+        assert_eq!(row(wish), ("monitored".into(), false, false, None, 0));
+
+        let series = json!({"kind": "series", "tvmaze_id": 42});
+        let (status, body) = call("POST", "/api/v1/wanted".into(), series).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let episode = json!({"tvmaze_id": 42, "season": 1, "episode": 2});
+        let (status, body) = call("POST", "/api/v1/watch-now".into(), episode.clone()).await;
+        assert_eq!(
+            (status, &body["kept"]),
+            (StatusCode::CREATED, &json!(true)),
+            "{body}"
+        );
+        let beside = body["wanted_id"].as_i64().unwrap();
+        let (_, on, stays, scope, searches) = row(beside);
+        assert!(on && stays && scope.unwrap().contains(r#""episode":2"#));
+        assert_eq!((beside > 2, searches), (true, 1));
+        assert_eq!(row(2).0, "monitored", "the series is wished as before");
+        let (_, again) = call("POST", "/api/v1/watch-now".into(), episode).await;
+        assert_eq!(again["wanted_id"], json!(beside));
+        let (_, me) = call("GET", "/api/v1/me".into(), json!(null)).await;
+        assert_eq!(
+            (&me["watch_now"], &me["watch_now_episodes"]),
+            (&json!(true), &json!(true))
+        );
+
+        // An unkept one that nobody watched goes a day after the press, one that stays becomes
+        // ordinary; how long it was wished before says nothing.
+        for (time, stays_on) in [("created_at", true), ("updated_at", false)] {
+            let sql = format!("UPDATE wanted SET {time} = 0");
+            state
+                .with_store(|s| s.conn().execute(&sql, []))
+                .unwrap()
+                .unwrap();
+            crate::watch_now::expire(&state);
+            let (now, on, stays, ..) = row(beside);
+            assert_eq!(
+                (now.as_str(), on, stays),
+                ("monitored", stays_on, stays_on),
+                "{time}"
+            );
+        }
+    }
+
+    /// A title comes once for everybody: somebody else's wish is watched, too, and stays theirs.
+    /// Not when its episodes land in a library the caller does not see.
+    #[tokio::test]
+    async fn the_wish_of_another_account_is_watched_and_stays_theirs() {
+        use crate::server::testing::*;
+        let (_dir, state) = state();
+        let state = state.with_metadata(std::sync::Arc::new(FakeSource));
+        crate::jobs::hold(&state);
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        can_watch_now(&state);
+        let guest = auth::new_token().unwrap();
+        state
+            .with_store(|s| {
+                s.conn()
+                    .execute_batch(
+                        "INSERT INTO library (id, name, kind, path, created_at) VALUES
+                             (1, 'Eins', 'series', '/eins', 0), (2, 'Zwei', 'series', '/zwei', 0);",
+                    )
+                    .unwrap();
+                let mut rights = symmedia_domain::permissions::Template::Family.permission_set();
+                // May wish without approval, but does not decide about the wishes of others.
+                rights
+                    .rights
+                    .remove(&symmedia_domain::permissions::Permission::Approve);
+                rights.libraries = Libraries::Only([2].into());
+                let kind = crate::accounts::AccountKind::Guest;
+                let id = s.create_account("Gast", kind, "x", &rights).unwrap();
+                s.create_session(id, &guest).unwrap();
+            })
+            .unwrap();
+        let call = |token: &str, method: &'static str, uri: String, body: Value| {
+            let (app, token) = (app.clone(), token.to_owned());
+            async move { send(&app, request(method, &uri, Some(&token), body)).await }
+        };
+        let film = json!({"kind": "movie", "wikidata_id": "Q7"});
+        let (status, body) = call(&owner, "POST", "/api/v1/wanted".into(), film).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let watch =
+            |token: &str, body: Value| call(token, "POST", "/api/v1/watch-now".into(), body);
+        let (status, body) = watch(&guest, json!({"wikidata_id": "Q7"})).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(
+            (&body["wanted_id"], &body["kept"]),
+            (&json!(1), &json!(true))
+        );
+        for (method, uri) in [
+            ("POST", "/api/v1/watch-now/1/keep"),
+            ("DELETE", "/api/v1/watch-now/1"),
+        ] {
+            let (status, _) = call(&guest, method, uri.into(), json!(null)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method}");
+        }
+        let account = |id: i64| -> i64 {
+            let sql = "SELECT account_id FROM wanted WHERE id = ?1";
+            let row = state.with_store(|s| s.conn().query_row(sql, [id], |r| r.get(0)));
+            row.unwrap().unwrap()
+        };
+        assert_eq!(account(1), 1, "still the owner's");
+
+        let episode = json!({"tvmaze_id": 42, "season": 1, "episode": 2});
+        let mut own = Vec::new();
+        for token in [&guest, &owner] {
+            let (status, body) = watch(token, episode.clone()).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            own.push(body["wanted_id"].as_i64().unwrap());
+        }
+        assert_ne!(own[0], own[1], "one for each library");
+        assert_eq!((account(own[0]), account(own[1])), (2, 1));
+        // Pressed again, each follows the one for the own library, not the latest.
+        for (token, id) in [(&guest, own[0]), (&owner, own[1])] {
+            let (_, body) = watch(token, episode.clone()).await;
+            assert_eq!(body["wanted_id"], json!(id));
+        }
+    }
+
+    /// What the page has just asked is not asked again by the press, a listed episode needs no
+    /// question at all, and a drive without space says so instead of letting anyone wait.
+    #[tokio::test]
+    async fn watching_now_asks_the_sources_once() {
+        use crate::server::testing::*;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Counting(FakeSource, AtomicUsize);
+        impl crate::metadata::Http for Counting {
+            fn get_json(
+                &self,
+                url: &str,
+                params: &[(&str, String)],
+            ) -> Result<Option<Value>, MetaError> {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                self.0.get_json(url, params)
+            }
+        }
+        let (dir, state) = state();
+        let source = std::sync::Arc::new(Counting(FakeSource, AtomicUsize::new(0)));
+        let state = state.with_metadata(source.clone());
+        crate::jobs::hold(&state);
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        can_watch_now(&state);
+        let asked = || source.1.swap(0, Ordering::SeqCst);
+        let call = |method: &'static str, uri: &'static str, body: Value| {
+            let (app, owner) = (app.clone(), owner.clone());
+            async move { send(&app, request(method, uri, Some(&owner), body)).await }
+        };
+        let watch = |body: Value| call("POST", "/api/v1/watch-now", body);
+
+        let page = "/api/v1/series/42/episodes";
+        let (status, body) = call("GET", page, json!(null)).await;
+        assert_eq!(
+            (status, body["episodes"].as_array().unwrap().len()),
+            (StatusCode::OK, 3)
+        );
+        assert_eq!(asked(), 3);
+        let (status, body) = watch(json!({"tvmaze_id": 42, "season": 2, "episode": 1})).await;
+        assert_eq!((status, asked()), (StatusCode::CREATED, 0), "{body}");
+        let sql = "INSERT INTO title (id, kind, name, tvmaze_id, created_at, updated_at)
+                       VALUES (9, 'series', 'Eigene Serie', 77, 0, 0);
+                   INSERT INTO episode (title_id, season, number) VALUES (9, 3, 4);";
+        state
+            .with_store(|s| s.conn().execute_batch(sql))
+            .unwrap()
+            .unwrap();
+        let (status, body) = watch(json!({"tvmaze_id": 77, "season": 3, "episode": 4})).await;
+        assert_eq!((status, asked()), (StatusCode::CREATED, 0), "{body}");
+        let sql = "SELECT name || ' ' || scope FROM wanted WHERE tvmaze_id = 77";
+        let wish = state.with_store(|s| s.conn().query_row(sql, [], |r| r.get::<_, String>(0)));
+        let scope = r#"{"season":3,"episode":4,"episodes":[4]}"#;
+        assert_eq!(wish.unwrap().unwrap(), format!("Eigene Serie {scope}"));
+
+        // A film comes from the search that found it.
+        let film = WishTitle {
+            kind: RequestKind::Movie,
+            name: "Aus der Suche".into(),
+            year: Some(2020),
+            wikidata_id: Some("Q8".into()),
+            tvmaze_id: None,
+            imdb_id: Some("tt1".into()),
+            format: None,
+            authors: Vec::new(),
+            quality_height: None,
+            scope: None,
+            replacement: None,
+        };
+        state.looked().films.keep("en Q8".into(), film.clone());
+        let found = lookup(
+            &state,
+            RequestKind::Movie,
+            Some("Q8".into()),
+            None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!((found.await.unwrap(), asked()), (film, 0));
+
+        let sql = "UPDATE download_client SET options = json_object('download_dir', ?1)";
+        let folder = dir.path().to_string_lossy().into_owned();
+        state
+            .with_store(|s| s.conn().execute(sql, [folder]))
+            .unwrap()
+            .unwrap();
+        let reserve = |gb: &str| {
+            let set = |s: &mut Store| s.set_setting(crate::storage::RESERVE_SETTING, gb);
+            state.with_store(set).unwrap().unwrap();
+        };
+        reserve("100000");
+        let (status, body) = watch(json!({"wikidata_id": "Q7"})).await;
+        let code = &body["error"]["code"];
+        assert_eq!((status, code), (StatusCode::CONFLICT, &json!("no_space")));
+        reserve("0");
+        let (status, _) = watch(json!({"wikidata_id": "Q7"})).await;
+        assert_eq!(status, StatusCode::CREATED);
     }
 
     #[tokio::test]

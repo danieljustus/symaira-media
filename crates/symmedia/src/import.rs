@@ -34,6 +34,7 @@ use crate::probe::{self, Probe, StreamKind};
 use crate::retention::{self, Origin};
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
+use crate::usenet_stream::Unplayable;
 
 const PART_SUFFIX: &str = ".symmedia-part";
 
@@ -65,6 +66,8 @@ struct Wish {
     quality_height: Option<u32>,
     scope: Option<crate::wanted_scope::SeriesScope>,
     replacement: Option<crate::replacement::Replacement>,
+    /// The server asked for the replacement by itself ([`crate::upgrades`]).
+    quality_rule: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -76,6 +79,38 @@ pub struct Placed {
 
 fn store_err(e: crate::api::ApiError) -> String {
     e.message().to_owned()
+}
+
+/// What became of the file a replacement is for.
+enum Swap {
+    /// It is in the trash, under this journal entry.
+    Done(i64),
+    /// Somebody may be watching it.
+    InUse,
+    /// It is not the one the wish was made for any more.
+    Changed,
+}
+
+/// Tries again in a while: somebody watches the film whose file is to be swapped.
+fn later(state: &AppState, download_id: i64) -> Result<Value, String> {
+    state
+        .with_store(|s| {
+            s.enqueue_job_again(
+                "import",
+                &format!("import:{download_id}"),
+                &json!({ "download_id": download_id }),
+                auth::now() + crate::upgrades::TICK,
+            )
+        })
+        .map_err(store_err)?
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "waiting": "the film is being watched" }))
+}
+
+/// What tells the bytes at a path from others, without reading them.
+fn stamp(path: &Path) -> Option<(u64, u64, u64, i64, i64)> {
+    let m = path.metadata().ok()?;
+    Some((m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec()))
 }
 
 /// Imports one completed download. Blocking. `Err` leaves the download `completed` for the
@@ -101,6 +136,15 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
     let wish = wish.ok_or("the download has no wish; import it by hand")?;
     if let Some(format) = wish.format {
         return run_book(state, &download, &wish, format);
+    }
+    let raised = wish.replacement.as_ref().filter(|_| wish.quality_rule);
+    if let Some(original) = raised
+        && state
+            .with_store(|s| crate::upgrades::in_use(s, original.title_id))
+            .map_err(store_err)?
+            .map_err(|e| e.to_string())?
+    {
+        return later(state, download.id);
     }
     let (library, rules) = library_for(state, &wish)?;
     let source = PathBuf::from(
@@ -180,6 +224,7 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
     // 1. Check every file before anything moves.
     let mut checked = Vec::new();
     for (path, episode) in files {
+        let seen = stamp(&path);
         let probe = match probe::run(state.ffprobe(), &path) {
             Ok(p) => p,
             Err(e) => {
@@ -196,10 +241,20 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
         {
             findings.push(finding("resolution", &[("expected", expected.to_string())]));
         }
+        if let Some(original) = raised {
+            let differs = state
+                .with_store(|s| crate::upgrades::differs(s, original.file_id, &probe))
+                .map_err(store_err)?
+                .map_err(|e| e.to_string())?;
+            findings.extend(differs);
+            if !crate::keyframes::is_whole(&path, probe.duration.unwrap_or(0.0)) {
+                findings.push(finding("incomplete", &[]));
+            }
+        }
         if !findings.is_empty() {
             return reject(state, &download, &findings);
         }
-        checked.push((path, episode, probe));
+        checked.push((path, episode, probe, seen));
     }
 
     // The title in the catalog; a metadata failure is retried by the job.
@@ -225,20 +280,26 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
                 )],
             );
         };
-        for (_, slot, _) in &mut checked {
+        for (_, slot, ..) in &mut checked {
             slot.get_or_insert(episode);
         }
     }
     let may_move = download.protocol == "usenet";
     let mut placed = Vec::new();
-    for (path, episode, probe) in &checked {
+    // Files of the download that got a second name in the library.
+    let mut linked = Vec::new();
+    for (path, episode, probe, seen) in &checked {
         let rel = target_rel(&wish, *episode, path);
         if let Some(original) = &wish.replacement {
             let (stem, ext) = rel.rsplit_once('.').ok_or("target has no extension")?;
             let height = wish.quality_height.ok_or("replacement has no quality")?;
             let rel = format!("{stem} [{height}p symmedia-{}].{ext}", download.id);
-            let staged = StagedAddition::new(&library, &rel, path)?;
-            let journal = state.with_store(|s| -> Result<i64, String> {
+            let staged = StagedAddition::new(&library, &rel, path, may_move)?;
+            if stamp(path) != *seen {
+                return Err("the download changed while it was looked at".into());
+            }
+            linked.extend(staged.digest.is_none().then_some(path));
+            let swapped = state.with_store(|s| -> Result<Swap, String> {
                 let reason = format!("quality replacement (download {}, file {})", download.id, original.file_id);
                 let legacy_reason = format!("quality replacement (download {})", download.id);
                 retention::reconcile(s).map_err(|e| e.to_string())?;
@@ -299,10 +360,15 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
                             params![original.file_id, library.id, old_rel.to_string_lossy(), title_id],
                         ).map_err(|e| e.to_string())?;
                     }
-                    return Ok(journal);
+                    return Ok(Swap::Done(journal));
                 }
-                let old = original.current(s).map_err(|e| e.to_string())?
-                    .ok_or("the original file changed after the request")?;
+                // Checking and copying took a while.
+                if wish.quality_rule && crate::upgrades::in_use(s, title_id).map_err(|e| e.to_string())? {
+                    return Ok(Swap::InUse);
+                }
+                let Some(old) = original.current(s).map_err(|e| e.to_string())? else {
+                    return Ok(Swap::Changed);
+                };
                 if old.rel == rel || old.identity.title_id != title_id || old.root != staged.root {
                     return Err("the replacement no longer matches the original library or title".into());
                 }
@@ -315,8 +381,17 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
                     .and_then(|places| s.take_over_places(new, &places))
                     .and_then(|()| s.remove_file_row(library.id, &old.rel))
                     .map_err(|e| e.to_string())?;
-                Ok(journal)
+                Ok(Swap::Done(journal))
             }).map_err(store_err)??;
+            let journal = match swapped {
+                Swap::Done(journal) => journal,
+                Swap::InUse => return later(state, download.id),
+                // Nobody waits for it, so nobody would clear it away: the rule would stand still.
+                Swap::Changed if wish.quality_rule => {
+                    return refuse(state, &download, &[finding("original_changed", &[])], false);
+                }
+                Swap::Changed => return Err("the original file changed after the request".into()),
+            };
             placed.push(Placed {
                 rel_path: rel,
                 moved: false,
@@ -325,7 +400,8 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
             continue;
         }
         if let (Some(_), Some((season, number))) = (&wish.scope, episode) {
-            let staged = StagedAddition::new(&library, &rel, path)?;
+            let staged = StagedAddition::new(&library, &rel, path, may_move)?;
+            linked.extend(staged.digest.is_none().then_some(path));
             state
                 .with_store(|s| -> Result<(), String> {
                     let episode_id = s
@@ -336,7 +412,7 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
                         .conn()
                         .query_row(
                             "SELECT EXISTS (SELECT 1 FROM media_file WHERE episode_id = ?1
-                             AND library_id = ?2)",
+                             AND library_id = ?2 AND stream_download_id IS NULL)",
                             params![episode_id, library.id],
                             |r| r.get(0),
                         )
@@ -409,6 +485,13 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
     if more {
         crate::indexers::enqueue_search(state, wish.id);
     }
+    // Nothing that is done to the download later reaches the film, also when the client is away.
+    // Its last name always stays: a client may load straight to where the film belongs.
+    for path in linked {
+        if path.symlink_metadata().is_ok_and(|m| m.nlink() > 1) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
     if may_move {
         // The client's history entry and leftovers (NFO, par2) go; the video is in the library.
         tidy_client(state, &download);
@@ -433,7 +516,8 @@ fn wish_by_id(s: &Store, id: i64) -> rusqlite::Result<Option<Wish>> {
         .query_row(
             "SELECT id, kind, name, year, wikidata_id, tvmaze_id, title_id, format,
                     authors, (SELECT json_extract(payload, '$.quality_height')
-                              FROM command WHERE id = wanted.command_id), scope, replacement
+                              FROM command WHERE id = wanted.command_id), scope, replacement,
+                    quality_rule
              FROM wanted WHERE id = ?1",
             [id],
             |r| {
@@ -454,6 +538,7 @@ fn wish_by_id(s: &Store, id: i64) -> rusqlite::Result<Option<Wish>> {
                     quality_height: r.get(9)?,
                     scope: crate::wanted_scope::json_column(r, 10)?,
                     replacement: crate::wanted_scope::json_column(r, 11)?,
+                    quality_rule: r.get(12)?,
                 })
             },
         )
@@ -488,26 +573,59 @@ fn library_for(
     Ok((library, rules))
 }
 
-/// Where a film that plays while it downloads will land, checked like its import (D99): same
-/// library, rules and path, so the import later takes the provisional row over. Films only.
+/// The place of a film or episode that plays while it downloads.
+pub(crate) struct StreamTarget {
+    pub library_id: i64,
+    pub rel: String,
+    pub title_id: i64,
+    pub episode_id: Option<i64>,
+}
+
+/// Where a film or a single episode that plays while it downloads will land, checked like its
+/// import (D99): same library, rules and path, so the import later takes the provisional row
+/// over. An episode only from a `release` that names exactly it; season packs, books and
+/// quality replacements wait for the import.
 pub(crate) fn stream_target(
     state: &AppState,
     wanted_id: i64,
+    release: &str,
     member: &Path,
     probe: &Probe,
-) -> Result<(i64, String, i64), String> {
+) -> Result<StreamTarget, Unplayable> {
     let wish = state
         .with_store(|s| wish_by_id(s, wanted_id))
         .map_err(store_err)?
         .map_err(|e| e.to_string())?
         .ok_or("the wish is gone")?;
-    if wish.kind != LibraryKind::Movie
-        || wish.format.is_some()
-        || wish.scope.is_some()
-        || wish.replacement.is_some()
-    {
-        return Err("only new films play while they download".into());
+    let only =
+        || Unplayable::release("only new films and single episodes play while they download");
+    if wish.format.is_some() || wish.replacement.is_some() {
+        return Err(only());
     }
+    let episode = match wish.kind {
+        LibraryKind::Movie if wish.scope.is_none() => None,
+        LibraryKind::Series => {
+            let parsed = symmedia_domain::release::parse(release);
+            let (Some(season), &[number]) = (parsed.season, &parsed.episodes[..]) else {
+                return Err(only());
+            };
+            // What the file name says must not contradict it, as at the import.
+            let own = symmedia_domain::release::parse(
+                member.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+            );
+            if wish
+                .scope
+                .as_ref()
+                .is_some_and(|s| s.season != season || !s.episodes.contains(&number))
+                || !(own.episodes.is_empty()
+                    || (own.season == Some(season) && own.episodes == [number]))
+            {
+                return Err(Unplayable::release("not the wished episode"));
+            }
+            Some((season, number))
+        }
+        _ => return Err(only()),
+    };
     let (library, rules) = library_for(state, &wish)?;
     let mut findings = check::check(&rules, &tracks(probe));
     if let Some(expected) = wish.quality_height
@@ -516,13 +634,45 @@ pub(crate) fn stream_target(
         findings.push(finding("resolution", &[("expected", expected.to_string())]));
     }
     if !findings.is_empty() {
-        return Err(summary(&findings));
+        return Err(Unplayable::release(summary(&findings)));
     }
     let title_id = match wish.title_id {
         Some(t) => t,
         None => ensure_title(state, &wish)?,
     };
-    Ok((library.id, target_rel(&wish, None, member), title_id))
+    let episode_id = match episode {
+        Some((season, number)) => {
+            let (id, present) = state
+                .with_store(|s| -> Result<(i64, bool), String> {
+                    let id = s
+                        .episode_id(title_id, season, number)
+                        .map_err(|e| e.to_string())?
+                        .ok_or("the episode is not in the catalog")?;
+                    let present = s
+                        .conn()
+                        .query_row(
+                            "SELECT EXISTS (SELECT 1 FROM media_file WHERE episode_id = ?1
+                             AND library_id = ?2 AND stream_download_id IS NULL)",
+                            params![id, library.id],
+                            |r| r.get(0),
+                        )
+                        .map_err(|e| e.to_string())?;
+                    Ok((id, present))
+                })
+                .map_err(store_err)??;
+            if present {
+                return Err("the episode is already in the library".into());
+            }
+            Some(id)
+        }
+        None => None,
+    };
+    Ok(StreamTarget {
+        library_id: library.id,
+        rel: target_rel(&wish, episode, member),
+        title_id,
+        episode_id,
+    })
 }
 
 fn matches_quality(probe: &Probe, expected: u32) -> bool {
@@ -531,16 +681,17 @@ fn matches_quality(probe: &Probe, expected: u32) -> bool {
         .iter()
         .find(|s| s.kind == StreamKind::Video)
         .is_some_and(|s| {
-            // Cropped or anamorphic encodes may keep only one full dimension.
+            // Cropped or anamorphic encodes may keep only one full dimension. Real UHD encodes
+            // are often cut further: 3832x1600 is 4K.
             let width = s.width.unwrap_or(0);
             let height = s.height.unwrap_or(0);
-            let (min_width, max_width, max_height) = match expected {
-                720 => (1280, 1366, 760),
-                1080 => (1920, 2048, 1120),
-                2160 => (3840, 4096, 2200),
+            let (min_width, min_height, max_width, max_height) = match expected {
+                720 => (1280, 680, 1366, 760),
+                1080 => (1920, 1040, 2048, 1120),
+                2160 => (3500, 1900, 4096, 2200),
                 _ => return false,
             };
-            (width >= min_width || height >= expected - 40)
+            (width >= min_width || height >= min_height)
                 && width <= max_width
                 && height <= max_height
         })
@@ -620,20 +771,34 @@ pub fn summary(findings: &[Finding]) -> String {
 
 /// Blocks the release, removes the download with its files and searches again.
 fn reject(state: &AppState, d: &Download, findings: &[Finding]) -> Result<Value, String> {
+    refuse(state, d, findings, true)
+}
+
+/// The same; without `blame` it is not the release that is wrong: it is not blocked, and the
+/// wish ends with it.
+fn refuse(
+    state: &AppState,
+    d: &Download,
+    findings: &[Finding],
+    blame: bool,
+) -> Result<Value, String> {
     let reason = format!("import rejected: {}", summary(findings));
     state
         .with_store(|s| -> Result<(), StoreError> {
             let now = auth::now();
-            s.block_release(&d.name, d.wanted_id, &reason, None, None)?;
+            if blame {
+                s.block_release(&d.name, d.wanted_id, &reason, None, None)?;
+            }
             s.conn().execute(
                 "UPDATE download SET state = 'rejected', error = ?2, updated_at = ?3 WHERE id = ?1",
                 params![d.id, reason, now],
             )?;
             if let Some(w) = d.wanted_id {
                 s.conn().execute(
-                    "UPDATE wanted SET state = 'monitored', updated_at = ?2
+                    "UPDATE wanted SET state = CASE WHEN ?3 THEN 'monitored' ELSE 'cancelled' END,
+                         updated_at = ?2
                      WHERE id = ?1 AND state = 'downloading'",
-                    params![w, now],
+                    params![w, now, blame],
                 )?;
             }
             Ok(())
@@ -642,14 +807,17 @@ fn reject(state: &AppState, d: &Download, findings: &[Finding]) -> Result<Value,
         .map_err(|e| e.to_string())?;
     tidy_client(state, d);
     crate::usenet_stream::sweep(state);
-    let _ = symaira_core_log::default_logger()
-        .warn(format!("download {}: {reason}; release blocked", d.id));
+    let _ = symaira_core_log::default_logger().warn(format!(
+        "download {}: {reason}{}",
+        d.id,
+        if blame { "; release blocked" } else { "" }
+    ));
     crate::status::emit(
         state,
         "import",
         json!({ "download_id": d.id, "state": "rejected", "reason": reason }),
     );
-    if let Some(w) = d.wanted_id {
+    if let Some(w) = d.wanted_id.filter(|_| blame) {
         crate::indexers::enqueue_search(state, w);
     }
     Ok(json!({ "rejected": findings, "reason": reason }))
@@ -929,13 +1097,16 @@ fn stage(
     Ok(moved)
 }
 
-/// A verified copy on the destination volume. Copy outside the database lock; publish the file
-/// and attach it to the catalog under that lock before a replacement may trash the original.
+/// The new file on the destination volume, under a hidden name: a second name for a finished
+/// Usenet download, which nobody writes to any more, or else a verified copy. Made outside the
+/// database lock; publish the file and attach it to the catalog under that lock before a
+/// replacement may trash the original.
 struct StagedAddition {
     root: PathBuf,
     target: PathBuf,
     part: PathBuf,
-    digest: String,
+    /// Of a copy.
+    digest: Option<String>,
 }
 
 impl Drop for StagedAddition {
@@ -945,7 +1116,7 @@ impl Drop for StagedAddition {
 }
 
 impl StagedAddition {
-    fn new(library: &Library, rel: &str, source: &Path) -> Result<Self, String> {
+    fn new(library: &Library, rel: &str, source: &Path, may_link: bool) -> Result<Self, String> {
         use std::path::Component;
         let io = |e: std::io::Error| e.to_string();
         let root = Path::new(&library.path).canonicalize().map_err(io)?;
@@ -967,7 +1138,16 @@ impl StagedAddition {
         let name = path.file_name().ok_or("target has no name")?;
         let token = auth::new_token().map_err(|e| e.to_string())?;
         let part = dir.join(format!(".symmedia-{token}{PART_SUFFIX}"));
-        let digest = copy_verified(source, &part, &|_| {})?;
+        // Copying 50 GB keeps a hard disk busy for half an hour, and films on it jump half as fast.
+        // A symbolic link is copied: a second name for it would point nowhere tomorrow.
+        let plain = source.symlink_metadata().is_ok_and(|m| m.is_file());
+        let link = || {
+            std::fs::hard_link(source, &part).and_then(|()| std::fs::File::open(&part)?.sync_all())
+        };
+        let linked = may_link && plain && link().is_ok();
+        let digest = (!linked)
+            .then(|| copy_verified(source, &part, &|_| {}))
+            .transpose()?;
         Ok(Self {
             root,
             target: dir.join(name),
@@ -1011,7 +1191,10 @@ impl StagedAddition {
             Err(e)
                 if e.kind() == std::io::ErrorKind::AlreadyExists
                     && self.target.symlink_metadata().is_ok_and(|m| m.is_file())
-                    && sha256_file(&self.target).is_ok_and(|actual| actual == self.digest) => {}
+                    && match &self.digest {
+                        Some(digest) => sha256_file(&self.target).is_ok_and(|d| d == *digest),
+                        None => stamp(&self.target) == stamp(&self.part),
+                    } => {}
             Err(e) => return Err(format!("could not publish without overwriting a file: {e}")),
         }
         let io = |e: std::io::Error| e.to_string();
@@ -1079,12 +1262,14 @@ fn place(
                 Some((season, number)) => s.episode_id(title_id, season, number)?,
                 None => None,
             };
+            // The provisional row at the target (D99) is no older file: it is taken over.
             let mut stmt = s.conn().prepare(
                 "SELECT id, rel_path FROM media_file WHERE library_id = ?1 AND title_id = ?2
-                 AND (?3 IS NULL OR episode_id = ?3) AND (?3 IS NOT NULL OR episode_id IS NULL)",
+                 AND (?3 IS NULL OR episode_id = ?3) AND (?3 IS NOT NULL OR episode_id IS NULL)
+                 AND NOT (stream_download_id IS NOT NULL AND rel_path = ?4)",
             )?;
             let mut old: Vec<(i64, String)> = stmt
-                .query_map(params![library.id, title_id, episode_id], |r| {
+                .query_map(params![library.id, title_id, episode_id, rel], |r| {
                     Ok((r.get(0)?, r.get(1)?))
                 })?
                 .collect::<Result<_, _>>()?;
@@ -1491,6 +1676,47 @@ fn run_book(
 mod tests {
     use super::*;
 
+    /// 4K is also the cut picture of a real UHD encode; 1080p stays what it was.
+    #[test]
+    fn a_cropped_picture_still_has_its_resolution() {
+        let probe = |width: u32, height: u32| Probe {
+            container: None,
+            duration: None,
+            streams: vec![
+                serde_json::from_value(serde_json::json!({
+                    "index": 0, "kind": "video", "codec": "hevc",
+                    "width": width, "height": height, "default": true,
+                }))
+                .unwrap(),
+            ],
+            tags: Default::default(),
+            chapters: Vec::new(),
+        };
+        for (width, height, expected, matches) in [
+            (3840, 2160, 2160, true),
+            (3832, 1600, 2160, true),
+            (3500, 1460, 2160, true),
+            (2880, 2160, 2160, true),
+            (2600, 1900, 2160, true),
+            (3440, 1440, 2160, false),
+            (1920, 1080, 2160, false),
+            (7680, 4320, 2160, false),
+            (1920, 804, 1080, true),
+            (1440, 1080, 1080, true),
+            (1280, 720, 1080, false),
+            (3832, 1600, 1080, false),
+            (1280, 536, 720, true),
+            (960, 720, 720, true),
+            (720, 576, 720, false),
+        ] {
+            assert_eq!(
+                matches_quality(&probe(width, height), expected),
+                matches,
+                "{width}x{height} as {expected}"
+            );
+        }
+    }
+
     #[test]
     fn names_follow_the_library_layout() {
         let movie = Wish {
@@ -1506,6 +1732,7 @@ mod tests {
             quality_height: None,
             scope: None,
             replacement: None,
+            quality_rule: false,
         };
         assert_eq!(
             target_rel(&movie, None, Path::new("/dl/x/Alien.Romulus.2024.MKV")),
@@ -1542,6 +1769,28 @@ mod tests {
         let ok = copy_verified(&src, &part, &|_| {}).unwrap();
         assert_eq!(ok, sha256_file(&src).unwrap());
         assert!(src.exists() && part.exists());
+    }
+
+    /// A Usenet download gets a second name, a torrent goes on seeding from a file of its own, and
+    /// what is only a symbolic link is copied: all three outlive the download.
+    #[test]
+    fn a_staged_file_outlives_its_download() {
+        let env = env();
+        let library = env.state.with_store(|s| s.library(1, &Libraries::All));
+        let library = library.unwrap().unwrap().unwrap();
+        let film = env.downloads.join("film.mkv");
+        std::fs::write(&film, b"film").unwrap();
+        let link = env.downloads.join("link.mkv");
+        std::os::unix::fs::symlink(&film, &link).unwrap();
+        let staged = [(&film, true), (&film, false), (&link, true)]
+            .map(|(source, may_link)| StagedAddition::new(&library, "a/b.mkv", source, may_link));
+        let staged = staged.map(Result::unwrap);
+        let same = staged.each_ref().map(|s| stamp(&s.part) == stamp(&film));
+        assert_eq!(same, [true, false, false]);
+        std::fs::remove_file(&film).unwrap();
+        for file in &staged {
+            assert_eq!(std::fs::read(&file.part).unwrap(), b"film");
+        }
     }
 
     #[test]
@@ -1917,7 +2166,7 @@ mod tests {
                 "UPDATE wanted SET state = 'downloading', replacement = ?1, command_id = 1",
                 [serde_json::to_string(&old.identity).unwrap()],
             ).unwrap();
-                    StagedAddition::new(&library, new_rel, &source)
+                    StagedAddition::new(&library, new_rel, &source, false)
                         .unwrap()
                         .publish(s, &library, 1, None, new_rel, &probe)
                         .unwrap();
@@ -2057,6 +2306,40 @@ mod tests {
             q::<i64>(&env, "SELECT COUNT(*) FROM trash_item WHERE title_id = 1"),
             1
         );
+    }
+
+    /// A client can sort what it loads into the library by itself, under the very name it gets
+    /// there. That name is the only one.
+    #[test]
+    fn what_was_loaded_straight_into_the_library_stays_there() {
+        let series = "UPDATE library SET kind = 'series';
+             UPDATE title SET kind = 'series', name = 'Serie', wikidata_id = NULL, tvmaze_id = 7;
+             UPDATE wanted SET kind = 'series', name = 'Serie', wikidata_id = NULL, tvmaze_id = 7,
+                 scope = '{\"season\":1,\"episode\":2,\"episodes\":[2],\"library_id\":1}';
+             INSERT INTO episode (id, title_id, season, number) VALUES (2, 1, 1, 2);";
+        for (setup, name, rel) in [
+            ("", "Big.Buck.Bunny.2008.German.DL.720p.WEB.h264-A", TARGET),
+            (
+                series,
+                "Serie.S01E02.German.720p.WEB.h264-B",
+                "Serie/Staffel 01/Serie - S01E02.mkv",
+            ),
+        ] {
+            let env = env();
+            let (id, source) = completed(&env, name, "usenet", b"film");
+            let film = env.root.join(rel);
+            std::fs::create_dir_all(film.parent().unwrap()).unwrap();
+            std::fs::rename(&source, &film).unwrap();
+            let there = format!("UPDATE download SET local_path = '{}';", film.display());
+            env.state
+                .with_store(|s| s.conn().execute_batch(&(there + setup)))
+                .unwrap()
+                .unwrap();
+            let out = run(&env.state, id).unwrap();
+            assert_eq!(out["imported"][0]["rel_path"], rel, "{out}");
+            assert_eq!(std::fs::read(&film).unwrap(), b"film");
+            assert_eq!(q::<String>(&env, "SELECT rel_path FROM media_file"), rel);
+        }
     }
 
     /// A better version takes the place of the file, not of what people did with the film.

@@ -4,7 +4,7 @@
 //! and grab limits close it with a reason and an end. The API key comes from the secret store per request and is
 //! replaced by `{apikey}` in every stored link and by `***` in every message (R22).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -86,6 +86,8 @@ pub struct Indexer {
     pub grab_limit: Option<u32>,
     /// Language of releases without a language tag (ISO 639-2/B, issue #100); `None`: guessed.
     pub default_language: Option<String>,
+    /// Whether its releases may play while they download; some indexers forbid it (D136).
+    pub streaming: bool,
     pub paused_until: Option<i64>,
     pub pause_reason: Option<String>,
     pub caps: Option<Caps>,
@@ -134,7 +136,7 @@ const COLUMNS: &str = "i.id, i.name, i.protocol, i.url, i.api_path, i.enabled, i
     i.pause_reason, i.caps, i.caps_at, i.last_error, i.last_ok_at,
     EXISTS (SELECT 1 FROM secret s WHERE s.name = 'indexer:' || i.id || ':api_key'),
     COALESCE(u.queries, 0), COALESCE(u.grabs, 0), i.book_categories, i.audiobook_categories,
-    i.default_language";
+    i.default_language, i.streaming";
 
 fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Indexer> {
     let list = |i: usize| -> rusqlite::Result<Vec<u32>> {
@@ -166,6 +168,7 @@ fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Indexer> {
         book_categories: list(20)?,
         audiobook_categories: list(21)?,
         default_language: r.get(22)?,
+        streaming: r.get(23)?,
     })
 }
 
@@ -195,6 +198,8 @@ pub struct IndexerInput {
     /// ISO 639-2/B code for releases without a language tag; absent or empty: none.
     #[serde(default)]
     pub default_language: Option<String>,
+    /// Absent: keep the stored choice; a new indexer allows it.
+    pub streaming: Option<bool>,
 }
 
 fn default_api_path() -> String {
@@ -258,8 +263,9 @@ impl Store {
                 .execute(
                     "INSERT INTO indexer (name, protocol, url, api_path, enabled, priority,
                      movie_categories, tv_categories, daily_limit, grab_limit, created_at,
-                     book_categories, audiobook_categories, default_language)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                     book_categories, audiobook_categories, default_language, streaming)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                             coalesce(?15, 1))",
                     params![
                         i.name,
                         i.protocol.as_str(),
@@ -274,7 +280,8 @@ impl Store {
                         auth::now(),
                         books,
                         audiobooks,
-                        i.default_language
+                        i.default_language,
+                        i.streaming
                     ],
                 )
                 .map(|_| self.conn().last_insert_rowid()),
@@ -286,6 +293,7 @@ impl Store {
                      enabled = ?6, priority = ?7, movie_categories = ?8, tv_categories = ?9,
                      daily_limit = ?10, grab_limit = ?11, book_categories = ?12,
                      audiobook_categories = ?13, default_language = ?14,
+                     streaming = coalesce(?15, streaming),
                      caps = CASE WHEN url = ?4 AND protocol = ?3 AND api_path = ?5 THEN caps END,
                      caps_at = CASE WHEN url = ?4 AND protocol = ?3 AND api_path = ?5 THEN caps_at END
                      WHERE id = ?1",
@@ -303,7 +311,8 @@ impl Store {
                         i.grab_limit,
                         books,
                         audiobooks,
-                        i.default_language
+                        i.default_language,
+                        i.streaming
                     ],
                 )
                 .map(|_| id),
@@ -416,6 +425,14 @@ pub fn gate(ix: &Indexer, now: i64, grab: bool) -> Result<(), Closed> {
         });
     }
     Ok(())
+}
+
+/// Whether what can wait has had its half of a daily query limit; the other one is for searches
+/// people wait for. RSS every 15 minutes would spend a 45-query day by noon, and a wish added
+/// later would never reach this indexer.
+pub fn share_used(ix: &Indexer) -> bool {
+    let used = ix.queries_today.saturating_mul(2);
+    ix.daily_limit.is_some_and(|limit| used >= limit)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -657,6 +674,8 @@ pub struct Wish {
     pub(crate) replacement: Option<crate::replacement::Replacement>,
     /// ISO 639-2/B; read from TVmaze on the first search of a series.
     pub original_language: Option<String>,
+    /// Made by the server to replace a film by a better version (`upgrades`).
+    pub quality_rule: bool,
 }
 
 impl Wish {
@@ -671,6 +690,23 @@ impl Wish {
                 }
             })
             .transpose()
+    }
+
+    /// How many episodes the seasons have, as far as that is known: a wish for a season lists
+    /// all of them, held ones too, and the catalog knows those of a series that is there.
+    fn season_lengths(&self, s: &Store) -> Result<BTreeMap<u32, u32>, StoreError> {
+        if let Some(scope) = &self.scope {
+            let whole = scope.episode.is_none() && !scope.episodes.is_empty();
+            let length = whole.then_some((scope.season, scope.episodes.len() as u32));
+            return Ok(length.into_iter().collect());
+        }
+        let mut stmt = s.conn().prepare(
+            "SELECT e.season, COUNT(DISTINCT e.number)
+             FROM episode e JOIN title t ON t.id = e.title_id
+             WHERE t.tvmaze_id = ?1 AND e.airdate <= date('now') GROUP BY e.season",
+        )?;
+        let rows = stmt.query_map([self.tvmaze], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub(crate) fn matches_scope(&self, name: &str, episodes: Option<&[u32]>) -> bool {
@@ -694,7 +730,7 @@ impl Wish {
 
 const WISH_COLUMNS: &str = "id, kind, name, year, imdb_id, tvmaze_id, format, authors,
     (SELECT json_extract(payload, '$.quality_height') FROM command WHERE id = wanted.command_id), scope, replacement,
-    original_language";
+    original_language, quality_rule";
 
 impl Store {
     pub fn wish_for_search(&self, wanted_id: i64) -> Result<Option<Wish>, StoreError> {
@@ -708,12 +744,29 @@ impl Store {
             .optional()?)
     }
 
+    /// Wishes that take what the indexers list as new. Not those of [`crate::upgrades`]: they are
+    /// searched for once, with all indexers, and end with it.
     pub fn monitored_wishes(&self) -> Result<Vec<Wish>, StoreError> {
         let mut stmt = self.conn().prepare(&format!(
-            "SELECT {WISH_COLUMNS} FROM wanted WHERE state = 'monitored' ORDER BY id"
+            "SELECT {WISH_COLUMNS} FROM wanted WHERE state = 'monitored' AND NOT quality_rule
+             ORDER BY id"
         ))?;
         let rows = stmt.query_map([], wish_from_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Gives wishes back to the search whose last download ended without telling them, as when
+    /// the server stopped in between: they stood on "downloading" for good. A failure is being
+    /// dealt with for a moment, and "Watch Now" keeps its wishes there between two versions.
+    pub fn free_lost_wishes(&self, now: i64) -> Result<usize, StoreError> {
+        Ok(self.conn().execute(
+            "UPDATE wanted SET state = 'monitored', updated_at = ?1
+             WHERE state = 'downloading' AND NOT watch_now
+               AND NOT EXISTS (SELECT 1 FROM download d WHERE d.wanted_id = wanted.id
+                               AND (d.state IN ('queued', 'downloading', 'completed')
+                                    OR d.updated_at > ?1 - 600))",
+            [now],
+        )?)
     }
 
     /// Monitored wishes without a download whose last search (or, before the first one, their
@@ -769,6 +822,7 @@ impl Store {
     pub fn settle_present_wishes(&self) -> Result<usize, StoreError> {
         const HELD: &str = "FROM title t JOIN media_file f ON f.title_id = t.id
              WHERE (t.wikidata_id = wanted.wikidata_id OR t.tvmaze_id = wanted.tvmaze_id)
+               AND f.stream_download_id IS NULL
                AND (wanted.format IS NULL OR json_extract(f.book, '$.format') = wanted.format)";
         let now = auth::now();
         let mut settled = self.conn().execute(
@@ -824,10 +878,22 @@ impl Store {
         Ok(settled)
     }
 
+    /// The episodes of a series that wishes of their own fetch right now, except wish `but`.
+    fn episodes_coming(&self, tvmaze: i64, but: i64) -> Result<Vec<(u32, u32)>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT json_extract(scope, '$.season'), json_extract(scope, '$.episode') FROM wanted
+             WHERE tvmaze_id = ?1 AND id <> ?2 AND state = 'downloading' AND replacement IS NULL
+               AND json_extract(scope, '$.episode') IS NOT NULL",
+        )?;
+        let rows = stmt.query_map(params![tvmaze, but], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Every known episode of a series as (season, number), and those that have a file.
     pub(crate) fn series_episodes_held(&self, tvmaze: i64) -> Result<EpisodesHeld, StoreError> {
         let mut stmt = self.conn().prepare(
-            "SELECT e.season, e.number, EXISTS (SELECT 1 FROM media_file f WHERE f.episode_id = e.id),
+            "SELECT e.season, e.number, EXISTS (SELECT 1 FROM media_file f WHERE f.episode_id = e.id
+                    AND f.stream_download_id IS NULL),
                 coalesce(e.airdate <= date('now'), 0)
              FROM episode e JOIN title t ON t.id = e.title_id WHERE t.tvmaze_id = ?1
              ORDER BY e.season, e.number",
@@ -835,7 +901,8 @@ impl Store {
         let mut held = EpisodesHeld {
             unplaced: self.conn().query_row(
                 "SELECT EXISTS (SELECT 1 FROM media_file f JOIN title t ON t.id = f.title_id
-                 WHERE t.tvmaze_id = ?1 AND f.episode_id IS NULL)",
+                 WHERE t.tvmaze_id = ?1 AND f.episode_id IS NULL
+                   AND f.stream_download_id IS NULL)",
                 [tvmaze],
                 |r| r.get(0),
             )?,
@@ -922,6 +989,7 @@ fn wish_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Wish> {
         scope: crate::wanted_scope::json_column(r, 9)?,
         replacement: crate::wanted_scope::json_column(r, 10)?,
         original_language: r.get(11)?,
+        quality_rule: r.get(12)?,
     })
 }
 
@@ -1090,12 +1158,26 @@ fn decide_and_record(
     run: &str,
     found: Vec<(Candidate, ReleaseMeta)>,
 ) -> Result<(usize, Vec<String>), String> {
+    let (season_episodes, held_languages) = state
+        .with_store(|s| -> Result<_, StoreError> {
+            let raised = wish.replacement.as_ref().filter(|_| wish.quality_rule);
+            let held = match raised {
+                Some(original) => crate::upgrades::held_languages(s, original.file_id)?,
+                None => Vec::new(),
+            };
+            Ok((wish.season_lengths(s)?, held))
+        })
+        .map_err(|e| e.message().to_owned())?
+        .map_err(|e| e.to_string())?;
     let target = Target {
         names: vec![wish.name.clone()],
         year: wish.year,
         series: wish.series,
         season: wish.scope.as_ref().map(|scope| scope.season),
         episode: wish.scope.as_ref().and_then(|scope| scope.episode),
+        season_episodes,
+        unattended: wish.quality_rule,
+        held_languages,
         original_language: wish.original_language.clone(),
     };
     let kind = if wish.series { "series" } else { "movie" };
@@ -1112,6 +1194,19 @@ fn decide_and_record(
         ),
         _ => None,
     };
+    // Somebody watches these now: another wish of the series is fetching them.
+    let coming = match wish.tvmaze {
+        Some(tvmaze) if wish.series && wish.replacement.is_none() => state
+            .with_store(|s| s.episodes_coming(tvmaze, wish.id))
+            .map_err(|e| e.message().to_owned())?
+            .map_err(|e| e.to_string())?,
+        _ => Vec::new(),
+    };
+    let comes = |name: &str| {
+        let r = release::parse(name);
+        let there = |season| r.episodes.iter().all(|&e| coming.contains(&(season, e)));
+        !r.episodes.is_empty() && r.season.is_some_and(there)
+    };
     let mut meta: HashMap<(String, String), std::collections::VecDeque<ReleaseMeta>> =
         HashMap::new();
     let candidates: Vec<Candidate> = found
@@ -1121,6 +1216,7 @@ fn decide_and_record(
             held.as_ref()
                 .is_none_or(|h| h.fills_gap(&release::parse(&c.name)))
         })
+        .filter(|(c, _)| coming.is_empty() || !comes(&c.name))
         .map(|(c, m)| {
             meta.entry((c.indexer.clone(), c.name.clone()))
                 .or_default()
@@ -1144,6 +1240,11 @@ fn decide_and_record(
                     return Ok(None);
                 };
                 crate::rules::requested_quality(&mut rules, wish.quality_height);
+                if wish.quality_rule {
+                    // The room for it was measured with this limit.
+                    let max = crate::upgrades::DEFAULT_MAX_MB;
+                    rules.profile.max_size_mb.get_or_insert(max);
+                }
                 crate::rules::decide_with_rules(s, &rules, &target, None, candidates).map(Some)
             })
             .map_err(|e| e.message().to_owned())?
@@ -1182,6 +1283,81 @@ fn decide_and_record(
     Ok((accepted, chosen))
 }
 
+/// One indexer's answer to a wish: what happened and what it offers.
+fn ask(
+    state: &AppState,
+    ix: &Indexer,
+    wish: &Wish,
+    torrent_on: bool,
+) -> (IndexerRun, Vec<(Candidate, ReleaseMeta)>) {
+    let run = |outcome, reason, until, items| IndexerRun {
+        indexer_id: ix.id,
+        name: ix.name.clone(),
+        outcome,
+        reason,
+        until,
+        items,
+    };
+    if ix.protocol == Protocol::Torznab && !torrent_on {
+        let skipped = run("skipped", Some("torrent_disabled".into()), None, 0);
+        return (skipped, Vec::new());
+    }
+    let result = caps(state, ix, false).and_then(|caps| {
+        let fetch = |id: Option<&(&'static str, String)>| {
+            let mut id_search = false;
+            let items = call(
+                state,
+                ix.id,
+                false,
+                |ix, key| {
+                    let (r, by_id) = search_request(ix, key, &caps, wish, id);
+                    id_search = by_id;
+                    r
+                },
+                |reply| newznab::parse_items(&reply.body),
+            )?;
+            Ok::<_, CallError>((items, id_search))
+        };
+        // An indexer can offer an id parameter yet not know the title under it (one answered
+        // `tvmazeid` for a German series with nothing, `imdbid` with season 1 under its
+        // English title); the next id and finally the name still find it.
+        for id in &id_params(&caps, wish) {
+            let (items, by_id) = fetch(Some(id))?;
+            if !items.is_empty() {
+                return Ok((items, by_id));
+            }
+        }
+        fetch(None)
+    });
+    match result {
+        Ok((items, by_id)) => {
+            let key = state
+                .with_store(|s| s.indexer_key(ix.id))
+                .ok()
+                .and_then(Result::ok)
+                .flatten();
+            let found = items
+                .iter()
+                .map(|item| {
+                    // An id search counts as a match unless the item names another id.
+                    let id_match = by_id
+                        && match (&wish.imdb, &item.imdb, wish.tvmaze, item.tvmaze) {
+                            (Some(a), Some(b), _, _) => a == b,
+                            (_, _, Some(a), Some(b)) => a == b,
+                            _ => true,
+                        };
+                    candidate(ix, key.as_deref(), item, id_match)
+                })
+                .collect();
+            (run("ok", None, None, items.len()), found)
+        }
+        Err(e) => {
+            let (outcome, reason, until) = e.report();
+            (run(outcome, Some(reason), until, 0), Vec::new())
+        }
+    }
+}
+
 /// Searches every enabled indexer for one wish. Blocking: run inside `spawn_blocking`.
 pub fn search_wanted(state: &AppState, wanted_id: i64) -> Result<SearchReport, String> {
     let (wish, indexers) = state
@@ -1198,85 +1374,28 @@ pub fn search_wanted(state: &AppState, wanted_id: i64) -> Result<SearchReport, S
         .ok()
         .and_then(Result::ok)
         .unwrap_or(false);
+    // Somebody who only wants to watch now takes nothing from an indexer that forbids it (D136)
+    // and does not wait for its answer.
+    let only_watched = crate::watch_now::marks(state, wanted_id) == (true, false);
+    // All at the same time, each within its own limits and pauses; the answers keep the
+    // indexers' order.
+    let answers: Vec<(IndexerRun, Vec<(Candidate, ReleaseMeta)>)> = std::thread::scope(|scope| {
+        let wish = &wish;
+        let asked: Vec<_> = indexers
+            .iter()
+            .filter(|i| i.enabled && (i.streaming || !only_watched))
+            .map(|ix| scope.spawn(move || ask(state, ix, wish, torrent_on)))
+            .collect();
+        asked
+            .into_iter()
+            .map(|t| t.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            .collect()
+    });
     let mut runs = Vec::new();
     let mut found = Vec::new();
-    for ix in indexers.iter().filter(|i| i.enabled) {
-        if ix.protocol == Protocol::Torznab && !torrent_on {
-            runs.push(IndexerRun {
-                indexer_id: ix.id,
-                name: ix.name.clone(),
-                outcome: "skipped",
-                reason: Some("torrent_disabled".into()),
-                until: None,
-                items: 0,
-            });
-            continue;
-        }
-        let result = caps(state, ix, false).and_then(|caps| {
-            let fetch = |id: Option<&(&'static str, String)>| {
-                let mut id_search = false;
-                let items = call(
-                    state,
-                    ix.id,
-                    false,
-                    |ix, key| {
-                        let (r, by_id) = search_request(ix, key, &caps, &wish, id);
-                        id_search = by_id;
-                        r
-                    },
-                    |reply| newznab::parse_items(&reply.body),
-                )?;
-                Ok::<_, CallError>((items, id_search))
-            };
-            // An indexer can offer an id parameter yet not know the title under it (one answered
-            // `tvmazeid` for a German series with nothing, `imdbid` with season 1 under its
-            // English title); the next id and finally the name still find it.
-            for id in &id_params(&caps, &wish) {
-                let (items, by_id) = fetch(Some(id))?;
-                if !items.is_empty() {
-                    return Ok((items, by_id));
-                }
-            }
-            fetch(None)
-        });
-        match result {
-            Ok((items, by_id)) => {
-                let key = state
-                    .with_store(|s| s.indexer_key(ix.id))
-                    .ok()
-                    .and_then(Result::ok)
-                    .flatten();
-                runs.push(IndexerRun {
-                    indexer_id: ix.id,
-                    name: ix.name.clone(),
-                    outcome: "ok",
-                    reason: None,
-                    until: None,
-                    items: items.len(),
-                });
-                for item in &items {
-                    // An id search counts as a match unless the item names another id.
-                    let id_match = by_id
-                        && match (&wish.imdb, &item.imdb, wish.tvmaze, item.tvmaze) {
-                            (Some(a), Some(b), _, _) => a == b,
-                            (_, _, Some(a), Some(b)) => a == b,
-                            _ => true,
-                        };
-                    found.push(candidate(ix, key.as_deref(), item, id_match));
-                }
-            }
-            Err(e) => {
-                let (outcome, reason, until) = e.report();
-                runs.push(IndexerRun {
-                    indexer_id: ix.id,
-                    name: ix.name.clone(),
-                    outcome,
-                    reason: Some(reason),
-                    until,
-                    items: 0,
-                });
-            }
-        }
+    for (run, hits) in answers {
+        runs.push(run);
+        found.extend(hits);
     }
     // Book wishes also ask the operator's direct sources (D93); audiobooks stay with the indexers.
     let mut direct = Vec::new();
@@ -1314,8 +1433,9 @@ pub fn search_wanted(state: &AppState, wanted_id: i64) -> Result<SearchReport, S
     })
 }
 
-/// Reads a series' original language from TVmaze once and keeps it on the wish. Without it (no
-/// TVmaze id, source unreachable, a language without a code here) untagged releases stay English.
+/// Reads a series' original language from TVmaze once, or from another wish for the series, and
+/// keeps it on the wish. Without it (no TVmaze id, source unreachable, a language without a code
+/// here) untagged releases stay English.
 /// ponytail: movies have no source yet; Wikidata P364 would give theirs.
 fn fill_original_language(state: &AppState, wish: &mut Wish) {
     if wish.original_language.is_some() || !wish.series || wish.book.is_some() {
@@ -1324,14 +1444,18 @@ fn fill_original_language(state: &AppState, wish: &mut Wish) {
     let Some(id) = wish.tvmaze else {
         return;
     };
-    let url = format!("{}/shows/{id}", crate::metadata::TVMAZE_API);
-    let Ok(Some(show)) = state.metadata().get_json(&url, &[]) else {
-        return;
-    };
-    let Some(code) = show["language"]
-        .as_str()
-        .and_then(symmedia_domain::release::language_code)
-    else {
+    let known = state.with_store(|s| {
+        let sql = "SELECT max(original_language) FROM wanted WHERE tvmaze_id = ?1";
+        s.conn().query_row(sql, [id], |r| r.get(0))
+    });
+    let known: Option<String> = known.ok().and_then(Result::ok).flatten();
+    let code = known.or_else(|| {
+        let url = format!("{}/shows/{id}", crate::metadata::TVMAZE_API);
+        let show = state.metadata().get_json(&url, &[]).ok()??;
+        let code = symmedia_domain::release::language_code(show["language"].as_str()?)?;
+        Some(code.to_owned())
+    });
+    let Some(code) = code else {
         return;
     };
     let _ = state.with_store(|s| {
@@ -1340,7 +1464,7 @@ fn fill_original_language(state: &AppState, wish: &mut Wish) {
             params![wish.id, code],
         )
     });
-    wish.original_language = Some(code.to_owned());
+    wish.original_language = Some(code);
 }
 
 /// Latest releases of every enabled indexer, matched against the monitored wishes.
@@ -1366,11 +1490,7 @@ pub fn rss_sync(state: &AppState) -> Result<Value, String> {
         .iter()
         .filter(|i| i.enabled && (torrent_on || i.protocol == Protocol::Newznab))
     {
-        // RSS keeps half of a daily query limit for searches: every 15 minutes it would spend a
-        // 45-query day by noon, and a wish added later would never reach this indexer.
-        if let Some(limit) = ix.daily_limit
-            && ix.queries_today.saturating_mul(2) >= limit
-        {
+        if let Some(limit) = ix.daily_limit.filter(|_| share_used(ix)) {
             runs.push(json!({
                 "indexer": ix.name, "outcome": "skipped",
                 "reason": format!("rss_share_used ({}/{limit})", ix.queries_today),
@@ -1470,6 +1590,30 @@ pub enum Grabbed {
     Magnet { name: String, uri: String },
 }
 
+/// The NZB files fetched last, by indexer and link. Indexers count every fetch and lock the key
+/// of somebody who takes the same release again and again (it happened, 2026-12-27): "watch now"
+/// pressed again or a second try after a failure must not ask them again.
+// ponytail: in memory, so a restart may ask once more. Upgrade: a table, when that ever counts.
+#[derive(Default)]
+pub struct Taken(std::collections::VecDeque<((i64, String), Vec<u8>)>);
+
+/// Together they take at most this much memory; the NZB of a 40 GB film has about 5 MB.
+const TAKEN_MAX: usize = 64 << 20;
+
+impl Taken {
+    fn get(&self, indexer: i64, link: &str) -> Option<Vec<u8>> {
+        let same = |((i, l), _): &&((i64, String), Vec<u8>)| *i == indexer && l == link;
+        self.0.iter().find(same).map(|(_, nzb)| nzb.clone())
+    }
+
+    fn keep(&mut self, indexer: i64, link: String, nzb: &[u8]) {
+        self.0.push_back(((indexer, link), nzb.to_vec()));
+        while self.0.iter().map(|(_, nzb)| nzb.len()).sum::<usize>() > TAKEN_MAX {
+            self.0.pop_front();
+        }
+    }
+}
+
 /// Indexer, name, protocol and redacted link of a stored decision.
 type GrabSource = (Option<i64>, String, Option<String>, Option<String>);
 
@@ -1520,6 +1664,11 @@ pub fn grab(state: &AppState, decision_id: i64) -> Result<Grabbed, CallError> {
         mark();
         return Ok(Grabbed::Magnet { name, uri: link });
     }
+    let taken = || state.taken.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(data) = taken().get(indexer_id, &link).filter(|_| !torrent) {
+        mark();
+        return Ok(Grabbed::Nzb { name, data });
+    }
     let reply = call(
         state,
         indexer_id,
@@ -1560,6 +1709,7 @@ pub fn grab(state: &AppState, decision_id: i64) -> Result<Grabbed, CallError> {
     if !head.contains("<nzb") {
         return Err(CallError::Failed("answer is not an NZB file".into()));
     }
+    taken().keep(indexer_id, link, &reply.body);
     mark();
     Ok(Grabbed::Nzb {
         name,
@@ -1577,6 +1727,19 @@ pub fn search_key(wanted_id: i64) -> String {
 pub fn enqueue_search(state: &AppState, wanted_id: i64) {
     let _ = state.with_store(|s| {
         s.enqueue_job(
+            "search",
+            &search_key(wanted_id),
+            &json!({ "wanted_id": wanted_id }),
+            auth::now(),
+        )
+    });
+    crate::jobs::wake(state);
+}
+
+/// The same for a wish that takes more than before: a search on its way asked too few (D136).
+pub fn search_again(state: &AppState, wanted_id: i64) {
+    let _ = state.with_store(|s| {
+        s.enqueue_job_again(
             "search",
             &search_key(wanted_id),
             &json!({ "wanted_id": wanted_id }),
@@ -1616,6 +1779,7 @@ pub fn research_sweep(state: &AppState) -> Result<Value, String> {
     let (due, usable) = state
         .with_store(|s| -> Result<_, StoreError> {
             s.settle_present_wishes()?;
+            s.free_lost_wishes(now)?;
             let indexers = s.indexers()?;
             // A wish search asks every enabled indexer, so it is pointless while all of them are
             // closed (limits, pause, disabled): the wishes stay due for the next day.
@@ -1715,6 +1879,8 @@ async fn save(
         .with_store(|s| s.save_indexer(id, &body))?
         .map_err(ApiError::internal)?
         .map_err(|()| ApiError::conflict("name_taken", "this name is already in use"))?;
+    // What it no longer lets play while it downloads stops now (D136).
+    crate::usenet_stream::sweep(&state);
     enqueue_rss(&state, 0);
     // A server set up without indexers has no re-search tick yet (#91): the first saved
     // indexer starts it, an existing tick only moves earlier.
@@ -1762,6 +1928,7 @@ pub(crate) async fn remove(
     state
         .with_store(|s| s.delete_indexer(id))?
         .map_err(ApiError::internal)?;
+    crate::usenet_stream::sweep(&state);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2013,6 +2180,7 @@ mod tests {
             daily_limit: daily,
             grab_limit: grabs,
             default_language: None,
+            streaming: None,
         }
     }
 
@@ -2080,7 +2248,7 @@ mod tests {
                     .all(|l| l.contains("{apikey}") && !l.contains("sekret"))
         );
 
-        // Grab: the key goes back in for the request; the second grab hits the grab limit.
+        // Grab: the key goes back in for the request; the next one hits the grab limit.
         let chosen: i64 = state
             .with_store(|s| {
                 s.conn()
@@ -2096,6 +2264,11 @@ mod tests {
         assert!(matches!(g, Grabbed::Nzb { .. }));
         let last = fake.seen.lock().unwrap().last().unwrap().clone();
         assert!(last.url.contains("apikey=sekret-key-123"));
+        // The same release again comes from memory: the indexer is not asked.
+        let asked = fake.seen.lock().unwrap().len();
+        assert_eq!(grab(&state, chosen).unwrap(), g);
+        assert_eq!(fake.seen.lock().unwrap().len(), asked);
+        *state.taken.lock().unwrap() = Taken::default();
         match grab(&state, chosen) {
             Err(CallError::Closed(c)) => assert!(c.reason.starts_with("grab_limit_reached (1/1)")),
             other => panic!("{other:?}"),
@@ -2110,6 +2283,20 @@ mod tests {
         let json = serde_json::to_string(&ix).unwrap();
         assert!(ix.has_api_key && !json.contains("sekret"));
         assert_eq!((ix.queries_today, ix.grabs_today), (3, 1));
+    }
+
+    #[test]
+    fn the_oldest_nzb_makes_room() {
+        let mut taken = Taken::default();
+        let big = vec![b'x'; TAKEN_MAX / 2];
+        taken.keep(1, "a".into(), &big);
+        taken.keep(2, "a".into(), &big);
+        assert!(taken.get(1, "a").is_some() && taken.get(2, "a").is_some());
+        assert!(taken.get(1, "b").is_none());
+        taken.keep(1, "b".into(), b"small");
+        assert!(taken.get(1, "a").is_none() && taken.get(1, "b").is_some());
+        taken.keep(1, "c".into(), &vec![b'x'; TAKEN_MAX + 1]);
+        assert!(taken.get(1, "c").is_none(), "one too big is not kept");
     }
 
     #[test]
@@ -2148,6 +2335,44 @@ mod tests {
             Some("limit reached (500: Request limit reached)")
         );
         assert_eq!(r.indexers[0].until, Some(next_day(auth::now())));
+    }
+
+    /// The indexers are asked at the same time; the report keeps their order.
+    #[test]
+    fn indexers_are_asked_at_the_same_time() {
+        struct Slow {
+            fake: FakeIndexer,
+            open: AtomicUsize,
+            most: AtomicUsize,
+        }
+        impl Net for Slow {
+            fn send(&self, r: Request) -> Result<Reply, NetError> {
+                let open = self.open.fetch_add(1, Ordering::SeqCst) + 1;
+                self.most.fetch_max(open, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                let reply = self.fake.send(r);
+                self.open.fetch_sub(1, Ordering::SeqCst);
+                reply
+            }
+        }
+        let net = Arc::new(Slow {
+            fake: FakeIndexer::new(100, false),
+            open: AtomicUsize::new(0),
+            most: AtomicUsize::new(0),
+        });
+        let (_dir, state) = setup(net.clone());
+        for name in ["A", "B", "C"] {
+            let url = format!("http://{name}.idx.test");
+            state
+                .with_store(|s| s.save_indexer(None, &input(name, &url, None, None)))
+                .unwrap()
+                .unwrap()
+                .unwrap();
+        }
+        let report = search_wanted(&state, 1).unwrap();
+        let names: Vec<&str> = report.indexers.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["A", "B", "C"]);
+        assert_eq!(net.most.load(Ordering::SeqCst), 3);
     }
 
     /// Answers searches with HTTP 403 while `refuse` is above zero and `t=caps` with
@@ -2409,6 +2634,86 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(saved.default_language.as_deref(), Some("ger"));
+    }
+
+    /// D136: a new indexer allows streaming; saved without the field it keeps the choice.
+    #[test]
+    fn the_choice_on_streaming_stays() {
+        let (_dir, state) = setup(Arc::new(FakeIndexer::new(100, false)));
+        let mut ix = input("Test", "http://idx.test", None, None);
+        let mut id = None;
+        for (streaming, saved) in [(None, true), (Some(false), false), (None, false)] {
+            ix.streaming = streaming;
+            let (stored, now) = state
+                .with_store(|s| {
+                    let stored = s.save_indexer(id, &ix).unwrap().unwrap();
+                    (stored, s.indexer(stored).unwrap().unwrap().streaming)
+                })
+                .unwrap();
+            assert_eq!(now, saved);
+            id = Some(stored);
+        }
+    }
+
+    /// D136: whoever only wants to watch now does not ask an indexer that forbids it; a title
+    /// that is wished as well does.
+    #[test]
+    fn watch_now_asks_who_allows_it() {
+        let (_dir, state) = setup(Arc::new(FakeIndexer::new(100, false)));
+        state
+            .with_store(|s| {
+                for (name, streaming) in [("Yes", true), ("No", false)] {
+                    let mut ix = input(name, &format!("http://{name}.test"), None, None);
+                    ix.streaming = Some(streaming);
+                    s.save_indexer(None, &ix).unwrap().unwrap();
+                }
+            })
+            .unwrap();
+        for (marks, asked) in [
+            ("watch_now = 1, watch_keep = 0", &["Yes"][..]),
+            ("watch_now = 1, watch_keep = 1", &["No", "Yes"]),
+            ("watch_now = 0, watch_keep = 0", &["No", "Yes"]),
+        ] {
+            let sql = format!("UPDATE wanted SET state = 'monitored', {marks}");
+            let marked = state.with_store(|s| s.conn().execute(&sql, []));
+            marked.unwrap().unwrap();
+            let report = search_wanted(&state, 1).unwrap();
+            let names: Vec<&str> = report.indexers.iter().map(|r| r.name.as_str()).collect();
+            assert_eq!(names, asked, "{marks}");
+        }
+    }
+
+    /// D136: a film kept while the server looks for something to watch now is looked for once
+    /// more, then also where streaming is forbidden.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn keeping_a_film_while_it_is_searched_asks_everybody() {
+        use crate::server::testing::{owner_token, request, send};
+        let (_dir, state) = setup(Arc::new(FakeIndexer::new(100, false)));
+        crate::jobs::hold(&state);
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        let marked = state.with_store(|s| s.conn().execute("UPDATE wanted SET watch_now = 1", []));
+        marked.unwrap().unwrap();
+        enqueue_search(&state, 1);
+        let search = || {
+            state
+                .with_store(|s| {
+                    loop {
+                        let job = s.claim_job(auth::now() + 10).unwrap()?;
+                        if job.key == search_key(1) {
+                            return Some(job);
+                        }
+                    }
+                })
+                .unwrap()
+        };
+        let running = search().unwrap();
+        let keep = request("POST", "/api/v1/watch-now/1/keep", Some(&owner), json!({}));
+        assert_eq!(send(&app, keep).await.0, StatusCode::OK);
+        assert!(search().is_none());
+        let done = state.with_store(|s| s.finish_job(&running, &json!({})));
+        assert!(done.unwrap().unwrap());
+        assert_eq!(search().unwrap().payload, running.payload);
     }
 
     /// Issue #100: a rejected release is grabbed only by a person, as an approved `grab`
@@ -2793,21 +3098,33 @@ mod tests {
             ).unwrap();
             s.save_indexer(None, &input("Series", "http://series.test", None, None)).unwrap().unwrap();
         }).unwrap();
-        search_wanted(&state, 1).unwrap();
-        let mut names: Vec<String> = state
-            .with_store(|s| s.decisions(1).unwrap())
-            .unwrap()
-            .into_iter()
-            .map(|d| d.name)
-            .collect();
-        names.sort();
+        let names = || {
+            search_wanted(&state, 1).unwrap();
+            let decisions = state.with_store(|s| s.decisions(1).unwrap()).unwrap();
+            let mut names: Vec<String> = decisions.into_iter().map(|d| d.name).collect();
+            names.sort();
+            names
+        };
         assert_eq!(
-            names,
+            names(),
             [
                 "Serie.42.S01E02.German.1080p.WEB.h264-SYMTEST",
                 "Serie.42.S02E02.German.1080p.WEB.h264-SYMTEST",
             ]
         );
+        // Nor one that a wish of its own fetches right now for somebody who watches.
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    r#"DELETE FROM release_decision;
+                       INSERT INTO wanted (kind, name, tvmaze_id, state, scope, created_at, updated_at)
+                       VALUES ('series', 'Serie 42', 42, 'downloading',
+                               '{"season":2,"episode":2,"episodes":[2]}', 0, 0);"#,
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(names(), ["Serie.42.S01E02.German.1080p.WEB.h264-SYMTEST"]);
         let wish_state: String = state
             .with_store(|s| {
                 s.conn()
@@ -2848,6 +3165,41 @@ mod tests {
             })
             .unwrap();
         assert_eq!(settled, (0, 1));
+    }
+
+    /// How large a season pack may be depends on how many episodes it can hold: those the wish
+    /// names, else those of the catalog that have aired.
+    #[test]
+    fn season_lengths_come_from_the_wish_or_the_catalog() {
+        let (_dir, state) = setup(Arc::new(FakeIndexer::new(100, false)));
+        let lengths = |scope: Value| {
+            let read = state.with_store(|s| {
+                let mut wish = s.wish_for_search(1).unwrap().unwrap();
+                wish.tvmaze = Some(42);
+                wish.scope = serde_json::from_value(scope).unwrap();
+                wish.season_lengths(s).unwrap()
+            });
+            read.unwrap().into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(lengths(json!(null)), []);
+        state
+            .with_store(|s| {
+                s.conn()
+                    .execute_batch(
+                        "INSERT INTO title (id, kind, name, tvmaze_id, created_at, updated_at)
+                             VALUES (9, 'series', 'Serie 42', 42, 0, 0);
+                         INSERT INTO episode (title_id, season, number, airdate) VALUES
+                             (9, 1, 1, '2020-01-01'), (9, 1, 2, '2020-01-08'),
+                             (9, 2, 1, '2021-01-01'), (9, 2, 2, '2999-01-01'), (9, 3, 1, NULL);",
+                    )
+                    .unwrap();
+            })
+            .unwrap();
+        assert_eq!(lengths(json!(null)), [(1, 2), (2, 1)]);
+        let season = json!({ "season": 2, "episode": null, "episodes": [1, 2, 3] });
+        assert_eq!(lengths(season), [(2, 3)]);
+        let episode = json!({ "season": 2, "episode": 1, "episodes": [1] });
+        assert_eq!(lengths(episode), []);
     }
 
     /// Issue #10: an episode counted through without seasons is the nth regular episode.
@@ -3023,6 +3375,31 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(bounded, vec![1, 2]);
+    }
+
+    /// A server that stopped while a download failed left its wish on "downloading".
+    #[test]
+    fn a_wish_whose_download_ended_unnoticed_is_searched_again() {
+        let (_dir, state) = setup(Arc::new(FakeIndexer::new(100, false)));
+        let now = 10 * DAY;
+        let due = |sql: &str| {
+            let due = state.with_store(|s| {
+                s.conn().execute_batch(sql).unwrap();
+                s.free_lost_wishes(now).unwrap();
+                s.wishes_due_for_search(now, RESEARCH_INTERVAL, 10)
+            });
+            due.unwrap().unwrap()
+        };
+        let running = "UPDATE wanted SET state = 'downloading';
+             INSERT INTO download (wanted_id, client_ref, name, protocol, state, created_at,
+                 updated_at)
+             VALUES (1, 'r', 'Big.Buck.Bunny.2008.1080p', 'usenet', 'downloading', 0, 0);";
+        assert!(due(running).is_empty(), "still running");
+        let failed = format!("UPDATE download SET state = 'failed', updated_at = {now} - 5");
+        assert!(due(&failed).is_empty(), "being dealt with");
+        let watched = "UPDATE download SET updated_at = 0; UPDATE wanted SET watch_now = 1";
+        assert!(due(watched).is_empty(), "between two versions");
+        assert_eq!(due("UPDATE wanted SET watch_now = 0"), [1]);
     }
 
     /// The search itself keeps when it ran and what it found, so the web can show it (#91).

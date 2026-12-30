@@ -432,9 +432,12 @@ mod sab {
                             .map(str::to_owned)
                     })
                 });
+            // It also says "Completed" a moment before its history has the folder and what was
+            // missing; until then the job is "loaded" for post-processing.
+            let done = s["loaded"] != json!(true);
             let mut st = match (s["status"].as_str(), missing) {
-                (Some("Completed"), None) => ItemStatus::new(ItemState::Completed),
-                (Some("Completed"), Some(m)) => ItemStatus {
+                (Some("Completed"), None) if done => ItemStatus::new(ItemState::Completed),
+                (Some("Completed"), Some(m)) if done => ItemStatus {
                     error: Some(m),
                     ..ItemStatus::new(ItemState::Failed)
                 },
@@ -1288,7 +1291,12 @@ pub fn send_decision_override(state: &AppState, decision_id: i64) -> Result<i64,
     hand_over(state, decision_id, true)
 }
 
-fn hand_over(state: &AppState, decision_id: i64, override_rules: bool) -> Result<i64, String> {
+/// The hand-over itself; the caller holds the hand-over lock.
+pub(crate) fn hand_over(
+    state: &AppState,
+    decision_id: i64,
+    override_rules: bool,
+) -> Result<i64, String> {
     let (wanted_id, protocol, clients, torrent_on) = state
         .with_store(|s| -> Result<_, StoreError> {
             type Decision = (Option<i64>, Option<String>, Option<i64>, String, String);
@@ -1337,7 +1345,10 @@ fn hand_over(state: &AppState, decision_id: i64, override_rules: bool) -> Result
             Ok((w, protocol, clients, on))
         })?;
     let watch_now = match wanted_id {
-        Some(w) => crate::watch_now::is_watch_now(state, w),
+        Some(w) => {
+            crate::watch_now::is_watch_now(state, w)
+                && crate::watch_now::may_stream(state, Some(decision_id))
+        }
         None => false,
     };
     let protocol = match protocol.as_deref() {
@@ -1386,10 +1397,19 @@ fn hand_over(state: &AppState, decision_id: i64, override_rules: bool) -> Result
         .with_store(|s| s.client_secret(client.id))
         .map_err(|e| e.message().to_owned())?
         .map_err(|e| e.to_string())?;
-    let added = client_add(state, &client, &secret, &name, &payload);
+    let added = match &payload {
+        Payload::Nzb(nzb) if watch_now => {
+            crate::usenet_engine::add_watched(state, &client, &name, nzb)
+        }
+        payload => client_add(state, &client, &secret, &name, payload),
+    };
     let _ =
         state.with_store(|s| s.client_outcome(client.id, added.as_ref().err().map(String::as_str)));
     let client_ref = added.map_err(|e| format!("{}: {e}", client.name))?;
+    // Only the unpacker needs the password some names carry, `Name {{password}}`: the built-in
+    // one, or the household's own client, which takes it from the name it was just given
+    // (sabnzbd.org/wiki/advanced/password-protected-rars). Lists and logs do not (ADR 0009).
+    let name = crate::nzb::split_password(&name).0;
     let now = auth::now();
     let id = state
         .with_store(|s| -> Result<Option<i64>, StoreError> {
@@ -1415,8 +1435,9 @@ fn hand_over(state: &AppState, decision_id: i64, override_rules: bool) -> Result
         .ok_or("the client transfer is already in use by another download")?;
     let _ = symaira_core_log::default_logger()
         .info(format!("download {id}: {name} handed to {}", client.name));
+    // Prepared now rather than at the next poll.
     if watch_now && let Some(w) = wanted_id {
-        crate::watch_now::started(state, id, &client_ref, w);
+        crate::usenet_stream::start(state, id, w);
     }
     crate::status::emit(
         state,
@@ -1438,15 +1459,17 @@ pub fn send_chosen(state: &AppState, wanted_id: i64, run_id: &str) -> Result<Opt
             if s.wish_for_search(wanted_id)?.is_none() || s.active_download_for(wanted_id)? {
                 return Ok((Vec::<Row>::new(), false));
             }
-            // Watch now (D108) streams from the built-in Usenet engine only.
-            let mut st = s.conn().prepare(
+            // Watch now (D108) streams from the built-in Usenet engine only, and does not
+            // take again what would not play.
+            let mut st = s.conn().prepare(&format!(
                 "SELECT id, season, episodes FROM release_decision
                  WHERE wanted_id = ?1 AND run_id = ?2 AND outcome IN ('chosen', 'accepted')
                  AND grabbed_at IS NULL
-                 AND (protocol = 'newznab' OR NOT EXISTS
-                      (SELECT 1 FROM wanted WHERE id = ?1 AND watch_now))
+                 AND (NOT EXISTS (SELECT 1 FROM wanted WHERE id = ?1 AND watch_now)
+                      OR (protocol = 'newznab' AND {}))
                  ORDER BY outcome = 'chosen' DESC, score DESC, id",
-            )?;
+                crate::watch_now::untried()
+            ))?;
             let rows = st
                 .query_map(params![wanted_id, run_id], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -1505,7 +1528,13 @@ pub fn enqueue_poll(state: &AppState, delay: i64) {
             [run_at],
         )?;
         if moved == 0 {
-            s.enqueue_job("downloads", &format!("downloads:{run_at}"), &json!({}), run_at)?;
+            // Never the key of a poll that runs now: it may have looked already.
+            let key: String = s.conn().query_row(
+                "SELECT 'downloads:' || (coalesce(max(id), 0) + 1) FROM job",
+                [],
+                |r| r.get(0),
+            )?;
+            s.enqueue_job("downloads", &key, &json!({}), run_at)?;
         }
         Ok(())
     });
@@ -1524,7 +1553,7 @@ fn estimate_remaining(before: f64, after: f64, elapsed: i64) -> Option<i64> {
 /// Asks every client about its active downloads and records progress, completion and failure.
 /// A failure removes the item, blocks the release and searches again. Blocking.
 pub fn poll(state: &AppState) -> Result<Value, String> {
-    let _guard = state.handover.lock().map_err(|e| e.to_string())?;
+    let guard = state.handover.lock().map_err(|e| e.to_string())?;
     let (active, clients) = state
         .with_store(|s| -> Result<_, StoreError> {
             Ok((
@@ -1622,6 +1651,8 @@ pub fn poll(state: &AppState) -> Result<Value, String> {
             summary.push(json!({"download": d.id, "state": new_state, "progress": st.progress}));
         }
     }
+    // Expiring stops downloads, which takes the hand-over lock itself.
+    drop(guard);
     crate::watch_now::expire(state);
     crate::usenet_stream::sweep(state);
     let still_active = state
@@ -1635,13 +1666,32 @@ pub fn poll(state: &AppState) -> Result<Value, String> {
     Ok(json!({ "polled": summary }))
 }
 
-/// Removes a failed item with its files, blocks the release and searches again.
+/// Removes the running transfer of a download with its files, unless another download uses it.
+pub(crate) fn discard_transfer(state: &AppState, d: &Download) {
+    if let Ok(Some((client, secret))) = control_client(state, d)
+        && matches!(
+            state.with_store(|s| s.transfer_in_use(client.id, &d.client_ref, Some(d.id))),
+            Ok(Ok(false))
+        )
+        && let Err(e) = client_remove(state, &client, &secret, &d.client_ref, true)
+    {
+        let _ =
+            symaira_core_log::default_logger().warn(format!("download {}: not removed: {e}", d.id));
+    }
+}
+
+/// Removes a failed item with its files, blocks the release and searches again. A watch-now
+/// wish takes the next version of the same search instead, and nothing is blocked. The caller
+/// holds the hand-over lock.
 fn fail_download(state: &AppState, d: &Download, client: &Client, secret: &str, reason: &str) {
     if matches!(
         state.with_store(|s| s.transfer_in_use(client.id, &d.client_ref, Some(d.id))),
         Ok(Ok(false))
     ) {
         let _ = client_remove(state, client, secret, &d.client_ref, true);
+    }
+    if crate::watch_now::next_version_held(state, d.id, reason) {
+        return;
     }
     let _ = state.with_store(|s| -> Result<(), StoreError> {
         s.block_release(&d.name, d.wanted_id, &format!("download failed: {reason}"), None, None)?;
@@ -2315,6 +2365,48 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(wish, "monitored");
+    }
+
+    /// SABnzbd says "Completed" before its history knows the folder.
+    #[test]
+    fn sabnzbd_is_done_once_its_history_knows_the_folder() {
+        struct Sab(Value);
+        impl Net for Sab {
+            fn send(&self, _: Request) -> Result<Reply, net::NetError> {
+                Ok(Reply {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: self.0.to_string().into_bytes(),
+                })
+            }
+        }
+        let client = Client {
+            id: 1,
+            name: "SABnzbd".into(),
+            kind: ClientKind::Sabnzbd,
+            url: "http://sab.test".into(),
+            username: None,
+            category: "symmedia".into(),
+            path_map: Vec::new(),
+            enabled: true,
+            priority: 1,
+            last_error: None,
+            last_ok_at: None,
+            has_secret: true,
+            options: Default::default(),
+        };
+        let status = |loaded: bool, storage: &str| {
+            let slot = json!({"nzo_id": "a", "status": "Completed", "loaded": loaded,
+                "storage": storage, "stage_log": []});
+            let net = Sab(json!({"queue": {"slots": []}, "history": {"slots": [slot]}}));
+            let all = sab::status(&net, &client, "key", &["a".into()]).unwrap();
+            (all["a"].state, all["a"].path.clone())
+        };
+        assert_eq!(status(true, ""), (ItemState::Downloading, None));
+        assert_eq!(
+            status(false, "/downloads/a"),
+            (ItemState::Completed, Some("/downloads/a".into()))
+        );
     }
 
     #[test]

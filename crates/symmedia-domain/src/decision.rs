@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::release::{self, LanguageEvidence, Release, Source, VideoCodec};
+use crate::release::{self, AudioFormat, LanguageEvidence, Release, Source, VideoCodec};
 
 /// Never downloaded, whatever the device profiles say (D29: the household's devices cannot play
 /// them and transcoding every file would defeat the point).
@@ -39,6 +39,9 @@ pub struct QualityProfile {
     pub prefer_hevc: bool,
     pub min_size_mb: Option<u32>,
     pub max_size_mb: Option<u32>,
+    /// Films below `upgrade_until_height` are replaced by better versions, one at a time.
+    #[serde(default)]
+    pub replace_existing: bool,
 }
 
 impl Default for QualityProfile {
@@ -53,6 +56,7 @@ impl Default for QualityProfile {
             prefer_hevc: false,
             min_size_mb: None,
             max_size_mb: None,
+            replace_existing: false,
         }
     }
 }
@@ -78,6 +82,14 @@ pub struct Target {
     pub series: bool,
     pub season: Option<u32>,
     pub episode: Option<u32>,
+    /// How many episodes the seasons have, as far as that is known; size limits and starved
+    /// 2160p of a season pack then count per episode.
+    pub season_episodes: BTreeMap<u32, u32>,
+    /// The server replaces a file by itself: the new one must really be what its name says, so
+    /// upscales, starved 2160p and Dolby Vision without an HDR10 base are rejected.
+    pub unattended: bool,
+    /// The languages one can hear the file in that is to be replaced (ISO 639-2/B).
+    pub held_languages: Vec<String>,
     /// Original language of the title (ISO 639-2/B) when known. A release without a language
     /// tag carries it: a German production named only by its title is German, not English.
     pub original_language: Option<String>,
@@ -151,6 +163,10 @@ impl Verdict {
     }
 }
 
+/// A 2160p film or episode below this size carries no more detail than a good 1080p one.
+const UHD_MIN_FILM_MB: u64 = 8 * 1024;
+const UHD_MIN_EPISODE_MB: u64 = 1536;
+
 const HEIGHT_STEPS: [u32; 7] = [480, 576, 720, 1080, 1440, 2160, 4320];
 
 fn step(height: u32) -> i64 {
@@ -158,6 +174,169 @@ fn step(height: u32) -> i64 {
         .iter()
         .position(|&h| height <= h)
         .unwrap_or(HEIGHT_STEPS.len() - 1) as i64
+}
+
+/// The points for a resolution: the closer to the preferred one, the more.
+fn resolution_points(height: u32, preferred: u32) -> i64 {
+    300 - (step(height) - step(preferred)).abs() * 100
+}
+
+/// Episodes of a season pack nobody knows the length of, at most: with it a pack is only too
+/// large for a limit per episode when it is far beyond.
+const LONGEST_SEASON: u64 = 30;
+
+/// What one film or episode of a release weighs, and whether it is an episode. A season pack
+/// says nothing about one episode unless the target knows how many it holds.
+fn item_size(target: &Target, release: &Release, size_mb: Option<u64>) -> Option<(u64, bool)> {
+    let size = size_mb?;
+    if !target.series {
+        return Some((size, false));
+    }
+    let count = match release.episodes.len() as u64 {
+        0 => {
+            let season = release.season.filter(|_| release.is_season_pack());
+            u64::from(*target.season_episodes.get(&season?)?)
+        }
+        count => count,
+    };
+    (count > 0).then(|| (size / count, true))
+}
+
+/// One resolution below, as an upscale is ranked.
+fn one_below(height: u32) -> u32 {
+    match height {
+        4320.. => 2160,
+        1440..4320 => 1080,
+        1080..1440 => 720,
+        720..1080 => 576,
+        _ => 480,
+    }
+}
+
+/// The size at which a film of this height and codec has all the data rate it needs, for an
+/// episode a quarter of it. `None` below 720p: nothing to tell apart there.
+fn good_size_mb(height: u32, codec: Option<VideoCodec>, episode: bool) -> Option<u64> {
+    let film = match height {
+        2160.. => 40 * 1024,
+        1080..2160 if codec == Some(VideoCodec::Hevc) => 9 * 1024,
+        1080..2160 => 14 * 1024,
+        720..1080 => 5 * 1024,
+        _ => return None,
+    };
+    Some(if episode { film / 4 } else { film })
+}
+
+/// The size of a 2160p film or episode too small for real detail, with the least it should be.
+fn starved(release: &Release, size: Option<(u64, bool)>) -> Option<(u64, u64)> {
+    let (mb, episode) = size?;
+    let min = if episode {
+        UHD_MIN_EPISODE_MB
+    } else {
+        UHD_MIN_FILM_MB
+    };
+    (release.effective_height()? >= 2160 && mb < min).then_some((mb, min))
+}
+
+/// Dolby Vision without an HDR10 or HLG base (profile 5): wrong colours on SDR screens and in
+/// browsers, and the server cannot convert it. A UHD Blu-ray carries the base, whatever its name
+/// says.
+fn dolby_vision_only(release: &Release) -> bool {
+    let uhd_disc = release.effective_height().is_some_and(|h| h >= 2160)
+        && (release.source == Some(Source::Remux) || release.disc_image);
+    release.dolby_vision && !release.hdr_base && !uhd_disc
+}
+
+/// What one sees and hears, after the hard rules: resolution (an upscale or a starved 2160p is
+/// worth less than it says), data rate, HDR and sound. Every point keeps the values behind it.
+fn picture_and_sound(
+    target: &Target,
+    release: &Release,
+    size_mb: Option<u64>,
+    preferred_height: u32,
+    prefs: &mut Vec<Finding>,
+) {
+    let size = item_size(target, release, size_mb);
+    let height = release.effective_height();
+    let mut ranked = height;
+    if let Some(h) = height {
+        let mut points = resolution_points(h, preferred_height);
+        let mut values = vec![
+            ("height", h.to_string()),
+            ("preferred", preferred_height.to_string()),
+        ];
+        let demoted = if release.upscaled {
+            prefs.push(Finding::new("upscaled", &[("height", h.to_string())]));
+            Some(one_below(h))
+        } else if let Some((mb, min)) = starved(release, size) {
+            prefs.push(Finding::new(
+                "uhd_too_small",
+                &[("size_mb", mb.to_string()), ("min_mb", min.to_string())],
+            ));
+            Some(1080)
+        } else {
+            None
+        };
+        if let Some(lower) = demoted {
+            // Never to its advantage, also when the lower resolution is the preferred one.
+            points = points.min(resolution_points(lower, preferred_height));
+            values.push(("counts_as", lower.to_string()));
+            ranked = Some(lower);
+        }
+        prefs.push(Finding::points("resolution", points, &values));
+    }
+    // The stated height: bytes per claimed pixel, so an upscale does not look dense.
+    if let Some((mb, episode)) = size
+        && !release.is_season_pack()
+        && let Some(good) = height.and_then(|h| good_size_mb(h, release.video, episode))
+    {
+        prefs.push(Finding::points(
+            "data_rate",
+            (60 * mb / good).min(60) as i64,
+            &[("size_mb", mb.to_string()), ("good_mb", good.to_string())],
+        ));
+    }
+    // The HDR of an upscale is regraded from SDR, not from the source.
+    if ranked.is_some_and(|h| h >= 1080) && !release.upscaled {
+        if dolby_vision_only(release) {
+            prefs.push(Finding::points("dolby_vision_only", 10, &[]));
+        } else {
+            for (present, rule, points) in [
+                (release.hdr, "hdr", 25),
+                (release.hdr10_plus, "hdr10_plus", 5),
+                (release.dolby_vision, "dolby_vision", 10),
+            ] {
+                if present {
+                    prefs.push(Finding::points(rule, points, &[]));
+                }
+            }
+        }
+    }
+    if let Some(audio) = release.audio {
+        let points = match audio {
+            AudioFormat::Lossless => 25,
+            AudioFormat::Eac3 => 20,
+            AudioFormat::DtsHd => 18,
+            AudioFormat::Dts => 12,
+            AudioFormat::Ac3 => 8,
+            AudioFormat::Aac => 0,
+        };
+        prefs.push(Finding::points(
+            "audio",
+            points,
+            &[("audio", audio.as_str().into())],
+        ));
+    }
+    if release.atmos {
+        prefs.push(Finding::points("atmos", 10, &[]));
+    }
+    if let Some(channels) = release.channels.filter(|&c| c >= 6) {
+        let layout = if channels >= 8 { "7.1" } else { "5.1" };
+        prefs.push(Finding::points(
+            "surround",
+            5,
+            &[("channels", layout.into())],
+        ));
+    }
 }
 
 fn list(items: &[String]) -> String {
@@ -388,18 +567,61 @@ fn evaluate_release(
         Some(_) => {}
         None => to_verify.push("resolution".into()),
     }
-    if let Some(size) = candidate.size_mb {
-        if let Some(min) = p.min_size_mb.map(u64::from).filter(|&m| size < m) {
+    // The limits are per film or episode: a pack's size is shared out among its episodes.
+    if let Some(total) = candidate.size_mb
+        && (p.min_size_mb.is_some() || p.max_size_mb.is_some())
+    {
+        match item_size(target, &release, Some(total)) {
+            Some((size, _)) => {
+                if let Some(min) = p.min_size_mb.map(u64::from).filter(|&m| size < m) {
+                    no.push(Finding::new(
+                        "size_too_small",
+                        &[("size_mb", size.to_string()), ("min_mb", min.to_string())],
+                    ));
+                }
+                if let Some(max) = p.max_size_mb.map(u64::from).filter(|&m| size > m) {
+                    no.push(Finding::new(
+                        "size_too_large",
+                        &[("size_mb", size.to_string()), ("max_mb", max.to_string())],
+                    ));
+                }
+            }
+            None => match p.max_size_mb.map(|m| u64::from(m) * LONGEST_SEASON) {
+                Some(max) if total > max => no.push(Finding::new(
+                    "size_too_large",
+                    &[("size_mb", total.to_string()), ("max_mb", max.to_string())],
+                )),
+                _ => to_verify.push("size".into()),
+            },
+        }
+    }
+    if target.unattended {
+        // "DL" stands for one more language than the name tells; whether it is the right one,
+        // the import hears.
+        let several = match release.language_evidence {
+            LanguageEvidence::Multi => usize::MAX,
+            _ => usize::from(release.dual_language),
+        };
+        let lost: Vec<String> = target
+            .held_languages
+            .iter()
+            .filter(|l| !release.languages.contains(l))
+            .cloned()
+            .collect();
+        if lost.len() > several {
+            no.push(Finding::new("language_lost", &[("languages", list(&lost))]));
+        }
+        if release.upscaled {
+            no.push(Finding::new("upscaled", &[]));
+        }
+        if let Some((mb, min)) = starved(&release, item_size(target, &release, candidate.size_mb)) {
             no.push(Finding::new(
-                "size_too_small",
-                &[("size_mb", size.to_string()), ("min_mb", min.to_string())],
+                "uhd_too_small",
+                &[("size_mb", mb.to_string()), ("min_mb", min.to_string())],
             ));
         }
-        if let Some(max) = p.max_size_mb.map(u64::from).filter(|&m| size > m) {
-            no.push(Finding::new(
-                "size_too_large",
-                &[("size_mb", size.to_string()), ("max_mb", max.to_string())],
-            ));
+        if dolby_vision_only(&release) {
+            no.push(Finding::new("dolby_vision_only", &[]));
         }
     }
     if let Some(old) = existing {
@@ -426,17 +648,13 @@ fn evaluate_release(
     }
 
     let mut prefs = Vec::new();
-    if let Some(h) = height {
-        let distance = (step(h) - step(p.preferred_height)).abs();
-        prefs.push(Finding::points(
-            "resolution",
-            300 - distance * 100,
-            &[
-                ("height", h.to_string()),
-                ("preferred", p.preferred_height.to_string()),
-            ],
-        ));
-    }
+    picture_and_sound(
+        target,
+        &release,
+        candidate.size_mb,
+        p.preferred_height,
+        &mut prefs,
+    );
     if let Some(s) = release.source {
         prefs.push(Finding::points(
             "source",
@@ -448,6 +666,8 @@ fn evaluate_release(
         Some(VideoCodec::Hevc) if p.prefer_hevc => {
             prefs.push(Finding::points("codec", 40, &[("codec", "hevc".into())]));
         }
+        // Few devices play AV1; for the others the server converts it, to 1080p SDR.
+        Some(VideoCodec::Av1) => prefs.push(Finding::points("av1_converted", -60, &[])),
         None => prefs.push(Finding::points("codec_unknown", -50, &[])),
         _ => {}
     }
@@ -484,8 +704,8 @@ fn evaluate_release(
     }
 }
 
-/// Evaluates every candidate; accepted ones first by score (ties keep indexer order), then the
-/// rejected. The first verdict is the choice when it is accepted.
+/// Evaluates every candidate; accepted ones first by score (ties: the larger file, then the
+/// indexer order), then the rejected. The first verdict is the choice when it is accepted.
 pub fn choose(
     rules: &Rules,
     target: &Target,
@@ -503,7 +723,13 @@ pub fn choose(
             evaluate_release(rules, target, existing, reason.as_deref(), c, r)
         })
         .collect();
-    verdicts.sort_by_key(|v| (!v.accepted(), -v.score));
+    verdicts.sort_by_key(|v| {
+        (
+            !v.accepted(),
+            -v.score,
+            std::cmp::Reverse(v.candidate.size_mb.unwrap_or(0)),
+        )
+    });
     verdicts
 }
 
@@ -780,6 +1006,370 @@ mod tests {
             cand(c),
         );
         assert_eq!(rejected_by(&v), vec!["blocklisted"]);
+    }
+
+    const REMUX_UHD: &str =
+        "Beispielfilm.2020.German.DL.DV.HDR10+.TrueHD.Atmos.7.1.2160p.UHD.BluRay.Remux.HEVC-GRP";
+    const BLURAY_UHD: &str = "Beispielfilm.2020.German.DL.EAC3D.5.1.2160p.UHD.BluRay.HDR.x265-GRP";
+    const WEB_UHD: &str = "Beispielfilm.2020.German.DL.DDP5.1.Atmos.2160p.WEB.DV.HDR.h265-GRP";
+    const UPSCALE: &str =
+        "Beispielfilm.2020.German.DL.UPSCALE+REGRADED.HDR.DTS-HD.MA.2160p.UHD.BluRay.x265-GRP";
+    const TINY_UHD: &str = "Beispielfilm.2020.German.DL.HDR.2160p.WEB.x265-GRP";
+    const REMUX_HD: &str = "Beispielfilm.2020.German.DL.DTS-HD.MA.5.1.1080p.BluRay.Remux.AVC-GRP";
+    const ENCODE_14: &str = "Beispielfilm.2020.German.DL.AC3D.1080p.BluRay.x264-GRP";
+    const ENCODE_16: &str = "Beispielfilm.2020.German.DL.AC3D.1080p.BluRay.x264-BIG";
+    const ENCODE_2: &str = "Beispielfilm.2020.German.DL.AC3D.1080p.BluRay.x264-SMALL";
+    const WEB_HD: &str = "Beispielfilm.2020.German.DL.EAC3.1080p.WEB.h264-GRP";
+    const HD_720: &str = "Beispielfilm.2020.German.DL.720p.BluRay.x264-GRP";
+    const ENGLISH: &str =
+        "Beispielfilm.2020.English.DV.TrueHD.Atmos.2160p.UHD.BluRay.Remux.HEVC-GRP";
+    const DV_ONLY: &str = "Beispielfilm.2020.German.DL.DDP5.1.Atmos.2160p.WEB.DV.h265-GRP";
+    const AV1_UHD: &str = "Beispielfilm.2020.German.DL.DDP5.1.Atmos.2160p.WEB.DV.HDR.AV1-GRP";
+
+    fn sized(name: &str, size_mb: u64) -> Candidate {
+        Candidate {
+            size_mb: Some(size_mb),
+            ..cand(name)
+        }
+    }
+
+    /// The accepted names in order, and the rejected ones with their first reason.
+    fn order(profile: QualityProfile) -> (Vec<String>, Vec<(String, String)>) {
+        let rules = Rules { profile, ..rules() };
+        // Indexer order deliberately unhelpful: small and poor ones first.
+        let verdicts = choose(
+            &rules,
+            &movie("Beispielfilm", 2020),
+            None,
+            vec![
+                sized(ENCODE_2, 2150),
+                sized(TINY_UHD, 2500),
+                sized(HD_720, 5000),
+                sized(ENGLISH, 70_000),
+                sized(WEB_HD, 7000),
+                sized(ENCODE_14, 14_500),
+                sized(ENCODE_16, 16_400),
+                sized(UPSCALE, 30_000),
+                sized(WEB_UHD, 16_000),
+                sized(REMUX_HD, 30_000),
+                sized(BLURAY_UHD, 24_000),
+                sized(REMUX_UHD, 62_000),
+                sized(DV_ONLY, 16_000),
+                sized(AV1_UHD, 16_000),
+            ],
+            |_| None,
+        );
+        let (yes, no): (Vec<_>, Vec<_>) = verdicts.into_iter().partition(Verdict::accepted);
+        let mut no: Vec<_> = no
+            .into_iter()
+            .map(|v| (v.candidate.name, v.rejections[0].rule.clone()))
+            .collect();
+        no.sort();
+        (yes.into_iter().map(|v| v.candidate.name).collect(), no)
+    }
+
+    #[test]
+    fn picture_and_sound_decide_the_order() {
+        let (hd, rejected) = order(QualityProfile::default());
+        assert_eq!(
+            hd,
+            [
+                REMUX_HD, ENCODE_16, ENCODE_14, WEB_HD, ENCODE_2, HD_720, REMUX_UHD, BLURAY_UHD,
+                WEB_UHD, UPSCALE, DV_ONLY, TINY_UHD
+            ]
+        );
+        // AV1 stays excluded (D29), whatever its score.
+        assert_eq!(
+            rejected,
+            [
+                (ENGLISH.to_owned(), "language_missing".to_owned()),
+                (AV1_UHD.to_owned(), "codec_excluded".to_owned())
+            ]
+        );
+
+        let cinema = QualityProfile {
+            min_height: 1080,
+            preferred_height: 2160,
+            upgrade_until_height: 2160,
+            ..QualityProfile::default()
+        };
+        let (uhd, rejected) = order(cinema.clone());
+        assert_eq!(
+            uhd,
+            [
+                REMUX_UHD, BLURAY_UHD, WEB_UHD, DV_ONLY, REMUX_HD, UPSCALE, ENCODE_16, ENCODE_14,
+                WEB_HD, ENCODE_2, TINY_UHD
+            ]
+        );
+        assert_eq!(rejected.len(), 3, "720p, AV1 and English: {rejected:?}");
+
+        let (capped, rejected) = order(QualityProfile {
+            max_size_mb: Some(40 * 1024),
+            ..cinema
+        });
+        assert_eq!(capped[..4], [BLURAY_UHD, WEB_UHD, DV_ONLY, REMUX_HD]);
+        assert!(
+            rejected.contains(&(REMUX_UHD.to_owned(), "size_too_large".to_owned())),
+            "{rejected:?}"
+        );
+    }
+
+    #[test]
+    fn every_point_keeps_its_values() {
+        let rules = rules();
+        let target = movie("Beispielfilm", 2020);
+        let points = |v: &Verdict, rule: &str| {
+            v.preferences
+                .iter()
+                .find(|f| f.rule == rule)
+                .map(|f| (f.points, f.values.clone()))
+        };
+        let value = |v: &Verdict, rule: &str, key: &str| points(v, rule).unwrap().1[key].clone();
+        let v = evaluate(&rules, &target, None, None, sized(REMUX_UHD, 62_000));
+        for (rule, expected) in [
+            ("data_rate", 60),
+            ("hdr", 25),
+            ("hdr10_plus", 5),
+            ("dolby_vision", 10),
+            ("audio", 25),
+            ("atmos", 10),
+            ("surround", 5),
+        ] {
+            assert_eq!(points(&v, rule).unwrap().0, Some(expected), "{rule}");
+        }
+        assert_eq!(value(&v, "audio", "audio"), "lossless");
+        assert_eq!(value(&v, "surround", "channels"), "7.1");
+        assert_eq!(value(&v, "data_rate", "good_mb"), "40960");
+
+        let v = evaluate(&rules, &target, None, None, sized(TINY_UHD, 2500));
+        assert_eq!(points(&v, "uhd_too_small").unwrap().0, None);
+        assert_eq!(value(&v, "resolution", "counts_as"), "1080");
+        assert_eq!(value(&v, "resolution", "height"), "2160");
+        let v = evaluate(&rules, &target, None, None, sized(UPSCALE, 30_000));
+        assert_eq!(value(&v, "upscaled", "height"), "2160");
+        assert!(points(&v, "hdr").is_none(), "a regraded HDR counts nothing");
+
+        // Below 1080p HDR says little; an unknown size gives nothing.
+        let v = evaluate(
+            &rules,
+            &target,
+            None,
+            None,
+            cand("Beispielfilm.2020.German.HDR.720p.WEB.x265-GRP"),
+        );
+        assert!(points(&v, "hdr").is_none() && points(&v, "data_rate").is_none());
+    }
+
+    /// A replacement the server makes by itself trashes the old file, so what only claims to
+    /// be better is not taken at all.
+    #[test]
+    fn an_unattended_replacement_takes_only_what_is_really_there() {
+        let person = movie("Beispielfilm", 2020);
+        let server = Target {
+            unattended: true,
+            ..person.clone()
+        };
+        for (name, size, rule) in [
+            (UPSCALE, 30_000, "upscaled"),
+            (TINY_UHD, 2500, "uhd_too_small"),
+            (DV_ONLY, 16_000, "dolby_vision_only"),
+        ] {
+            let v = evaluate(&rules(), &person, None, None, sized(name, size));
+            assert!(v.accepted(), "a person may wish it: {name}");
+            let v = evaluate(&rules(), &server, None, None, sized(name, size));
+            assert_eq!(rejected_by(&v), [rule], "{name}");
+        }
+        for name in [REMUX_UHD, BLURAY_UHD, WEB_UHD, REMUX_HD] {
+            let v = evaluate(&rules(), &server, None, None, sized(name, 30_000));
+            assert!(v.accepted(), "{name}: {v:?}");
+        }
+    }
+
+    /// Whoever hears a film in two languages today still does afterwards.
+    #[test]
+    fn an_unattended_replacement_keeps_the_languages() {
+        let held = |languages: &[&str]| Target {
+            unattended: true,
+            held_languages: languages.iter().map(|l| (*l).to_owned()).collect(),
+            ..movie("Beispielfilm", 2020)
+        };
+        let release =
+            |tags: &str| format!("Beispielfilm.2020.{tags}.2160p.UHD.BluRay.HDR.x265-GRP");
+        for (languages, tags, kept) in [
+            (&["ger"][..], "German", true),
+            (&["ger", "eng"], "German", false),
+            (&["ger", "eng"], "German.DL", true),
+            (&["ger", "eng"], "German.English", true),
+            (&["ger", "jpn"], "German.English", false),
+            (&["ger", "jpn", "eng"], "German.DL", false),
+            (&["ger", "jpn", "eng"], "MULTi", true),
+            (&[], "German", true),
+        ] {
+            let v = evaluate(
+                &rules(),
+                &held(languages),
+                None,
+                None,
+                sized(&release(tags), 30_000),
+            );
+            let expected: &[&str] = if kept { &[] } else { &["language_lost"] };
+            assert_eq!(rejected_by(&v), expected, "{languages:?} {tags}");
+        }
+        let person = Target {
+            unattended: false,
+            ..held(&["ger", "eng"])
+        };
+        let v = evaluate(
+            &rules(),
+            &person,
+            None,
+            None,
+            sized(&release("German"), 30_000),
+        );
+        assert!(v.accepted(), "a person may wish it");
+    }
+
+    /// Dolby Vision alone counts little, with an HDR10 base more than HDR10; AV1 costs 60.
+    #[test]
+    fn picture_format_and_av1() {
+        let rules = rules();
+        let target = movie("Beispielfilm", 2020);
+        let picture = |name: &str| {
+            let v = evaluate(&rules, &target, None, None, cand(name));
+            let points: i64 = v
+                .preferences
+                .iter()
+                .filter(|f| f.rule.starts_with("hdr") || f.rule.starts_with("dolby_vision"))
+                .filter_map(|f| f.points)
+                .sum();
+            points
+        };
+        for (tags, points) in [
+            ("2160p.WEB.SDR", 0),
+            ("2160p.WEB.DV", 10),
+            ("2160p.WEB.DoVi", 10),
+            ("2160p.UHD.BluRay.DV", 10),
+            ("2160p.WEB.HDR10", 25),
+            ("2160p.WEB.HLG", 25),
+            ("2160p.WEB.HDR10+", 30),
+            ("2160p.WEB.DV.HDR10", 35),
+            ("2160p.WEB.DV.HLG", 35),
+            ("2160p.WEB.DV.HDR10+", 40),
+            // A UHD Blu-ray carries the HDR10 base whatever the name says.
+            ("2160p.UHD.BluRay.DV.Remux", 35),
+            ("1080p.BluRay.DV.Remux", 10),
+        ] {
+            let name = format!("Beispielfilm.2020.German.{tags}.x265-GRP");
+            assert_eq!(picture(&name), points, "{tags}");
+        }
+
+        let score = |name: &str| evaluate(&rules, &target, None, None, sized(name, 14_000));
+        for (tags, other) in [("2160p.WEB", "h265"), ("1080p.WEB", "h264")] {
+            let plain = score(&format!("Beispielfilm.2020.German.{tags}.{other}-GRP"));
+            let av1 = score(&format!("Beispielfilm.2020.German.{tags}.AV1-GRP"));
+            assert_eq!(av1.score, plain.score - 60, "{tags}");
+            assert!(av1.preferences.iter().any(|f| f.rule == "av1_converted"));
+        }
+    }
+
+    /// Episodes are a quarter of a film; a season pack says nothing about one episode.
+    #[test]
+    fn episodes_weigh_a_quarter_of_a_film() {
+        let target = Target {
+            names: vec!["Beispielserie".into()],
+            series: true,
+            ..Target::default()
+        };
+        let verdict = |name: &str, size| {
+            evaluate(&rules(), &target, None, None, sized(name, size))
+                .preferences
+                .into_iter()
+                .filter(|f| matches!(f.rule.as_str(), "data_rate" | "uhd_too_small"))
+                .map(|f| (f.rule, f.points))
+                .collect::<Vec<_>>()
+        };
+        let episode = "Beispielserie.S01E01.German.2160p.WEB.h265-GRP";
+        assert_eq!(verdict(episode, 5120), [("data_rate".into(), Some(30))]);
+        assert_eq!(
+            verdict(episode, 1500),
+            [
+                ("uhd_too_small".into(), None),
+                ("data_rate".into(), Some(8))
+            ]
+        );
+        // Two episodes in one file share its size.
+        assert_eq!(
+            verdict("Beispielserie.S01E01E02.German.2160p.WEB.h265-GRP", 10_240),
+            [("data_rate".into(), Some(30))]
+        );
+        assert_eq!(
+            verdict("Beispielserie.S01.German.2160p.WEB.h265-GRP", 900),
+            []
+        );
+    }
+
+    /// The size limits count per film or episode; a season pack of unknown length is not
+    /// measured but checked later.
+    #[test]
+    fn size_limits_are_per_film_or_episode() {
+        let mut limited = rules();
+        limited.profile.min_size_mb = Some(500);
+        limited.profile.max_size_mb = Some(4000);
+        let series = |count: Option<u32>| Target {
+            names: vec!["Beispielserie".into()],
+            series: true,
+            season_episodes: count.map(|c| (1, c)).into_iter().collect(),
+            ..Target::default()
+        };
+        const PACK: &str = "Beispielserie.S01.German.1080p.WEB.h264-GRP";
+        const ONE: &str = "Beispielserie.S01E01.German.1080p.WEB.h264-GRP";
+        const TWO: &str = "Beispielserie.S01E01E02.German.1080p.WEB.h264-GRP";
+        const FILM: &str = "Beispielfilm.2020.German.1080p.WEB.h264-GRP";
+        for (name, count, size, rejected, unchecked) in [
+            (FILM, None, 3000, None, false),
+            (FILM, None, 5000, Some("size_too_large"), false),
+            (FILM, None, 400, Some("size_too_small"), false),
+            (ONE, None, 5000, Some("size_too_large"), false),
+            (ONE, Some(10), 3000, None, false),
+            (TWO, None, 7000, None, false),
+            (TWO, None, 9000, Some("size_too_large"), false),
+            (PACK, Some(10), 30_000, None, false),
+            (PACK, Some(10), 50_000, Some("size_too_large"), false),
+            (PACK, Some(10), 3000, Some("size_too_small"), false),
+            (PACK, None, 50_000, None, true),
+            (PACK, Some(0), 50_000, None, true),
+            (PACK, None, 130_000, Some("size_too_large"), false),
+        ] {
+            let target = if name == FILM {
+                movie("Beispielfilm", 2020)
+            } else {
+                series(count)
+            };
+            let v = evaluate(&limited, &target, None, None, sized(name, size));
+            assert_eq!(
+                rejected_by(&v),
+                rejected.into_iter().collect::<Vec<_>>(),
+                "{name} {count:?} {size}"
+            );
+            assert_eq!(
+                v.to_verify.contains(&"size".to_owned()),
+                unchecked,
+                "{name} {count:?} {size}"
+            );
+        }
+        // Without limits there is nothing to check later.
+        let v = evaluate(&rules(), &series(None), None, None, sized(PACK, 50_000));
+        assert!(!v.to_verify.contains(&"size".to_owned()));
+        // A pack of known length is judged per episode, and never gets data rate points.
+        let pack = "Beispielserie.S01.German.2160p.WEB.h265-GRP";
+        let v = evaluate(&rules(), &series(Some(10)), None, None, sized(pack, 9000));
+        let found: Vec<_> = v
+            .preferences
+            .iter()
+            .filter(|f| matches!(f.rule.as_str(), "data_rate" | "uhd_too_small"))
+            .map(|f| (f.rule.as_str(), f.values["size_mb"].as_str()))
+            .collect();
+        assert_eq!(found, [("uhd_too_small", "900")]);
     }
 
     /// Issue #10: episodes of one series from one indexer without a language tag; three
