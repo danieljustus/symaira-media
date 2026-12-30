@@ -498,6 +498,12 @@ public struct DiscoverHit: Codable, Sendable, Hashable, Identifiable {
     public var poster: String? = nil
     public var scores: [Score]? = nil
     public var age: Int? = nil
+    /// The active profile's own marks of a title the server knows, also one that is not in the
+    /// library (#86): seen from any source, its stars, and the id to change them with. Sent only
+    /// with a mark, and never by older servers.
+    public var seen: Bool? = nil
+    public var rating: Double? = nil
+    public var knownTitleId: Int? = nil
 
     public var id: String { wikidataId ?? tvmazeId.map { "tvmaze:\($0)" } ?? "\(kind):\(name):\(year ?? 0)" }
 }

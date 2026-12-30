@@ -62,6 +62,9 @@ struct TVTabContent: View {
     let active: Bool
     @Environment(AppModel.self) private var model
     @State private var topography = SymairaTopoModel()
+    /// The whole watchlist has just closed: until the remote is back on its heading, Home stands
+    /// still. A focus that is lost falls on the top button first, which would scroll the page up.
+    @State private var watchlistClosing = false
 
     var body: some View {
         let isHere = model.destination == destination
@@ -79,6 +82,16 @@ struct TVTabContent: View {
                 }
                 .symairaTopography(destination == .home ? topography : nil, animationEnabled: active && !showsOverlay)
                 .covered(showsOverlay)
+                // Also while the list is up, so that it holds in the very update that closes it.
+                .scrollDisabled(showsWatchlist || watchlistClosing)
+                .onChange(of: showsWatchlist) { _, shown in
+                    watchlistClosing = !shown
+                    guard !shown else { return }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(500))
+                        watchlistClosing = false
+                    }
+                }
                 Group {
                     if showsSearch {
                         ScrollView { MediaSearchPage(shelf: destination.shelf).id(destination) }

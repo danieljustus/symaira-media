@@ -402,6 +402,13 @@ struct WatchlistView: View {
     @Environment(AppModel.self) private var model
     @State private var state: SymairaPageLoadState<[WatchlistItem]> = .idle
     @State private var failure: String?
+    #if os(tvOS)
+    /// The list covers Home, whose heading had the focus: without this the remote lands on the
+    /// tab bar, where Menu leaves the app instead of going back (#76, D125).
+    @FocusState private var focus: Int?
+    @State private var entered = false
+    @State private var opened: Int?
+    #endif
 
     var body: some View {
         if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
@@ -413,11 +420,26 @@ struct WatchlistView: View {
                     ForEach(items) { item in
                         MarkedTitleRow(titleId: item.titleId, name: item.name, meta: Format.kindAndYear(item.kind, item.year),
                                        badges: badges(item), inLibrary: item.inLibrary, remove: { Task { await remove(item) } })
+                        #if os(tvOS)
+                            .focused($focus, equals: item.titleId)
+                        #endif
                     }
                 }
+                #if os(tvOS)
+                .onAppear {
+                    guard !entered else { return }
+                    entered = true
+                    // The rows can take the focus in the next update.
+                    Task { @MainActor in focus = items.first?.titleId }
+                }
+                #endif
             }
         }
         .task(id: model.reloadToken) { await load() }
+        #if os(tvOS)
+        .onChange(of: model.openTitle) { _, new in if let new { opened = new } }
+        .restoresFocus(to: $focus, opened: opened)
+        #endif
     }
 
     private func badges(_ item: WatchlistItem) -> [(String, SymairaTone)] {

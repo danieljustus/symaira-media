@@ -57,4 +57,23 @@ import Testing
         hit.wikidataId = nil
         #expect(FormatWishButton.Book(hit) == .named("Übungsbuch", authors: ["Erika Muster"]))
     }
+
+    /// #86: a list starts with what the server knows of the profile; an older server says
+    /// nothing, and the row is as before.
+    @Test func aHitStartsWithTheMarksOfTheProfile() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func marks(_ json: String) throws -> OwnMarks {
+            OwnMarks(try decoder.decode(DiscoverHit.self, from: Data(json.utf8)))
+        }
+        let older = try marks(#"{"kind":"movie","name":"Arrival","wikidata_id":"Q1"}"#)
+        #expect(!older.seen && older.stars == nil && older.ratedTitle == nil && !older.hasStars)
+
+        let seen = try marks(#"{"kind":"movie","name":"Arrival","wikidata_id":"Q1","seen":true,"rating":4.5,"known_title_id":7}"#)
+        #expect(seen.seen && seen.stars == 4.5 && seen.ratedTitle == 7)
+        let unrated = try marks(#"{"kind":"movie","name":"Arrival","wikidata_id":"Q1","seen":true,"known_title_id":7}"#)
+        #expect(unrated.seen && unrated.ratedTitle == 7 && unrated.hasStars)
+        let rated = try marks(#"{"kind":"movie","name":"Arrival","wikidata_id":"Q1","seen":false,"rating":3,"known_title_id":8}"#)
+        #expect(!rated.seen && rated.ratedTitle == 8)
+    }
 }
