@@ -1447,6 +1447,50 @@ pub struct DiscoverHit {
     pub scores: Vec<crate::metadata::Score>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub age: Option<u8>,
+    /// The active profile's own marks of a title the server knows, also one outside the
+    /// library: whether it saw it (from any source), its stars, and the catalog id to change
+    /// them with. All three only where there is a mark.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rating: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub known_title_id: Option<i64>,
+}
+
+/// Fills the marks of the active profile into the hits (#86). Books are read, not seen.
+fn add_own_marks(
+    state: &AppState,
+    caller: &Caller,
+    hits: &mut [DiscoverHit],
+) -> Result<(), ApiError> {
+    let Some(profile) = caller.profile else {
+        return Ok(());
+    };
+    if !caller.effective.has(Permission::Play) {
+        return Ok(());
+    }
+    state
+        .with_store(|s| -> Result<(), StoreError> {
+            for hit in hits.iter_mut().filter(|h| h.found.kind != Kind::Book) {
+                let id =
+                    s.title_by_source(hit.found.wikidata_id.as_deref(), hit.found.tvmaze_id)?;
+                let Some(id) = id else { continue };
+                // Above the age limit a title can be neither marked nor rated.
+                if !s.title_visible(id, &caller.effective)? {
+                    continue;
+                }
+                let seen = s.last_view(profile, id)?.is_some();
+                let (rating, _) = s.title_marks(profile, id)?;
+                if seen || rating.is_some() {
+                    hit.seen = Some(seen);
+                    hit.rating = rating;
+                    hit.known_title_id = Some(id);
+                }
+            }
+            Ok(())
+        })?
+        .map_err(ApiError::internal)
 }
 
 /// Where the cover of a hit can come from: a film's TMDB poster needs the owner's key, a series
@@ -1614,6 +1658,9 @@ fn annotate(
                     title_id,
                     status,
                     formats,
+                    seen: None,
+                    rating: None,
+                    known_title_id: None,
                 })
             })
             .collect()
@@ -1630,6 +1677,7 @@ pub(crate) async fn discover(
     let filter = DiscoverFilter::parse(&input, kind).map_err(ApiError::invalid)?;
     let Discovered { mut hits, unknown } =
         discover_hits(&state, &caller.effective, &query.q, kind, filter).await?;
+    add_own_marks(&state, &caller, &mut hits)?;
     if caller.agent_key.is_some() {
         // Images are for people only (ADR 0006).
         hits.iter_mut().for_each(|h| h.poster = None);
@@ -1671,6 +1719,7 @@ pub(crate) async fn person_titles(
     if !caller.effective.has(Permission::Discover) {
         hits.retain(|h| h.title_id.is_some());
     }
+    add_own_marks(&state, &caller, &mut hits)?;
     if caller.agent_key.is_some() {
         // Images are for people only (ADR 0006).
         hits.iter_mut().for_each(|h| h.poster = None);
@@ -1798,6 +1847,21 @@ impl Store {
         Ok(out)
     }
 
+    fn title_by_source(
+        &self,
+        wikidata_id: Option<&str>,
+        tvmaze_id: Option<i64>,
+    ) -> Result<Option<i64>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id FROM title WHERE wikidata_id = ?1 OR tvmaze_id = ?2 LIMIT 1",
+                params![wikidata_id, tvmaze_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Catalog title with these source ids, if the rights let the caller see it.
     pub fn visible_title_by_source(
         &self,
@@ -1805,14 +1869,7 @@ impl Store {
         tvmaze_id: Option<i64>,
         rights: &PermissionSet,
     ) -> Result<Option<i64>, StoreError> {
-        let id: Option<i64> = self
-            .conn()
-            .query_row(
-                "SELECT id FROM title WHERE wikidata_id = ?1 OR tvmaze_id = ?2 LIMIT 1",
-                params![wikidata_id, tvmaze_id],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let id = self.title_by_source(wikidata_id, tvmaze_id)?;
         Ok(match id {
             Some(id) if self.title(id, rights)?.is_some() => Some(id),
             _ => None,
@@ -3566,6 +3623,132 @@ pub(crate) mod tests {
         let results = body["results"].as_array().unwrap();
         assert_eq!(results.len(), 1, "{body}");
         assert_eq!(results[0]["title_id"], 7);
+    }
+
+    /// #86: hits carry the active profile's own marks of titles the server knows, also outside
+    /// the library, and never those of another profile.
+    #[tokio::test]
+    async fn hits_carry_the_marks_of_the_active_profile_only() {
+        use crate::server::testing::*;
+
+        struct Known;
+        impl crate::metadata::Http for Known {
+            fn get_json(
+                &self,
+                _: &str,
+                params: &[(&str, String)],
+            ) -> Result<Option<Value>, MetaError> {
+                let param = |k: &str| {
+                    params
+                        .iter()
+                        .find(|(n, _)| *n == k)
+                        .map(|(_, v)| v.clone())
+                        .unwrap_or_default()
+                };
+                let item = |id: &str| json!([{"mainsnak": {"datavalue": {"value": {"id": id}}}}]);
+                Ok(Some(match param("action").as_str() {
+                    "wbsearchentities" => json!({"search": [{"id": "Q1"}, {"id": "Q2"}]}),
+                    "query" if param("srsearch").contains("P161=Q5") => {
+                        json!({"query": {"search": [{"title": "Q1"}, {"title": "Q2"}, {"title": "Q3"}]}})
+                    }
+                    "wbgetentities" => {
+                        let ids = param("ids");
+                        let entities = ids.split('|').map(|id| {
+                            let claims = match id {
+                                "Q3" => json!({"P31": item("Q5398426"),
+                                    "P8600": [{"mainsnak": {"datavalue": {"value": "77"}}}]}),
+                                "Q5" => json!({"P31": item("Q5")}),
+                                _ => json!({"P31": item("Q11424")}),
+                            };
+                            let entity = json!({"labels": {"de": {"value": format!("Harbor {id}")}},
+                                "claims": claims});
+                            (id.to_owned(), entity)
+                        });
+                        json!({"entities": entities.collect::<serde_json::Map<_, _>>()})
+                    }
+                    _ => json!({"query": {"search": []}}),
+                }))
+            }
+        }
+
+        let (_dir, state) = state();
+        let state = state.with_metadata(std::sync::Arc::new(Known));
+        let app = crate::server::router(state.clone());
+        let owner = owner_token(&app).await;
+        let call = |method: &'static str, uri: String, body: Value| {
+            let (app, owner) = (app.clone(), owner.clone());
+            async move { send(&app, request(method, &uri, Some(&owner), body)).await }
+        };
+        // Both known to the server, neither in a library.
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO title (id, kind, name, wikidata_id, created_at, updated_at)
+                     VALUES (7, 'movie', 'Harbor Q1', 'Q1', 0, 0);
+                     INSERT INTO title (id, kind, name, tvmaze_id, created_at, updated_at)
+                     VALUES (8, 'series', 'Harbor Q3', 77, 0, 0)",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        // Title id → (seen, rating, known_title_id) of every hit, by Wikidata id.
+        let marks = |body: &Value| -> Vec<(String, Value, Value, Value)> {
+            let mut hits: Vec<_> = body["results"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{body}"))
+                .iter()
+                .map(|h| {
+                    (
+                        h["wikidata_id"].as_str().unwrap().to_owned(),
+                        h["seen"].clone(),
+                        h["rating"].clone(),
+                        h["known_title_id"].clone(),
+                    )
+                })
+                .collect();
+            hits.sort_by(|a, b| a.0.cmp(&b.0));
+            hits
+        };
+        let none = |qid: &str| (qid.to_owned(), Value::Null, Value::Null, Value::Null);
+        let discover = "/api/v1/discover?kind=movie&q=Harbor";
+        let person = "/api/v1/people/Q5/titles";
+
+        let (_, before) = call("GET", discover.into(), json!(null)).await;
+        assert_eq!(marks(&before), [none("Q1"), none("Q2")]);
+
+        let (status, _) = call("POST", "/api/v1/history/manual".into(), json!({"title_id": 7})).await;
+        assert_eq!(status, StatusCode::CREATED);
+        call("PUT", "/api/v1/titles/7/stars".into(), json!({"stars": 4.5})).await;
+        call("PUT", "/api/v1/titles/8/stars".into(), json!({"stars": 3})).await;
+
+        let seen = ("Q1".to_owned(), json!(true), json!(4.5), json!(7));
+        let rated = ("Q3".to_owned(), json!(false), json!(3.0), json!(8));
+        let (_, found) = call("GET", discover.into(), json!(null)).await;
+        assert_eq!(marks(&found), [seen.clone(), none("Q2")]);
+        assert!(found["results"][0]["title_id"].is_null(), "not in the library");
+        let (_, works) = call("GET", person.into(), json!(null)).await;
+        assert_eq!(marks(&works), [seen.clone(), none("Q2"), rated.clone()]);
+
+        // A second profile of the same account sees none of them, only its own.
+        let (_, profiles) = call("GET", "/api/v1/profiles".into(), json!(null)).await;
+        let first = profiles["active_profile_id"].as_i64().unwrap();
+        let (_, second) = call("POST", "/api/v1/profiles".into(), json!({"name": "Zweites"})).await;
+        let second = second["id"].as_i64().unwrap();
+        call("POST", format!("/api/v1/profiles/{second}/switch"), json!({})).await;
+        for uri in [discover, person] {
+            let (_, other) = call("GET", uri.into(), json!(null)).await;
+            assert!(
+                marks(&other).iter().all(|(qid, s, r, id)| (qid.clone(), s.clone(), r.clone(), id.clone()) == none(qid)),
+                "{other}"
+            );
+        }
+        call("PUT", "/api/v1/titles/7/stars".into(), json!({"stars": 2})).await;
+        let (_, own) = call("GET", discover.into(), json!(null)).await;
+        assert_eq!(marks(&own)[0], ("Q1".to_owned(), json!(false), json!(2.0), json!(7)));
+
+        call("POST", format!("/api/v1/profiles/{first}/switch"), json!({})).await;
+        let (_, back) = call("GET", discover.into(), json!(null)).await;
+        assert_eq!(marks(&back)[0], seen);
     }
 
     /// Existing accounts and invitations that may wish films get the book rights and a book

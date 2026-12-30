@@ -247,10 +247,17 @@ struct DiscoverRow: View {
     @Environment(AppModel.self) private var model
     @State private var working = false
     @State private var done = false
-    /// The server's id of the title once it is marked as seen elsewhere.
-    @State private var seenTitle: Int?
+    /// What the server knows of this profile, then what was marked or rated here.
+    @State private var marks: OwnMarks
     @State private var failure: String?
     @State private var showsPreview = false
+
+    init(hit: DiscoverHit, shelf: HomeShelf? = nil, onRequested: @escaping () -> Void = {}) {
+        self.hit = hit
+        self.shelf = shelf
+        self.onRequested = onRequested
+        _marks = State(initialValue: OwnMarks(hit))
+    }
 
     /// Rows worth showing below the library: films and series not here, works with a format
     /// that is still missing in the active shelf (or any visible shelf).
@@ -302,7 +309,7 @@ struct DiscoverRow: View {
                     }
                 }
                 .padding(.top, SymairaSpacing.xSmall)
-                if let seenTitle { SeenElsewhereStars(titleId: seenTitle) }
+                if hit.titleId == nil, let id = marks.ratedTitle { SeenElsewhereStars(titleId: id, marks: $marks) }
                 if hit.kind == .series, let id = hit.tvmazeId, model.me?.permissions.has(.requestSeries) == true {
                     SeriesWishOptions(tvmazeId: id)
                 }
@@ -312,7 +319,9 @@ struct DiscoverRow: View {
         }
         .padding(SymairaSpacing.medium)
         .symairaCard()
-        .sheet(isPresented: $showsPreview) { DiscoverPreview(hit: hit, shelf: shelf, seenTitle: $seenTitle) }
+        .sheet(isPresented: $showsPreview) { DiscoverPreview(hit: hit, shelf: shelf, marks: $marks) }
+        // A list loaded again may know more.
+        .onChange(of: hit) { _, now in marks = OwnMarks(now) }
     }
 
     private func openDetails() {
@@ -357,7 +366,7 @@ struct DiscoverRow: View {
                 .fixedSize()
                 .disabled(working)
         }
-        if canMarkSeen { SeenElsewhereButton(hit: hit, title: L("Seen"), seenTitle: $seenTitle, failure: $failure) }
+        if canMarkSeen { SeenElsewhereButton(hit: hit, title: L("Seen"), marks: $marks, failure: $failure) }
     }
 
     private var canMarkSeen: Bool { !model.isDemo && hit.canBeSeenElsewhere }
@@ -397,17 +406,39 @@ extension DiscoverHit {
     }
 }
 
-/// Marks a title that is not here as seen elsewhere (R16), then says so.
+/// The profile's marks of a title that is not in the library, as a list and its preview show them.
+struct OwnMarks: Equatable {
+    /// The server's id of the title, once it knows it.
+    var titleId: Int?
+    var seen = false
+    var stars: Double?
+    /// `stars` is the answer, so nothing needs reading from the history.
+    var hasStars = false
+
+    /// What a hit came with; nothing from older servers.
+    init(_ hit: DiscoverHit) {
+        titleId = hit.knownTitleId
+        seen = hit.seen == true
+        stars = hit.rating
+        hasStars = hit.knownTitleId != nil
+    }
+
+    /// The title whose stars show: seen, or rated already.
+    var ratedTitle: Int? { seen || stars != nil ? titleId : nil }
+}
+
+/// Marks a title that is not here as seen elsewhere (R16), then says so. A title already seen
+/// only says so, so that no second view is added (#86).
 struct SeenElsewhereButton: View {
     let hit: DiscoverHit
     let title: String
-    @Binding var seenTitle: Int?
+    @Binding var marks: OwnMarks
     @Binding var failure: String?
     @Environment(AppModel.self) private var model
     @State private var working = false
 
     var body: some View {
-        if seenTitle != nil {
+        if marks.seen {
             StateBadge(L("Seen Elsewhere"), tone: .positive)
         } else {
             Button(title) { Task { await mark() } }
@@ -422,9 +453,10 @@ struct SeenElsewhereButton: View {
         working = true
         defer { working = false }
         do {
-            seenTitle = try await model.call { [hit] in
+            marks.titleId = try await model.call { [hit] in
                 try await $0.markSeen(titleId: nil, kind: hit.kind, wikidataId: hit.wikidataId, tvmazeId: hit.tvmazeId)
             }
+            marks.seen = true
             failure = nil
         } catch {
             failure = model.message(for: error)
@@ -439,6 +471,8 @@ struct SeenElsewhereStars: View {
     let titleId: Int
     /// The entry in the history when the caller has it; else it is read.
     var known: HistoryItem? = nil
+    /// The marks a discover list keeps, shared with its preview.
+    var marks: Binding<OwnMarks>? = nil
     @Environment(AppModel.self) private var model
     @State private var stars: Double?
     @State private var loaded = false
@@ -451,9 +485,11 @@ struct SeenElsewhereStars: View {
                 .disabled(!loaded)
             if let failure { SymairaNotice(message: failure, tone: .critical, onDismiss: { self.failure = nil }) }
         }
-        .task(id: known) {
+        .task(id: Shown(known: known, marks: marks?.wrappedValue)) {
             if let known {
                 stars = known.myRating
+            } else if let shared = marks?.wrappedValue, shared.hasStars {
+                stars = shared.stars
             } else {
                 stars = (try? await model.call { try await $0.history() })?.first { $0.titleId == titleId }?.myRating
             }
@@ -461,10 +497,17 @@ struct SeenElsewhereStars: View {
         }
     }
 
+    private struct Shown: Equatable {
+        var known: HistoryItem?
+        var marks: OwnMarks?
+    }
+
     private func rate(_ next: Double?) async {
         do {
             try await model.call { [titleId] in try await $0.setStars(titleId: titleId, stars: next) }
             stars = next
+            marks?.wrappedValue.stars = next
+            marks?.wrappedValue.hasStars = true
         } catch {
             failure = model.message(for: error)
         }
@@ -476,7 +519,7 @@ struct DiscoverPreview: View {
     let hit: DiscoverHit
     var shelf: HomeShelf?
     /// Shared with the row, so both say the same.
-    @Binding var seenTitle: Int?
+    @Binding var marks: OwnMarks
     @State private var seenFailure: String?
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -558,14 +601,14 @@ struct DiscoverPreview: View {
             }
             if !(hit.scores ?? []).isEmpty || hit.age != nil {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: SymairaSpacing.small) { marks }.fixedSize()
-                    VStack(alignment: .leading, spacing: SymairaSpacing.small) { marks }
+                    HStack(spacing: SymairaSpacing.small) { scoreMarks }.fixedSize()
+                    VStack(alignment: .leading, spacing: SymairaSpacing.small) { scoreMarks }
                 }
             }
         }
     }
 
-    @ViewBuilder private var marks: some View {
+    @ViewBuilder private var scoreMarks: some View {
         ScoreMarks(scores: hit.scores ?? [])
         if let age = hit.age {
             StateBadge(String(format: L("from age %d"), age), tone: .neutral)
@@ -582,8 +625,8 @@ struct DiscoverPreview: View {
 
     private var seenElsewhere: some View {
         VStack(alignment: .leading, spacing: SymairaSpacing.small) {
-            SeenElsewhereButton(hit: hit, title: L("Mark as Seen Elsewhere"), seenTitle: $seenTitle, failure: $seenFailure)
-            if let seenTitle { SeenElsewhereStars(titleId: seenTitle) }
+            SeenElsewhereButton(hit: hit, title: L("Mark as Seen Elsewhere"), marks: $marks, failure: $seenFailure)
+            if let id = marks.ratedTitle { SeenElsewhereStars(titleId: id, marks: $marks) }
             if let seenFailure { SymairaNotice(message: seenFailure, tone: .critical, onDismiss: { self.seenFailure = nil }) }
         }
     }
