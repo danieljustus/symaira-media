@@ -696,8 +696,9 @@ pub(crate) async fn update_session(
     let profile_id = caller.need_profile()?;
     let device_id = caller.device.unwrap_or(0);
     let now = auth::now();
-    // Last-write-wins by updated_at (clamped against future clock skew).
-    let incoming_at = body.updated_at.unwrap_or(now).min(now + 5);
+    // Last-write-wins by updated_at. A device whose clock is ahead counts as now: a later change
+    // of another one would be ignored until the server's clock gets there.
+    let incoming_at = body.updated_at.unwrap_or(now).min(now);
 
     let view = state.with_store(|s| -> Result<WatchSessionView, ApiError> {
         s.expire_watch_sessions(now).map_err(ApiError::internal)?;
@@ -1263,6 +1264,18 @@ mod tests {
             );
         })
         .unwrap();
+
+        // A device whose clock is ahead does not make the next change of another one stale.
+        let ahead = auth::now() + 5;
+        for (device, position, at) in [(&dev2, 100.0, Some(ahead)), (&dev1, 50.0, None)] {
+            let mut body = json!({ "position": position, "playing": false });
+            if let Some(at) = at {
+                body["updated_at"] = json!(at);
+            }
+            let uri = format!("/api/v1/watch-sessions/{sid}");
+            let (_, moved) = send(&app, request("PUT", &uri, Some(device), body)).await;
+            assert_eq!(moved["session"]["position"].as_f64(), Some(position));
+        }
 
         // Same-profile second device (dev3 on p1) leaving does NOT end the host's (dev1) session.
         let (s, _) = send(
