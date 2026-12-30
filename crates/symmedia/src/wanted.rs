@@ -3716,37 +3716,73 @@ pub(crate) mod tests {
         let (_, before) = call("GET", discover.into(), json!(null)).await;
         assert_eq!(marks(&before), [none("Q1"), none("Q2")]);
 
-        let (status, _) = call("POST", "/api/v1/history/manual".into(), json!({"title_id": 7})).await;
+        let (status, _) = call(
+            "POST",
+            "/api/v1/history/manual".into(),
+            json!({"title_id": 7}),
+        )
+        .await;
         assert_eq!(status, StatusCode::CREATED);
-        call("PUT", "/api/v1/titles/7/stars".into(), json!({"stars": 4.5})).await;
+        call(
+            "PUT",
+            "/api/v1/titles/7/stars".into(),
+            json!({"stars": 4.5}),
+        )
+        .await;
         call("PUT", "/api/v1/titles/8/stars".into(), json!({"stars": 3})).await;
 
         let seen = ("Q1".to_owned(), json!(true), json!(4.5), json!(7));
         let rated = ("Q3".to_owned(), json!(false), json!(3.0), json!(8));
         let (_, found) = call("GET", discover.into(), json!(null)).await;
         assert_eq!(marks(&found), [seen.clone(), none("Q2")]);
-        assert!(found["results"][0]["title_id"].is_null(), "not in the library");
+        assert!(
+            found["results"][0]["title_id"].is_null(),
+            "not in the library"
+        );
         let (_, works) = call("GET", person.into(), json!(null)).await;
         assert_eq!(marks(&works), [seen.clone(), none("Q2"), rated.clone()]);
 
         // A second profile of the same account sees none of them, only its own.
         let (_, profiles) = call("GET", "/api/v1/profiles".into(), json!(null)).await;
         let first = profiles["active_profile_id"].as_i64().unwrap();
-        let (_, second) = call("POST", "/api/v1/profiles".into(), json!({"name": "Zweites"})).await;
+        let (_, second) = call(
+            "POST",
+            "/api/v1/profiles".into(),
+            json!({"name": "Zweites"}),
+        )
+        .await;
         let second = second["id"].as_i64().unwrap();
-        call("POST", format!("/api/v1/profiles/{second}/switch"), json!({})).await;
+        call(
+            "POST",
+            format!("/api/v1/profiles/{second}/switch"),
+            json!({}),
+        )
+        .await;
         for uri in [discover, person] {
             let (_, other) = call("GET", uri.into(), json!(null)).await;
             assert!(
-                marks(&other).iter().all(|(qid, s, r, id)| (qid.clone(), s.clone(), r.clone(), id.clone()) == none(qid)),
+                marks(&other).iter().all(|(qid, s, r, id)| (
+                    qid.clone(),
+                    s.clone(),
+                    r.clone(),
+                    id.clone()
+                ) == none(qid)),
                 "{other}"
             );
         }
         call("PUT", "/api/v1/titles/7/stars".into(), json!({"stars": 2})).await;
         let (_, own) = call("GET", discover.into(), json!(null)).await;
-        assert_eq!(marks(&own)[0], ("Q1".to_owned(), json!(false), json!(2.0), json!(7)));
+        assert_eq!(
+            marks(&own)[0],
+            ("Q1".to_owned(), json!(false), json!(2.0), json!(7))
+        );
 
-        call("POST", format!("/api/v1/profiles/{first}/switch"), json!({})).await;
+        call(
+            "POST",
+            format!("/api/v1/profiles/{first}/switch"),
+            json!({}),
+        )
+        .await;
         let (_, back) = call("GET", discover.into(), json!(null)).await;
         assert_eq!(marks(&back)[0], seen);
     }
