@@ -48,6 +48,11 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   every title that is not in the library has its stars, those of a provider such as Netflix as well.
 - A brightness slider at the left edge of the player on iPhone and iPad (D138). It shows and hides
   with the player's controls; afterwards the screen is as bright as before the video.
+- Watching together with one press on the Apple TV (D139): "Who's watching?" has a tile for two
+  people at once, next to one for each person, and remembers other groups that were put together
+  under "Several Together". The remote starts on the last choice. The question "Who is watching
+  along?" after every choice is gone. Home names who is watching; pressing that changes it without
+  leaving the app. Everyone in the group gets the progress, also with an account of their own.
 
 ### Changed
 

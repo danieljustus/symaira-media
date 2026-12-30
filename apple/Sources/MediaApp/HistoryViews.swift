@@ -789,6 +789,8 @@ struct TonightSection: View {
         VStack(alignment: .leading, spacing: SymairaSpacing.medium) {
             // The protections only act over the TV's topography on Home (TV-1, D89).
             Text(L("WHAT SHALL WE WATCH TONIGHT?")).symairaText(.sectionLabel).foregroundStyle(SymairaTokens.ink3).topoProtected()
+            #if !os(tvOS)
+            // The TV asked everyone already, and Home names them (D139).
             if let profiles = model.profiles?.profiles, profiles.count > 1 {
                 Text(L("Who is watching?")).symairaText(.caption).foregroundStyle(SymairaTokens.ink2).topoProtected()
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -803,6 +805,7 @@ struct TonightSection: View {
                     .topoProtected()
                 }
             }
+            #endif
             SymairaPageState(state: state, loading: L("Finding something for you…"), retry: { Task { await load() } }) { tonight in
                 if tonight.candidates.isEmpty {
                     Text(L("Everything in the library has been seen or is not allowed for one of you."))
@@ -848,9 +851,10 @@ struct TonightSection: View {
         }
     }
 
-    /// Nobody picked yet: the active profile.
+    /// Nobody picked yet: who is watching right now, else the active profile.
     private var selection: Set<Int> {
         if !chosen.isEmpty { return chosen }
+        if !model.watchingProfileIds.isEmpty { return Set(model.watchingProfileIds) }
         return model.profiles?.activeProfileId.map { [$0] } ?? []
     }
 

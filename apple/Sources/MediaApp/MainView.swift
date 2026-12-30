@@ -490,6 +490,16 @@ struct HomePage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: SymairaSpacing.xLarge) {
             HStack(spacing: SymairaSpacing.medium) {
+                // Who watches, and the way to change it without a restart (D139).
+                if model.allProfileCount > 1 {
+                    Button { model.choosesProfile = true } label: {
+                        Label { Text(model.watcherNames) } icon: { Image(symairaIcon: model.watchingCompanionNames.isEmpty ? .user : .team) }
+                    }
+                    .quietButtonStyle()
+                    .accessibilityLabel(String(format: L("Watching: %@"), model.watcherNames))
+                    .accessibilityHint(L("Changes who is watching"))
+                    .topoProtected()
+                }
                 Spacer()
                 if !model.isDemo {
                     Button { model.showingJoinWatch = true } label: {

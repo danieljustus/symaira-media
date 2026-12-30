@@ -91,6 +91,16 @@
         }
       }
     },
+    "%@, together": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, zusammen"
+          }
+        }
+      }
+    },
     "%@: %d of %d left in %d days": {
       "localizations": {
         "de": {
@@ -347,6 +357,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ein Kinderprofil kann keine weiteren Profile eintragen."
+          }
+        }
+      }
+    },
+    "A child profile watches together with an adult of its own account.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Kinderprofil schaut mit einem Erwachsenen aus seinem eigenen Konto zusammen."
           }
         }
       }
@@ -1221,6 +1241,16 @@
         }
       }
     },
+    "Changes who is watching": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ändert, wer schaut"
+          }
+        }
+      }
+    },
     "Chapters": {
       "localizations": {
         "de": {
@@ -1257,6 +1287,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kinderprofil"
+          }
+        }
+      }
+    },
+    "Choose who": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personen wählen"
           }
         }
       }
@@ -5331,6 +5371,16 @@
         }
       }
     },
+    "Several Together": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mehrere zusammen"
+          }
+        }
+      }
+    },
     "Shadow Mode Is On": {
       "localizations": {
         "de": {
@@ -6921,6 +6971,16 @@
         }
       }
     },
+    "Together": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zusammen"
+          }
+        }
+      }
+    },
     "Together with %@": {
       "localizations": {
         "de": {
@@ -7381,6 +7441,16 @@
         }
       }
     },
+    "Watching: %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Es schaut: %@"
+          }
+        }
+      }
+    },
     "Watchlist": {
       "localizations": {
         "de": {
@@ -7491,7 +7561,7 @@
         }
       }
     },
-    "Who is watching along?": {
+    "Who is watching?": {
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7501,12 +7571,12 @@
         }
       }
     },
-    "Who is watching?": {
+    "Who's watching together?": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wer schaut mit?"
+            "value": "Wer schaut zusammen?"
           }
         }
       }

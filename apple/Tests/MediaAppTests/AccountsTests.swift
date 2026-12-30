@@ -39,6 +39,8 @@ struct AccountsTests {
             answers: { _, _ in true },
             offlineFolder: FileManager.default.temporaryDirectory.appending(path: "offline-\(UUID().uuidString)")
         )
+        // Who watched last is remembered on the device: every test starts without it.
+        model.defaults = UserDefaults(suiteName: "accounts-\(UUID().uuidString)")!
         await model.start()
         await model.addAccount(Self.nora)
         await model.refreshOtherAccounts()
@@ -118,6 +120,67 @@ struct AccountsTests {
         model.watchingWithOthers = [candidate.companion]
         #expect(await model.prepareCompanions() == ["Daniel"])
         #expect(model.watchingWithOthers.isEmpty)
+    }
+
+    /// "Who's watching?" keeps its order whoever is active, and two adults have one tile (D139).
+    @Test func everyoneKeepsTheirPlaceAndTwoAdultsAreOneTile() async throws {
+        let (model, _, _, second) = await twoAccounts()
+        #expect(model.everyone.map(\.profile.name) == ["Daniel", "Nora", "Sport"])
+        await model.activate(try #require(model.otherAccounts.first))
+        #expect(model.server?.accountName == "Daniel")
+        #expect(model.everyone.map(\.profile.name) == ["Daniel", "Nora", "Sport"])
+        // Three adults: no pair stands out, a group is put together.
+        #expect(model.groups.isEmpty)
+        #expect(model.offersOtherGroups)
+
+        second.profileList.profiles = [Self.adult(5, "Nora")]
+        await model.refreshOtherAccounts()
+        #expect(model.groups.map { $0.map(\.profile.name) } == [["Daniel", "Nora"]])
+        #expect(!model.offersOtherGroups)
+    }
+
+    /// One press for a group: the first adult leads, the other account gets its own progress, and
+    /// the choice is the first one next time.
+    @Test func aGroupWatchesTogetherAndIsRemembered() async throws {
+        let (model, _, first, second) = await twoAccounts()
+        let group = model.everyone.filter { $0.profile.name != "Sport" }
+        let leader = try #require(model.leader(of: group))
+        #expect(leader.profile.name == "Daniel")
+        await model.activate(try #require(model.otherAccounts.first { $0.id == leader.account.id }))
+        #expect(!model.watchersChosen)
+        #expect(await model.watch(with: group).isEmpty)
+        #expect(model.watchersChosen && !model.choosesProfile)
+        #expect(model.watchingCompanionNames == ["Nora"])
+        #expect(model.watcherNames.contains("Daniel") && model.watcherNames.contains("Nora"))
+        #expect(second.calls.contains("switch") && !first.calls.contains("switch"))
+        #expect(model.alongside.map(\.profileIds) == [[5]])
+        // It has a tile from now on, also among three adults.
+        #expect(model.recentWatchers.first == group.map(\.companion))
+        #expect(model.groups == [model.everyone.filter { $0.profile.name != "Sport" }])
+
+        // Alone again: nobody else gets progress, the group keeps its tile.
+        #expect(await model.watch(with: [leader]).isEmpty)
+        #expect(model.watchingCompanionNames.isEmpty && model.alongside.isEmpty)
+        #expect(model.recentWatchers.first == [leader.companion])
+        #expect(model.groups.count == 1)
+    }
+
+    /// Profiles of one account watch together through that account; a child only with an adult
+    /// of its own account (R14).
+    @Test func aChildWatchesWithAnAdultOfItsAccount() async throws {
+        let (model, _, _, second) = await twoAccounts()
+        let kid = Profile(id: 7, name: "Kind", isChild: true, maxAge: 6, hasPin: false, languages: [])
+        second.profileList.profiles = [Self.adult(5, "Nora"), kid]
+        await model.refreshAccount()
+        let all = model.everyone
+        #expect(all.map(\.profile.name) == ["Daniel", "Nora", "Kind"])
+        #expect(model.leader(of: all)?.profile.name == "Nora")
+        #expect(model.leader(of: all.filter { $0.profile.name != "Nora" }) == nil)
+        #expect(model.leader(of: [all[2]]) == nil)
+        #expect(model.groups.map { $0.map(\.profile.name) } == [["Daniel", "Nora"]])
+        #expect(await model.watch(with: all).isEmpty)
+        #expect(model.watchingProfileIds == [5, 7])
+        #expect(model.alongside.map(\.profileIds) == [[1]])
     }
 
     @Test func newProfilesNeedTheRightAndNeverComeFromAChild() async throws {

@@ -49,12 +49,13 @@ final class TVRemoteAcceptance: XCTestCase {
     /// Check both directions without selecting a movie or changing real playback progress.
     func testDemoHomeFocus() {
         let home = app.tabBars.buttons["Start"]
+        let who = app.buttons["Es schaut: Alex"].firstMatch
         let search = app.buttons["Suche"].firstMatch
         let resume = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Fortsetzen bei'")).firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 10))
         XCTAssertTrue(resume.waitForExistence(timeout: 10))
         moveFocus(to: home)
-        for (key, target) in [(XCUIRemote.Button.down, search), (.down, resume), (.up, search), (.up, home)] {
+        for (key, target) in [(XCUIRemote.Button.down, who), (.right, search), (.left, who), (.down, resume), (.up, who), (.up, home)] {
             remote.press(key)
             XCTAssertTrue(target.wait(for: \.hasFocus, toEqual: true, timeout: 4), "Expected focus on \(target.label)")
         }
@@ -87,9 +88,10 @@ final class TVRemoteAcceptance: XCTestCase {
         XCTAssertEqual(menu.value as? String, "Sortieren und filtern")
     }
 
-    /// Menu on "Who is watching along?" goes back to "Who's watching?" on the chosen profile;
-    /// there it leaves the app as before (#53). Demo content, no server.
-    func testWhoIsWatchingDemoBackReturnsToTheProfiles() {
+    /// "Who's watching?" in the demo (D139): one press starts, alone or together; the button on
+    /// Home leads back to the choice, where the remote stands on the last one and Menu returns to
+    /// Home. Only at the start Menu leaves the app (#53). Demo content, no server.
+    func testWhoIsWatchingDemoOnePressAndBack() {
         let demo = app.buttons["Demo starten"]
         XCTAssertTrue(demo.waitForExistence(timeout: 10))
         moveFocus(to: demo)
@@ -98,56 +100,114 @@ final class TVRemoteAcceptance: XCTestCase {
         XCTAssertTrue(alex.waitForExistence(timeout: 15))
         moveFocus(to: alex)
         remote.press(.select)
-        XCTAssertTrue(app.staticTexts["Wer schaut mit?"].waitForExistence(timeout: 5))
+        let start = app.tabBars.buttons["Start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10), "one press starts")
+        let watching = app.buttons["Es schaut: Alex"].firstMatch
+        XCTAssertTrue(watching.waitForExistence(timeout: 10))
+        moveFocus(to: watching)
+        attach("who-is-watching-home")
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Wer schaut?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(alex.wait(for: \.hasFocus, toEqual: true, timeout: 4), "the remote stands on the last choice")
         remote.press(.menu)
-        XCTAssertTrue(app.staticTexts["Wer schaut?"].waitForExistence(timeout: 5), "Menu returns to the first step")
-        XCTAssertTrue(alex.wait(for: \.hasFocus, toEqual: true, timeout: 4), "focus on the chosen profile")
-        attach("who-is-watching-after-back")
+        XCTAssertTrue(start.waitForExistence(timeout: 5), "Menu returns to Home")
+
+        moveFocus(to: watching)
+        remote.press(.select)
+        let together = app.buttons["Alex und Kinder, zusammen"].firstMatch
+        XCTAssertTrue(together.waitForExistence(timeout: 5))
+        moveFocus(to: together)
+        attach("who-is-watching-together")
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["Es schaut: Alex und Kinder"].firstMatch.waitForExistence(timeout: 10))
+
+        // Going back to the choice: the remote stands on the group now.
+        moveFocus(to: app.buttons["Es schaut: Alex und Kinder"].firstMatch)
+        remote.press(.select)
+        XCTAssertTrue(together.wait(for: \.hasFocus, toEqual: true, timeout: 5), "the last choice is one press away")
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        moveFocus(to: demo)
+        remote.press(.select)
+        XCTAssertTrue(together.waitForExistence(timeout: 15))
         remote.press(.menu)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "Menu on the first step leaves the app")
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "Menu at the start leaves the app")
     }
 
-    /// The same with a profile that is not the first one, the selected tile for the contrast
-    /// check, and the first focus of "Add Account" (#53). Needs a test server whose account has
-    /// the profiles named in `TEST_RUNNER_SIGNIN_CHOOSE` and `_ALONG`, in this appearance.
-    func testWhoIsWatchingBackAndFirstFocusOnAServer() throws {
+    /// Two accounts on one TV (D109, D139): the pair has a tile, a group is put together, and the
+    /// first focus of "Add Account" (#53). Needs a test server with a second account
+    /// (`TEST_RUNNER_SIGNIN_OTHER_NAME`, `_OTHER_PASSWORD`) that has a second profile, `_OTHER_PROFILE`.
+    func testWhoIsWatchingTwoAccountsOnAServer() throws {
         let env = ProcessInfo.processInfo.environment
-        guard let chosenName = env["SIGNIN_CHOOSE"], let alongName = env["SIGNIN_ALONG"] else {
-            throw XCTSkip("no SIGNIN_* environment")
+        guard let owner = env["SIGNIN_NAME"], let base = env["SIGNIN_BASE"], let name = env["SIGNIN_OTHER_NAME"],
+              let password = env["SIGNIN_OTHER_PASSWORD"], let profile = env["SIGNIN_OTHER_PROFILE"] else {
+            throw XCTSkip("no SIGNIN_OTHER_* environment")
         }
         try signInIfNeeded()
-        if !app.staticTexts["Wer schaut?"].waitForExistence(timeout: 10) {
-            app.terminate()
-            app.launch()
+        let second = app.buttons["\(name), Konto \(name)"].firstMatch
+        let first = app.buttons["\(owner), Konto \(owner)"].firstMatch
+        if !second.waitForExistence(timeout: 10) {
+            // Alone on this TV there is no choice yet: the account joins in Settings.
+            openTab("Einstellungen")
+            let add = app.buttons["Konto hinzufügen …"].firstMatch
+            XCTAssertTrue(add.waitForExistence(timeout: 10))
+            moveFocus(to: add)
+            remote.press(.select)
+            let phone = app.buttons["Mit Telefon anmelden"]
+            XCTAssertTrue(phone.wait(for: \.hasFocus, toEqual: true, timeout: 10), "starts on Sign In with Phone")
+            attach("add-account-first-focus")
+            try signIn(base: base, name: name, password: password, typesAddress: false)
+            XCTAssertTrue(second.waitForExistence(timeout: 20))
         }
-        let chosen = app.buttons[chosenName].firstMatch
-        XCTAssertTrue(chosen.waitForExistence(timeout: 15))
-        moveFocus(to: chosen)
-        remote.press(.select)
-        let along = app.buttons[alongName].firstMatch
-        XCTAssertTrue(app.staticTexts["Wer schaut mit?"].waitForExistence(timeout: 10))
-        moveFocus(to: along)
-        remote.press(.select)
-        XCTAssertTrue(along.wait(for: \.isSelected, toEqual: true, timeout: 4))
-        sleep(1)
-        attach("companion-selected-focused")
-        remote.press(.down)
-        sleep(1)
-        attach("companion-selected-unfocused")
-        remote.press(.menu)
-        XCTAssertTrue(app.staticTexts["Wer schaut?"].waitForExistence(timeout: 5), "Menu returns to the first step")
-        XCTAssertTrue(chosen.wait(for: \.hasFocus, toEqual: true, timeout: 4), "focus on the chosen profile")
+        // The order stays, whoever is active: the owner joined first.
+        XCTAssertLessThan(first.frame.minX, second.frame.minX)
 
-        let add = app.buttons["Konto hinzufügen"].firstMatch
-        moveFocus(to: add)
+        // A group without a tile: toggles, the button only for those who can watch together.
+        moveFocus(to: app.buttons["Mehrere zusammen"].firstMatch)
+        attach("who-is-watching-three")
         remote.press(.select)
-        let phone = app.buttons["Mit Telefon anmelden"]
-        XCTAssertTrue(phone.waitForExistence(timeout: 10))
-        XCTAssertTrue(phone.wait(for: \.hasFocus, toEqual: true, timeout: 4), "starts on Sign In with Phone")
-        // Servers found in the network after the page opened leave the focus where it is.
-        sleep(6)
-        XCTAssertTrue(phone.hasFocus, "found servers do not move the focus")
-        attach("add-account-first-focus")
+        XCTAssertTrue(app.staticTexts["Wer schaut zusammen?"].waitForExistence(timeout: 5))
+        let go = app.buttons["Weiter"].firstMatch
+        XCTAssertFalse(go.isEnabled)
+        for tile in [first, second] {
+            moveFocus(to: tile)
+            remote.press(.select)
+            XCTAssertTrue(tile.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        }
+        sleep(1)
+        attach("who-is-watching-group")
+        remote.press(.menu)
+        XCTAssertTrue(app.staticTexts["Wer schaut?"].waitForExistence(timeout: 5), "Menu returns to the tiles")
+        XCTAssertTrue(app.buttons["Mehrere zusammen"].firstMatch.wait(for: \.hasFocus, toEqual: true, timeout: 4))
+        remote.press(.select)
+        for tile in [first, second] {
+            moveFocus(to: tile)
+            remote.press(.select)
+        }
+        moveFocus(to: go)
+        remote.press(.select)
+        let watching = app.buttons["Es schaut: \(owner) und \(name)"].firstMatch
+        XCTAssertTrue(watching.waitForExistence(timeout: 20), app.debugDescription)
+        attach("who-is-watching-together-home")
+
+        // From now on the pair is one press away, also after a restart.
+        app.terminate()
+        app.launch()
+        let pair = app.buttons["\(owner) und \(name), zusammen"].firstMatch
+        XCTAssertTrue(pair.waitForExistence(timeout: 20))
+        XCTAssertTrue(pair.wait(for: \.hasFocus, toEqual: true, timeout: 5), "the remote stands on the last choice")
+        attach("who-is-watching-restart")
+        remote.press(.select)
+        XCTAssertTrue(watching.waitForExistence(timeout: 20))
+
+        // The other account's second profile, alone.
+        moveFocus(to: watching)
+        remote.press(.select)
+        moveFocus(to: app.buttons["\(profile), Konto \(name)"].firstMatch)
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["Es schaut: \(profile)"].firstMatch.waitForExistence(timeout: 20))
     }
 
     /// The connect screen with the remote (#26): the demo without credentials, every control, a
@@ -506,12 +566,19 @@ final class TVRemoteAcceptance: XCTestCase {
         guard let base = env["SIGNIN_BASE"], let name = env["SIGNIN_NAME"], let password = env["SIGNIN_PASSWORD"] else {
             throw XCTSkip("no SIGNIN_* environment")
         }
-        let field = app.textFields["Serveradresse"]
-        guard field.waitForExistence(timeout: 10) else { return }  // already signed in
-        moveFocus(to: field)
-        remote.press(.select)
-        app.typeText(base)
-        dismissKeyboard()
+        guard app.textFields["Serveradresse"].waitForExistence(timeout: 10) else { return }  // already signed in
+        try signIn(base: base, name: name, password: password)
+        attach("device-signed-in")
+    }
+
+    /// Name and password on the connect screen; "Add Account" has the address filled in.
+    private func signIn(base: String, name: String, password: String, typesAddress: Bool = true) throws {
+        if typesAddress {
+            moveFocus(to: app.textFields["Serveradresse"])
+            remote.press(.select)
+            app.typeText(base)
+            dismissKeyboard()
+        }
         let byPassword = app.buttons["Name und Passwort"]
         moveFocus(to: byPassword)
         remote.press(.select)
@@ -530,7 +597,6 @@ final class TVRemoteAcceptance: XCTestCase {
         moveFocus(to: connect)
         remote.press(.select)
         XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 30) || app.staticTexts["Wer schaut?"].exists)
-        attach("device-signed-in")
     }
 
     /// Screenshot tour on whatever library the device is signed in to (real Apple TV): presses
@@ -869,13 +935,6 @@ final class TVRemoteAcceptance: XCTestCase {
         guard tile.waitForExistence(timeout: 15), app.staticTexts["Wer schaut?"].exists else { return }
         moveFocus(to: tile)
         remote.press(.select)
-        if app.staticTexts["Wer schaut mit?"].waitForExistence(timeout: 3) {
-            let alone = app.buttons["Nur ich"].firstMatch
-            if alone.waitForExistence(timeout: 5) {
-                moveFocus(to: alone)
-                remote.press(.select)
-            }
-        }
         XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 15))
     }
 

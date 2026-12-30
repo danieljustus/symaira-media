@@ -170,7 +170,7 @@ public final class AppModel {
     }
 
     /// An adult profile of another account on this device that watches along.
-    public struct Companion: Hashable, Sendable {
+    public struct Companion: Codable, Hashable, Sendable {
         public var account: String
         public var profileId: Int
     }
@@ -183,8 +183,8 @@ public final class AppModel {
     /// Apple TV: the screen to sign in one more account is open.
     public var addingAccount = false
 
-    /// A profile of another account that may watch along.
-    public struct CompanionCandidate: Identifiable, Sendable {
+    /// A profile with the account it belongs to on this device.
+    public struct CompanionCandidate: Identifiable, Hashable, Sendable {
         public var account: OtherAccount
         public var profile: Profile
         public var companion: Companion { Companion(account: account.id, profileId: profile.id) }
@@ -288,6 +288,84 @@ public final class AppModel {
             }
         }
         return failed
+    }
+
+    // MARK: "Who's watching?" (D139)
+
+    /// Everyone on this device, in an order that stays: the accounts as they joined, whoever is
+    /// active right now, then the profiles as the server lists them.
+    public var everyone: [CompanionCandidate] {
+        guard let ownAccount else { return [] }
+        return ([ownAccount] + otherAccounts)
+            .sorted { ($0.stored.serverId, $0.stored.deviceId) < ($1.stored.serverId, $1.stored.deviceId) }
+            .flatMap { account in account.profiles.map { CompanionCandidate(account: account, profile: $0) } }
+    }
+
+    /// The active account in the same shape as the others; the demo has no server, so it gets a stand-in.
+    private var ownAccount: OtherAccount? {
+        let demo = StoredServer(url: URL(filePath: "/"), serverId: "demo", name: "", token: "", deviceId: 0, accountName: "")
+        return (server ?? (isDemo ? demo : nil)).map { OtherAccount(stored: $0, profiles: profiles?.profiles ?? []) }
+    }
+
+    /// Whose Home, rights and suggestions a group watches with: its first adult; with a child, an
+    /// adult of the child's account, because only that account may count for the child (R14).
+    /// `nil` when these cannot watch together.
+    public func leader(of group: [CompanionCandidate]) -> CompanionCandidate? {
+        guard group.count > 1, Set(group.map(\.account.stored.serverId)).count == 1 else { return nil }
+        let withChild = Set(group.filter(\.profile.isChild).map(\.account.id))
+        guard withChild.count <= 1 else { return nil }
+        return group.first { !$0.profile.isChild && (withChild.isEmpty || withChild.contains($0.account.id)) }
+    }
+
+    /// Groups with a tile of their own: the only possible pair, and those used last.
+    public var groups: [[CompanionCandidate]] {
+        let everyone = everyone
+        let adults = everyone.filter { !$0.profile.isChild }
+        let pair = adults.count == 2 ? adults : everyone.count == 2 ? everyone : []
+        var found = [pair]
+        for recent in recentWatchers where recent.count > 1 {
+            let group = everyone.filter { recent.contains($0.companion) }
+            if group.count == recent.count, !found.contains(group) { found.append(group) }
+        }
+        return Array(found.filter { leader(of: $0) != nil }.prefix(3))
+    }
+
+    /// More groups are possible than have a tile: the TV offers to put one together.
+    public var offersOtherGroups: Bool { everyone.count > 2 && everyone.contains { !$0.profile.isChild } }
+
+    /// Who watched on this device, the latest choice first. The demo stores nothing.
+    var recentWatchers: [[Companion]] {
+        get {
+            if isDemo { return demoWatchers }
+            return defaults.data(forKey: "recentWatchers").flatMap { try? JSONDecoder().decode([[Companion]].self, from: $0) } ?? []
+        }
+        set {
+            if isDemo { demoWatchers = newValue } else { defaults.set(try? JSONEncoder().encode(newValue), forKey: "recentWatchers") }
+        }
+    }
+
+    private var demoWatchers: [[Companion]] = []
+
+    /// Somebody was chosen since the account is connected, so "Who's watching?" can be left again.
+    public private(set) var watchersChosen = false
+
+    /// One person or a group watches from now on; the leader is the active profile already.
+    /// Returns the names of those who cannot watch along right now.
+    public func watch(with watchers: [CompanionCandidate]) async -> [String] {
+        let chosen = watchers.map(\.companion)
+        recentWatchers = Array(([chosen] + recentWatchers.filter { Set($0) != Set(chosen) }).prefix(8))
+        let own = ownAccount?.id
+        watchingWith = Set(watchers.filter { $0.account.id == own }.map(\.profile.id)).subtracting([profiles?.activeProfileId].compactMap { $0 })
+        watchingWithOthers = Set(watchers.filter { $0.account.id != own }.map(\.companion))
+        let failed = await prepareCompanions()
+        watchersChosen = true
+        choosesProfile = false
+        return failed
+    }
+
+    /// Who watches, for the button that changes it: "Alex", "Alex and Mia".
+    public var watcherNames: String {
+        ([profiles?.active?.name].compactMap { $0 } + watchingCompanionNames).formatted(.list(type: .and))
     }
 
     /// Whether the active profile may add profiles here: the account's `profiles.manage`, never
@@ -783,6 +861,7 @@ public final class AppModel {
         openRequests = 0
         watchingWith = []
         watchingWithOthers = []
+        watchersChosen = false
         destination = .home
         openTitle = nil
         phase = .connected
@@ -796,6 +875,8 @@ public final class AppModel {
         server = nil
         service = makeDemo()
         isDemo = true
+        demoWatchers = []
+        watchersChosen = false
         destination = .home
         openTitle = nil
         phase = .connected
