@@ -1886,6 +1886,12 @@ mod tests {
                 (state.clone(), session.clone(), downloads.path().to_owned());
             block_on(&rt, async move { cleanup(&state, &session, &base).await });
         };
+        // Its thread lets go of the lock a moment after the round.
+        let free = || {
+            wait("hand-over free", Duration::from_secs(5), || {
+                state.handover.try_lock().ok().map(|_| ())
+            });
+        };
         let sql = |statement: &str| {
             let done = state.with_store(|s| s.conn().execute_batch(statement));
             done.unwrap().unwrap();
@@ -1903,14 +1909,12 @@ mod tests {
         drop(hand_over);
         round();
         assert!(job(&state, &hash).is_some() && dir.exists(), "in use");
+        free();
 
         sql("UPDATE download SET state = 'imported'");
         round();
         assert!(job(&state, &hash).is_none() && !dir.exists());
-        // The lock is free again as soon as the thread has seen the end.
-        wait("hand-over free", Duration::from_secs(5), || {
-            state.handover.try_lock().ok().map(|_| ())
-        });
+        free();
         rt.shutdown_background();
     }
 
