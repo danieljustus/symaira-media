@@ -553,13 +553,22 @@ fn named_library(wish: &Wish) -> Option<i64> {
         .or_else(|| wish.scope.as_ref().and_then(|s| s.library_id))
 }
 
-/// The library the files of this wish land in, like [`library_for`].
+/// The library the files of this wish land in, like [`library_for`] and [`run_book`].
 pub(crate) fn library_of_wish(s: &Store, wanted_id: i64) -> Result<Option<i64>, StoreError> {
     let Some(wish) = wish_by_id(s, wanted_id)? else {
         return Ok(None);
     };
-    let rules = s.rules_for(wish.kind.as_str(), named_library(&wish))?;
+    let kind = wish.format.map_or(wish.kind, book_library_kind);
+    let rules = s.rules_for(kind.as_str(), named_library(&wish))?;
     Ok(rules.map(|(library, _)| library))
+}
+
+/// The kind of library a book of this format goes to.
+fn book_library_kind(format: BookFormat) -> LibraryKind {
+    match format {
+        BookFormat::Ebook => LibraryKind::Book,
+        BookFormat::Audiobook => LibraryKind::Audiobook,
+    }
 }
 
 /// The library a wish lands in and the rules its files must pass.
@@ -1561,10 +1570,7 @@ fn run_book(
     wish: &Wish,
     format: BookFormat,
 ) -> Result<Value, String> {
-    let kind = match format {
-        BookFormat::Ebook => LibraryKind::Book,
-        BookFormat::Audiobook => LibraryKind::Audiobook,
-    };
+    let kind = book_library_kind(format);
     let library = state
         .with_store(|s| -> Result<_, StoreError> {
             let Some((library_id, _)) = s.rules_for(kind.as_str(), None)? else {

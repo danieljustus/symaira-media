@@ -172,8 +172,7 @@ fn visible(s: &Store, caller: &Caller, command: &Command) -> Result<bool, StoreE
         && !crate::retention::proposal_in_scope(s, libraries, &command.payload)?
         || command.kind == "remove"
             && !crate::remove::proposal_in_scope(libraries, &command.payload)
-        || command.kind == "retry"
-            && !job_in_scope(s, libraries, command.payload["job_id"].as_i64())?
+        || command.kind == "retry" && !retry_in_scope(s, libraries, &command.payload)?
     {
         return Ok(false);
     }
@@ -184,6 +183,15 @@ fn visible(s: &Store, caller: &Caller, command: &Command) -> Result<bool, StoreE
     let file_id = command.payload["file_id"].as_i64().unwrap_or(-1);
     Ok(s.file_library(file_id)?
         .is_some_and(|library| caller.effective.libraries.allows(library)))
+}
+
+/// Whether an account with these libraries may see and decide this `retry`: of a wish or a job.
+fn retry_in_scope(s: &Store, libraries: &Libraries, payload: &Value) -> Result<bool, StoreError> {
+    let Some(wish) = payload["wanted_id"].as_i64() else {
+        return job_in_scope(s, libraries, payload["job_id"].as_i64());
+    };
+    Ok(*libraries == Libraries::All
+        || crate::import::library_of_wish(s, wish)?.is_some_and(|id| libraries.allows(id)))
 }
 
 /// Whether a job may be seen and repeated: by an account without a library limit always, by one
@@ -337,9 +345,7 @@ pub(crate) async fn propose(
         "retry" => state.with_store(|s| -> Result<i64, ApiError> {
             let payload = retry_payload(s, &body.payload)?;
             let libraries = &caller.effective.libraries;
-            if !job_in_scope(s, libraries, payload["job_id"].as_i64())
-                .map_err(ApiError::internal)?
-            {
+            if !retry_in_scope(s, libraries, &payload).map_err(ApiError::internal)? {
                 return Err(ApiError::not_found());
             }
             s.propose(

@@ -809,13 +809,20 @@ mod tests {
                     r#"INSERT INTO wanted (id, kind, wikidata_id, name, year, scope, created_at, updated_at)
                          VALUES (8, 'movie', 'Q8', 'Delta Wish', 2004,
                                  '{"season":1,"episode":null,"episodes":[],"library_id":2}', 0, 0);
+                       INSERT INTO library (id, name, kind, path, created_at)
+                         VALUES (3, 'Books', 'book', '/books', 0), (4, 'Listen', 'audiobook', '/listen', 0);
+                       INSERT INTO wanted (id, kind, wikidata_id, name, format, created_at, updated_at)
+                         VALUES (9, 'book', 'Q9', 'Epsilon', 'ebook', 0, 0),
+                                (10, 'book', 'Q9', 'Epsilon', 'audiobook', 0, 0);
                        INSERT INTO download (id, wanted_id, client_ref, name, protocol, created_at, updated_at)
                          VALUES (1, 7, 'a', 'Gamma', 'usenet', 0, 0), (2, 8, 'b', 'Delta', 'usenet', 0, 0);
                        INSERT INTO job (id, kind, key, payload, state, run_after, last_error, created_at, updated_at)
                          VALUES (10, 'import', 'import:1', '{"download_id":1}', 'dead', 0, 'one/Gamma: disk full', 0, unixepoch()),
                                 (11, 'import', 'import:2', '{"download_id":2}', 'dead', 0, 'two/Delta: disk full', 0, unixepoch()),
                                 (12, 'search', 'search:8', '{"wanted_id":8}', 'dead', 0, 'no answer', 0, 0),
-                                (13, 'rss', 'rss:1', '{}', 'dead', 0, 'no feed', 0, 0);"#,
+                                (13, 'rss', 'rss:1', '{}', 'dead', 0, 'no feed', 0, 0),
+                                (14, 'search', 'search:9', '{"wanted_id":9}', 'dead', 0, 'no answer', 0, 0),
+                                (15, 'search', 'search:10', '{"wanted_id":10}', 'dead', 0, 'no answer', 0, 0);"#,
                 )
             })
             .unwrap()
@@ -840,14 +847,39 @@ mod tests {
         }
         let (_, home) = f.page_in("en", "/", &limited).await;
         assert!(home.contains("2 proposals wait for you."), "{home}");
+        // A proposal may name the wish itself; an audiobook goes to another library than a book.
+        let own = f
+            .propose(json!({"kind": "retry", "wanted_id": 7}), "Again")
+            .await;
+        let foreign = f
+            .propose(json!({"kind": "retry", "wanted_id": 8}), "Again")
+            .await;
+        let html = f.proposals(&limited).await;
+        assert!(card(&html, own).contains("Gamma Wish"), "{html}");
+        assert!(!html.contains("Delta Wish"), "{html}");
+        let reaches = |libraries: &[i64]| {
+            let libraries = Libraries::Only(libraries.iter().copied().collect());
+            f.state
+                .with_store(|s| {
+                    [14, 15]
+                        .map(|job| crate::commands::job_in_scope(s, &libraries, Some(job)).unwrap())
+                })
+                .unwrap()
+        };
+        assert_eq!(reaches(&[3]), [true, false], "book");
+        assert_eq!(reaches(&[4]), [false, true], "audiobook");
+        ids.push(foreign);
         for id in ids.iter().filter(|id| ![ids[0], ids[3]].contains(id)) {
             let uri = format!("/api/v1/commands/{id}/approve");
             let (status, _) =
                 send(&f.app, request("POST", &uri, Some(&limited), Value::Null)).await;
             assert_eq!(status, StatusCode::NOT_FOUND);
         }
-        for job in [6, 11] {
-            let mut body = retry(job);
+        for mut body in [
+            retry(6),
+            retry(11),
+            json!({"kind": "retry", "wanted_id": 8}),
+        ] {
             body["reason"] = json!("again");
             let (status, _) = send(
                 &f.app,
