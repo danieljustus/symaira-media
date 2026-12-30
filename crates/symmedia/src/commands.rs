@@ -186,27 +186,35 @@ fn visible(s: &Store, caller: &Caller, command: &Command) -> Result<bool, StoreE
         .is_some_and(|library| caller.effective.libraries.allows(library)))
 }
 
-/// Whether a job may be seen and repeated: one that works on a library only by who may act there,
-/// one for all libraries only without a limit. Jobs of the acquisition belong to no library.
+/// Whether a job may be seen and repeated: by an account without a library limit always, by one
+/// with a limit only when the job works on a library they may use. An import or a search works on
+/// the library of its wish; what names none (a sweep, a feed) is not for them.
 pub(crate) fn job_in_scope(
     s: &Store,
     libraries: &Libraries,
     job: Option<i64>,
 ) -> Result<bool, StoreError> {
-    let library: Option<Option<i64>> = s
+    if *libraries == Libraries::All {
+        return Ok(true);
+    }
+    let named: Option<(Option<i64>, Option<i64>)> = s
         .conn()
         .query_row(
-            "SELECT payload ->> '$.library_id' FROM job
-             WHERE id = ?1 AND json_type(payload, '$.library_id') IS NOT NULL",
+            "SELECT payload ->> '$.library_id',
+                    COALESCE(payload ->> '$.wanted_id',
+                             (SELECT wanted_id FROM download
+                              WHERE id = job.payload ->> '$.download_id'))
+             FROM job WHERE id = ?1",
             [job],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    Ok(match library {
-        None => true,
-        Some(None) => *libraries == Libraries::All,
-        Some(Some(id)) => libraries.allows(id),
-    })
+    let library = match named {
+        Some((Some(library), _)) => Some(library),
+        Some((None, Some(wish))) => crate::import::library_of_wish(s, wish)?,
+        _ => None,
+    };
+    Ok(library.is_some_and(|id| libraries.allows(id)))
 }
 
 /// The kinds without a page of their own, decided on the proposals page (#80): matches are on
@@ -247,8 +255,11 @@ pub(crate) fn open_decisions(s: &Store, caller: &Caller) -> Result<Vec<Command>,
     for command in stmt.query_map([], command_from_row)? {
         let command = command?;
         // The limit counts what this person may decide: others' proposals do not hide theirs.
-        if out.len() < 500 && may_decide(s, caller, &command)? {
+        if may_decide(s, caller, &command)? {
             out.push(command);
+        }
+        if out.len() == 500 {
+            break;
         }
     }
     Ok(out)

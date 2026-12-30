@@ -160,8 +160,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   converted. They play now, without the captions.
 - Built-in torrent engine: a torrent removed and added again at once could start with the old upload
   count, count as already seeded, or be cleaned up with its folder.
-- An account limited to some libraries no longer sees or repeats failed tasks of the others, in the
-  list of errors and through proposals to try again.
+- An account limited to some libraries no longer sees or repeats failed tasks of the others, imports
+  and searches included, in the list of errors and through proposals to try again. Tasks that belong
+  to no single library are for accounts without that limit.
+- Watch Together: a device whose clock is a few seconds ahead no longer blocks what others do next.
 - Web: an active download stays in the queue, with its buttons, however many newer ones there are. When
   the browser rejects a field in a closed section, the section opens and the field gets the focus.
 

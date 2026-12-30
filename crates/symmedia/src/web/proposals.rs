@@ -802,8 +802,26 @@ mod tests {
     async fn library_limits_apply_to_tasks_as_well() {
         let f = fixture().await;
         let retry = |job: i64| json!({"kind": "retry", "job_id": job});
+        // An import and a search name only their download or wish; the wish knows the library.
+        f.state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    r#"INSERT INTO wanted (id, kind, wikidata_id, name, year, scope, created_at, updated_at)
+                         VALUES (8, 'movie', 'Q8', 'Delta Wish', 2004,
+                                 '{"season":1,"episode":null,"episodes":[],"library_id":2}', 0, 0);
+                       INSERT INTO download (id, wanted_id, client_ref, name, protocol, created_at, updated_at)
+                         VALUES (1, 7, 'a', 'Gamma', 'usenet', 0, 0), (2, 8, 'b', 'Delta', 'usenet', 0, 0);
+                       INSERT INTO job (id, kind, key, payload, state, run_after, last_error, created_at, updated_at)
+                         VALUES (10, 'import', 'import:1', '{"download_id":1}', 'dead', 0, 'one/Gamma: disk full', 0, unixepoch()),
+                                (11, 'import', 'import:2', '{"download_id":2}', 'dead', 0, 'two/Delta: disk full', 0, unixepoch()),
+                                (12, 'search', 'search:8', '{"wanted_id":8}', 'dead', 0, 'no answer', 0, 0),
+                                (13, 'rss', 'rss:1', '{}', 'dead', 0, 'no feed', 0, 0);"#,
+                )
+            })
+            .unwrap()
+            .unwrap();
         let mut ids = Vec::new();
-        for job in [5, 6, 8] {
+        for job in [5, 6, 8, 10, 11, 12, 13] {
             ids.push(f.propose(retry(job), "Drive is back").await);
         }
         let rights = [Permission::LibraryEdit, Permission::AcquisitionManage];
@@ -813,29 +831,41 @@ mod tests {
         for hidden in ["scan:2", "second disk gone", "artwork:all"] {
             assert!(!html.contains(hidden), "{hidden}: {html}");
         }
+        assert!(
+            card(&html, ids[3]).contains("one/Gamma: disk full"),
+            "{html}"
+        );
+        for hidden in ["import:2", "two/Delta: disk full", "Delta Wish", "rss:1"] {
+            assert!(!html.contains(hidden), "{hidden}: {html}");
+        }
         let (_, home) = f.page_in("en", "/", &limited).await;
-        assert!(home.contains("1 proposal waits for you."), "{home}");
-        for id in &ids[1..] {
+        assert!(home.contains("2 proposals wait for you."), "{home}");
+        for id in ids.iter().filter(|id| ![ids[0], ids[3]].contains(id)) {
             let uri = format!("/api/v1/commands/{id}/approve");
             let (status, _) =
                 send(&f.app, request("POST", &uri, Some(&limited), Value::Null)).await;
             assert_eq!(status, StatusCode::NOT_FOUND);
         }
-        let mut body = retry(6);
-        body["reason"] = json!("again");
-        let (status, _) = send(
-            &f.app,
-            request("POST", "/api/v1/commands", Some(&limited), body),
-        )
-        .await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
+        for job in [6, 11] {
+            let mut body = retry(job);
+            body["reason"] = json!("again");
+            let (status, _) = send(
+                &f.app,
+                request("POST", "/api/v1/commands", Some(&limited), body),
+            )
+            .await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+        }
         let errors = async |who: &str| {
             let uri = "/api/v1/errors";
             let (_, body) = send(&f.app, request("GET", uri, Some(who), Value::Null)).await;
             body.to_string()
         };
         assert!(errors(&f.owner).await.contains("second disk gone"));
-        assert!(!errors(&limited).await.contains("second disk gone"));
+        assert!(errors(&f.owner).await.contains("two/Delta"));
+        let seen = errors(&limited).await;
+        assert!(!seen.contains("second disk gone") && !seen.contains("two/Delta"));
+        assert!(seen.contains("one/Gamma"), "{seen}");
     }
 
     /// Many newer proposals somebody may not decide do not push out the one they may.

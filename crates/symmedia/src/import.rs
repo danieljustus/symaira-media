@@ -545,6 +545,23 @@ fn wish_by_id(s: &Store, id: i64) -> rusqlite::Result<Option<Wish>> {
         .optional()
 }
 
+/// The library a wish names itself; without one its files land in the first of their kind.
+fn named_library(wish: &Wish) -> Option<i64> {
+    wish.replacement
+        .as_ref()
+        .map(|r| r.library_id)
+        .or_else(|| wish.scope.as_ref().and_then(|s| s.library_id))
+}
+
+/// The library the files of this wish land in, like [`library_for`].
+pub(crate) fn library_of_wish(s: &Store, wanted_id: i64) -> Result<Option<i64>, StoreError> {
+    let Some(wish) = wish_by_id(s, wanted_id)? else {
+        return Ok(None);
+    };
+    let rules = s.rules_for(wish.kind.as_str(), named_library(&wish))?;
+    Ok(rules.map(|(library, _)| library))
+}
+
 /// The library a wish lands in and the rules its files must pass.
 fn library_for(
     state: &AppState,
@@ -553,12 +570,7 @@ fn library_for(
     let kind_str = wish.kind.as_str();
     let (library, mut rules) = state
         .with_store(|s| -> Result<_, StoreError> {
-            let library = wish
-                .replacement
-                .as_ref()
-                .map(|r| r.library_id)
-                .or_else(|| wish.scope.as_ref().and_then(|s| s.library_id));
-            let Some((library_id, rules)) = s.rules_for(kind_str, library)? else {
+            let Some((library_id, rules)) = s.rules_for(kind_str, named_library(wish))? else {
                 return Ok(None);
             };
             Ok(s.library(library_id, &Libraries::All)?.map(|l| (l, rules)))
