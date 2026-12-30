@@ -7,6 +7,10 @@
 //! block headers of the segment's clusters read, hundreds of places that kept a USB disk busy for
 //! up to 1.7 s while the player waited for the picture (2026-12-27). Picture subtitles (PGS,
 //! VobSub) carry no text and are not offered.
+//!
+//! The index of an MP4 file names every sample of a `mov_text` track, so a segment reads just its
+//! own there too. ffmpeg over the whole track is still the measure: whatever this reader does not
+//! know takes that way (from a hard disk the first segment waited 9 s for it, #70).
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -21,7 +25,7 @@ use symmedia_domain::subtitles::{self as text, Cue, Track, Wanted};
 
 use crate::keyframes::{
     self, CLUSTER, CLUSTER_TIME, INFO, Line, Reader, TIMESTAMP_SCALE, TRACK_ENTRY, TRACK_NUMBER,
-    TRACK_TYPE, TRACKS, invalid,
+    TRACK_TYPE, TRACKS, TextSample, invalid,
 };
 use crate::languages;
 use crate::playback::{PlayableFile, TS_OFFSET, run_ffmpeg};
@@ -71,7 +75,7 @@ enum Source {
         ass: bool,
         scale: u64,
     },
-    /// Stream of an MP4 file, read by ffmpeg (its index makes that cheap).
+    /// Stream of an MP4 file, read through its index, by ffmpeg where that does not do.
     Stream(u32),
     Beside(PathBuf),
 }
@@ -512,26 +516,165 @@ fn indexed_cues(
     Ok(found)
 }
 
-/// A track of a file as it is now, and what the index says about it.
-type Indexed = ((i64, u64, i64, u64), Option<Arc<Vec<Line>>>);
+/// What the index of a file says about its tracks, `None` where it does not do, for the last few
+/// tracks of the files as they are now.
+type Indexes<T> = Mutex<VecDeque<((i64, u64, i64, u64), Option<Arc<Vec<T>>>)>>;
 
-/// Where the index of a Matroska file says the subtitles of a track are, `None` when it does not.
 /// Read once per playback: every segment asks.
-fn lines(file: &PlayableFile, number: u64) -> Option<Arc<Vec<Line>>> {
-    static LINES: Mutex<VecDeque<Indexed>> = Mutex::new(VecDeque::new());
-    let key = (file.id, file.size, file.mtime, number);
+fn indexed<T>(
+    cache: &Indexes<T>,
+    file: &PlayableFile,
+    track: u64,
+    read: impl FnOnce(File) -> io::Result<Vec<T>>,
+) -> Option<Arc<Vec<T>>> {
+    let key = (file.id, file.size, file.mtime, track);
     // Held while reading: the segments a player asks for at once shall not all read the index.
-    let mut cache = LINES.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some((_, lines)) = cache.iter().find(|(k, _)| *k == key) {
-        return lines.clone();
+    let mut cache = cache.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((_, found)) = cache.iter().find(|(k, _)| *k == key) {
+        return found.clone();
     }
-    let read = File::open(&file.path).and_then(|f| keyframes::matroska_lines(f, number));
-    let lines = read.ok().map(Arc::new);
+    let found = File::open(&file.path).and_then(read).ok().map(Arc::new);
     if cache.len() == CACHED_TRACKS {
         cache.pop_front();
     }
-    cache.push_back((key, lines.clone()));
-    lines
+    cache.push_back((key, found.clone()));
+    found
+}
+
+/// Where the index of a Matroska file says the subtitles of a track are.
+fn lines(file: &PlayableFile, number: u64) -> Option<Arc<Vec<Line>>> {
+    static LINES: Indexes<Line> = Mutex::new(VecDeque::new());
+    indexed(&LINES, file, number, |f| {
+        keyframes::matroska_lines(f, number)
+    })
+}
+
+/// Where the index of an MP4 file says the texts of a `mov_text` stream are.
+fn samples(file: &PlayableFile, stream: u32) -> Option<Arc<Vec<TextSample>>> {
+    static SAMPLES: Indexes<TextSample> = Mutex::new(VecDeque::new());
+    let tx3g = |s: &&Stream| s.kind == StreamKind::Subtitle && s.codec == "mov_text";
+    file.streams
+        .iter()
+        .filter(tx3g)
+        .find(|s| s.index == stream)?;
+    let before = file.streams.iter().filter(tx3g);
+    let before = before.filter(|s| s.index < stream).count();
+    indexed(&SAMPLES, file, stream.into(), |f| {
+        keyframes::mp4_texts(f, stream as usize, before)
+    })
+}
+
+/// The WebVTT cue text ffmpeg makes of a `tx3g` sample; empty when nothing shows. `None` for
+/// whatever it might read in another way: markup of ASS, styles other than plain ranges of bold,
+/// italic and underline, other boxes.
+fn tx3g_text(sample: &[u8]) -> Option<String> {
+    let word = |at: usize| {
+        let bytes = sample.get(at..at + 2)?;
+        Some(usize::from(u16::from_be_bytes([bytes[0], bytes[1]])))
+    };
+    let length = word(0)?;
+    let text = std::str::from_utf8(sample.get(2..2 + length)?).ok()?;
+    if length == 0 {
+        return Some(String::new());
+    }
+    if text.contains(['\\', '{', '\0']) || text.contains("-->") {
+        return None;
+    }
+    // Behind the text stands nothing, or one box of styles: size, name, number, 12 bytes each.
+    let at = 2 + length;
+    let mut styles = Vec::new();
+    if at < sample.len() {
+        let size = sample.get(at..at + 4)?;
+        let size = u32::from_be_bytes(size.try_into().ok()?) as usize;
+        if size != sample.len() - at || sample.get(at + 4..at + 8)? != b"styl" {
+            return None;
+        }
+        let count = word(at + 8)?;
+        if size != 10 + 12 * count {
+            return None;
+        }
+        let mut behind = 0;
+        for record in sample[at + 10..].as_chunks::<12>().0 {
+            let start = usize::from(u16::from_be_bytes([record[0], record[1]]));
+            let end = usize::from(u16::from_be_bytes([record[2], record[3]]));
+            // ffmpeg drops all styles when the ranges are not in order.
+            if start < behind || end <= start {
+                return None;
+            }
+            behind = end;
+            styles.push((start, end, record[6] & 7));
+        }
+    }
+    const TAGS: [(u8, char); 3] = [(1, 'b'), (2, 'i'), (4, 'u')];
+    let mut out = String::with_capacity(text.len());
+    let close = |out: &mut String, face: u8| {
+        for (_, tag) in TAGS.iter().rev().filter(|(bit, _)| face & bit != 0) {
+            out.push_str(&format!("</{tag}>"));
+        }
+    };
+    let mut styles = styles.into_iter().peekable();
+    let mut open: Option<(usize, u8)> = None;
+    // Ranges count characters, a `\r` too, which is not shown.
+    for (position, c) in text.chars().enumerate() {
+        if let Some((_, face)) = open.filter(|(end, _)| *end == position) {
+            close(&mut out, face);
+            open = None;
+        }
+        if let Some((_, end, face)) = styles.next_if(|(start, ..)| *start == position) {
+            for (_, tag) in TAGS.iter().filter(|(bit, _)| face & bit != 0) {
+                out.push_str(&format!("<{tag}>"));
+            }
+            open = Some((end, face));
+        }
+        if c != '\r' {
+            out.push(c);
+        }
+    }
+    if let Some((_, face)) = open {
+        close(&mut out, face);
+    }
+    // Blanks before the first tag or word go.
+    Some(out.trim_start_matches(' ').to_owned())
+}
+
+/// The subtitles of a `mov_text` track that show between `from` and `to`, each read where the
+/// index says it is. They are written as ffmpeg writes WebVTT and read back the same way.
+fn sampled_cues(
+    mut source: impl Read + Seek,
+    samples: &[TextSample],
+    (from, to): (f64, f64),
+) -> io::Result<Vec<Cue>> {
+    let seconds = |ms: i64| ms as f64 / 1000.0;
+    let stamp = |ms: i64| {
+        let (seconds, ms) = (ms / 1000, ms % 1000);
+        let (minutes, seconds) = (seconds / 60, seconds % 60);
+        format!(
+            "{:02}:{:02}:{seconds:02}.{ms:03}",
+            minutes / 60,
+            minutes % 60
+        )
+    };
+    let (mut vtt, mut bytes_left) = (String::from("WEBVTT\n"), MAX_SEGMENT);
+    let shown = samples
+        .iter()
+        .filter(|s| seconds(s.start) < to && seconds(s.end) > from);
+    for sample in shown {
+        let size = sample.size as usize;
+        let left = bytes_left.checked_sub(size);
+        let (Some(left), true) = (left, u64::from(sample.size) <= MAX_TEXT) else {
+            return Err(invalid("more text than a segment holds"));
+        };
+        bytes_left = left;
+        let mut bytes = vec![0u8; size];
+        source.seek(io::SeekFrom::Start(sample.at))?;
+        source.read_exact(&mut bytes)?;
+        let text = tx3g_text(&bytes).ok_or_else(|| invalid("a sample only ffmpeg reads"))?;
+        if !text.is_empty() {
+            let (start, end) = (stamp(sample.start), stamp(sample.end));
+            vtt.push_str(&format!("\n{start} --> {end}\n{text}\n"));
+        }
+    }
+    Ok(text::parse(&vtt))
 }
 
 /// Time in the cluster and content of a block of track `number`; `None` for any other track.
@@ -666,6 +809,16 @@ pub fn segment(
                 matroska_cues(source, start.pos, to, (*number, *ass, *scale))
                     .map_err(|e| e.to_string())?,
             )
+        }
+        Source::Stream(stream) => {
+            if let Some(samples) = samples(file, *stream) {
+                let found =
+                    File::open(&file.path).and_then(|f| sampled_cues(f, &samples, (from, to)));
+                if let Ok(cues) = found {
+                    return Ok(text::webvtt(&cues, from, to, TS_OFFSET));
+                }
+            }
+            all_cues(file, &subtitle.source, ffmpeg)?
         }
         source => all_cues(file, source, ffmpeg)?,
     };
@@ -1123,6 +1276,367 @@ mod tests {
             all_cues(&file, &source, ffmpeg).unwrap()[0].text,
             "Drei und mehr"
         );
+    }
+
+    /// The bytes of a `tx3g` sample: the text's length, the text, and what stands behind it.
+    fn tx3g(text: &str, behind: &[u8]) -> Vec<u8> {
+        let length = (text.len() as u16).to_be_bytes();
+        [&length[..], text.as_bytes(), behind].concat()
+    }
+
+    /// A box of styles: ranges of characters and their faces (1 bold, 2 italic, 4 underline).
+    fn styl(ranges: &[(u16, u16, u8)]) -> Vec<u8> {
+        let mut body = (ranges.len() as u16).to_be_bytes().to_vec();
+        for (start, end, face) in ranges {
+            body.extend(start.to_be_bytes());
+            body.extend(end.to_be_bytes());
+            body.extend([0, 1, *face, 18, 255, 0, 0, 255]);
+        }
+        let size = (body.len() as u32 + 8).to_be_bytes();
+        [&size[..], b"styl", &body].concat()
+    }
+
+    /// Cues from the first to the last minute: times in seconds and the sample. The ones from 48 s
+    /// on hold what only ffmpeg reads.
+    fn script() -> Vec<(f64, f64, Vec<u8>)> {
+        let plain = |text| tx3g(text, &[]);
+        let styled = |text, ranges: &[_]| tx3g(text, &styl(ranges));
+        vec![
+            (1.0, 3.0, plain("Grüße aus Köln – „schön“ 😀")),
+            // Overlaps the one before, which then ends here.
+            (2.5, 4.5, plain("zweite Zeile\nund, mit, Kommas")),
+            (
+                4.5,
+                5.0,
+                styled("abcdefghij", &[(0, 3, 7), (3, 5, 2), (8, 50, 4)]),
+            ),
+            (9.0, 10.0, styled("ab😀cdefg", &[(3, 5, 2)])),
+            (10.0, 10.0, plain("ohne Dauer")),
+            (13.0, 14.0, styled("ab\r\ncdefg", &[(4, 6, 1)])),
+            (16.0, 18.0, plain("  <i>Tags</i> & <Zeichen> &amp; 3 < 4  ")),
+            (19.0, 20.0, plain("\n\nnach Leerzeilen")),
+            (21.0, 22.0, plain("eins\n\nzwei")),
+            (23.0, 23.5, plain("   ")),
+            (25.0, 26.0, styled("  ab", &[(2, 4, 2)])),
+            (26.0, 27.0, styled("  ab  cd", &[(0, 4, 2)])),
+            (28.0, 29.0, styled("nur Farbe", &[(0, 3, 0)])),
+            (31.0, 32.0, tx3g("", &styl(&[(0, 1, 2)]))),
+            (35.0, 37.0, styled("über die\nSegmentgrenze", &[(0, 22, 2)])),
+            (38.0, 39.0, plain("Ende")),
+            (48.0, 49.0, plain("{\\i1}schräg")),
+            (52.0, 53.0, plain("a\\Nb")),
+            (55.0, 56.0, styled("abcdefghij", &[(2, 6, 1), (4, 8, 2)])),
+        ]
+    }
+
+    fn ffmpeg(args: &[&str]) {
+        let status = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-y"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "ffmpeg {args:?}");
+    }
+
+    /// An MP4 of one minute with the script as its `mov_text` track. ffmpeg muxes placeholders of
+    /// the right length, the samples are put in afterwards.
+    fn mp4(dir: &Path, name: &str, more: &[&str]) -> PathBuf {
+        let time = |t: f64| format!("00:00:{:06.3}", t).replace('.', ",");
+        let srt: String = script()
+            .iter()
+            .enumerate()
+            .map(|(i, (from, to, sample))| {
+                let filler = "x".repeat(sample.len() - 2);
+                format!("{}\n{} --> {}\n{filler}\n\n", i + 1, time(*from), time(*to))
+            })
+            .collect();
+        let (lines, path) = (dir.join("lines.srt"), dir.join(name));
+        std::fs::write(&lines, srt).unwrap();
+        let mut args = vec![
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x90:r=10:d=60",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=r=48000:d=60",
+            "-i",
+            lines.to_str().unwrap(),
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-map",
+            "2",
+            "-c:v",
+            "mpeg4",
+            "-bf",
+            "2",
+            "-g",
+            "20",
+            "-c:a",
+            "aac",
+            "-c:s",
+            "mov_text",
+        ];
+        args.extend(more);
+        args.push(path.to_str().unwrap());
+        ffmpeg(&args);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let mut at = 0;
+        for (_, _, sample) in script() {
+            let length = sample.len() - 2;
+            let mut wanted = (length as u16).to_be_bytes().to_vec();
+            wanted.resize(sample.len(), b'x');
+            let found = bytes[at..].windows(wanted.len()).position(|w| w == wanted);
+            at += found.expect("the placeholder");
+            bytes[at..at + sample.len()].copy_from_slice(&sample);
+            at += sample.len();
+        }
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    /// The file as the inventory has it; `id` keeps the tests apart in the caches.
+    fn probed(path: PathBuf, id: i64) -> PlayableFile {
+        let probe = crate::probe::run(Path::new("ffprobe"), &path).unwrap();
+        PlayableFile {
+            id,
+            size: std::fs::metadata(&path).unwrap().len(),
+            streams: probe.streams,
+            ..playable(path, probe.container.as_deref().unwrap())
+        }
+    }
+
+    fn six_seconds() -> Vec<Segment> {
+        (0..12)
+            .map(|i| Segment {
+                start: f64::from(i) * 6.0,
+                duration: 6.0,
+                pos: 0,
+                bytes: None,
+            })
+            .collect()
+    }
+
+    fn tools_present() -> bool {
+        ["ffmpeg", "ffprobe"].iter().all(|t| {
+            std::process::Command::new(t)
+                .arg("-version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+        })
+    }
+
+    /// #70: a segment of a `mov_text` track comes out of the index, without a run of ffmpeg over
+    /// the whole track, and says what that run says, also after a jump. Whatever the index does
+    /// not settle goes the old way.
+    #[test]
+    fn the_texts_of_an_mp4_are_what_ffmpeg_makes_of_them() {
+        if !tools_present() {
+            eprintln!("SKIPPED: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let plain = mp4(dir.path(), "plain.mp4", &[]);
+        let (cut, late) = (dir.path().join("cut.mp4"), dir.path().join("late.mp4"));
+        let from = plain.to_str().unwrap();
+        // Chapters, as films have them, are a text track of their own.
+        let (marks, chapters) = (
+            dir.path().join("marks.txt"),
+            dir.path().join("chapters.mp4"),
+        );
+        let mark = "[CHAPTER]\nTIMEBASE=1/1\nSTART=0\nEND=30\ntitle=Eins\n";
+        std::fs::write(&marks, format!(";FFMETADATA1\n{mark}")).unwrap();
+        ffmpeg(&[
+            "-i",
+            from,
+            "-i",
+            marks.to_str().unwrap(),
+            "-map",
+            "0",
+            "-map_chapters",
+            "1",
+            "-c",
+            "copy",
+            chapters.to_str().unwrap(),
+        ]);
+        ffmpeg(&[
+            "-ss",
+            "3",
+            "-i",
+            from,
+            "-map",
+            "0",
+            "-c",
+            "copy",
+            cut.to_str().unwrap(),
+        ]);
+        // The pictures and the sound begin three seconds after the texts.
+        ffmpeg(&[
+            "-itsoffset",
+            "3",
+            "-i",
+            from,
+            "-i",
+            from,
+            "-map",
+            "0:v",
+            "-map",
+            "0:a",
+            "-map",
+            "1:s",
+            "-c",
+            "copy",
+            late.to_str().unwrap(),
+        ]);
+        // Whether the index settles the track, and the file.
+        let files = [
+            (true, plain.clone()),
+            // Everything begins late: the file's start is not zero, the tracks wait for it.
+            (
+                true,
+                mp4(dir.path(), "offset.mp4", &["-output_ts_offset", "5"]),
+            ),
+            // The pictures wait less than a second: ffmpeg counts from the texts then.
+            (
+                true,
+                mp4(dir.path(), "half.mp4", &["-output_ts_offset", "0.5"]),
+            ),
+            (
+                true,
+                mp4(dir.path(), "noedits.mp4", &["-use_editlist", "0"]),
+            ),
+            (true, chapters),
+            // QuickTime text, a cut by an edit list, and texts from before the film.
+            (false, mp4(dir.path(), "quicktime.mov", &[])),
+            (false, cut),
+            (false, late),
+        ];
+        let segments = six_seconds();
+        let none = Path::new("/nonexistent");
+        for (id, (by_index, path)) in (100..).zip(files) {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let file = probed(path, id);
+            let subtitle = find(&file, true).remove(0);
+            let whole = read_cues(&file, &subtitle.source, Path::new("ffmpeg")).unwrap();
+            assert!(whole.len() > 8, "{name}: {whole:#?}");
+            let expected = |i: usize| {
+                let from = segments[i].start;
+                text::webvtt(&whole, from, from + 6.0, TS_OFFSET)
+            };
+            let read = |i, ffmpeg| segment(&file, &subtitle, &[], &segments, i, ffmpeg);
+            // A jump first, then from the start; none of it may start ffmpeg.
+            let order = [6, 3].into_iter().chain(0..segments.len());
+            let mut left = Vec::new();
+            for i in order {
+                match read(i, none) {
+                    Ok(vtt) => assert_eq!(vtt, expected(i), "{name}, segment {i}"),
+                    Err(_) => left.push(i),
+                }
+            }
+            if by_index {
+                // Only the segments with ASS markup and crossed styles.
+                assert_eq!(left, [8, 9], "{name}");
+            } else {
+                assert_eq!(left.len(), segments.len() + 2, "{name}");
+            }
+            for i in 0..segments.len() {
+                let vtt = read(i, Path::new("ffmpeg")).unwrap();
+                assert_eq!(vtt, expected(i), "{name}, segment {i}");
+            }
+            if by_index {
+                // The whole track, cue by cue, up to the samples only ffmpeg reads.
+                let listed = samples(&file, 2).unwrap();
+                let source = File::open(&file.path).unwrap();
+                let found = sampled_cues(source, &listed, (0.0, 47.0)).unwrap();
+                let before: Vec<Cue> = whole.iter().filter(|c| c.start < 47.0).cloned().collect();
+                assert_eq!(found, before, "{name}");
+            }
+        }
+    }
+
+    /// #70: the index and the segment's own samples are all that is read, and a damaged index is
+    /// an error or other samples, never a panic.
+    #[test]
+    fn a_segment_of_an_mp4_reads_only_its_own_texts() {
+        if !tools_present() {
+            eprintln!("SKIPPED: ffmpeg and ffprobe not on PATH");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = std::fs::read(mp4(dir.path(), "film.mp4", &[])).unwrap();
+        let read = std::rc::Rc::new(std::cell::Cell::new(0));
+        let source = || Counting(io::Cursor::new(&bytes), read.clone());
+        let listed = keyframes::mp4_texts(source(), 2, 0).unwrap();
+        let index = read.replace(0);
+        assert!(index < bytes.len() / 4, "{index} of {}", bytes.len());
+        let found = sampled_cues(source(), &listed, (6.0, 12.0)).unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        let shown: u32 = listed
+            .iter()
+            .filter(|s| s.start < 12_000 && s.end > 6_000)
+            .map(|s| s.size)
+            .sum();
+        assert_eq!(read.get(), shown as usize);
+        assert!(keyframes::mp4_texts(source(), 0, 0).is_err(), "pictures");
+        assert!(
+            keyframes::mp4_texts(source(), 2, 1).is_err(),
+            "another track"
+        );
+        assert!(keyframes::mp4_texts(source(), 9, 0).is_err(), "no track");
+        // A sample cut off by the end of the file, and places that are not there.
+        let cut = io::Cursor::new(&bytes[..listed[0].at as usize + 1]);
+        assert!(sampled_cues(cut, &listed, (0.0, 6.0)).is_err());
+        let huge = [TextSample {
+            size: u32::MAX,
+            ..listed[0]
+        }];
+        assert!(sampled_cues(source(), &huge, (0.0, 6.0)).is_err());
+
+        let moov = bytes.windows(4).rposition(|w| w == b"moov").unwrap();
+        let mut damaged = bytes.clone();
+        for at in moov - 4..bytes.len() {
+            for value in [0, 1, 0xFF] {
+                damaged[at] = value;
+                if let Ok(listed) = keyframes::mp4_texts(io::Cursor::new(&damaged), 2, 0) {
+                    let _ = sampled_cues(io::Cursor::new(&damaged), &listed, (0.0, 60.0));
+                }
+                damaged[at] = bytes[at];
+            }
+        }
+        for end in (0..bytes.len()).step_by(997) {
+            assert!(keyframes::mp4_texts(io::Cursor::new(&bytes[..end]), 2, 0).is_err());
+        }
+    }
+
+    #[test]
+    fn a_sample_only_ffmpeg_reads_is_left_to_it() {
+        let text = |sample: &[u8]| tx3g_text(sample);
+        assert_eq!(
+            text(&tx3g("abc", &styl(&[(0, 1, 7)]))).as_deref(),
+            Some("<b><i><u>a</u></i></b>bc")
+        );
+        assert_eq!(text(&tx3g("", b"junk")).as_deref(), Some(""));
+        let unknown = [
+            tx3g("{x}", &[]),
+            tx3g("a\\hb", &[]),
+            tx3g("a\0b", &[]),
+            tx3g("a --> b", &[]),
+            tx3g("abc", b"\0\0\0\x08blnk"),
+            tx3g("abc", b"junk"),
+            tx3g("abc", &styl(&[(0, 2, 1)])[..15]),
+            tx3g("abc", &[styl(&[(0, 2, 1)]), styl(&[(0, 2, 1)])].concat()),
+            tx3g("abc", &styl(&[(2, 3, 1), (0, 1, 1)])),
+            tx3g("abc", &styl(&[(1, 1, 1)])),
+            vec![0, 9, b'a'],
+            vec![0, 2, 0xFF, 0xFE],
+            vec![0],
+        ];
+        for sample in unknown {
+            assert_eq!(text(&sample), None, "{sample:?}");
+        }
     }
 
     #[test]

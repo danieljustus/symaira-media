@@ -1708,6 +1708,7 @@ fn variant(file: &PlayableFile, play: &PlayRow, segments: &[Segment]) -> Variant
         height,
         frame_rate: video.and_then(|v| v.frame_rate),
         range,
+        captions: video.is_none_or(|v| v.closed_captions != Some(false)),
         peak_bps: peak,
         average_bps: average,
     }
@@ -3297,7 +3298,8 @@ mod flow {
         assert_eq!(play["subtitle"], json!(null));
         assert!(
             master.contains("NAME=\"German\",LANGUAGE=\"de\",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI=\"s1000.m3u8\"")
-                && master.contains(",SUBTITLES=\"subs\"\n"),
+                // The picture was looked at and carries no captions (#81).
+                && master.contains(",SUBTITLES=\"subs\",CLOSED-CAPTIONS=NONE\n"),
             "{master}"
         );
         let (_, list, _) = get_bytes(&app, &format!("{base}s1000.m3u8")).await;

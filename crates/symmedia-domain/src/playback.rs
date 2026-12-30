@@ -696,6 +696,9 @@ pub struct Variant {
     /// Frames per second; AVPlayer refuses 4K HDR without `FRAME-RATE` (M3 phase 4).
     pub frame_rate: Option<f64>,
     pub range: &'static str,
+    /// The picture may carry closed captions. Without `CLOSED-CAPTIONS=NONE` AVPlayer assumes it
+    /// does and offers a track "CC" that shows nothing (#81).
+    pub captions: bool,
     /// Peak bits per second over all segments (S1b: must include audio).
     pub peak_bps: u64,
     pub average_bps: u64,
@@ -799,6 +802,7 @@ pub fn master_playlist(variant: &Variant, media_uri: &str, renditions: &Renditio
     }
     attrs.push(format!("VIDEO-RANGE={}", variant.range));
     let mut lines = String::new();
+    let mut no_captions = !variant.captions;
     match renditions {
         // Stereo without subtitles: nothing to say beyond the stream itself.
         Renditions {
@@ -808,7 +812,7 @@ pub fn master_playlist(variant: &Variant, media_uri: &str, renditions: &Renditio
             ..
         } if subtitles.is_empty() && (*apart || channels.is_none()) => {}
         // Without this Safari adds a nameless track of its own and turns the page's off.
-        Renditions { apart: true, .. } => attrs.push("CLOSED-CAPTIONS=NONE".to_owned()),
+        Renditions { apart: true, .. } => no_captions = true,
         _ => {
             lines = renditions.lines();
             if renditions.names_sound() {
@@ -818,6 +822,9 @@ pub fn master_playlist(variant: &Variant, media_uri: &str, renditions: &Renditio
                 attrs.push("SUBTITLES=\"subs\"".to_owned());
             }
         }
+    }
+    if no_captions {
+        attrs.push("CLOSED-CAPTIONS=NONE".to_owned());
     }
     format!(
         "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n{lines}#EXT-X-STREAM-INF:{}\n{media_uri}\n",
@@ -1359,6 +1366,7 @@ mod tests {
                 height: Some(1600),
                 frame_rate: Some(24000.0 / 1001.0),
                 range: video_range(Some("smpte2084"), None),
+                captions: true,
                 peak_bps: 30_000_000,
                 average_bps: 12_000_000,
             },
@@ -1379,6 +1387,7 @@ mod tests {
             height: None,
             frame_rate: None,
             range: "SDR",
+            captions: true,
             peak_bps: 2,
             average_bps: 1,
         };
@@ -1459,6 +1468,58 @@ mod tests {
                 .replace("#EXT-X-MAP:URI=\"init.mp4\"\n", "")
                 .replace("0.m4s", "s3-0.vtt")
         );
+    }
+
+    /// #81: a picture without captions says so, once, whatever else the playlist lists.
+    #[test]
+    fn a_picture_without_captions_says_so() {
+        let mut variant = Variant {
+            codecs: vec!["avc1.640029".into()],
+            supplemental: Vec::new(),
+            width: None,
+            height: None,
+            frame_rate: None,
+            range: "SDR",
+            captions: false,
+            peak_bps: 2,
+            average_bps: 1,
+        };
+        let subtitles = vec![Track {
+            id: 0,
+            name: "Deutsch".into(),
+            language: Some("de".into()),
+            forced: false,
+            sdh: false,
+        }];
+        let cases = [
+            Renditions::default(),
+            Renditions {
+                subtitles: subtitles.clone(),
+                ..Renditions::default()
+            },
+            Renditions {
+                subtitles,
+                apart: true,
+                ..Renditions::default()
+            },
+            Renditions {
+                channels: Some("6".into()),
+                ..Renditions::default()
+            },
+        ];
+        for renditions in &cases {
+            let master = master_playlist(&variant, "media.m3u8", renditions);
+            assert_eq!(
+                master.matches("CLOSED-CAPTIONS=NONE").count(),
+                1,
+                "{master}"
+            );
+        }
+        variant.captions = true;
+        let with = |r: &Renditions| master_playlist(&variant, "media.m3u8", r);
+        assert!(!with(&cases[0]).contains("CLOSED-CAPTIONS"));
+        assert!(!with(&cases[1]).contains("CLOSED-CAPTIONS"));
+        assert!(!with(&cases[3]).contains("CLOSED-CAPTIONS"));
     }
 
     #[test]

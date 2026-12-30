@@ -707,6 +707,8 @@ pub fn remove(state: &AppState, c: &Client, hash: &str, delete_files: bool) -> R
 struct Counter<T, L> {
     /// The torrent it counts for. The same one removed and added again is another.
     torrent: Weak<T>,
+    /// The job it counts for ([`TorrentJob::id`]).
+    job: i64,
     /// Bytes uploaded before the current stretch: in earlier runs and before every pause.
     base: u64,
     /// The stretch between two pauses that was seen last. librqbit counts from 0 in each.
@@ -729,6 +731,44 @@ impl<T, L> Counter<T, L> {
         }
         self.base + self.seen
     }
+}
+
+/// One look at the active torrent `h` of `job`: everything uploaded and seeded for that job so
+/// far, `now` being librqbit's current stretch and its counter and `seeding` what to add to the
+/// seed time. `None` when the job is gone: `jobs` were read before `h`, so a job that is still
+/// there after it had `h` as its torrent, and one added in between has another number.
+fn measure<T, L>(
+    counters: &mut HashMap<String, Counter<T, L>>,
+    state: &AppState,
+    job: &TorrentJob,
+    h: &Arc<T>,
+    now: Option<(&Arc<L>, u64)>,
+    seeding: Duration,
+) -> Option<(u64, Duration)> {
+    let known = counters
+        .remove(&job.info_hash)
+        .filter(|c| c.job == job.id && Weak::as_ptr(&c.torrent) == Arc::as_ptr(h));
+    let c = match known {
+        Some(c) => c,
+        None => {
+            let row = state.with_store(|s| s.torrent_job(&job.info_hash));
+            let Ok(Ok(Some(row))) = row else { return None };
+            if row.id != job.id {
+                return None;
+            }
+            Counter {
+                torrent: Arc::downgrade(h),
+                job: row.id,
+                base: row.uploaded,
+                live: Weak::new(),
+                seen: 0,
+                seed: Duration::from_secs(row.seed_secs),
+            }
+        }
+    };
+    let c = counters.entry(job.info_hash.clone()).or_insert(c);
+    c.seed += seeding;
+    Some((c.uploaded(now), c.seed))
 }
 
 async fn monitor(
@@ -759,38 +799,28 @@ async fn monitor(
                 continue;
             };
             let st = h.stats();
-            let known = counters.remove(&job.info_hash);
-            let c = match known.filter(|c| Weak::as_ptr(&c.torrent) == Arc::as_ptr(&h)) {
-                Some(c) => c,
-                None => {
-                    // Read after the torrent: `jobs` may still hold the row of a removed one.
-                    let row = state.with_store(|s| s.torrent_job(&job.info_hash));
-                    let Ok(Ok(Some(job))) = row else { continue };
-                    Counter {
-                        torrent: Arc::downgrade(&h),
-                        base: job.uploaded,
-                        live: Weak::new(),
-                        seen: 0,
-                        seed: Duration::from_secs(job.seed_secs),
-                    }
-                }
-            };
-            let c = counters.entry(job.info_hash.clone()).or_insert(c);
             let live = h.live();
-            let uploaded = c.uploaded(live.as_ref().map(|l| (l, l.get_uploaded_bytes())));
-            if st.finished && matches!(st.state, TorrentStatsState::Live) {
-                c.seed += dt;
-            }
+            let now = live.as_ref().map(|l| (l, l.get_uploaded_bytes()));
+            let seeding = if st.finished && matches!(st.state, TorrentStatsState::Live) {
+                dt
+            } else {
+                Duration::ZERO
+            };
+            // Every write below goes to this job by its number, never to one added after it.
+            let Some((uploaded, seed)) = measure(&mut counters, &state, job, &h, now, seeding)
+            else {
+                continue;
+            };
             if st.finished && job.completed_at.is_none() {
-                let _ = state.with_store(|s| s.torrent_completed(&job.info_hash, st.total_bytes));
+                let _ = state.with_store(|s| s.torrent_completed(job.id, st.total_bytes));
             }
             let ratio = uploaded as f64 / st.total_bytes.max(1) as f64;
             let reason = if !st.finished {
                 None
             } else if ratio >= limits.ratio {
                 Some(format!("ratio {ratio:.2} reached"))
-            } else if c.seed >= limits.seed {
-                Some(format!("seed time {} min reached", c.seed.as_secs() / 60))
+            } else if seed >= limits.seed {
+                Some(format!("seed time {} min reached", seed.as_secs() / 60))
             } else {
                 None
             };
@@ -799,15 +829,14 @@ async fn monitor(
                     let _ = symaira_core_log::default_logger()
                         .warn(format!("torrent {}: pause failed: {e:#}", job.name));
                 }
-                let seed = c.seed.as_secs();
-                let _ =
-                    state.with_store(|s| s.torrent_seeded(&job.info_hash, uploaded, seed, &reason));
+                let seed = seed.as_secs();
+                let _ = state.with_store(|s| s.torrent_seeded(job.id, uploaded, seed, &reason));
                 let _ = symaira_core_log::default_logger()
                     .info(format!("torrent {}: seeding ended, {reason}", job.name));
                 counters.remove(&job.info_hash);
             } else if tick.is_multiple_of(10) {
-                let seed = c.seed.as_secs();
-                let _ = state.with_store(|s| s.torrent_progress(&job.info_hash, uploaded, seed));
+                let seed = seed.as_secs();
+                let _ = state.with_store(|s| s.torrent_progress(job.id, uploaded, seed));
             }
         }
         if tick.is_multiple_of(5) {
@@ -822,17 +851,33 @@ async fn cleanup(state: &AppState, session: &Arc<Session>, base: &Path) {
     let Ok(Ok(done)) = state.with_store(|s| s.seeded_torrents_done()) else {
         return;
     };
-    for (hash, dir) in done {
-        if let Ok(id) = Id20::from_str(&hash) {
-            let _ = session.delete(TorrentIdOrHash::Hash(id), false).await;
+    for done in &done {
+        leave(state, session, base, done).await;
+    }
+}
+
+/// Takes one seeded job away with its torrent and folder, unless it was removed meanwhile: the
+/// same torrent added again has the same hash and may have the same folder.
+async fn leave(state: &AppState, session: &Arc<Session>, base: &Path, job: &SeededJob) {
+    let there = || {
+        let row = state.with_store(|s| s.torrent_job(&job.info_hash));
+        matches!(row, Ok(Ok(Some(row))) if row.id == job.id)
+    };
+    if !there() {
+        return;
+    }
+    if let Ok(id) = Id20::from_str(&job.info_hash) {
+        let _ = session.delete(TorrentIdOrHash::Hash(id), false).await;
+    }
+    if !there() {
+        return;
+    }
+    match remove_own_dir(base, &job.dir) {
+        Ok(()) => {
+            let _ = state.with_store(|s| s.forget_torrent_job(job.id));
         }
-        match remove_own_dir(base, &dir) {
-            Ok(()) => {
-                let _ = state.with_store(|s| s.delete_torrent_job(&hash));
-            }
-            Err(e) => {
-                let _ = symaira_core_log::default_logger().warn(format!("torrent cleanup: {e}"));
-            }
+        Err(e) => {
+            let _ = symaira_core_log::default_logger().warn(format!("torrent cleanup: {e}"));
         }
     }
 }
@@ -841,6 +886,9 @@ async fn cleanup(state: &AppState, session: &Arc<Session>, base: &Path) {
 
 #[derive(Clone, Debug)]
 pub struct TorrentJob {
+    /// The job's number, drawn at random: the same torrent removed and added again is another
+    /// job, and SQLite's own numbering would hand the old one on.
+    pub id: i64,
     pub info_hash: String,
     pub name: String,
     pub dir: String,
@@ -855,7 +903,14 @@ pub struct TorrentJob {
 }
 
 const JOB_COLUMNS: &str = "info_hash, name, dir, source, magnet, state, uploaded, seed_secs, size,
-    stop_reason, completed_at";
+    stop_reason, completed_at, id";
+
+/// A seeded job that no download waits for any more.
+struct SeededJob {
+    id: i64,
+    info_hash: String,
+    dir: String,
+}
 
 fn job_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TorrentJob> {
     let count = |i: usize| -> rusqlite::Result<u64> { Ok(r.get::<_, i64>(i)?.max(0) as u64) };
@@ -871,6 +926,7 @@ fn job_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TorrentJob> {
         size: r.get::<_, Option<i64>>(8)?.map(|s| s.max(0) as u64),
         stop_reason: r.get(9)?,
         completed_at: r.get(10)?,
+        id: r.get(11)?,
     })
 }
 
@@ -889,8 +945,9 @@ impl Store {
         magnet: bool,
     ) -> Result<bool, StoreError> {
         Ok(self.conn().execute(
-            "INSERT OR IGNORE INTO torrent_job (info_hash, name, dir, source, magnet, state, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6)",
+            "INSERT OR IGNORE INTO torrent_job
+                 (id, info_hash, name, dir, source, magnet, state, created_at)
+             VALUES (random(), ?1, ?2, ?3, ?4, ?5, 'active', ?6)",
             params![hash, name, dir, source, magnet, auth::now()],
         )? == 1)
     }
@@ -906,7 +963,7 @@ impl Store {
 
     pub fn torrent_jobs(&self) -> Result<Vec<TorrentJob>, StoreError> {
         let mut st = self.conn().prepare(&format!(
-            "SELECT {JOB_COLUMNS} FROM torrent_job ORDER BY id"
+            "SELECT {JOB_COLUMNS} FROM torrent_job ORDER BY created_at, info_hash"
         ))?;
         let rows = st.query_map([], job_from_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -923,41 +980,46 @@ impl Store {
             .optional()?)
     }
 
-    fn torrent_progress(&self, hash: &str, uploaded: u64, seed: u64) -> Result<(), StoreError> {
+    fn torrent_progress(&self, job: i64, uploaded: u64, seed: u64) -> Result<(), StoreError> {
         self.conn().execute(
-            "UPDATE torrent_job SET uploaded = ?2, seed_secs = ?3 WHERE info_hash = ?1",
-            params![hash, sql_count(uploaded), sql_count(seed)],
+            "UPDATE torrent_job SET uploaded = ?2, seed_secs = ?3 WHERE id = ?1",
+            params![job, sql_count(uploaded), sql_count(seed)],
         )?;
         Ok(())
     }
 
-    fn torrent_completed(&self, hash: &str, size: u64) -> Result<(), StoreError> {
+    fn torrent_completed(&self, job: i64, size: u64) -> Result<(), StoreError> {
         self.conn().execute(
             "UPDATE torrent_job SET size = ?2, completed_at = ?3
-             WHERE info_hash = ?1 AND completed_at IS NULL",
-            params![hash, sql_count(size), auth::now()],
+             WHERE id = ?1 AND completed_at IS NULL",
+            params![job, sql_count(size), auth::now()],
         )?;
         Ok(())
     }
 
     fn torrent_seeded(
         &self,
-        hash: &str,
+        job: i64,
         uploaded: u64,
         seed: u64,
         reason: &str,
     ) -> Result<(), StoreError> {
-        self.conn().execute(
-            "UPDATE torrent_job SET state = 'seeded', uploaded = ?2, seed_secs = ?3,
-             stop_reason = ?4, seeded_at = ?5 WHERE info_hash = ?1",
-            params![
-                hash,
-                sql_count(uploaded),
-                sql_count(seed),
-                reason,
-                auth::now()
-            ],
-        )?;
+        let hash: Option<String> = self
+            .conn()
+            .query_row(
+                "UPDATE torrent_job SET state = 'seeded', uploaded = ?2, seed_secs = ?3,
+                 stop_reason = ?4, seeded_at = ?5 WHERE id = ?1 RETURNING info_hash",
+                params![
+                    job,
+                    sql_count(uploaded),
+                    sql_count(seed),
+                    reason,
+                    auth::now()
+                ],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(hash) = hash else { return Ok(()) };
         // The queue stops polling after the import; it learns the end of seeding here.
         self.conn().execute(
             "UPDATE download SET seeding = 0, updated_at = ?2
@@ -973,16 +1035,28 @@ impl Store {
         Ok(())
     }
 
+    fn forget_torrent_job(&self, job: i64) -> Result<(), StoreError> {
+        self.conn()
+            .execute("DELETE FROM torrent_job WHERE id = ?1", [job])?;
+        Ok(())
+    }
+
     /// Seeded torrents no download is still waiting for (queued, downloading, import pending).
-    fn seeded_torrents_done(&self) -> Result<Vec<(String, String)>, StoreError> {
+    fn seeded_torrents_done(&self) -> Result<Vec<SeededJob>, StoreError> {
         let mut st = self.conn().prepare(
-            "SELECT t.info_hash, t.dir FROM torrent_job t
+            "SELECT t.id, t.info_hash, t.dir FROM torrent_job t
              WHERE t.state = 'seeded' AND NOT EXISTS (
                  SELECT 1 FROM download d WHERE d.protocol = 'torrent'
                  AND lower(d.client_ref) = t.info_hash
                  AND d.state IN ('queued', 'downloading', 'completed'))",
         )?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let rows = st.query_map([], |r| {
+            Ok(SeededJob {
+                id: r.get(0)?,
+                info_hash: r.get(1)?,
+                dir: r.get(2)?,
+            })
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 }
@@ -1562,6 +1636,7 @@ mod tests {
     fn a_pause_nobody_saw_is_counted_as_well() {
         let mut c = Counter {
             torrent: Weak::<()>::new(),
+            job: 1,
             base: 100,
             live: Weak::new(),
             seen: 0,
@@ -1616,6 +1691,162 @@ mod tests {
             }
         }
         shutdown(&state);
+    }
+
+    /// The torrent's job removed and added again, the way somebody does it between two steps of
+    /// the monitor: same hash, same folder.
+    fn add_again(state: &AppState, hash: &str, dir: &Path) {
+        state
+            .with_store(|s| {
+                s.delete_torrent_job(hash)?;
+                let dir = dir.to_string_lossy();
+                s.add_torrent_job(hash, "Film", &dir, b"torrent", false)
+                    .map(|_| ())
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    /// #89: what the monitor writes after it looked reaches only the job it looked at, also when
+    /// the row added meanwhile would get the old row's place.
+    #[test]
+    fn a_late_write_of_the_monitor_does_not_reach_the_job_added_again() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(Store::open(data_dir.path()).unwrap());
+        let hash = "ab".repeat(20);
+        let dir = data_dir.path().join("Film");
+        add_again(&state, &hash, &dir);
+        let looked = job(&state, &hash).unwrap();
+        add_again(&state, &hash, &dir);
+        state
+            .with_store(|s| {
+                s.conn().execute(
+                    "INSERT INTO download (client_ref, name, protocol, state, seeding,
+                         created_at, updated_at)
+                     VALUES (?1, 'Film', 'torrent', 'completed', 1, 0, 0)",
+                    [&hash],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let write = |job: i64| {
+            state
+                .with_store(|s| {
+                    s.torrent_completed(job, 500)?;
+                    s.torrent_progress(job, 700, 80)?;
+                    s.torrent_seeded(job, 900, 100, "ratio 1.00 reached")
+                })
+                .unwrap()
+                .unwrap();
+        };
+        let seeding = || -> bool {
+            state
+                .with_store(|s| {
+                    s.conn()
+                        .query_row("SELECT seeding FROM download", [], |r| r.get(0))
+                })
+                .unwrap()
+                .unwrap()
+        };
+        write(looked.id);
+        let new = job(&state, &hash).unwrap();
+        assert_eq!(
+            (new.uploaded, new.seed_secs, new.size, new.completed_at),
+            (0, 0, None, None),
+            "{new:?}"
+        );
+        assert_eq!(new.state, "active");
+        assert!(seeding(), "the queue row of the new one still seeds");
+
+        write(new.id);
+        let new = job(&state, &hash).unwrap();
+        assert_eq!(
+            (new.uploaded, new.seed_secs, new.size),
+            (900, 100, Some(500))
+        );
+        assert_eq!(new.state, "seeded");
+        assert!(!seeding());
+    }
+
+    /// #89: removed and added again after the monitor took the torrent from the session, before
+    /// it read what was counted so far: the old torrent is not counted for the new job.
+    #[test]
+    fn a_job_added_again_is_not_measured_with_the_old_torrent() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(Store::open(data_dir.path()).unwrap());
+        let hash = "cd".repeat(20);
+        let dir = data_dir.path().join("Film");
+        add_again(&state, &hash, &dir);
+        let listed = job(&state, &hash).unwrap();
+        let (torrent, live) = (Arc::new(()), Arc::new(()));
+        add_again(&state, &hash, &dir);
+        let mut counters: HashMap<String, Counter<(), ()>> = HashMap::new();
+        let now = Some((&live, 4096));
+        let second = Duration::from_secs(1);
+        assert_eq!(
+            measure(&mut counters, &state, &listed, &torrent, now, second),
+            None
+        );
+        // The next cycle reads the new job and counts for it.
+        let listed = job(&state, &hash).unwrap();
+        assert_eq!(
+            measure(&mut counters, &state, &listed, &torrent, now, second),
+            Some((4096, second))
+        );
+        // A counter that is kept belongs to its job, also when the torrent object is the same.
+        add_again(&state, &hash, &dir);
+        let listed = job(&state, &hash).unwrap();
+        assert_eq!(
+            measure(&mut counters, &state, &listed, &torrent, None, second),
+            Some((0, second))
+        );
+    }
+
+    /// #89: the clean-up of a seeded job leaves the same torrent added again and its folder.
+    #[test]
+    fn cleaning_up_leaves_the_job_added_again() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(Store::open(data_dir.path()).unwrap());
+        let downloads = tempfile::tempdir().unwrap();
+        let hash = "ef".repeat(20);
+        let dir = downloads.path().join("Film");
+        std::fs::create_dir(&dir).unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let session = quiet_session(&rt, data_dir.path(), None);
+        let seeded = || {
+            state
+                .with_store(|s| {
+                    let job = s.torrent_job(&hash)?.unwrap();
+                    s.torrent_seeded(job.id, 1, 1, "ratio 1.00 reached")?;
+                    s.seeded_torrents_done()
+                })
+                .unwrap()
+                .unwrap()
+                .remove(0)
+        };
+        let clean_up = |done: SeededJob| {
+            let (state, session, base) =
+                (state.clone(), session.clone(), downloads.path().to_owned());
+            block_on(
+                &rt,
+                async move { leave(&state, &session, &base, &done).await },
+            );
+        };
+        add_again(&state, &hash, &dir);
+        let done = seeded();
+        add_again(&state, &hash, &dir);
+        clean_up(done);
+        assert!(job(&state, &hash).is_some(), "the new job stays");
+        assert!(dir.exists(), "and its folder");
+
+        clean_up(seeded());
+        assert!(job(&state, &hash).is_none());
+        assert!(!dir.exists());
+        rt.shutdown_background();
     }
 
     /// #73: librqbit counts from 0 again after a pause; the ratio does not.
