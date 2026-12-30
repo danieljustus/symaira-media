@@ -888,6 +888,13 @@ mod tests {
             .await;
             assert_eq!(status, StatusCode::NOT_FOUND);
         }
+        let own = json!({"kind": "retry", "wanted_id": 7, "reason": "again"});
+        let (status, _) = send(
+            &f.app,
+            request("POST", "/api/v1/commands", Some(&limited), own),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "their own wish");
         let errors = async |who: &str| {
             let uri = "/api/v1/errors";
             let (_, body) = send(&f.app, request("GET", uri, Some(who), Value::Null)).await;
