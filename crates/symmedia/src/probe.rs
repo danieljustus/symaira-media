@@ -410,19 +410,22 @@ pub fn run_with_timeout(
 fn captions(ffprobe: &Path, stream: u32, file: &Path, timeout: std::time::Duration) -> bool {
     let stream = stream.to_string();
     let args = [
+        // ffprobe 8 and later report `closed_captions` only with it.
+        "-analyze_frames",
         "-threads",
         "0",
         "-select_streams",
         &stream,
-        // Without it ffprobe 8 and later do not report `closed_captions`; older ones fail.
-        "-analyze_frames",
         "-count_frames",
         "-read_intervals",
         "%+#60",
         "-show_entries",
         "stream=closed_captions,nb_read_frames",
     ];
-    answer(ffprobe, &args, file, timeout).map_or(true, |out| may_carry_captions(&out))
+    // Older ones do not know that option; counting the pictures is enough for them to tell.
+    answer(ffprobe, &args, file, timeout)
+        .or_else(|_| answer(ffprobe, &args[1..], file, timeout))
+        .map_or(true, |out| may_carry_captions(&out))
 }
 
 /// Reads the answer of [`captions`]: only pictures that were looked at rule captions out.
@@ -757,7 +760,7 @@ mod tests {
             std::fs::write(
                 &script,
                 format!(
-                    "#!/bin/sh\ncase \"$*\" in *analyze_frames*) echo \"$*\" >> '{}'; {look};; \
+                    "#!/bin/sh\ncase \"$*\" in *count_frames*) echo \"$*\" >> '{}'; {look};; \
                      *read_intervals*) echo '{{}}';; *) echo '{streams}';; esac\n",
                     asked.display()
                 ),
@@ -782,8 +785,15 @@ mod tests {
         for codec in ["hevc", "mpeg2video", "av1"] {
             assert_eq!(probed(codec, &says(1, "60")), Some(true), "{codec}");
         }
-        // Nothing was decoded, an answer without the field, an ffprobe that does not know the
-        // option: nothing is ruled out.
+        // ffprobe before 8 does not know `-analyze_frames` and tells without it.
+        let older = |captions| {
+            let known = "case \"$*\" in *analyze_frames*) exit 1;; esac";
+            format!("{known}; {}", says(captions, "60"))
+        };
+        assert_eq!(probed("h264", &older(1)), Some(true));
+        assert_eq!(probed("h264", &older(0)), Some(false));
+        // Nothing was decoded, an answer without the field, an ffprobe that fails: nothing is
+        // ruled out.
         assert_eq!(probed("h264", &says(0, "0")), Some(true));
         assert_eq!(probed("h264", r#"echo '{"streams":[{}]}'"#), Some(true));
         assert_eq!(probed("h264", "exit 1"), Some(true));
