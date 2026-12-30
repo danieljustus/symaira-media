@@ -13,6 +13,7 @@ use super::cleanup::size;
 use super::{Ctx, Head, Nav, PageError, icon, shell, time};
 use crate::commands::Command;
 use crate::remove::ProposedFile;
+use crate::retention::unchanged;
 use crate::store::{Store, StoreError};
 
 /// Longer file lists start folded.
@@ -129,14 +130,6 @@ fn proposed_files(payload: &Value) -> Option<Vec<ProposedFile>> {
     serde_json::from_value(payload["files"].clone()).ok()
 }
 
-/// Those of the proposed files that are still as they were.
-fn unchanged(s: &Store, files: &[ProposedFile]) -> Result<Vec<ProposedFile>, StoreError> {
-    let ids: Vec<i64> = files.iter().map(|f| f.id).collect();
-    let mut current = s.proposed_files(&ids)?;
-    current.retain(|f| files.contains(f));
-    Ok(current)
-}
-
 fn text(s: &Store, sql: &str, id: i64) -> Result<Option<String>, StoreError> {
     Ok(s.conn().query_row(sql, [id], |r| r.get(0)).optional()?)
 }
@@ -155,7 +148,7 @@ fn describe(ctx: &Ctx, s: &Store, command: &Command) -> Result<Change, StoreErro
                 let plan = s.retention_plan(&rule)?;
                 moving = unchanged(s, &change.files)?
                     .iter()
-                    .filter(|f| plan.selected.iter().any(|p| p.file_id == f.id))
+                    .filter(|f| plan.selected.iter().any(|p| p.file_id == **f))
                     .count();
                 change.details = plan.blocked;
             }

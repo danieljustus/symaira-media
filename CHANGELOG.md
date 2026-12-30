@@ -53,6 +53,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   under "Several Together". The remote starts on the last choice. The question "Who is watching
   along?" after every choice is gone. Home names who is watching; pressing that changes it without
   leaving the app. Everyone in the group gets the progress, also with an account of their own.
+- Proposals to clean up, remove, try again or grab a release anyway, made by agents or other
+  accounts, can be approved or rejected in the web (D140). The start page says when some wait. Until
+  now only the API could decide them.
 
 ### Changed
 
@@ -142,6 +145,23 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   VoiceOver reads book progress even when the Continue tile shows an author, and names the fields of
   the connect screen also once they are filled. At the largest text sizes the controls of that screen
   stand below their text, so no word breaks in the middle.
+- Watch Together: a pause or play was often undone a moment later, closing the player lost the place
+  reached, and after leaving a session, or after the host ended it, progress was no longer saved.
+- On the Apple TV the way to the whole watchlist on Home is reached going down from any column, and
+  Menu returns to the same place.
+- Search and an actor's titles offered "Seen" again for a title already marked, and pressing it added
+  a second view. They start with "Seen Elsewhere" and your stars now, also for titles that are not in
+  the library. The server sends `seen`, `rating` and `known_title_id` with these hits.
+- Text subtitles inside an MP4 file appear at once when the film goes through the server. The first
+  ones waited while the whole track was read, which could take several seconds from a hard disk.
+- The Apple apps no longer offer a "CC" track that shows nothing for films without captions. The
+  next scan looks at every video once more for this.
+- Films with closed captions in the picture did not play from a Mac server when the picture had to be
+  converted. They play now, without the captions.
+- Built-in torrent engine: a torrent removed and added again at once could start with the old upload
+  count, count as already seeded, or be cleaned up with its folder.
+- Web: an active download stays in the queue, with its buttons, however many newer ones there are. When
+  the browser rejects a field in a closed section, the section opens and the field gets the focus.
 
 ## [0.13.0] - 2026-12-27
 

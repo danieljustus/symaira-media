@@ -952,7 +952,7 @@ pub(crate) struct RunInput {
 }
 
 /// The numbers of the files that are still what they were when somebody saw or proposed them.
-fn unchanged(s: &Store, seen: &[ProposedFile]) -> Result<Vec<i64>, StoreError> {
+pub(crate) fn unchanged(s: &Store, seen: &[ProposedFile]) -> Result<Vec<i64>, StoreError> {
     let ids: Vec<i64> = seen.iter().map(|f| f.id).collect();
     let mut now = s.proposed_files(&ids)?;
     now.retain(|f| seen.contains(f));
