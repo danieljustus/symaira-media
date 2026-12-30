@@ -166,7 +166,7 @@ pub struct AcqTexts {
 }
 
 impl AcqTexts {
-    fn rule(&self, id: &str) -> String {
+    pub(super) fn rule(&self, id: &str) -> String {
         self.rules
             .iter()
             .find(|(r, _)| *r == id)
@@ -811,7 +811,7 @@ fn finding_text(a: &AcqTexts, f: &Finding) -> String {
 }
 
 /// A release name that wraps only after its dots.
-fn release_name(name: &str) -> Html {
+pub(super) fn release_name(name: &str) -> Html {
     let parts: Vec<&str> = name.split('.').collect();
     html! {
         code.release-name {

@@ -165,7 +165,7 @@ pub const EN: CleanTexts = CleanTexts {
     journal_hint: "Failed here means the file stayed as it was. Check the reason and try again.",
 };
 
-fn size(bytes: i64) -> String {
+pub(super) fn size(bytes: i64) -> String {
     let b = bytes.max(0) as f64;
     match b {
         b if b >= 1e12 => format!("{:.1} TB", b / 1e12),

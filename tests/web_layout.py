@@ -191,6 +191,63 @@ def urgent_warnings(page, base, mode, lang):
             no_overflow(page, name)
 
 
+PROPOSALS = {'de': ('Der Vorschlag wurde ausgeführt.', 'Der Vorschlag wurde abgelehnt.', 'Keine offenen Vorschläge.'),
+             'en': ('The proposal was carried out.', 'The proposal was rejected.', 'No open proposals.')}
+
+
+def proposals(api, page, finger, base, lang):
+    """Proposals (#80): the hint leads there, approving asks first, both decisions say how they went."""
+    films = [t['id'] for t in api.call('GET', '/api/v1/titles')[1]['titles'] if t['kind'] == 'movie'][:2]
+    ids = []
+    for title in films:
+        status, out = api.call('POST', '/api/v1/commands', {
+            'kind': 'remove', 'title_id': title, 'scope': 'files', 'reason': 'Layout check ' + 'x' * 120})
+        assert status == 201, out
+        ids.append(out['command']['id'])
+    done, rejected, none = PROPOSALS[lang]
+    sent = []
+    page.on('request', lambda r: r.method != 'GET' and sent.append(r.url))
+    for size in [*PHONES, (1440, 900)]:
+        page.set_viewport_size(dict(width=size[0], height=size[1]))
+        for scheme in ('light', 'dark'):
+            page.emulate_media(color_scheme=scheme)
+            page.goto(base + '/manage/proposals')
+            assert page.locator('section[data-proposal]').count() == 2
+            no_overflow(page, f'proposals-{lang}-{scheme}')
+            shot(page, f'proposals-{lang}-{scheme}-{size[0]}')
+    page.emulate_media(color_scheme='light')
+
+    page.set_viewport_size(dict(width=390, height=844))
+    page.goto(base + '/')
+    link = page.locator('#open-proposals-notice a')
+    assert link.is_visible()
+    tab_to(page, link)
+    page.keyboard.press('Enter')
+    page.wait_for_url(base + '/manage/proposals')
+
+    approve = page.locator(f'form[data-api="/api/v1/commands/{ids[0]}/approve"] button')
+    dialog = page.locator('#confirm-dialog')
+    tab_to(page, approve)
+    page.keyboard.press('Enter')
+    dialog.wait_for()
+    page.keyboard.press('Escape')
+    dialog.wait_for(state='hidden')
+    assert not sent, sent
+    approve.press('Enter')
+    tab_to(page, dialog.locator('[value=confirm]'))
+    page.keyboard.press('Enter')
+    page.wait_for_url(base + f'/manage/proposals?decided={ids[0]}')
+    assert page.locator('#outcome').inner_text().strip() == done
+    assert len(sent) == 1, sent
+
+    finger.goto(base + '/manage/proposals')
+    finger.locator(f'form[data-api="/api/v1/commands/{ids[1]}/reject"] button').tap()
+    finger.wait_for_url(base + f'/manage/proposals?decided={ids[1]}')
+    assert finger.locator('#outcome').inner_text().strip() == rejected
+    assert none in finger.locator('main').inner_text()
+    no_overflow(finger, 'proposals decided')
+
+
 def measure(page, base, mode, baseline, titles):
     for w, h in [(320, 640), (390, 844), (1440, 900)]:
         page.set_viewport_size(dict(width=w, height=h))
@@ -323,6 +380,8 @@ def run(browser, binary, library, data, lang, baseline):
                     assert api.call('PATCH', '/api/v1/me', {'advanced_ui': mode == 'advanced'})[0] == 204
                     urgent_warnings(page, base, mode, lang)
                     print(json.dumps(dict(mode=mode, lang=lang, passed='urgent warnings')), flush=True)
+                proposals(api, page, finger, base, lang)
+                print(json.dumps(dict(lang=lang, passed='proposals')), flush=True)
             page.context.close()
             finger.context.close()
         finally:

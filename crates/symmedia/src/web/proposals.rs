@@ -1,0 +1,830 @@
+//! "Proposals" page (#80, ADR 0003): open proposals to clean up, remove, retry or grab, with
+//! their reason and what they would change. Approving and rejecting are the command endpoints;
+//! who sees what is decided in `commands`. Matches and wishes have their own pages.
+
+use axum::extract::Query;
+use axum::response::Response;
+use maud::{Html, html};
+use rusqlite::OptionalExtension;
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::cleanup::size;
+use super::{Ctx, Head, Nav, PageError, icon, shell, time};
+use crate::commands::Command;
+use crate::remove::ProposedFile;
+use crate::store::{Store, StoreError};
+
+/// Longer file lists start folded.
+const FILES_OPEN: usize = 10;
+
+pub struct ProposalTexts {
+    pub nav: &'static str,
+    pub subtitle: &'static str,
+    pub none: &'static str,
+    pub cleanup: &'static str,
+    pub remove: &'static str,
+    pub retry: &'static str,
+    pub grab: &'static str,
+    pub file_one: &'static str,
+    pub files: &'static str,
+    pub cleanup_change: &'static str,
+    pub remove_change: &'static str,
+    pub retry_change: &'static str,
+    pub grab_change: &'static str,
+    pub for_wish: &'static str,
+    pub cleanup_confirm: &'static str,
+    pub remove_confirm: &'static str,
+    pub retry_confirm: &'static str,
+    pub grab_confirm: &'static str,
+    pub staying: &'static str,
+    pub outdated: &'static str,
+    pub done: &'static str,
+    pub rejected: &'static str,
+    pub failed: &'static str,
+    pub stayed: &'static str,
+    pub waits_one: &'static str,
+    pub waits: &'static str,
+    pub open: &'static str,
+}
+
+pub const DE: ProposalTexts = ProposalTexts {
+    nav: "Vorschläge",
+    subtitle: "Was Agenten oder andere Konten vorschlagen. Ohne deine Freigabe passiert nichts.",
+    none: "Keine offenen Vorschläge.",
+    cleanup: "Aufräumen",
+    remove: "Entfernen",
+    retry: "Erneut versuchen",
+    grab: "Trotzdem holen",
+    file_one: "Datei",
+    files: "Dateien",
+    cleanup_change: "Verschiebt diese Dateien in den Papierkorb:",
+    remove_change: "Verschiebt diese Dateien in den Papierkorb:",
+    retry_change: "Startet die Suche oder Aufgabe noch einmal.",
+    grab_change: "Holt diese Veröffentlichung, obwohl Regeln dagegen sprechen:",
+    for_wish: "Für den Wunsch",
+    cleanup_confirm: "Die Dateien dieses Vorschlags in den Papierkorb verschieben? Sie bleiben 7 Tage wiederherstellbar.",
+    remove_confirm: "Die Dateien dieses Titels in den Papierkorb verschieben? Sie bleiben 7 Tage wiederherstellbar.",
+    retry_confirm: "Jetzt noch einmal versuchen?",
+    grab_confirm: "Diese Veröffentlichung trotz der Regeln holen?",
+    staying: "Dateien haben sich seit dem Vorschlag geändert oder sind nicht mehr fällig; sie bleiben liegen.",
+    outdated: "Dieser Vorschlag passt nicht mehr zum aktuellen Stand. Lehne ihn ab und lass ihn bei Bedarf neu vorschlagen.",
+    done: "Der Vorschlag wurde ausgeführt.",
+    rejected: "Der Vorschlag wurde abgelehnt.",
+    failed: "Der Vorschlag wurde nicht ausgeführt. Lass ihn neu vorschlagen, wenn er noch nötig ist.",
+    stayed: "Dateien konnten nicht verschoben werden und liegen noch an ihrem Platz.",
+    waits_one: "1 Vorschlag wartet auf dich.",
+    waits: "Vorschläge warten auf dich.",
+    open: "Ansehen",
+};
+
+pub const EN: ProposalTexts = ProposalTexts {
+    nav: "Proposals",
+    subtitle: "What agents or other accounts propose. Nothing happens without your approval.",
+    none: "No open proposals.",
+    cleanup: "Clean up",
+    remove: "Remove",
+    retry: "Try again",
+    grab: "Grab anyway",
+    file_one: "file",
+    files: "files",
+    cleanup_change: "Moves these files into the trash:",
+    remove_change: "Moves these files into the trash:",
+    retry_change: "Runs the search or task once more.",
+    grab_change: "Grabs this release although rules speak against it:",
+    for_wish: "For the wish",
+    cleanup_confirm: "Move the files of this proposal into the trash? They stay restorable for 7 days.",
+    remove_confirm: "Move the files of this title into the trash? They stay restorable for 7 days.",
+    retry_confirm: "Try once more now?",
+    grab_confirm: "Grab this release despite the rules?",
+    staying: "files have changed since the proposal or are no longer due; they stay.",
+    outdated: "This proposal no longer fits how things are. Reject it and have it proposed again if needed.",
+    done: "The proposal was carried out.",
+    rejected: "The proposal was rejected.",
+    failed: "The proposal was not carried out. Have it proposed again if it is still needed.",
+    stayed: "files could not be moved and are still in place.",
+    waits_one: "1 proposal waits for you.",
+    waits: "proposals wait for you.",
+    open: "View",
+};
+
+/// What approving a proposal would do, as far as the server can say now.
+#[derive(Default)]
+struct Change {
+    /// What it is about: rule, title, wish, task or release.
+    subject: String,
+    files: Vec<ProposedFile>,
+    /// Files of the proposal that an approval would leave where they are.
+    staying: usize,
+    size: Option<i64>,
+    release: Option<String>,
+    wish: Option<String>,
+    /// Why a rule is blocked, which rules a release breaks or what a task failed with.
+    details: Vec<String>,
+    /// Approving would fail or change nothing; only rejecting is offered.
+    outdated: bool,
+}
+
+fn proposed_files(payload: &Value) -> Option<Vec<ProposedFile>> {
+    serde_json::from_value(payload["files"].clone()).ok()
+}
+
+/// Those of the proposed files that are still as they were.
+fn unchanged(s: &Store, files: &[ProposedFile]) -> Result<Vec<ProposedFile>, StoreError> {
+    let ids: Vec<i64> = files.iter().map(|f| f.id).collect();
+    let mut current = s.proposed_files(&ids)?;
+    current.retain(|f| files.contains(f));
+    Ok(current)
+}
+
+fn text(s: &Store, sql: &str, id: i64) -> Result<Option<String>, StoreError> {
+    Ok(s.conn().query_row(sql, [id], |r| r.get(0)).optional()?)
+}
+
+fn describe(ctx: &Ctx, s: &Store, command: &Command) -> Result<Change, StoreError> {
+    let payload = &command.payload;
+    let id = |key: &str| payload[key].as_i64();
+    let mut change = Change::default();
+    match command.kind.as_str() {
+        "cleanup" => {
+            let rule = s.retention_rule(id("rule_id").unwrap_or(-1))?;
+            change.subject = rule.as_ref().map(|r| r.name.clone()).unwrap_or_default();
+            change.files = proposed_files(payload).unwrap_or_default();
+            let mut moving = 0;
+            if let Some(rule) = rule {
+                let plan = s.retention_plan(&rule)?;
+                moving = unchanged(s, &change.files)?
+                    .iter()
+                    .filter(|f| plan.selected.iter().any(|p| p.file_id == f.id))
+                    .count();
+                change.details = plan.blocked;
+            }
+            change.staying = change.files.len() - moving;
+            change.outdated = moving == 0;
+        }
+        "remove" => {
+            let title = id("title_id").unwrap_or(-1);
+            change.subject =
+                text(s, "SELECT name FROM title WHERE id = ?1", title)?.unwrap_or_default();
+            if let Some(episode) = id("episode_id")
+                && let Some(number) = text(
+                    s,
+                    "SELECT printf('S%02dE%02d', season, number) FROM episode WHERE id = ?1",
+                    episode,
+                )?
+            {
+                change.subject = format!("{} {number}", change.subject);
+            }
+            change.files = proposed_files(payload).unwrap_or_default();
+            let moving = unchanged(s, &change.files)?.len();
+            change.staying = change.files.len() - moving;
+            change.outdated = moving == 0;
+        }
+        "retry" => {
+            if let Some(wish) = id("wanted_id") {
+                change.subject =
+                    text(s, "SELECT name FROM wanted WHERE id = ?1", wish)?.unwrap_or_default();
+            } else if let Some(job) = id("job_id") {
+                change.subject = text(s, "SELECT key FROM job WHERE id = ?1", job)?
+                    .unwrap_or_else(|| format!("#{job}"));
+                let error = text(
+                    s,
+                    "SELECT coalesce(last_error, '') FROM job WHERE id = ?1",
+                    job,
+                )?;
+                change.details = error.filter(|e| !e.is_empty()).into_iter().collect();
+            }
+            change.outdated = crate::commands::retry_payload(s, payload).is_err();
+        }
+        _ => {
+            let decision = id("decision_id").unwrap_or(-1);
+            change.release = payload["name"].as_str().map(str::to_owned);
+            change.wish = text(
+                s,
+                "SELECT w.name FROM release_decision d JOIN wanted w ON w.id = d.wanted_id
+                 WHERE d.id = ?1",
+                decision,
+            )?;
+            change.size = s
+                .conn()
+                .query_row(
+                    "SELECT size_mb FROM release_decision WHERE id = ?1",
+                    [decision],
+                    |r| r.get::<_, Option<i64>>(0),
+                )
+                .optional()?
+                .flatten()
+                .map(|mb| mb.saturating_mul(1024 * 1024));
+            change.details = payload["rules"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|rule| ctx.t.acq.rule(rule))
+                .collect();
+            change.outdated = crate::downloads::grab_payload(s, decision).is_err();
+        }
+    }
+    Ok(change)
+}
+
+/// One proposal as a card: reason, what it changes and the two decisions.
+fn card(ctx: &Ctx, command: &Command, change: &Change) -> Html {
+    let t = ctx.t;
+    let p = t.prop;
+    let (kind, effect, confirm) = match command.kind.as_str() {
+        "cleanup" => (p.cleanup, p.cleanup_change, p.cleanup_confirm),
+        "remove" => (p.remove, p.remove_change, p.remove_confirm),
+        "retry" => (p.retry, p.retry_change, p.retry_confirm),
+        _ => (p.grab, p.grab_change, p.grab_confirm),
+    };
+    let next = format!("/manage/proposals?decided={}", command.id);
+    let heading = format!("proposal-{}", command.id);
+    let total: i64 = change.files.iter().map(|f| f.size).sum();
+    let count = change.files.len();
+    html! {
+        section.card data-proposal=(command.id) data-kind=(command.kind) aria-labelledby=(heading) {
+            h2.card-heading id=(heading) {
+                (kind)
+                @if !change.subject.is_empty() { " · " (change.subject) }
+            }
+            p { (command.reason) }
+            p.caption {
+                (t.proposed_by) " " (command.proposed_by.as_deref().unwrap_or("–"))
+                @if command.via_agent { " · " (t.via_agent) }
+                " · " (time(command.created_at))
+            }
+            p { (effect) }
+            @if let Some(release) = &change.release {
+                p { (super::acquisition::release_name(release)) }
+                p.caption {
+                    @if let Some(wish) = &change.wish { (p.for_wish) " " (wish) }
+                    @if let Some(bytes) = change.size { " · " (size(bytes)) }
+                }
+            }
+            @if count > 0 {
+                details open[count <= FILES_OPEN] {
+                    summary {
+                        (count) " " (if count == 1 { p.file_one } else { p.files }) " · " (size(total))
+                    }
+                    ul.plain.proposal-files {
+                        @for file in &change.files {
+                            li { span.code { (file.rel_path) } " " span.caption { (size(file.size)) } }
+                        }
+                    }
+                }
+            }
+            @for detail in &change.details { p.caption { (detail) } }
+            @if change.outdated {
+                p.notice role="status" { (icon("warning")) (p.outdated) }
+            } @else if change.staying > 0 {
+                p.notice.tone-info role="status" { (change.staying) " " (p.staying) }
+            }
+            div.actions {
+                @if !change.outdated {
+                    form data-api=(format!("/api/v1/commands/{}/approve", command.id)) data-method="POST"
+                        data-next=(next) data-confirm=(confirm) {
+                        button.btn.primary type="submit" { (icon("confirm")) (t.proposal_approve) }
+                        p.form-status role="status" aria-live="polite" {}
+                    }
+                }
+                (super::pages::api_form(&format!("/api/v1/commands/{}/reject", command.id), "POST", &next, html! {
+                    button.btn.secondary type="submit" { (icon("close")) (t.proposal_reject) }
+                }))
+            }
+        }
+    }
+}
+
+/// How the proposal the person just decided ended; a failed one says so and why.
+fn outcome(ctx: &Ctx, command: &Command) -> Html {
+    let p = ctx.t.prop;
+    let result = command.result.as_ref();
+    let stayed = result
+        .and_then(|r| r["failed"].as_array())
+        .map_or(0, Vec::len);
+    let why = result.and_then(|r| r["message"].as_str());
+    html! {
+        @match command.state.as_str() {
+            "executed" if stayed == 0 => {
+                p.notice.tone-info #outcome role="status" { (icon("success")) (p.done) }
+            }
+            "executed" | "failed" => {
+                div.notice #outcome role="alert" {
+                    (icon("warning"))
+                    (if command.state == "failed" { p.failed } else { p.done })
+                    @if stayed > 0 { " " (stayed) " " (p.stayed) }
+                    @if let Some(why) = why { br; span.code { (why) } }
+                }
+            }
+            "rejected" => { p.notice.tone-info #outcome role="status" { (p.rejected) } }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Decided {
+    decided: Option<String>,
+}
+
+pub(crate) async fn page(ctx: Ctx, Query(q): Query<Decided>) -> Result<Response, PageError> {
+    let p = ctx.t.prop;
+    let caller = ctx.caller()?;
+    let decided: Option<i64> = q.decided.and_then(|d| d.parse().ok());
+    let (open, last) = ctx.store(|s| {
+        let mut open = Vec::new();
+        for command in crate::commands::open_decisions(s, caller)? {
+            let change = describe(&ctx, s, &command)?;
+            open.push((command, change));
+        }
+        let mut last = None;
+        if let Some(id) = decided
+            && let Some(command) = s.command(id)?
+            && crate::commands::may_decide(s, caller, &command)?
+        {
+            last = Some(command);
+        }
+        Ok((open, last))
+    })?;
+    let content = html! {
+        @if let Some(command) = &last { (outcome(&ctx, command)) }
+        @if open.is_empty() {
+            div.card { p { (icon("success")) (p.none) } }
+        }
+        @for (command, change) in &open {
+            (card(&ctx, command, change))
+        }
+    };
+    Ok(shell(
+        &ctx,
+        Head {
+            title: p.nav,
+            subtitle: Some(p.subtitle),
+            nav: Nav::Proposals,
+            scripts: &[],
+        },
+        content,
+    ))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use axum::Router;
+    use axum::http::StatusCode;
+    use serde_json::{Value, json};
+    use symmedia_domain::permissions::{Libraries, Permission, Template};
+
+    use crate::accounts::AccountKind;
+    use crate::server::testing::*;
+    use crate::server::{AppState, router};
+
+    /// Two movie libraries with one watched film each, a cleanup rule for the first one, a
+    /// monitored wish, a dead task and a rejected release.
+    struct Fixture {
+        _data: tempfile::TempDir,
+        media: tempfile::TempDir,
+        state: AppState,
+        app: Router,
+        owner: String,
+        agent: String,
+    }
+
+    async fn fixture() -> Fixture {
+        let (data, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let media = tempfile::tempdir().unwrap();
+        for file in ["one/Alpha.mkv", "two/Beta.mkv"] {
+            std::fs::create_dir_all(media.path().join(file).parent().unwrap()).unwrap();
+            write_old(media.path().join(file), "film");
+        }
+        let root = media.path().display().to_string();
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(&format!(
+                    "INSERT INTO library (id, name, kind, path, created_at) VALUES
+                       (1, 'One', 'movie', '{root}/one', 0), (2, 'Two', 'movie', '{root}/two', 0);
+                     INSERT INTO title (id, kind, name, year, created_at, updated_at) VALUES
+                       (1, 'movie', 'Alpha', 2001, 0, 0), (2, 'movie', 'Beta', 2002, 0, 0);
+                     INSERT INTO media_file (id, library_id, rel_path, size, mtime, added_at, scanned_at, title_id)
+                       VALUES (1, 1, 'Alpha.mkv', 4, 0, 0, 0, 1), (2, 2, 'Beta.mkv', 4, 0, 0, 0, 2);
+                     INSERT INTO progress (profile_id, file_id, position, duration, watched, updated_at)
+                       SELECT MIN(id), 1, 100, 100, 1, 1 FROM profile;
+                     INSERT INTO wanted (id, kind, wikidata_id, name, year, created_at, updated_at)
+                       VALUES (7, 'movie', 'Q7', 'Gamma Wish', 2003, 0, 0);
+                     INSERT INTO job (id, kind, key, state, run_after, last_error, created_at, updated_at)
+                       VALUES (5, 'scan', 'scan:1', 'dead', 0, 'disk unreadable', 0, 0);
+                     INSERT INTO release_decision
+                       (id, wanted_id, run_id, indexer, name, size_mb, outcome, rules, score, created_at)
+                       VALUES (9, 7, 'r', 'ix', 'Gamma.Wish.2003.2160p', 2048, 'rejected',
+                               '[{{\"rule\":\"resolution_too_high\",\"values\":{{}}}}]', 0, 0);"
+                ))
+            })
+            .unwrap()
+            .unwrap();
+        let (status, body) = send(
+            &app,
+            request(
+                "POST",
+                "/api/v1/retention/rules",
+                Some(&owner),
+                json!({"name": "Seen films", "library_id": 1, "watched_days": 0}),
+            ),
+        )
+        .await;
+        assert!(status.is_success(), "{body}");
+        let (_, agent) = state
+            .with_store(|s| s.create_agent_key(1, "bot"))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        Fixture {
+            _data: data,
+            media,
+            state,
+            app,
+            owner,
+            agent,
+        }
+    }
+
+    impl Fixture {
+        async fn propose(&self, mut body: Value, reason: &str) -> i64 {
+            body["reason"] = json!(reason);
+            let (status, out) = send(
+                &self.app,
+                request("POST", "/api/v1/commands", Some(&self.agent), body),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "{out}");
+            out["command"]["id"].as_i64().unwrap()
+        }
+
+        fn rule(&self) -> i64 {
+            self.state
+                .with_store(|s| s.retention_rules().unwrap()[0].id)
+                .unwrap()
+        }
+
+        /// One proposal of every kind this page decides: cleanup, remove, retry (wish and
+        /// task) and grab.
+        async fn all_kinds(&self) -> [i64; 5] {
+            [
+                self.propose(
+                    json!({"kind": "cleanup", "rule_id": self.rule()}),
+                    "Disk is filling up",
+                )
+                .await,
+                self.propose(
+                    json!({"kind": "remove", "title_id": 2, "scope": "files"}),
+                    "Nobody likes this one",
+                )
+                .await,
+                self.propose(json!({"kind": "retry", "wanted_id": 7}), "Search once more")
+                    .await,
+                self.propose(json!({"kind": "retry", "job_id": 5}), "Drive is back")
+                    .await,
+                self.propose(
+                    json!({"kind": "grab", "decision_id": 9}),
+                    "Only copy there is",
+                )
+                .await,
+            ]
+        }
+
+        /// An account with these rights on top of watching, limited to the first library if
+        /// asked; returns its session.
+        fn account(&self, name: &str, rights: &[Permission], first_library_only: bool) -> String {
+            let mut set = Template::WatchAndRequest.permission_set();
+            set.rights.extend(rights.iter().copied());
+            if first_library_only {
+                set.libraries = Libraries::Only([1].into());
+            }
+            let token = crate::auth::new_token().unwrap();
+            self.state
+                .with_store(|s| {
+                    let id = s
+                        .create_account(name, AccountKind::Household, "x", &set)
+                        .unwrap();
+                    s.create_session(id, &token).unwrap();
+                })
+                .unwrap();
+            token
+        }
+
+        async fn page_in(&self, language: &str, uri: &str, token: &str) -> (StatusCode, String) {
+            let mut req = request("GET", uri, Some(token), Value::Null);
+            req.headers_mut()
+                .insert("accept-language", language.parse().unwrap());
+            let response = send_raw(&self.app, req).await;
+            let status = response.status();
+            let bytes = http_body_util::BodyExt::collect(response.into_body())
+                .await
+                .unwrap()
+                .to_bytes();
+            (status, String::from_utf8_lossy(&bytes).into_owned())
+        }
+
+        /// The page a decision leads to.
+        async fn proposals_after(&self, id: i64) -> String {
+            let uri = format!("/manage/proposals?decided={id}");
+            let (status, html) = self.page_in("en", &uri, &self.owner).await;
+            assert_eq!(status, StatusCode::OK, "{html}");
+            html
+        }
+
+        async fn proposals(&self, token: &str) -> String {
+            let (status, html) = self.page_in("en", "/manage/proposals", token).await;
+            assert_eq!(status, StatusCode::OK, "{html}");
+            html
+        }
+    }
+
+    /// The card of one proposal.
+    fn card(html: &str, id: i64) -> &str {
+        let from = html
+            .find(&format!(r#"data-proposal="{id}""#))
+            .unwrap_or_else(|| panic!("no card {id}: {html}"));
+        &html[from..from + html[from..].find("</section>").unwrap()]
+    }
+
+    fn approve(id: i64) -> String {
+        format!(r#"data-api="/api/v1/commands/{id}/approve""#)
+    }
+
+    fn reject(id: i64) -> String {
+        format!(r#"data-api="/api/v1/commands/{id}/reject""#)
+    }
+
+    #[tokio::test]
+    async fn each_kind_shows_its_reason_and_what_it_would_change() {
+        let f = fixture().await;
+        let [cleanup, remove, search, task, grab] = f.all_kinds().await;
+        let html = f.proposals(&f.owner).await;
+        for (id, expected) in [
+            (
+                cleanup,
+                &[
+                    "Clean up",
+                    "Seen films",
+                    "Disk is filling up",
+                    "Alpha.mkv",
+                    "1 file · 1 KB",
+                ][..],
+            ),
+            (
+                remove,
+                &[
+                    "Remove",
+                    "Beta",
+                    "Nobody likes this one",
+                    "Beta.mkv",
+                    "1 file · 1 KB",
+                ][..],
+            ),
+            (search, &["Try again", "Gamma Wish", "Search once more"][..]),
+            (
+                task,
+                &["Try again", "scan:1", "Drive is back", "disk unreadable"][..],
+            ),
+            (
+                grab,
+                &[
+                    "Grab anyway",
+                    "Gamma.<wbr>Wish.<wbr>2003",
+                    "Gamma Wish",
+                    "Only copy there is",
+                    "2.1 GB",
+                    "resolution too high",
+                ][..],
+            ),
+        ] {
+            let card = card(&html, id);
+            for text in expected {
+                assert!(card.contains(text), "{text}: {card}");
+            }
+            assert!(card.contains("bot") || card.contains("via agent"), "{card}");
+            assert!(
+                card.contains(&approve(id)) && card.contains(&reject(id)),
+                "{card}"
+            );
+            assert!(card.contains("data-confirm="), "{card}");
+        }
+
+        let (_, german) = f.page_in("de", "/manage/proposals", &f.owner).await;
+        for text in [
+            "Aufräumen",
+            "Entfernen",
+            "Erneut versuchen",
+            "Trotzdem holen",
+            "1 Datei · 1 KB",
+            "Freigeben",
+            "Ablehnen",
+        ] {
+            assert!(german.contains(text), "{text}");
+        }
+    }
+
+    /// Approving and rejecting go through the command endpoints the page names; the page then
+    /// says how it went, and a decided proposal leaves the list.
+    #[tokio::test]
+    async fn approving_and_rejecting_each_kind_says_how_it_went() {
+        let f = fixture().await;
+        let [cleanup, remove, search, task, grab] = f.all_kinds().await;
+        for (id, action) in [
+            (cleanup, "approve"),
+            (remove, "approve"),
+            (search, "approve"),
+            (task, "reject"),
+            (grab, "reject"),
+        ] {
+            let uri = format!("/api/v1/commands/{id}/{action}");
+            let (status, body) =
+                send(&f.app, request("POST", &uri, Some(&f.owner), Value::Null)).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let done = f.proposals_after(id).await;
+            let said = if action == "approve" {
+                "The proposal was carried out."
+            } else {
+                "The proposal was rejected."
+            };
+            assert!(done.contains(said), "{said}: {done}");
+            assert!(
+                !done.contains(&format!(r#"data-proposal="{id}""#)),
+                "{done}"
+            );
+        }
+        assert!(!f.media.path().join("one/Alpha.mkv").exists());
+        assert!(!f.media.path().join("two/Beta.mkv").exists());
+        assert!(
+            f.proposals(&f.owner).await.contains("No open proposals."),
+            "all decided"
+        );
+    }
+
+    /// A proposal that no longer fits says so and cannot be approved; one that fails on approval
+    /// says why.
+    #[tokio::test]
+    async fn outdated_and_failed_proposals_are_said_in_words() {
+        let f = fixture().await;
+        let [cleanup, remove, search, task, grab] = f.all_kinds().await;
+        // The files changed, the wish arrived, the task ran and the release was taken meanwhile.
+        f.state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "UPDATE media_file SET size = 9;
+                     UPDATE wanted SET state = 'available';
+                     UPDATE job SET state = 'done';
+                     UPDATE release_decision SET grabbed_at = 1;",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let html = f.proposals(&f.owner).await;
+        for id in [cleanup, remove, search, task, grab] {
+            let card = card(&html, id);
+            assert!(card.contains("no longer fits"), "{card}");
+            assert!(
+                !card.contains(&approve(id)) && card.contains(&reject(id)),
+                "{card}"
+            );
+        }
+
+        // Approved through an old page all the same: the answer is a failed command.
+        let uri = format!("/api/v1/commands/{search}/approve");
+        let (_, body) = send(&f.app, request("POST", &uri, Some(&f.owner), Value::Null)).await;
+        assert_eq!(body["command"]["state"], "failed", "{body}");
+        let after = f.proposals_after(search).await;
+        assert!(
+            after.contains("The proposal was not carried out."),
+            "{after}"
+        );
+        assert!(after.contains("this wish is not monitored"), "{after}");
+    }
+
+    #[tokio::test]
+    async fn only_who_may_decide_sees_proposals_and_the_hint() {
+        let f = fixture().await;
+        let ids = f.all_kinds().await;
+        let [cleanup, remove, search, task, grab] = ids;
+        let notice = r#"id="open-proposals-notice""#;
+        let (_, home) = f.page_in("en", "/", &f.owner).await;
+        assert!(
+            home.contains(notice) && home.contains("5 proposals wait for you."),
+            "{home}"
+        );
+        assert!(home.contains(r#"href="/manage/proposals""#), "{home}");
+        let (_, german) = f.page_in("de", "/", &f.owner).await;
+        assert!(german.contains("5 Vorschläge warten auf dich."), "{german}");
+
+        // Without the right of the commands routes there is no page and no hint.
+        let plain = f.account(
+            "Guest",
+            &[Permission::LibraryDelete, Permission::AcquisitionManage],
+            false,
+        );
+        let (status, _) = f.page_in("en", "/manage/proposals", &plain).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (_, home) = f.page_in("en", "/", &plain).await;
+        assert!(!home.contains(notice), "{home}");
+
+        // Editing alone decides none of these kinds.
+        let editor = f.account("Editor", &[Permission::LibraryEdit], false);
+        let html = f.proposals(&editor).await;
+        assert!(html.contains("No open proposals."), "{html}");
+        let (_, home) = f.page_in("en", "/", &editor).await;
+        assert!(!home.contains(notice), "{home}");
+
+        // Each right shows its kinds only.
+        for (name, right, shown) in [
+            ("Cleaner", Permission::LibraryDelete, vec![cleanup, remove]),
+            (
+                "Fetcher",
+                Permission::AcquisitionManage,
+                vec![search, task, grab],
+            ),
+        ] {
+            let token = f.account(name, &[Permission::LibraryEdit, right], false);
+            let html = f.proposals(&token).await;
+            for id in ids {
+                let listed = html.contains(&format!(r#"data-proposal="{id}""#));
+                assert_eq!(listed, shown.contains(&id), "{name} {id}");
+            }
+            let (_, home) = f.page_in("en", "/", &token).await;
+            assert!(
+                home.contains(&format!("{} proposals wait for you.", shown.len())),
+                "{name}: {home}"
+            );
+        }
+
+        // Agent keys never get the page and never approve.
+        let (status, _) = f.page_in("en", "/manage/proposals", &f.agent).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        for id in ids {
+            let uri = format!("/api/v1/commands/{id}/approve");
+            let (status, _) =
+                send(&f.app, request("POST", &uri, Some(&f.agent), Value::Null)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+    }
+
+    #[tokio::test]
+    async fn library_limits_apply_to_the_list_the_hint_and_the_outcome() {
+        let f = fixture().await;
+        let [cleanup, remove, ..] = f.all_kinds().await;
+        let limited = f.account(
+            "Limited",
+            &[Permission::LibraryEdit, Permission::LibraryDelete],
+            true,
+        );
+        // The rule is of the first library, the removal of a film in the second one.
+        let html = f.proposals(&limited).await;
+        assert!(card(&html, cleanup).contains("Alpha.mkv"), "{html}");
+        assert!(
+            !html.contains(&format!(r#"data-proposal="{remove}""#)),
+            "{html}"
+        );
+        assert!(!html.contains("Beta"), "{html}");
+        let (_, home) = f.page_in("en", "/", &limited).await;
+        assert!(home.contains("1 proposal waits for you."), "{home}");
+
+        let uri = format!("/api/v1/commands/{remove}/reject");
+        send(&f.app, request("POST", &uri, Some(&f.owner), Value::Null)).await;
+        let (_, after) = f
+            .page_in(
+                "en",
+                &format!("/manage/proposals?decided={remove}"),
+                &limited,
+            )
+            .await;
+        assert!(!after.contains("The proposal was rejected."), "{after}");
+    }
+
+    #[tokio::test]
+    async fn matches_and_wishes_stay_on_their_own_pages() {
+        let f = fixture().await;
+        let (wish, matching) = f
+            .state
+            .with_store(|s| {
+                let wish = s.propose("wanted", &json!({"title": "Wished"}), "please", 1, None)?;
+                let matching = s.propose(
+                    "match",
+                    &json!({"file_id": 1, "wikidata_id": "Q1"}),
+                    "looks right",
+                    1,
+                    None,
+                )?;
+                Ok::<_, crate::store::StoreError>((wish, matching))
+            })
+            .unwrap()
+            .unwrap();
+        let html = f.proposals(&f.owner).await;
+        assert!(html.contains("No open proposals."), "{html}");
+        for id in [wish, matching] {
+            assert!(!html.contains(&format!("/api/v1/commands/{id}/")), "{html}");
+        }
+        let (_, home) = f.page_in("en", "/", &f.owner).await;
+        assert!(!home.contains("open-proposals-notice"), "{home}");
+    }
+}

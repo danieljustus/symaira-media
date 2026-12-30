@@ -15,6 +15,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::access::Access;
 use crate::accounts::Caller;
 use crate::api::{self, ApiError, JsonBody};
 use crate::auth;
@@ -181,6 +182,52 @@ fn visible(s: &Store, caller: &Caller, command: &Command) -> Result<bool, StoreE
     let file_id = command.payload["file_id"].as_i64().unwrap_or(-1);
     Ok(s.file_library(file_id)?
         .is_some_and(|library| caller.effective.libraries.allows(library)))
+}
+
+/// The kinds without a page of their own, decided on the proposals page (#80): matches are on
+/// the libraries page, wishes on the requests page.
+const PAGE_KINDS: [&str; 4] = ["cleanup", "remove", "retry", "grab"];
+
+/// Whether this person may use the approve route at all; agent keys never do (ADR 0003).
+fn may_approve(caller: &Caller) -> bool {
+    let route = crate::access::lookup("POST", "/api/v1/commands/{key}/approve");
+    caller.agent_key.is_none()
+        && matches!(route, Some(Access::Requires(right)) if caller.effective.has(right))
+}
+
+/// Whether this person may approve and reject this proposal of the proposals page: the right of
+/// the route, the right of the kind and what [`visible`] lets them see.
+pub(crate) fn may_decide(
+    s: &Store,
+    caller: &Caller,
+    command: &Command,
+) -> Result<bool, StoreError> {
+    Ok(may_approve(caller)
+        && PAGE_KINDS.contains(&command.kind.as_str())
+        && decide_right(&command.kind).is_some_and(|right| caller.effective.has(right))
+        && visible(s, caller, command)?)
+}
+
+/// The open proposals of the proposals page that wait for this person, newest first.
+pub(crate) fn open_decisions(s: &Store, caller: &Caller) -> Result<Vec<Command>, StoreError> {
+    if !may_approve(caller) {
+        return Ok(Vec::new());
+    }
+    let kinds = PAGE_KINDS.map(|k| format!("'{k}'")).join(", ");
+    let mut stmt = s.conn().prepare(&format!(
+        "SELECT {COLUMNS} {FROM} WHERE c.state = 'proposed' AND c.kind IN ({kinds})
+         ORDER BY c.id DESC LIMIT 500"
+    ))?;
+    let commands: Vec<Command> = stmt
+        .query_map([], command_from_row)?
+        .collect::<Result<_, _>>()?;
+    let mut out = Vec::new();
+    for command in commands {
+        if may_decide(s, caller, &command)? {
+            out.push(command);
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize)]

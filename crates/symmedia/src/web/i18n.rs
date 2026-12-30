@@ -502,6 +502,7 @@ pub struct Texts {
     pub acq: &'static super::acquisition::AcqTexts,
     pub clean: &'static super::cleanup::CleanTexts,
     pub imp: &'static super::takeover::TakeoverTexts,
+    pub prop: &'static super::proposals::ProposalTexts,
     pub svc: &'static super::services::SvcTexts,
 }
 
@@ -984,6 +985,7 @@ const DE: Texts = Texts {
     acq: &super::acquisition::DE,
     clean: &super::cleanup::DE,
     imp: &super::takeover::DE,
+    prop: &super::proposals::DE,
     svc: &super::services::DE,
     errors: &[
         ("unauthenticated", "Name, Passwort oder Code stimmen nicht."),
@@ -1588,6 +1590,7 @@ const EN: Texts = Texts {
     acq: &super::acquisition::EN,
     clean: &super::cleanup::EN,
     imp: &super::takeover::EN,
+    prop: &super::proposals::EN,
     svc: &super::services::EN,
     errors: &[
         ("unauthenticated", "Name, password or code is not correct."),
