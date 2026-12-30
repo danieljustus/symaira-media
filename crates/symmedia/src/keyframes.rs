@@ -500,15 +500,53 @@ fn rows<const N: usize>(table: &[u8]) -> Result<impl Iterator<Item = [u32; N]>, 
     }))
 }
 
-fn mp4_points(moov: &[u8]) -> Result<Vec<SeekPoint>, String> {
-    const NO_ROWS: &[u8] = &[0; 8];
-    let wide = |high: u32, low: u32| u64::from(high) << 32 | u64::from(low);
-    let scale = |header: &[u8]| {
-        let scale = word(header, if header.first() == Some(&1) { 20 } else { 12 })?;
-        (scale > 0)
-            .then_some(i64::from(scale))
-            .ok_or("no time scale".to_owned())
+const NO_ROWS: &[u8] = &[0; 8];
+/// An edit of normal speed.
+const RATE: u32 = 0x1_0000;
+
+fn wide(high: u32, low: u32) -> u64 {
+    u64::from(high) << 32 | u64::from(low)
+}
+
+/// Ticks per second of an `mvhd` or `mdhd` box.
+fn time_scale(header: &[u8]) -> Result<i64, String> {
+    let scale = word(header, if header.first() == Some(&1) { 20 } else { 12 })?;
+    (scale > 0)
+        .then_some(i64::from(scale))
+        .ok_or("no time scale".to_owned())
+}
+
+/// The edits of a track: length in ticks of the film, start in ticks of the track (`-1` for a
+/// wait) and speed. Empty without an edit list.
+fn edit_list(track: &[u8]) -> Result<Vec<(u64, i64, u32)>, String> {
+    let Some(edits) = fmp4::children(track, b"edts")?.first().copied() else {
+        return Ok(Vec::new());
     };
+    let list = child(edits, b"elst")?;
+    Ok(if list.first() == Some(&1) {
+        rows::<5>(list)?
+            .map(|[a, b, c, d, rate]| (wide(a, b), wide(c, d) as i64, rate))
+            .collect()
+    } else {
+        rows::<3>(list)?
+            .map(|[length, from, rate]| (length.into(), (from as i32).into(), rate))
+            .collect()
+    })
+}
+
+/// Where the chunks of samples lie in the file.
+fn chunk_places(tables: &[u8]) -> Result<Vec<u64>, String> {
+    Ok(match fmp4::children(tables, b"co64")?.first() {
+        Some(table) => rows::<2>(table)?
+            .map(|[high, low]| wide(high, low))
+            .collect(),
+        None => rows::<1>(child(tables, b"stco")?)?
+            .map(|[at]| at.into())
+            .collect(),
+    })
+}
+
+fn mp4_points(moov: &[u8]) -> Result<Vec<SeekPoint>, String> {
     let mut video = None;
     for track in fmp4::children(moov, b"trak")? {
         let media = child(track, b"mdia")?;
@@ -518,8 +556,8 @@ fn mp4_points(moov: &[u8]) -> Result<Vec<SeekPoint>, String> {
         }
     }
     let (track, media) = video.ok_or("no video track")?;
-    let film_scale = scale(child(moov, b"mvhd")?)?;
-    let scale = scale(child(media, b"mdhd")?)?;
+    let film_scale = time_scale(child(moov, b"mvhd")?)?;
+    let scale = time_scale(child(media, b"mdhd")?)?;
     let tables = child(child(media, b"minf")?, b"stbl")?;
     let optional = |kind| Ok::<_, String>(fmp4::children(tables, kind)?.first().copied());
 
@@ -546,14 +584,7 @@ fn mp4_points(moov: &[u8]) -> Result<Vec<SeekPoint>, String> {
     // Without the list every picture is a keyframe.
     let listed = optional(b"stss")?;
     let mut listed_keys = rows::<1>(listed.unwrap_or(NO_ROWS))?.peekable();
-    let chunks: Vec<u64> = match optional(b"co64")? {
-        Some(table) => rows::<2>(table)?
-            .map(|[high, low]| wide(high, low))
-            .collect(),
-        None => rows::<1>(child(tables, b"stco")?)?
-            .map(|[at]| at.into())
-            .collect(),
-    };
+    let chunks = chunk_places(tables)?;
     let mut runs = rows::<3>(child(tables, b"stsc")?)?.peekable();
 
     let (mut keys, mut first) = (Vec::new(), i64::MAX);
@@ -579,30 +610,19 @@ fn mp4_points(moov: &[u8]) -> Result<Vec<SeekPoint>, String> {
     // The edit list: a wait at the start, then the film. ffmpeg shows the first picture at zero or
     // after the wait and drops what lies behind the end.
     let (mut shift, mut end) = (0, i64::MAX);
-    if let Some(edits) = fmp4::children(track, b"edts")?.first() {
-        let list = child(edits, b"elst")?;
-        let edits: Vec<(u64, i64, u32)> = if list.first() == Some(&1) {
-            rows::<5>(list)?
-                .map(|[a, b, c, d, rate]| (wide(a, b), wide(c, d) as i64, rate))
-                .collect()
-        } else {
-            rows::<3>(list)?
-                .map(|[length, from, rate]| (length.into(), (from as i32).into(), rate))
-                .collect()
-        };
-        let ticks = |length: u64| (length as f64 * scale as f64 / film_scale as f64).round() as i64;
-        let waits = edits.iter().take_while(|(_, from, _)| *from == -1).count();
-        match edits[waits..] {
-            [] if waits == 0 => {}
-            [(length, from, 0x1_0000)] if (0..=first).contains(&from) => {
-                let wait = edits[..waits]
-                    .iter()
-                    .fold(0u64, |sum, (length, ..)| sum.saturating_add(*length));
-                shift = first.saturating_sub(ticks(wait));
-                end = from.saturating_add(ticks(length));
-            }
-            _ => return Err("cut by an edit list".into()),
+    let edits = edit_list(track)?;
+    let ticks = |length: u64| (length as f64 * scale as f64 / film_scale as f64).round() as i64;
+    let waits = edits.iter().take_while(|(_, from, _)| *from == -1).count();
+    match edits[waits..] {
+        [] if waits == 0 => {}
+        [(length, from, RATE)] if (0..=first).contains(&from) => {
+            let wait = edits[..waits]
+                .iter()
+                .fold(0u64, |sum, (length, ..)| sum.saturating_add(*length));
+            shift = first.saturating_sub(ticks(wait));
+            end = from.saturating_add(ticks(length));
         }
+        _ => return Err("cut by an edit list".into()),
     }
     let mut points: Vec<SeekPoint> = keys
         .into_iter()
@@ -618,6 +638,214 @@ fn mp4_points(moov: &[u8]) -> Result<Vec<SeekPoint>, String> {
     }
     points.sort_by(|a, b| a.time.total_cmp(&b.time));
     Ok(points)
+}
+
+/// A sample of a text track that may hold a subtitle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TextSample {
+    /// Milliseconds, as ffmpeg writes them into WebVTT.
+    pub(crate) start: i64,
+    pub(crate) end: i64,
+    /// Place in the file.
+    pub(crate) at: u64,
+    pub(crate) size: u32,
+}
+
+/// The samples of the `tx3g` track that is stream `stream` of an MP4 file, `before` such tracks
+/// standing before it, with the times ffmpeg gives their texts. Only the index is read. An error
+/// for whatever ffmpeg would time differently or this does not know.
+pub(crate) fn mp4_texts(
+    source: impl Read + Seek,
+    stream: usize,
+    before: usize,
+) -> io::Result<Vec<TextSample>> {
+    texts(&mp4_index(source)?, stream, before).map_err(|e| invalid(&e))
+}
+
+/// What the times of one track need.
+struct Timing<'a> {
+    kind: &'a [u8],
+    scale: i64,
+    tables: &'a [u8],
+    /// The wait before the track begins, in its own ticks.
+    wait: i64,
+    /// Where its one edit starts, and how long it is in ticks of the track.
+    edit: Option<(i64, i64)>,
+}
+
+/// `value * num / den`, halves away from zero, as ffmpeg rescales times.
+fn rescale(value: i64, num: i64, den: i64) -> i64 {
+    let (product, den) = (i128::from(value) * i128::from(num), i128::from(den.max(1)));
+    let half = den / 2 * product.signum();
+    i64::try_from((product + half) / den).unwrap_or(i64::MAX)
+}
+
+fn timing(track: &[u8], film_scale: i64) -> Result<Timing<'_>, String> {
+    let media = child(track, b"mdia")?;
+    let kind = child(media, b"hdlr")?.get(8..12).ok_or("no handler")?;
+    let scale = time_scale(child(media, b"mdhd")?)?;
+    let tables = child(child(media, b"minf")?, b"stbl")?;
+    let ticks = |length: u64| rescale(i64::try_from(length).unwrap_or(i64::MAX), scale, film_scale);
+    let edits = edit_list(track)?;
+    let waits = edits.iter().take_while(|(_, from, _)| *from == -1).count();
+    let wait = edits[..waits]
+        .iter()
+        .fold(0u64, |sum, (length, ..)| sum.saturating_add(*length));
+    let edit = match edits[waits..] {
+        [] if waits == 0 => None,
+        [(length, from, RATE)] if from >= 0 => Some((from, ticks(length))),
+        _ => return Err("cut by an edit list".into()),
+    };
+    Ok(Timing {
+        kind,
+        scale,
+        tables,
+        wait: ticks(wait),
+        edit,
+    })
+}
+
+/// Where ffmpeg takes the file to begin, in microseconds: at the first picture or sound, or at a
+/// text track that begins less than a second before. It counts all times from there.
+fn file_start(tracks: &[Timing<'_>]) -> Result<i64, String> {
+    let (mut film, mut text): (Option<i64>, Option<i64>) = (None, None);
+    for track in tracks {
+        let primary = match track.kind {
+            b"vide" | b"soun" => true,
+            b"sbtl" | b"text" | b"subt" | b"tmcd" => false,
+            _ => return Err("a track of unknown kind".into()),
+        };
+        if word(child(track.tables, b"stsz")?, 8)? == 0 {
+            continue;
+        }
+        let shown = match fmp4::children(track.tables, b"ctts")?.first() {
+            Some(table) => rows::<2>(table)?
+                .next()
+                .map_or(0, |[_, offset]| i64::from(offset as i32)),
+            None => 0,
+        };
+        if shown < 0 {
+            return Err("pictures before their time".into());
+        }
+        let from = track.edit.map_or(0, |(from, _)| from);
+        let start = track.wait.saturating_add(shown.saturating_sub(from).max(0));
+        let start = rescale(start, 1_000_000, track.scale);
+        let first = if primary { &mut film } else { &mut text };
+        *first = Some(first.map_or(start, |f| f.min(start)));
+    }
+    match (film, text) {
+        (Some(film), Some(text)) if film > text && film - text < 1_000_000 => Ok(text),
+        (Some(start), _) | (None, Some(start)) => Ok(start),
+        (None, None) => Err("an empty film".into()),
+    }
+}
+
+fn texts(moov: &[u8], stream: usize, before: usize) -> Result<Vec<TextSample>, String> {
+    if !fmp4::children(moov, b"mvex")?.is_empty() {
+        return Err("a film in fragments".into());
+    }
+    let film_scale = time_scale(child(moov, b"mvhd")?)?;
+    let tracks = fmp4::children(moov, b"trak")?
+        .into_iter()
+        .map(|t| timing(t, film_scale))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // The description of the samples: `tx3g` with plain default style.
+    let entry = |t: &Timing<'_>| -> Option<Vec<u8>> {
+        let list = child(t.tables, b"stsd").ok()?;
+        (word(list, 4).ok()? == 1 && list.get(12..16)? == b"tx3g").then(|| list[8..].to_vec())
+    };
+    let track = tracks.get(stream).ok_or("no such track")?;
+    if !matches!(track.kind, b"sbtl" | b"text" | b"subt")
+        || tracks[..stream]
+            .iter()
+            .filter(|t| entry(t).is_some())
+            .count()
+            != before
+    {
+        return Err("another track than the stream".into());
+    }
+    let description = entry(track).ok_or("not a tx3g track")?;
+    // Bold, italic or underline by default would show in every cue.
+    if description.get(40).is_none_or(|face| face & 7 != 0) {
+        return Err("a styled default".into());
+    }
+    let tables = track.tables;
+    if !fmp4::children(tables, b"ctts")?.is_empty() {
+        return Err("texts out of order".into());
+    }
+    // An edit must show the track from its start.
+    if track.edit.is_some_and(|(from, _)| from != 0) {
+        return Err("cut by an edit list".into());
+    }
+
+    let sizes = child(tables, b"stsz")?;
+    let (fixed, count) = (word(sizes, 4)?, word(sizes, 8)? as usize);
+    if count > MAX_LINES {
+        return Err("too many samples".into());
+    }
+    let mut listed = if fixed == 0 {
+        Some(rows::<1>(&sizes[4..])?)
+    } else {
+        None
+    };
+    let mut size = || match &mut listed {
+        Some(rows) => rows.next().map(|[size]| size),
+        None => Some(fixed),
+    };
+    let mut steps = rows::<2>(child(tables, b"stts")?)?
+        .flat_map(|[count, step]| std::iter::repeat_n(step, count as usize));
+    let mut runs = rows::<3>(child(tables, b"stsc")?)?.peekable();
+
+    let shift = rescale(file_start(&tracks)?, track.scale, 1_000_000);
+    let millis = |ticks: i64| rescale(ticks, 1000, track.scale);
+    let (mut found, mut per_chunk, mut number, mut time) = (Vec::new(), 0, 0, 0i64);
+    for (chunk, mut at) in chunk_places(tables)?.into_iter().enumerate() {
+        while let Some([_, samples, entry]) = runs.next_if(|[from, ..]| *from as usize <= chunk + 1)
+        {
+            if entry != 1 {
+                return Err("several descriptions".into());
+            }
+            per_chunk = samples;
+        }
+        for _ in 0..per_chunk {
+            if number == count {
+                break;
+            }
+            number += 1;
+            let size = size().ok_or("sample without size")?;
+            let step = i64::from(steps.next().ok_or("sample without time")?);
+            if size < 2 {
+                return Err("a sample without a text length".into());
+            }
+            // Two bytes are an empty text: nothing shows, nothing to read.
+            if size > 2 {
+                let end = time.saturating_add(step);
+                if track
+                    .edit
+                    .is_some_and(|(_, length)| end > length.saturating_add(1))
+                {
+                    return Err("cut by an edit list".into());
+                }
+                let start = millis(time.saturating_add(track.wait).saturating_sub(shift));
+                if start < 0 {
+                    return Err("text before the film".into());
+                }
+                found.push(TextSample {
+                    start,
+                    end: start.saturating_add(millis(step)),
+                    at,
+                    size,
+                });
+            }
+            time = time.saturating_add(step);
+            at = at.saturating_add(size.into());
+        }
+    }
+    if number != count {
+        return Err("samples without a place".into());
+    }
+    Ok(found)
 }
 
 /// Largest packet listing read from ffprobe: two hours of video are a few megabytes. A crafted
