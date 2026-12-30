@@ -633,7 +633,7 @@ final class TVRemoteAcceptance: XCTestCase {
         attach("tour-10-settings")
     }
 
-    // MARK: - The watchlist heading (#76)
+    // MARK: - Marks, the watchlist heading and late covers (#76, #86, #22, #23)
 
     /// #76: going down from any column of the row above stops on the heading of the watchlist,
     /// and Menu brings the remote back to it. Needs a test server with the self-made library.
@@ -693,6 +693,154 @@ final class TVRemoteAcceptance: XCTestCase {
         sleep(1)
         XCTAssertEqual(heading.frame, before, "Home stands where it was")
         attach("watchlist-back")
+    }
+
+    /// #86: a film marked as seen elsewhere says so, with its stars, as soon as the search
+    /// shows it, and offers nothing that would add a second view.
+    func testSeenElsewhereShowsWhenTheListOpens() async throws {
+        let server = try await TestServer.signedIn()
+        let film = "Cosmos Laundromat"
+        let qid = try await server.discovered(film)
+        let id = try await server.seenElsewhere(wikidataId: qid, stars: 4.5)
+        try relaunch()
+
+        openTab("Filme")
+        openMediaSearch()
+        let alsoNew = app.buttons["Auch Neues"].firstMatch
+        XCTAssertTrue(alsoNew.waitForExistence(timeout: 10))
+        moveFocus(to: alsoNew)
+        remote.press(.select)
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        moveFocus(to: field)
+        remote.press(.select)
+        app.typeText(film)
+        dismissKeyboard()
+
+        XCTAssertTrue(app.staticTexts["Woanders gesehen"].firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(app.buttons["Als woanders gesehen markieren"].exists, "nothing to press a second time")
+        let rated = app.buttons.matching(NSPredicate(format: "value == '4,5 von 5 Sternen'"))
+        XCTAssertTrue(rated.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(rated.count, 5, "the five stars of the row")
+        attach("seen-elsewhere-row")
+
+        let preview = app.buttons[film].firstMatch
+        moveFocus(to: preview)
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["Fertig"].waitForExistence(timeout: 15))
+        sleep(2)
+        XCTAssertFalse(app.buttons["Als woanders gesehen markieren"].exists, "nor in the preview")
+        attach("seen-elsewhere-preview")
+        remote.press(.menu)
+        let views = try await server.views(of: id)
+        XCTAssertEqual(views, 1, "opening the list added no view")
+    }
+
+    /// #22: with both marks set the remote still starts on Play, the marks say that they are
+    /// selected, and a toggle the server refuses leaves them as they were.
+    func testTitleStartsOnPlayWithBothMarks() async throws {
+        let server = try await TestServer.signedIn()
+        try await server.proxy("marks=ok")
+        let id = try await server.title("Sintel")
+        try await server.call("PUT", "/api/v1/watchlist/\(id)")
+        try await server.call("DELETE", "/api/v1/history/manual/\(id)")
+        try await server.call("POST", "/api/v1/history/manual", ["title_id": id])
+        try relaunch()
+
+        openTitle("Sintel, Film · 2010")
+        let play = primaryAction()
+        XCTAssertTrue(play.wait(for: \.hasFocus, toEqual: true, timeout: 5), "the title page starts on Play")
+        let listed = app.buttons["Auf der Merkliste"].firstMatch
+        let seen = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Woanders gesehen'")).firstMatch
+        XCTAssertTrue(listed.waitForExistence(timeout: 10) && seen.exists)
+        XCTAssertTrue(listed.isSelected && seen.isSelected, "both say they are on")
+        XCTAssertFalse(play.isSelected)
+        XCTAssertLessThan(play.frame.minY, listed.frame.minY, "Play comes first")
+        attach("marks-title")
+
+        moveFocus(to: listed)
+        attach("marks-title-remote-on-watchlist")
+        let refusal = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Der Server hat das abgelehnt'")).firstMatch
+        try await server.proxy("marks=fail")
+        remote.press(.select)
+        XCTAssertTrue(refusal.waitForExistence(timeout: 15), "the error shows")
+        XCTAssertTrue(listed.exists && listed.isSelected, "no false selection")
+        XCTAssertFalse(app.buttons["Auf die Merkliste"].exists)
+        attach("marks-title-refused-watchlist")
+        moveFocus(to: seen)
+        remote.press(.select)
+        sleep(2)
+        XCTAssertTrue(seen.exists && seen.isSelected)
+        XCTAssertFalse(app.buttons["Als woanders gesehen markieren"].exists)
+        attach("marks-title-refused-seen")
+        try await server.proxy("marks=ok")
+    }
+
+    /// #23: covers that come late leave the focus, every frame and caption and the scroll
+    /// position where they were. `EXPECT_REDUCE_MOTION` names what the simulator is set to.
+    func testLateCoversMoveNothing() async throws {
+        try await coversMoveNothing(release: "ok")
+    }
+
+    /// #23: the same when the covers do not come at all.
+    func testFailedCoversMoveNothing() async throws {
+        try await coversMoveNothing(release: "fail")
+    }
+
+    private func coversMoveNothing(release: String) async throws {
+        XCTAssertEqual(UIAccessibility.isReduceMotionEnabled,
+                       ProcessInfo.processInfo.environment["EXPECT_REDUCE_MOTION"] == "1")
+        let server = try await TestServer.signedIn()
+        try await server.watchlist(only: ["Big Buck Bunny", "Sprite Fright"])
+        app.terminate()
+        // A failed assertion stops the test: the proxy must not go on holding covers.
+        addTeardownBlock { _ = try? await server.proxy("artwork=ok") }
+        try await server.proxy("artwork=hold")
+        try relaunch()
+        // Down to a lower shelf of Home, so the page is scrolled, then one tile to the right.
+        for _ in 0..<3 {
+            remote.press(.down)
+            sleep(1)
+        }
+        remote.press(.right)
+        sleep(2)
+        let waiting = try await server.proxy()
+        XCTAssertGreaterThan(waiting["requested", default: 0], 0, "covers were asked for")
+        XCTAssertEqual(waiting["answered"], 0, "and none has come")
+        let before = try layout()
+        let focus = focused().label
+        XCTAssertFalse(focus.isEmpty)
+        attach("covers-\(release)-before")
+        let colour = XCUIScreen.main.screenshot().colourShare
+
+        try await server.proxy("release=\(release)")
+        sleep(6)
+        let after = try await server.proxy()
+        XCTAssertEqual(after["answered"], after["requested"], "all of them came")
+        XCTAssertEqual(focused().label, focus, "the focus stays")
+        XCTAssertEqual(try layout(), before, "nothing moved")
+        attach("covers-\(release)-after")
+        let now = XCUIScreen.main.screenshot().colourShare
+        if release == "ok" {
+            XCTAssertGreaterThan(now, colour + 0.02, "the covers are there")
+        } else {
+            XCTAssertEqual(now, colour, accuracy: 0.005, "the placeholders stay")
+        }
+        print("COVERS \(release): \(after), focus \(focus), \(before.count) elements")
+    }
+
+    /// Every button and text on screen with its place.
+    private func layout() throws -> [String] {
+        var rows: [String] = []
+        func walk(_ element: XCUIElementSnapshot) {
+            if element.elementType == .button || element.elementType == .staticText, !element.label.isEmpty {
+                let f = element.frame
+                rows.append("\(element.label) @\(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height))")
+            }
+            element.children.forEach(walk)
+        }
+        walk(try app.snapshot())
+        return rows
     }
 
     private func focused() -> XCUIElement {

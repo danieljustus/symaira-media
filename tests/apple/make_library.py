@@ -2,7 +2,10 @@
 """Self-made test library for the app tests (M3): short ffmpeg test patterns named after the
 Blender open movies so Wikidata matches them, one file per playback path the server decides.
 
-    python3 -I tests/apple/make_library.py OUT_DIR [--seconds 60]
+    python3 -I tests/apple/make_library.py OUT_DIR [--seconds 60] [--posters]
+
+`--posters` puts a cover of one flat colour beside every film, for the UI tests that watch
+covers arrive late (`tests/apple/proxy.py`).
 
 | File | Container, video, audio | Expected decision on a Mac |
 |---|---|---|
@@ -39,6 +42,7 @@ FILES = [
     ("Filme/Sprite Fright (2021)/Sprite Fright (2021).mkv", "libx264", [("aac", "jpn", 2)], ["ger", "eng"]),
 ]
 BESIDE = "Filme/Tears of Steel (2012)/Tears of Steel (2012).de.srt"
+POSTERS = ["0x8B1E3F", "0x1F5C8B", "0x2E7D32", "0xB26A00", "0x5E35B1"]
 
 
 def write_subtitles(path, language, seconds):
@@ -81,6 +85,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out")
     parser.add_argument("--seconds", type=int, default=60)
+    parser.add_argument("--posters", action="store_true")
     a = parser.parse_args()
     for rel, video, audio, subtitles in FILES:
         target = os.path.join(a.out, rel)
@@ -88,6 +93,11 @@ def main():
             make(target, video, audio, subtitles, a.seconds)
         print(target)
     write_subtitles(os.path.join(a.out, BESIDE), "ger", a.seconds)
+    for (rel, *_), colour in zip(FILES, POSTERS if a.posters else []):
+        target = os.path.join(a.out, os.path.dirname(rel), "poster.jpg")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c={colour}:s=600x900",
+                        "-frames:v", "1", target], check=True)
+        print(target)
     for rel, fixture in BOOKS:
         target = os.path.join(a.out, rel)
         os.makedirs(os.path.dirname(target), exist_ok=True)

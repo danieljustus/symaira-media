@@ -101,3 +101,24 @@ struct TestServer {
         return counters
     }
 }
+
+extension XCUIScreenshot {
+    /// The share of clearly coloured pixels. The covers of the test library are flat colours
+    /// (`make_library.py --posters`), the placeholders grey, so it tells whether they are there.
+    var colourShare: Double {
+        guard let image = image.cgImage else { return 0 }
+        let side = 200
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        pixels.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
+                                    bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        }
+        let coloured = stride(from: 0, to: pixels.count, by: 4).count { start in
+            let rgb = pixels[start..<start + 3]
+            return Int(rgb.max() ?? 0) - Int(rgb.min() ?? 0) > 60
+        }
+        return Double(coloured) / Double(side * side)
+    }
+}
