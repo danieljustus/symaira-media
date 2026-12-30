@@ -286,215 +286,194 @@ enum QRCode {
     }
 }
 
-/// "Who's watching?" (M5, R14): profiles as large focusable tiles at every start, followed by an
-/// optional step "Who is watching along?" for adult profiles (issue #77). With several accounts on
-/// this TV every account's profiles show, named with their account; one more account joins with
-/// "Add Account" (D109).
+/// "Who's watching?" (M5, R14, D139): one press on a tile and the TV starts, for one person or
+/// for several together. The remote starts on the last choice. With several accounts on this TV
+/// everyone's profiles show, named with their account (D109); a group that has no tile yet is put
+/// together under "Several Together", one more account joins with "Add Account".
 struct ProfileChooser: View {
+    private typealias Watcher = AppModel.CompanionCandidate
+
+    private enum Tile: Hashable {
+        case watchers([AppModel.Companion])
+        case others, addAccount
+    }
+
     @Environment(AppModel.self) private var model
+    /// The profile to switch to, asking for a PIN where the server needs one.
     @State private var target: Profile?
-    @State private var pickingCompanions = false
-    @State private var companions: Set<Int> = []
-    @State private var otherCompanions: Set<AppModel.Companion> = []
+    /// Who watches once the leader's profile is the active one.
+    @State private var chosen: [Watcher] = []
+    @State private var pickingGroup = false
+    @State private var picked: Set<AppModel.Companion> = []
     @State private var working = false
-    @FocusState private var focusedProfile: Int?
-    /// The profile the remote returns to from the companion step.
-    @State private var returnsTo: Int?
+    @FocusState private var focus: Tile?
+    /// The tile the remote returns to from the group step.
+    @State private var returnsTo: Tile?
 
     var body: some View {
         VStack(spacing: SymairaSpacing.xLarge) {
-            if pickingCompanions {
-                companionStep
-            } else {
-                primaryStep
-            }
+            if pickingGroup { groupStep } else { tiles }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SymairaTokens.canvas.ignoresSafeArea())
-        // Menu corrects a wrong first choice; on the first step it leaves the app (nil).
-        .onExitCommand(perform: pickingCompanions ? { backToProfiles() } : nil)
-        .profileSwitcher(target: $target, onSwitched: { finishPrimary() })
-    }
-
-    private func backToProfiles() {
-        returnsTo = model.profiles?.activeProfileId
-        pickingCompanions = false
+        // Menu goes back: from the group to the tiles, from the tiles to Home when somebody was
+        // watching already; at the start it leaves the app (nil).
+        .onExitCommand(perform: pickingGroup ? { returnsTo = .others; pickingGroup = false }
+            : model.watchersChosen ? { model.choosesProfile = false } : nil)
+        .profileSwitcher(target: $target, onSwitched: { Task { await finish() } })
     }
 
     /// The account under each tile only when more than one account is signed in here.
     private var namesAccounts: Bool { !model.otherAccounts.isEmpty }
 
-    private var primaryStep: some View {
+    private var tiles: some View {
         Group {
             Text(L("Who's watching?")).symairaText(.title)
             TileRow {
-                ForEach(model.profiles?.profiles ?? []) { profile in
-                    tile(profile, account: model.server?.accountName) {
-                        if profile.id == model.profiles?.activeProfileId {
-                            finishPrimary()
-                        } else {
-                            target = profile
-                        }
-                    }
-                    .focused($focusedProfile, equals: profile.id)
+                ForEach(model.everyone) { person in
+                    tile([person]) { start([person]) }
                 }
-                ForEach(model.otherAccounts) { other in
-                    ForEach(other.profiles) { profile in
-                        tile(profile, account: other.stored.accountName) {
-                            Task { await choose(profile, of: other) }
-                        }
+                ForEach(model.groups, id: \.self) { group in
+                    tile(group) { start(group) }
+                }
+                if model.offersOtherGroups {
+                    iconTile(.team, title: L("Several Together"), caption: L("Choose who")) {
+                        picked = []
+                        pickingGroup = true
                     }
+                    .focused($focus, equals: .others)
                 }
                 // The demo has no server to add an account to.
-                if !model.isDemo { addAccountTile }
+                if !model.isDemo {
+                    iconTile(.userAdd, title: L("Add Account"), caption: L("Own sign-in")) { model.addingAccount = true }
+                        .focused($focus, equals: .addAccount)
+                }
             }
             .disabled(working)
-            .defaultFocus($focusedProfile, returnsTo, priority: .userInitiated)
+            .defaultFocus($focus, returnsTo ?? model.recentWatchers.first.map(Tile.watchers), priority: .userInitiated)
         }
     }
 
-    private var addAccountTile: some View {
-        Button { model.addingAccount = true } label: {
-            VStack(spacing: SymairaSpacing.small) {
-                Image(symairaIcon: .userAdd)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 64, height: 64)
-                    .frame(width: 180, height: 180)
-                    .background(SymairaTokens.selection, in: RoundedRectangle(cornerRadius: SymairaRadius.panel))
-                Text(L("Add Account")).symairaText(.bodyEmphasized)
-                Text(L("Own sign-in")).symairaText(.caption, respectsForeground: false).foregroundStyle(SymairaTokens.ink)
-            }
-            .padding(SymairaSpacing.medium)
-        }
-        .buttonStyle(.card)
-        .accessibilityLabel(L("Add Account"))
-    }
-
-    private func tile(_ profile: Profile, account: String?, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: SymairaSpacing.small) {
-                Text(String(profile.name.prefix(1)).uppercased())
-                    .font(SymairaFont.font(size: 36, weight: 600, relativeTo: .largeTitle))  // 72 pt on the TV
-                    .frame(width: 180, height: 180)
-                    .background(SymairaTokens.selection, in: RoundedRectangle(cornerRadius: SymairaRadius.panel))
-                Text(profile.name).symairaText(.bodyEmphasized)
-                // Every tile keeps the line, so names and tiles line up.
-                Text(caption(profile, account: account)).symairaText(.caption, respectsForeground: false).foregroundStyle(SymairaTokens.ink)
-                    .accessibilityHidden(true)
-            }
-            .padding(SymairaSpacing.medium)
-        }
-        .buttonStyle(.card)
-        .accessibilityLabel(label(profile, account: account))
-    }
-
-    private func caption(_ profile: Profile, account: String?) -> String {
-        let parts = [profile.isChild ? L("Child") : nil, namesAccounts ? account : nil].compactMap { $0 }
-        return parts.isEmpty ? " " : parts.joined(separator: " · ")
-    }
-
-    private func label(_ profile: Profile, account: String?) -> String {
-        let base = profile.isChild ? String(format: L("%@, child profile"), profile.name) : profile.name
-        guard namesAccounts, let account else { return base }
-        return String(format: L("%@, account %@"), base, account)
-    }
-
-    /// A profile of another account: that account becomes the active one, then the switch runs
-    /// as within one account (PIN when leaving a child profile there).
-    private func choose(_ profile: Profile, of other: AppModel.OtherAccount) async {
-        working = true
-        defer { working = false }
-        await model.activate(other)
-        if profile.id == model.profiles?.activeProfileId {
-            finishPrimary()
-        } else if let fresh = model.profiles?.profiles.first(where: { $0.id == profile.id }) {
-            target = fresh
-        }
-    }
-
-    private var companionStep: some View {
-        let others = (model.profiles?.profiles ?? []).filter { $0.id != model.profiles?.activeProfileId }
+    private var groupStep: some View {
+        let group = model.everyone.filter { picked.contains($0.companion) }
         return Group {
-            Text(L("Who is watching along?")).symairaText(.title)
+            Text(L("Who's watching together?")).symairaText(.title)
             TileRow {
-                ForEach(others) { profile in
-                    companionTile(profile, account: model.server?.accountName, on: companions.contains(profile.id)) {
-                        if companions.contains(profile.id) { companions.remove(profile.id) } else { companions.insert(profile.id) }
-                    }
-                }
-                ForEach(model.otherCompanionCandidates) { candidate in
-                    companionTile(candidate.profile, account: candidate.account.stored.accountName,
-                                  on: otherCompanions.contains(candidate.companion)) {
-                        if otherCompanions.contains(candidate.companion) {
-                            otherCompanions.remove(candidate.companion)
-                        } else {
-                            otherCompanions.insert(candidate.companion)
-                        }
+                ForEach(model.everyone) { person in
+                    let on = picked.contains(person.companion)
+                    tile([person], selected: on) {
+                        if on { picked.remove(person.companion) } else { picked.insert(person.companion) }
                     }
                 }
             }
-            HStack(spacing: SymairaSpacing.large) {
-                Button(companions.isEmpty && otherCompanions.isEmpty ? L("Just me") : L("Continue")) {
-                    Task { await finishCompanions() }
-                }
+            Button(L("Continue")) { start(group) }
                 .symairaButtonStyle(.primary)
-                .disabled(working)
+                .disabled(working || model.leader(of: group) == nil)
+            // Two and more that cannot watch together: always a child without its own account.
+            Text(group.count > 1 && model.leader(of: group) == nil ? L("A child profile watches together with an adult of its own account.") : " ")
+                .symairaText(.secondary).foregroundStyle(SymairaTokens.ink2)
+        }
+    }
+
+    /// The leader's account and profile become the active ones, then the others join.
+    private func start(_ watchers: [Watcher]) {
+        guard !working, let leader = watchers.count == 1 ? watchers.first : model.leader(of: watchers) else { return }
+        chosen = watchers
+        Task {
+            working = true
+            defer { working = false }
+            if let other = model.otherAccounts.first(where: { $0.id == leader.account.id }) { await model.activate(other) }
+            if leader.profile.id == model.profiles?.activeProfileId {
+                await finish()
+            } else {
+                // As the server knows it now; leaving a child profile asks for the PIN there.
+                target = model.profiles?.profiles.first { $0.id == leader.profile.id }
             }
         }
     }
 
-    private func companionTile(_ profile: Profile, account: String?, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: SymairaSpacing.small) {
-                Text(String(profile.name.prefix(1)).uppercased())
-                    .font(SymairaFont.font(size: 36, weight: 600, relativeTo: .largeTitle))
-                    .foregroundStyle(on ? AnyShapeStyle(SymairaTokens.onSelected) : AnyShapeStyle(.primary))
-                    .frame(width: 160, height: 160)
-                    .background(on ? SymairaTokens.selected : SymairaTokens.selection,
-                                in: RoundedRectangle(cornerRadius: SymairaRadius.panel))
-                Text(profile.name).symairaText(.bodyEmphasized)
-                // Primary text: the focused card is a lighter grey, on which the quiet caption
-                // colour is unreadable.
-                Text(on ? L("Watching along") : caption(profile, account: account))
-                    .symairaText(.caption, respectsForeground: false)
-                    .foregroundStyle(SymairaTokens.ink)
-            }
-            .padding(SymairaSpacing.medium)
-        }
-        .buttonStyle(.card)
-        .accessibilityLabel(label(profile, account: account))
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    private func finishCompanions() async {
-        working = true
-        defer { working = false }
-        model.watchingWith = companions
-        model.watchingWithOthers = otherCompanions
-        let failed = await model.prepareCompanions()
+    private func finish() async {
+        let failed = await model.watch(with: chosen)
         if !failed.isEmpty {
             model.notice = String(format: L("%@ cannot watch along right now. Choose that profile once on its own on this TV."),
                                   failed.joined(separator: ", "))
         }
-        model.choosesProfile = false
     }
 
-    private func finishPrimary() {
-        let profiles = model.profiles?.profiles ?? []
-        let active = model.profiles?.active
-        // Child profiles never add other profiles; alone on the TV skips directly to Home.
-        if active?.isChild != true, profiles.count > 1 || !model.otherCompanionCandidates.isEmpty {
-            companions = []
-            otherCompanions = []
-            pickingCompanions = true
-        } else {
-            model.watchingWith = []
-            model.watchingWithOthers = []
-            model.choosesProfile = false
+    // MARK: Tiles
+
+    /// One person, or several who watch together. In the group step `selected` marks who is in.
+    private func tile(_ watchers: [Watcher], selected: Bool? = nil, action: @escaping () -> Void) -> some View {
+        let names = watchers.map(\.profile.name).formatted(.list(type: .and))
+        let caption = watchers.count > 1 ? L("Together") : selected == true ? L("Watching along") : watchers.first.map(caption) ?? " "
+        return Button(action: action) {
+            face(title: names, caption: caption, selected: selected == true) {
+                if watchers.count == 1 {
+                    Text(initial(watchers[0]))
+                        .font(SymairaFont.font(size: 36, weight: 600, relativeTo: .largeTitle))  // 72 pt on the TV
+                        .foregroundStyle(selected == true ? AnyShapeStyle(SymairaTokens.onSelected) : AnyShapeStyle(.primary))
+                } else {
+                    // Everyone's initial on a disc of its own, so a group differs from a person.
+                    HStack(spacing: -12) {
+                        ForEach(watchers.prefix(3)) { person in
+                            Text(initial(person))
+                                .font(SymairaFont.font(size: 20, weight: 600, relativeTo: .title))
+                                .frame(width: watchers.count > 2 ? 64 : 84, height: watchers.count > 2 ? 64 : 84)
+                                .background(SymairaTokens.canvas, in: Circle())
+                                .overlay(Circle().strokeBorder(SymairaTokens.selection, lineWidth: 3))
+                        }
+                    }
+                }
+            }
         }
+        .buttonStyle(.card)
+        .focused($focus, equals: .watchers(watchers.map(\.companion)))
+        .accessibilityLabel(watchers.count > 1 ? String(format: L("%@, together"), names) : watchers.first.map(label) ?? names)
+        .accessibilityAddTraits(selected == true ? .isSelected : [])
+    }
+
+    private func iconTile(_ icon: SymairaIcon, title: String, caption: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            face(title: title, caption: caption) {
+                Image(symairaIcon: icon).resizable().scaledToFit().frame(width: 64, height: 64)
+            }
+        }
+        .buttonStyle(.card)
+        .accessibilityLabel(title)
+    }
+
+    private func face<Picture: View>(title: String, caption: String, selected: Bool = false,
+                                     @ViewBuilder picture: () -> Picture) -> some View {
+        VStack(spacing: SymairaSpacing.small) {
+            picture()
+                .frame(width: 180, height: 180)
+                .background(selected ? SymairaTokens.selected : SymairaTokens.selection,
+                            in: RoundedRectangle(cornerRadius: SymairaRadius.panel))
+            Text(title).symairaText(.bodyEmphasized).lineLimit(2).multilineTextAlignment(.center)
+            // Every tile keeps the line, so names and tiles line up. Primary text: the focused card
+            // is a lighter grey, on which the quiet caption colour is unreadable.
+            Text(caption).symairaText(.caption, respectsForeground: false).foregroundStyle(SymairaTokens.ink)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: 280)
+        .padding(SymairaSpacing.medium)
+    }
+
+    private func initial(_ person: Watcher) -> String { String(person.profile.name.prefix(1)).uppercased() }
+
+    private func caption(_ person: Watcher) -> String {
+        // The account says nothing new when it is called like the profile.
+        let account = person.account.stored.accountName
+        let parts = [person.profile.isChild ? L("Child") : nil, namesAccounts && account != person.profile.name ? account : nil].compactMap { $0 }
+        return parts.isEmpty ? " " : parts.joined(separator: " · ")
+    }
+
+    private func label(_ person: Watcher) -> String {
+        let base = person.profile.isChild ? String(format: L("%@, child profile"), person.profile.name) : person.profile.name
+        return namesAccounts ? String(format: L("%@, account %@"), base, person.account.stored.accountName) : base
     }
 }
+
 /// Tiles of "Who's watching?" centred as one row, so the remote moves straight down to the buttons
 /// below; only more tiles than fit the screen scroll sideways (several accounts, D109).
 private struct TileRow<Content: View>: View {

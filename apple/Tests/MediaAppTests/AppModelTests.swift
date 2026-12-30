@@ -608,6 +608,14 @@ struct AppModelTests {
         #expect(model.destinations == [.home, .movies, .books, .activity], "the demo has movies and books, no series")
         #expect(model.canRequest(shelf: .movies))
         #expect(model.profiles?.profiles.count == 2)
+        // "Who's watching?" on the TV has its tiles without a server, and stores no choice (D139).
+        let defaults = try #require(UserDefaults(suiteName: "demo-\(UUID().uuidString)"))
+        model.defaults = defaults
+        #expect(model.everyone.count == 2)
+        let pair = try #require(model.groups.first)
+        #expect(await model.watch(with: pair).isEmpty)
+        #expect(model.watchingCompanionNames.count == 1 && model.recentWatchers == [pair.map(\.companion)])
+        #expect(defaults.data(forKey: "recentWatchers") == nil)
 
         let kids = try #require(model.profiles?.profiles.first { $0.isChild })
         try await model.switchProfile(kids, pin: nil, password: nil)
