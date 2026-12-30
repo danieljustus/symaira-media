@@ -155,6 +155,16 @@ private struct ClosesWithProfile: ViewModifier {
 }
 #endif
 
+extension AppModel {
+    /// A download played from this device (R31): the position goes to the server and stays on
+    /// the device until it is there. Inside a watch session the player reports nothing by itself.
+    func localPlayback(fileId: Int, url: URL, resume: Double?) -> PlaybackSession.Local {
+        PlaybackSession.Local(url: url, resume: resume) { [self] position, duration in
+            await reportWatch(fileId: fileId, position: position, duration: duration, profileIds: watchingProfileIds)
+        }
+    }
+}
+
 /// Loads the file, then plays it with the profile's audio language (R12) through
 /// `PlaybackSession`; closing the window stops the playback and saves the position.
 /// "Next Episode" (D96) plays the following episode in the same window.
@@ -254,9 +264,8 @@ struct PlayerWindow: View {
                         let viewId = togetherViewId
                         togetherViewId = nil
                         Task {
-                            if watchSync.synced, !watchSync.endedByHost {
-                                await watchSync.push(playback: session, model: model, force: true)
-                            }
+                            // The place that was reached, before the session is left.
+                            await watchSync.push(playback: session, model: model, force: true)
                             await watchSync.leave(model: model)
                             if let viewId { _ = try? await model.call { try await $0.endTogether(id: viewId) } }
                             await model.finishedPlaying(playing, watchedBefore: watchedBefore)
@@ -321,7 +330,7 @@ struct PlayerWindow: View {
             #elseif os(tvOS)
             // Nothing left to play: back to the title page, where the stars are asked for. AVKit
             // stayed on the last frame until somebody pressed Menu twice.
-            if newState == .ended, session.nextFileId == nil, active.watchSessionId == nil, watchSync.session == nil { dismiss() }
+            if newState == .ended, session.nextFileId == nil, session.watchSessionId == nil, watchSync.session == nil { dismiss() }
             #endif
             if newState == .ready, let wsId = active.watchSessionId, watchSync.session == nil {
                 Task { await watchSync.attach(sessionId: wsId, playback: session, model: model) }
@@ -333,7 +342,7 @@ struct PlayerWindow: View {
         }
         .onChange(of: session?.seekRevision) { _, _ in
             guard let session, watchSync.synced else { return }
-            Task { await watchSync.push(playback: session, model: model, force: true) }
+            Task { await watchSync.pushJump(playback: session, model: model) }
         }
         .sheet(isPresented: $showsWatchSession) {
             if let session {
@@ -528,10 +537,7 @@ struct PlayerWindow: View {
             title = item.titleName
             let server = model.reachable ? (try? await model.call { [request] in try await $0.title(id: request.titleId) })?.progress(for: file) : nil
             watchedBefore = server?.watched ?? true
-            let local = PlaybackSession.Local(url: url, resume: model.downloads.resume(fileId: file.id, server: server)) { [model, watchSessionId = request.watchSessionId] position, duration in
-                guard watchSessionId == nil else { return }
-                await model.reportWatch(fileId: file.id, position: position, duration: duration, profileIds: model.watchingProfileIds)
-            }
+            let local = model.localPlayback(fileId: file.id, url: url, resume: model.downloads.resume(fileId: file.id, server: server))
             let session = PlaybackSession(
                 service: service, file: file, preferredLanguages: model.preferredLanguages,
                 capabilities: .current, local: local, profileIds: initialIds, watchSessionId: request.watchSessionId

@@ -41,6 +41,9 @@ public final class PlaybackSession {
     public var subtitle: String?
     /// Optional watch session id for shared stream counting across devices (issue #78).
     public var watchSessionId: Int?
+    /// Where the picture stood when `stop()` let go of it; `nil` until then. A watch session
+    /// reports it after the player is gone.
+    public private(set) var stoppedAt: Double?
     /// Incremented on user-initiated seeks (not programmatic `seek(to:)`) so watch sessions push scrubs.
     public private(set) var seekRevision = 0
     /// "Skip Intro" or "Next Episode" right now (D96), looked at twice a second.
@@ -124,10 +127,15 @@ public final class PlaybackSession {
     /// True while the player is actively advancing.
     public var isPlaying: Bool { state == .playing }
 
+    /// Playing or about to: what was last pressed, also while the picture still loads and
+    /// before `state` follows.
+    public var wantsToPlay: Bool { player.map { $0.timeControlStatus != .paused } ?? false }
+
     /// Decision, player item ready to play, audio language and resume position. Does not start.
     public func prepare() async {
         guard state == .idle else { return }
         state = .loading
+        stoppedAt = nil
         generation += 1
         let start = generation
         #if os(iOS) || os(tvOS)
@@ -341,6 +349,13 @@ public final class PlaybackSession {
             DisplayMatching.reset()
             #endif
             return
+        }
+        // Before the pause: whoever hears of that one knows the player is closing.
+        switch state {
+        case .ready, .playing, .paused, .ended:
+            stoppedAt = finished || state == .ended ? (duration ?? currentPosition) : currentPosition
+        default:
+            break
         }
         player.pause()
         countdownTask?.cancel()

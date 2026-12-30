@@ -1,6 +1,8 @@
+import AVFoundation
 import Foundation
 @testable import MediaApp
 @testable import SymmediaKit
+import Synchronization
 import Testing
 import VideoPlayback
 
@@ -175,6 +177,239 @@ struct WatchSessionTests {
     }
 }
 
+/// Issue #72. A real player on a clip without a sound track, a server that keeps one session, and
+/// the sync with its own polling. Nothing here can be heard.
+@MainActor @Suite("A watch session with a running player (#72)", .serialized)
+struct WatchSessionPlaybackTests {
+    @Test func aPauseBetweenTwoPollsReachesTheServerAndStays() async throws {
+        let room = try await Room(serverPlaying: true)
+        try await room.until { room.playback.state == .playing }
+        // Just after a poll that had nothing to change.
+        let reads = room.stub.reads
+        try await room.until { room.stub.reads > reads }
+        try await Task.sleep(for: .milliseconds(100))
+
+        room.playback.pause()
+        try await room.until { room.playback.state == .paused }
+        await room.viewSawTheState()
+
+        #expect(room.stub.updates.last?.playing == false)
+        try await room.polls(2)
+        #expect(!room.wantsToPlay, "the next poll must not start the film again")
+        #expect(!room.stub.playing)
+        await room.close()
+    }
+
+    @Test func playBetweenTwoPollsReachesTheServerAndStays() async throws {
+        let room = try await Room(serverPlaying: false)
+        try await room.polls(1)
+        try await Task.sleep(for: .milliseconds(100))
+
+        room.playback.play()
+        try await room.until { room.playback.state == .playing }
+        await room.viewSawTheState()
+
+        #expect(room.stub.updates.last?.playing == true)
+        try await room.polls(2)
+        #expect(room.wantsToPlay, "the next poll must not pause the film again")
+        await room.close()
+    }
+
+    @Test func anAnswerThatWasOnItsWayDoesNotUndoAPause() async throws {
+        let room = try await Room(serverPlaying: true)
+        try await room.until { room.playback.state == .playing }
+        // The server has answered "playing", the answer is still on its way.
+        room.stub.holdAnswers()
+        try await room.until { room.stub.waiting }
+        room.playback.pause()
+        try await room.until { room.playback.state == .paused }
+        await room.viewSawTheState()
+        room.stub.releaseAnswers()
+        try await Task.sleep(for: .milliseconds(300))
+
+        #expect(!room.wantsToPlay)
+        try await room.polls(2)
+        #expect(!room.wantsToPlay)
+        #expect(!room.stub.playing)
+        await room.close()
+    }
+
+    @Test func whatComesFromTheServerIsNotSentBack() async throws {
+        let room = try await Room(serverPlaying: true)
+        try await room.until { room.playback.state == .playing }
+
+        room.stub.someoneElse(playing: false, position: 30)
+        try await room.until { room.playback.state == .paused }
+        await room.viewSawTheState()
+        room.stub.someoneElse(playing: true, position: 45)
+        try await room.until { room.playback.state == .playing }
+        await room.viewSawTheState()
+        try await room.polls(2)
+
+        #expect(room.stub.updates.isEmpty, "\(room.stub.updates)")
+        await room.close()
+    }
+
+    @Test func closingThePlayerSendsThePlaceThatWasReached() async throws {
+        let room = try await Room(serverPlaying: true)
+        try await room.until { room.playback.state == .playing }
+        try await room.until { room.playback.currentPosition > 8 }
+        let reached = room.playback.currentPosition
+
+        // What `PlayerView` and then the window do when the player closes.
+        await room.playback.stop()
+        await room.sync.push(playback: room.playback, model: room.model, force: true)
+        await room.sync.leave(model: room.model)
+
+        let last = try #require(room.stub.updates.last)
+        #expect(abs(last.position - reached) < 1, "\(last.position) instead of \(reached)")
+        #expect(last.playing, "leaving does not pause the others")
+    }
+
+    @Test func theHostReportsTheFilmWhileItRuns() async throws {
+        let room = try await Room(host: true)
+        room.playback.play()
+        try await room.until { room.playback.state == .playing }
+        await room.viewSawTheState()
+        let sent = room.stub.updates.count
+
+        // No pause, no jump: forty minutes like this must not be forty minutes lost.
+        try await room.until(seconds: 20) { room.stub.updates.count > sent }
+
+        let report = try #require(room.stub.updates.last)
+        #expect(report.playing && report.position > 8, "\(report)")
+        await room.close()
+    }
+
+    @Test(arguments: [false, true])
+    func afterLeavingProgressIsSavedAgain(downloaded: Bool) async throws {
+        let room = try await Room(serverPlaying: true, downloaded: downloaded)
+        try await room.until { room.playback.state == .playing }
+        try await room.until { room.playback.currentPosition > 6 }
+        await room.playback.savePosition()
+        #expect(room.stub.saved.isEmpty, "inside the session only the session is written")
+
+        // "Leave Session" in the sheet; the film goes on in the same player.
+        await room.sync.leave(model: room.model)
+        await room.playback.savePosition()
+
+        #expect((room.stub.saved.last ?? 0) > 5, "\(room.stub.saved)")
+        #expect(room.playback.watchSessionId == nil)
+        await room.playback.stop()
+    }
+
+    @Test(arguments: [false, true])
+    func afterTheHostEndedProgressIsSavedAgain(downloaded: Bool) async throws {
+        let room = try await Room(serverPlaying: true, downloaded: downloaded)
+        try await room.until { room.playback.state == .playing }
+        try await room.until { room.playback.currentPosition > 6 }
+
+        room.stub.end()
+        try await room.until { room.sync.endedByHost }
+        try await room.until { room.playback.state == .paused }
+        room.playback.play()
+        try await room.until { room.playback.state == .playing }
+        await room.playback.savePosition()
+
+        #expect((room.stub.saved.last ?? 0) > 5, "\(room.stub.saved)")
+        await room.playback.stop()
+        await room.sync.leave(model: room.model)
+    }
+}
+
+/// One device in a session: signed in, the player ready, the sync attached or hosting.
+@MainActor
+private struct Room {
+    let stub: StubWatchService
+    let model: AppModel
+    let playback: PlaybackSession
+    let sync = WatchSessionSync()
+
+    init(serverPlaying: Bool = false, host: Bool = false, downloaded: Bool = false) async throws {
+        let clip = try await SilentClip.url.value
+        let stub = StubWatchService(clip: clip, playing: serverPlaying, position: 5)
+        self.stub = stub
+        let server = StoredServer(
+            url: URL(string: "http://127.0.0.1:8484")!, serverId: "srv-test", name: "Test Server",
+            token: "tok-test", deviceId: 1, accountName: "Host"
+        )
+        model = AppModel(
+            store: StubCredStore(server: server), makeService: { _ in stub },
+            offlineFolder: FileManager.default.temporaryDirectory.appending(path: "offline-ws-\(UUID().uuidString)")
+        )
+        await model.start()
+        let file = MediaFile(id: 1, episodeId: nil, container: "mp4", duration: 60, relPath: "clip.mp4", streams: [])
+        playback = PlaybackSession(
+            service: stub, file: file, preferredLanguages: [],
+            capabilities: DeviceCapabilities(containers: ["mp4"], video: ["h264"], audio: ["aac"], hls: true, hdr: false),
+            local: downloaded ? model.localPlayback(fileId: 1, url: clip, resume: nil) : nil,
+            watchSessionId: host ? nil : 3
+        )
+        await playback.prepare()
+        #expect(playback.state == .ready, "\(playback.state)")
+        playback.player?.isMuted = true
+        if host {
+            await sync.startHosting(fileId: 1, playback: playback, model: model)
+        } else {
+            await sync.attach(sessionId: 3, playback: playback, model: model)
+        }
+        #expect(sync.synced)
+    }
+
+    var wantsToPlay: Bool { playback.player?.timeControlStatus != .paused }
+
+    /// What `PlayerWindow` does when the playback state changes.
+    func viewSawTheState() async { await sync.push(playback: playback, model: model) }
+
+    func polls(_ count: Int) async throws {
+        let reads = stub.reads
+        try await until { stub.reads >= reads + count }
+        try await Task.sleep(for: .milliseconds(200))
+    }
+
+    func until(seconds: Double = 10, _ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition() {
+            try #require(Date() < deadline, "not in \(seconds) s: \(playback.state) at \(playback.currentPosition)")
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    func close() async {
+        await sync.leave(model: model)
+        await playback.stop()
+    }
+}
+
+/// Sixty seconds of black without a sound track.
+private enum SilentClip {
+    static let url = Task {
+        let url = FileManager.default.temporaryDirectory.appending(path: "silent-\(UUID().uuidString).mp4")
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64,
+        ])
+        let frames = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: 64, kCVPixelBufferHeightKey as String: 64,
+        ])
+        writer.add(input)
+        guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+        writer.startSession(atSourceTime: .zero)
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_32BGRA, nil, &buffer)
+        let black = try #require(buffer)
+        for frame in 0..<600 {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
+            frames.append(black, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 10))
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(value: 60, timescale: 1))
+        await writer.finishWriting()
+        return url
+    }
+}
+
 private final class StubCredStore: CredentialStore, @unchecked Sendable {
     private var stored: StoredServer?
     init(server: StoredServer? = nil) { stored = server }
@@ -183,8 +418,66 @@ private final class StubCredStore: CredentialStore, @unchecked Sendable {
     func clear() throws { stored = nil }
 }
 
-private struct StubWatchService: MediaService {
-    let session: WatchSession
+/// A server with one watch session, as far as a player sees it.
+private final class StubWatchService: MediaService, @unchecked Sendable {
+    struct Update: Sendable { var position: Double; var playing: Bool }
+    private struct Kept {
+        var state = "open"
+        var position = 0.0
+        var playing = false
+        var updatedAt = 0
+        var reads = 0
+        var hold = false
+        var waiting = false
+        var updates: [Update] = []
+        var saved: [Double] = []
+    }
+    private let kept: Mutex<Kept>
+    private let fixed: WatchSession?
+    private let clip: URL?
+
+    init(session: WatchSession) {
+        fixed = session
+        clip = nil
+        kept = Mutex(Kept())
+    }
+
+    init(clip: URL, playing: Bool, position: Double) {
+        fixed = nil
+        self.clip = clip
+        kept = Mutex(Kept(state: playing ? "playing" : "paused", position: position, playing: playing, updatedAt: Self.now))
+    }
+
+    private static var now: Int { Int(Date().timeIntervalSince1970) }
+    var reads: Int { kept.withLock { $0.reads } }
+    var waiting: Bool { kept.withLock { $0.waiting } }
+    var playing: Bool { kept.withLock { $0.playing } }
+    var updates: [Update] { kept.withLock { $0.updates } }
+    var saved: [Double] { kept.withLock { $0.saved } }
+    func holdAnswers() { kept.withLock { $0.hold = true } }
+    func releaseAnswers() { kept.withLock { $0.hold = false } }
+    func end() { kept.withLock { $0.state = "ended"; $0.playing = false } }
+
+    /// Another device pauses, plays or jumps.
+    func someoneElse(playing: Bool, position: Double) {
+        kept.withLock {
+            $0.playing = playing
+            $0.state = playing ? "playing" : "paused"
+            $0.position = position
+            $0.updatedAt = Self.now
+        }
+    }
+
+    private var session: WatchSession {
+        if let fixed { return fixed }
+        return kept.withLock {
+            WatchSession(
+                id: 3, fileId: 1, titleId: 1, hostProfileId: 10, state: $0.state, position: $0.position,
+                duration: 60, playing: $0.playing, updatedAt: $0.updatedAt, serverNow: Self.now, expiresAt: Self.now + 600
+            )
+        }
+    }
+
     func me() async throws -> Me {
         Me(
             account: AccountInfo(id: 1, name: "Host", kind: "owner"),
@@ -203,10 +496,16 @@ private struct StubWatchService: MediaService {
     func title(id: Int) async throws -> TitleDetail { throw APIError.transport("stub") }
     func continueWatching() async throws -> [ContinueItem] { [] }
     func startPlayback(fileId: Int, capabilities: DeviceCapabilities, audioLanguage: String?) async throws -> PlaybackDecision {
-        throw APIError.transport("stub")
+        guard let clip else { throw APIError.transport("stub") }
+        return PlaybackDecision(playback: "p1", mode: "direct", reason: "", url: clip.absoluteString, duration: 60,
+                                audioStream: nil, audioTracks: [], resume: nil, remote: false)
     }
-    func streamURL(for decision: PlaybackDecision) throws -> URL { throw APIError.transport("stub") }
-    func saveProgress(fileId: Int, position: Double, duration: Double?) async throws {}
+    func streamURL(for decision: PlaybackDecision) throws -> URL {
+        try #require(URL(string: decision.url))
+    }
+    func saveProgress(fileId: Int, position: Double, duration: Double?) async throws {
+        kept.withLock { $0.saved.append(position) }
+    }
     func stopPlayback(_ playback: String) async throws {}
     func discover(query: String, kind: TitleKind?) async throws -> [DiscoverHit] { [] }
     func request(kind: TitleKind, wikidataId: String?, tvmazeId: Int?, format: BookFormat?, note: String) async throws -> WishRequest {
@@ -225,8 +524,28 @@ private struct StubWatchService: MediaService {
     func tonight(profileIds: [Int], kind: TitleKind?) async throws -> Tonight { Tonight(profiles: [], maxAge: nil, candidates: []) }
     func deleteAccount() async throws {}
     func signOut() async throws {}
+    func createWatchSession(fileId: Int, position: Double, duration: Double?) async throws -> WatchSessionResponse {
+        WatchSessionResponse(session: session, joinCode: "ABC123")
+    }
     func watchSession(id: Int, newCode: Bool) async throws -> WatchSessionResponse {
-        WatchSessionResponse(session: session, joinCode: newCode ? "NEW123" : nil)
+        // The answer is what the session was when the server read it.
+        let read = session
+        kept.withLock { $0.reads += 1 }
+        while kept.withLock({ $0.hold }) {
+            kept.withLock { $0.waiting = true }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return WatchSessionResponse(session: read, joinCode: newCode ? "NEW123" : nil)
+    }
+    func updateWatchSession(id: Int, position: Double, duration: Double?, playing: Bool, updatedAt: Int?) async throws -> WatchSession {
+        kept.withLock {
+            $0.updates.append(Update(position: position, playing: playing))
+            $0.position = position
+            $0.playing = playing
+            $0.state = playing ? "playing" : "paused"
+            $0.updatedAt = Self.now
+        }
+        return session
     }
     func leaveWatchSession(id: Int) async throws {}
 }
