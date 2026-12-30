@@ -847,7 +847,24 @@ async fn monitor(
 
 /// Seeded torrents whose import is done (or that no download waits for) leave with their
 /// folder. The library file is a copy and stays.
+///
+/// It holds the hand-over: a new download of the same torrent takes the job over as it is and
+/// writes its own row only afterwards. While one is under way, the next round cleans up.
 async fn cleanup(state: &AppState, session: &Arc<Session>, base: &Path) {
+    let (locked, lock_held) = tokio::sync::oneshot::channel();
+    // Dropped at the end, or with the whole task when the engine stops.
+    let (_release, released) = std::sync::mpsc::channel::<()>();
+    let handover = state.handover.clone();
+    // A thread of its own keeps the lock, which cannot be held across an await.
+    tokio::task::spawn_blocking(move || {
+        if let Ok(_guard) = handover.try_lock() {
+            let _ = locked.send(());
+            let _ = released.recv();
+        }
+    });
+    if lock_held.await.is_err() {
+        return;
+    }
     let Ok(Ok(done)) = state.with_store(|s| s.seeded_torrents_done()) else {
         return;
     };
@@ -1846,6 +1863,54 @@ mod tests {
         clean_up(seeded());
         assert!(job(&state, &hash).is_none());
         assert!(!dir.exists());
+        rt.shutdown_background();
+    }
+
+    /// #89: a new download takes a seeded job over with its folder and writes its row afterwards.
+    #[test]
+    fn cleaning_up_waits_for_a_hand_over() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(Store::open(data_dir.path()).unwrap());
+        let downloads = tempfile::tempdir().unwrap();
+        let hash = "ef".repeat(20);
+        let dir = downloads.path().join("Film");
+        std::fs::create_dir(&dir).unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let session = quiet_session(&rt, data_dir.path(), None);
+        let round = || {
+            let (state, session, base) =
+                (state.clone(), session.clone(), downloads.path().to_owned());
+            block_on(&rt, async move { cleanup(&state, &session, &base).await });
+        };
+        let sql = |statement: &str| {
+            let done = state.with_store(|s| s.conn().execute_batch(statement));
+            done.unwrap().unwrap();
+        };
+        add_again(&state, &hash, &dir);
+        sql("UPDATE torrent_job SET state = 'seeded'");
+
+        let hand_over = state.handover.lock().unwrap();
+        round();
+        assert!(job(&state, &hash).is_some() && dir.exists(), "taken over");
+        sql(&format!(
+            "INSERT INTO download (id, client_ref, name, protocol, state, created_at, updated_at)
+             VALUES (1, '{hash}', 'Film', 'torrent', 'queued', 0, 0)"
+        ));
+        drop(hand_over);
+        round();
+        assert!(job(&state, &hash).is_some() && dir.exists(), "in use");
+
+        sql("UPDATE download SET state = 'imported'");
+        round();
+        assert!(job(&state, &hash).is_none() && !dir.exists());
+        // The lock is free again as soon as the thread has seen the end.
+        wait("hand-over free", Duration::from_secs(5), || {
+            state.handover.try_lock().ok().map(|_| ())
+        });
         rt.shutdown_background();
     }
 
