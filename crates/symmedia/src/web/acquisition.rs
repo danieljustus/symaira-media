@@ -18,6 +18,7 @@ use crate::downloads::{Client, Download};
 use crate::indexers::Indexer;
 use crate::library::LibraryKind;
 use crate::rules::{BlockEntry, DeviceProfile, NamedQualityProfile, StoredDecision};
+use crate::store::{Store, StoreError};
 
 pub struct AcqTexts {
     pub nav: &'static str,
@@ -165,7 +166,7 @@ pub struct AcqTexts {
 }
 
 impl AcqTexts {
-    fn rule(&self, id: &str) -> String {
+    pub(super) fn rule(&self, id: &str) -> String {
         self.rules
             .iter()
             .find(|(r, _)| *r == id)
@@ -810,7 +811,7 @@ fn finding_text(a: &AcqTexts, f: &Finding) -> String {
 }
 
 /// A release name that wraps only after its dots.
-fn release_name(name: &str) -> Html {
+pub(super) fn release_name(name: &str) -> Html {
     let parts: Vec<&str> = name.split('.').collect();
     html! {
         code.release-name {
@@ -1611,6 +1612,23 @@ pub(super) fn download_controls(ctx: &Ctx, id: i64, paused: bool) -> Html {
     }
 }
 
+/// Rows of the queue; more only when more downloads than this are active.
+const QUEUE_ROWS: usize = 30;
+
+/// The queue (#74): every active download first, so what the heading counts can be paused and
+/// cancelled, then the newest of the others.
+fn queue(s: &Store) -> Result<Vec<Download>, StoreError> {
+    const ACTIVE: [&str; 2] = ["queued", "downloading"];
+    let mut rows = s.downloads(&ACTIVE)?;
+    let room = QUEUE_ROWS.saturating_sub(rows.len());
+    let others = s
+        .downloads(&[])?
+        .into_iter()
+        .filter(|d| !ACTIVE.contains(&d.state.as_str()));
+    rows.extend(others.take(room));
+    Ok(rows)
+}
+
 fn queue_section(ctx: &Ctx, downloads: &[Download], raising: &HashSet<i64>) -> Html {
     let a = ctx.t.acq;
     html! {
@@ -1622,7 +1640,7 @@ fn queue_section(ctx: &Ctx, downloads: &[Download], raising: &HashSet<i64>) -> H
                 table.list #queue {
                     thead { tr { th { (a.col_release) } th { (a.status) } th {} } }
                     tbody {
-                        @for d in downloads.iter().take(30) {
+                        @for d in downloads {
                             tr data-state=(d.state) {
                                 td {
                                     (release_name(&d.name))
@@ -1786,7 +1804,7 @@ pub(crate) async fn page(ctx: Ctx, Query(q): Query<CheckQuery>) -> Result<Respon
     })?;
     let (downloads, clients, torrent_on, shadow, servers) = ctx.store(|s| {
         Ok((
-            s.downloads(&[])?,
+            queue(s)?,
             s.download_clients()?,
             s.torrent_enabled()?,
             s.shadow_mode()?,
@@ -1892,6 +1910,72 @@ mod tests {
 
     use crate::server::router;
     use crate::server::testing::*;
+
+    /// #74: every download the heading counts is in the list, however many newer ones there are;
+    /// the others follow, newest first, up to 30 rows.
+    #[tokio::test]
+    async fn active_downloads_lead_the_queue() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        let add = |name: &str, download_state: &str, paused: bool, at: i64| -> i64 {
+            state
+                .with_store(|s| {
+                    s.conn().execute(
+                        "INSERT INTO download (client_ref, name, protocol, state, paused, created_at, updated_at)
+                         VALUES (?1, ?1, 'usenet', ?2, ?3, ?4, ?4)",
+                        rusqlite::params![name, download_state, paused, at],
+                    )?;
+                    Ok::<_, rusqlite::Error>(s.conn().last_insert_rowid())
+                })
+                .unwrap()
+                .unwrap()
+        };
+        let slow = add("Slow", "downloading", false, 1);
+        let held = add("Held", "queued", true, 2);
+        for i in 0..40 {
+            add(&format!("Done-{i:02}"), "imported", false, 100 + i);
+        }
+        let queue = async || {
+            let (status, html) = page(&app, "/manage/acquisition", Some(&owner)).await;
+            assert_eq!(status, StatusCode::OK);
+            let from = html.find(r#"id="download-queue""#).unwrap();
+            html[from..from + html[from..].find("</section>").unwrap()].to_owned()
+        };
+        let list = queue().await;
+        assert!(list.contains("Queue · 2"), "{list}");
+        // Both counted downloads lead the list, each with its two buttons.
+        let at = |name: &str| {
+            list.find(&format!(">{name}<"))
+                .unwrap_or_else(|| panic!("{name}"))
+        };
+        assert!(
+            at("Held") < at("Slow") && at("Slow") < at("Done-39"),
+            "{list}"
+        );
+        assert!(at("Done-39") < at("Done-38"), "{list}");
+        for id in [slow, held] {
+            let endpoint = format!(r#"data-api="/api/v1/queue/{id}""#);
+            assert_eq!(list.matches(&endpoint).count(), 2, "{list}");
+        }
+        assert_eq!(list.matches("<tr data-state").count(), 30);
+        assert!(
+            list.contains(">Done-12<") && !list.contains(">Done-11<"),
+            "{list}"
+        );
+
+        // More than 30 active ones: the page grows to hold all of them and nothing else.
+        for i in 0..35 {
+            add(&format!("Busy-{i:02}"), "downloading", false, 3 + i);
+        }
+        let list = queue().await;
+        assert!(list.contains("Queue · 37"), "{list}");
+        assert_eq!(list.matches("<tr data-state").count(), 37);
+        assert!(
+            list.contains(">Slow<") && !list.contains(">Done-39<"),
+            "{list}"
+        );
+    }
 
     /// The presets fill the form of a profile; what they fill in is what the server accepts,
     /// and only "Speichern" sends it.

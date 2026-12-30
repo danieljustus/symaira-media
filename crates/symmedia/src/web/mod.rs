@@ -12,6 +12,7 @@ pub mod i18n;
 mod link;
 mod manage;
 mod pages;
+pub mod proposals;
 mod search_controls;
 mod services;
 pub mod takeover;
@@ -71,6 +72,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/watch-now/{key}", get(wishes::watch_now))
         .route("/manage/acquisition", get(acquisition::page))
         .route("/manage/cleanup", get(cleanup::page))
+        .route("/manage/proposals", get(proposals::page))
         .route("/manage/import", get(takeover::page))
         .route("/requests", get(wishes::requests))
         .route("/assets/{name}", get(assets::asset))
@@ -195,6 +197,7 @@ pub(crate) enum Nav {
     Cleanup,
     Takeover,
     Services,
+    Proposals,
 }
 
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
@@ -317,6 +320,17 @@ pub(crate) fn open_requests(ctx: &Ctx) -> i64 {
         .unwrap_or(0)
 }
 
+/// Proposals that wait for this account to decide (#80); 0 without the right.
+pub(crate) fn open_proposals(ctx: &Ctx) -> usize {
+    ctx.caller.as_ref().map_or(0, |caller| {
+        ctx.state
+            .with_store(|s| crate::commands::open_decisions(s, caller))
+            .ok()
+            .and_then(Result::ok)
+            .map_or(0, |open| open.len())
+    })
+}
+
 pub(crate) struct Head<'a> {
     pub title: &'a str,
     pub subtitle: Option<&'a str>,
@@ -390,6 +404,10 @@ pub(crate) fn shell(ctx: &Ctx, head: Head<'_>, content: Html) -> Response {
                                     span.nav-dot role="img" aria-label=(t.svc.attention_label) {}
                                 }
                             }
+                        }
+                        // Reached from the hint on the start page; listed while it is open.
+                        @if active == Nav::Proposals {
+                            (link(Nav::Proposals, "/manage/proposals", "confirm", t.prop.nav))
                         }
                         // Advanced view (D76); the pages stay reachable by address either way, and a
                         // page opened from a link keeps its own entry so the sidebar shows where it is.

@@ -159,6 +159,11 @@ pub(crate) async fn library(
         .filter_map(|a| titles.iter().find(|t| t.id == a.title_id))
         .collect();
     let waiting = if plain { super::open_requests(&ctx) } else { 0 };
+    let proposals = if plain {
+        super::open_proposals(&ctx)
+    } else {
+        0
+    };
     // Areas only for kinds the caller has a visible library of (D61).
     let has_kind = |k: crate::library::LibraryKind| libraries.iter().any(|l| l.kind == k);
     let filter = |value: Option<&'static str>, label: &str, current: bool| {
@@ -208,6 +213,12 @@ pub(crate) async fn library(
             p.notice.tone-info #open-requests-notice {
                 span { (icon("team")) @if waiting == 1 { (t.requests_wait_one) } @else { (waiting) " " (t.requests_wait) } }
                 " " a href="/requests" { (t.requests_open_action) }
+            }
+        }
+        @if proposals > 0 {
+            p.notice.tone-info #open-proposals-notice {
+                span { (icon("confirm")) @if proposals == 1 { (t.prop.waits_one) } @else { (proposals) " " (t.prop.waits) } }
+                " " a href="/manage/proposals" { (t.prop.open) }
             }
         }
         @if !items.is_empty() {

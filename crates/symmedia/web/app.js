@@ -42,7 +42,14 @@ function revealFragment() {
 }
 revealFragment();
 window.addEventListener("hashchange", revealFragment);
-document.addEventListener("invalid", event => expand(event.target), true);
+document.addEventListener("invalid", event => {
+  const field = event.target;
+  const closed = field.closest("details:not([open])");
+  expand(field);
+  // WebKit cannot focus a field whose section was closed when it reported it, and shows no
+  // message either; report the first one again now that it is visible.
+  if (closed && field === field.form?.querySelector(":invalid")) requestAnimationFrame(() => field.reportValidity());
+}, true);
 
 export function message(error) {
   const reason = error?.details?.reason;

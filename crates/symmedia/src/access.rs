@@ -381,6 +381,8 @@ pub const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/requests", Access::Authenticated),
     ("GET", "/manage/acquisition", ACQUISITION),
     ("GET", "/manage/cleanup", LIBRARY_DELETE),
+    // Proposals to decide (#80): the right of the commands routes; the kind's right filters.
+    ("GET", "/manage/proposals", LIBRARY_EDIT),
     ("GET", "/manage/import", ACQUISITION),
     ("GET", "/assets/{name}", Access::Public),
     // Keep last: the rights-matrix test deletes the calling account here.

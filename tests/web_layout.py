@@ -61,10 +61,10 @@ def focus_ring(page, what):
     assert left >= 0 and top >= 0 and right <= info['view'][0] and bottom <= info['view'][1], (what, info)
 
 
-def tab_to(page, target):
+def tab_to(page, target, back=False):
     # macOS WebKit includes links and buttons in Option-Tab navigation.
-    for _ in range(80):
-        page.keyboard.press('Alt+Tab')
+    for _ in range(200):
+        page.keyboard.press('Alt+Shift+Tab' if back else 'Alt+Tab')
         if target.evaluate('x => x === document.activeElement'):
             focus_ring(page, str(target))
             return
@@ -191,6 +191,227 @@ def urgent_warnings(page, base, mode, lang):
             no_overflow(page, name)
 
 
+PROPOSALS = {'de': ('Der Vorschlag wurde ausgeführt.', 'Der Vorschlag wurde abgelehnt.', 'Keine offenen Vorschläge.'),
+             'en': ('The proposal was carried out.', 'The proposal was rejected.', 'No open proposals.')}
+
+
+def proposals(api, page, finger, base, lang):
+    """Proposals (#80): the hint leads there, approving asks first, both decisions say how they went."""
+    films = [t['id'] for t in api.call('GET', '/api/v1/titles')[1]['titles'] if t['kind'] == 'movie'][:2]
+    ids = []
+    for title in films:
+        status, out = api.call('POST', '/api/v1/commands', {
+            'kind': 'remove', 'title_id': title, 'scope': 'files', 'reason': 'Layout check ' + 'x' * 120})
+        assert status == 201, out
+        ids.append(out['command']['id'])
+    done, rejected, none = PROPOSALS[lang]
+    sent = []
+    page.on('request', lambda r: r.method != 'GET' and sent.append(r.url))
+    for size in [*PHONES, (1440, 900)]:
+        page.set_viewport_size(dict(width=size[0], height=size[1]))
+        for scheme in ('light', 'dark'):
+            page.emulate_media(color_scheme=scheme)
+            page.goto(base + '/manage/proposals')
+            assert page.locator('section[data-proposal]').count() == 2
+            no_overflow(page, f'proposals-{lang}-{scheme}')
+            shot(page, f'proposals-{lang}-{scheme}-{size[0]}')
+    page.emulate_media(color_scheme='light')
+
+    page.set_viewport_size(dict(width=390, height=844))
+    page.goto(base + '/')
+    link = page.locator('#open-proposals-notice a')
+    assert link.is_visible()
+    tab_to(page, link)
+    page.keyboard.press('Enter')
+    page.wait_for_url(base + '/manage/proposals')
+
+    approve = page.locator(f'form[data-api="/api/v1/commands/{ids[0]}/approve"] button')
+    dialog = page.locator('#confirm-dialog')
+    tab_to(page, approve)
+    page.keyboard.press('Enter')
+    dialog.wait_for()
+    page.keyboard.press('Escape')
+    dialog.wait_for(state='hidden')
+    assert not sent, sent
+    approve.press('Enter')
+    tab_to(page, dialog.locator('[value=confirm]'))
+    page.keyboard.press('Enter')
+    page.wait_for_url(base + f'/manage/proposals?decided={ids[0]}')
+    assert page.locator('#outcome').inner_text().strip() == done
+    assert len(sent) == 1, sent
+
+    finger.goto(base + '/manage/proposals')
+    finger.locator(f'form[data-api="/api/v1/commands/{ids[1]}/reject"] button').tap()
+    finger.wait_for_url(base + f'/manage/proposals?decided={ids[1]}')
+    assert finger.locator('#outcome').inner_text().strip() == rejected
+    assert none in finger.locator('main').inner_text()
+    no_overflow(finger, 'proposals decided')
+
+
+def focused(page, target, what):
+    """Focused and on screen."""
+    assert target.evaluate('x => x === document.activeElement'), (what, page.evaluate('document.activeElement.outerHTML.slice(0, 200)'))
+    box = target.bounding_box()
+    assert box and box['y'] >= 0 and box['y'] + box['height'] <= page.viewport_size['height'] + 1, (what, box)
+
+
+def told(page, form, what):
+    """The answer of the server is said at the form, in an open section, with the focus on it."""
+    status = form.locator(':scope > .form-status')
+    page.wait_for_function('x => x.textContent && x === document.activeElement', arg=status.element_handle())
+    assert status.is_visible() and 'tone-critical' in status.get_attribute('class'), what
+    focused(page, status, what)
+
+
+def admin_sections(page, base, mode, lang):
+    """#21 at 390 px, by keyboard: a section toggles without losing a draft or sending anything,
+    an error of the server or of the browser leads to its section, removal asks first."""
+    page.set_viewport_size(dict(width=390, height=844))
+    sent = []
+    record = lambda r: sent.append((r.method, r.url))
+    page.on('request', record)
+
+    def writes():
+        return [x for x in sent if x[0] != 'GET']
+
+    for path, api, sections in [
+            ('/manage/acquisition', '/api/v1/indexers', ['main details:has(> #add-indexer)', '#add-indexer']),
+            ('/manage/libraries', '/api/v1/libraries', ['main details:has(> form[data-api="/api/v1/libraries"])'])]:
+        what = f'{path}-{mode}-{lang}'
+        page.goto(base + path)
+        page.wait_for_load_state('networkidle')
+        boxes = [page.locator(s) for s in sections]
+        summaries = [b.locator(':scope > summary') for b in boxes]
+        form = page.locator(f'form[data-api="{api}"]')
+        name = form.locator('input[name=name]')
+        assert not any(b.evaluate('x => x.open') for b in boxes), what
+        for box, summary in zip(boxes, summaries):
+            tab_to(page, summary)
+            page.keyboard.press('Enter')
+            assert box.evaluate('x => x.open'), what
+        tab_to(page, name)
+        page.keyboard.type('Unsaved draft')
+
+        # Closed and opened again: the draft is there and nothing was sent. The queue page looks
+        # for news by itself every few seconds, which is not the section's doing.
+        sent.clear()
+        tab_to(page, summaries[-1], back=True)
+        page.keyboard.press('Space')
+        assert not boxes[-1].evaluate('x => x.open') and not name.is_visible(), what
+        page.keyboard.press('Space')
+        assert boxes[-1].evaluate('x => x.open') and name.input_value() == 'Unsaved draft', what
+        assert [x for x in sent if x != ('GET', base + path)] == [], (what, sent)
+
+        # The server refuses an incomplete form.
+        submit = form.locator('button[type=submit]')
+        tab_to(page, submit)
+        page.keyboard.press('Enter')
+        told(page, form, what)
+        assert name.input_value() == 'Unsaved draft' and len(writes()) == 1, (what, sent)
+        no_overflow(page, what)
+        shot(page, f'admin{path.rsplit("/", 1)[1]}-{lang}-{mode}-server-error')
+
+        # The same when the sections were closed while the server was still answering.
+        held = []
+        page.route(base + api, lambda route: held.append(route))
+        submit.press('Enter')
+        for _ in range(50):
+            if held:
+                break
+            page.wait_for_timeout(100)
+        assert held, what
+        for summary in reversed(summaries):
+            summary.press('Enter')
+        assert not any(b.evaluate('x => x.open') for b in boxes), what
+        held[0].fulfill(status=400, content_type='application/json', body='{"error": {"code": "invalid_request"}}')
+        told(page, form, what + ' closed')
+        assert all(b.evaluate('x => x.open') for b in boxes), what
+        page.unroute(base + api)
+
+    # The browser's own validation: the release check on the acquisition page.
+    what = f'check-{mode}-{lang}'
+    page.goto(base + '/manage/acquisition')
+    page.wait_for_load_state('networkidle')
+    box = page.locator('main details:has(> form[method=get])')
+    summary = box.locator(':scope > summary')
+    title = box.locator('input[name=title]')
+    tab_to(page, summary)
+    page.keyboard.press('Enter')
+    tab_to(page, box.locator('form button[type=submit]'))
+    sent.clear()
+    page.keyboard.press('Enter')
+    focused(page, title, what)
+    assert title.evaluate('x => x.validationMessage'), what
+    assert page.url == base + '/manage/acquisition' and [x for x in sent if x[1] != page.url] == [], (what, sent)
+    # Reported while the section is closed: it opens and the field gets the focus.
+    summary.press('Enter')
+    assert not title.is_visible(), what
+    box.locator('form').evaluate('x => x.reportValidity()')
+    assert box.evaluate('x => x.open'), what
+    page.wait_for_function('x => x === document.activeElement', arg=title.element_handle())
+    focused(page, title, what + ' closed')
+
+    # Removing a folder asks first, and saying no sends nothing.
+    what = f'remove-{mode}-{lang}'
+    page.goto(base + '/manage/libraries')
+    card = page.locator('.library-card').first
+    cards = page.locator('.library-card').count()
+    tab_to(page, card.locator('details > summary'))
+    page.keyboard.press('Enter')
+    sent.clear()
+    remove = card.locator('form[data-method=DELETE] button')
+    tab_to(page, remove)
+    page.keyboard.press('Enter')
+    dialog = page.locator('#confirm-dialog')
+    dialog.wait_for()
+    cancel = dialog.locator('[value=cancel]')
+    if not cancel.evaluate('x => x === document.activeElement'):
+        tab_to(page, cancel)
+    page.keyboard.press('Enter')
+    dialog.wait_for(state='hidden')
+    assert not writes() and page.locator('.library-card').count() == cards, (what, sent)
+    page.remove_listener('request', record)
+
+
+def restricted(api, base, signed_in):
+    """#21: without the rights there are neither the pages nor their entries; with the right for
+    media folders alone, that page works and acquisition stays closed."""
+    status, invite = api.call('POST', '/api/v1/invitations', {'template': 'watch_and_request'})
+    assert status == 201, invite
+    person = server.Api(base)
+    status, out = person.call('POST', f"/api/v1/invitations/{invite['token']}/accept",
+                              {'name': 'Restricted', 'password': 'layout-check-1'})
+    assert status == 201, out
+    page = signed_in(person)
+    page.set_viewport_size(dict(width=390, height=844))
+    for path in ['/manage/libraries', '/manage/acquisition', '/manage/proposals']:
+        assert page.goto(base + path).status == 403, path
+        no_overflow(page, f'restricted {path}')
+    page.goto(base + '/')
+    assert page.locator('.sidebar nav a[href^="/manage/"]').count() == 0
+    assert page.locator('#open-proposals-notice').count() == 0
+
+    account = next(a for a in api.call('GET', '/api/v1/accounts')[1]['accounts'] if a['name'] == 'Restricted')
+    permissions = account['permissions']
+    permissions['rights'].append('library.edit')
+    assert api.call('PATCH', f"/api/v1/accounts/{account['id']}", {'permissions': permissions})[0] == 204
+    for mode in ('simple', 'advanced'):
+        assert person.call('PATCH', '/api/v1/me', {'advanced_ui': mode == 'advanced'})[0] == 204
+        assert page.goto(base + '/manage/libraries').ok, mode
+        card = page.locator('.library-card').first
+        assert card.locator('form[data-api$="/scan"] button').is_visible(), mode
+        more = card.locator('details')
+        assert not more.evaluate('x => x.open'), mode
+        tab_to(page, more.locator('summary'))
+        page.keyboard.press('Enter')
+        assert more.locator('form[data-method=DELETE] button').is_visible(), mode
+        assert page.locator('.sidebar nav a[href="/manage/acquisition"]').count() == 0, mode
+        no_overflow(page, f'restricted editor {mode}')
+        shot(page, f'restricted-editor-{mode}')
+        assert page.goto(base + '/manage/acquisition').status == 403, mode
+    page.context.close()
+
+
 def measure(page, base, mode, baseline, titles):
     for w, h in [(320, 640), (390, 844), (1440, 900)]:
         page.set_viewport_size(dict(width=w, height=h))
@@ -295,10 +516,10 @@ def run(browser, binary, library, data, lang, baseline):
                 raise SystemExit('the library is still being matched')
             assert len(titles) >= 5, titles
 
-            def signed_in(**options):
+            def signed_in(who=api, **options):
                 context = browser.new_context(locale=lang, reduced_motion='reduce', **options)
                 context.route('**/*', lambda r: r.continue_() if r.request.url.startswith(base + '/') else r.abort())
-                name, value = api.cookie.split('=', 1)
+                name, value = who.cookie.split('=', 1)
                 context.add_cookies([dict(name=name, value=value, url=base)])
                 page = context.new_page()
                 page.set_default_timeout(6000)
@@ -317,12 +538,18 @@ def run(browser, binary, library, data, lang, baseline):
                         artwork_link(device, base, mode, lang, size, touch)
                         no_results(device, base, mode, lang, size, touch)
                 print(json.dumps(dict(mode=mode, lang=lang, passed='keyboard, touch, artwork link, no results')), flush=True)
+                admin_sections(page, base, mode, lang)
+                print(json.dumps(dict(mode=mode, lang=lang, passed='admin sections')), flush=True)
             if not baseline:
                 add_warnings(api, copy)
                 for mode in ('simple', 'advanced'):
                     assert api.call('PATCH', '/api/v1/me', {'advanced_ui': mode == 'advanced'})[0] == 204
                     urgent_warnings(page, base, mode, lang)
                     print(json.dumps(dict(mode=mode, lang=lang, passed='urgent warnings')), flush=True)
+                proposals(api, page, finger, base, lang)
+                print(json.dumps(dict(lang=lang, passed='proposals')), flush=True)
+                restricted(api, base, signed_in)
+                print(json.dumps(dict(lang=lang, passed='restricted account')), flush=True)
             page.context.close()
             finger.context.close()
         finally:
