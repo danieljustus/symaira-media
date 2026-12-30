@@ -294,6 +294,7 @@ impl Store {
                  WHERE (json_extract(value, '$.kind') = 'video'
                         AND (json_extract(value, '$.frame_rate') IS NULL
                              OR json_extract(value, '$.stereo') IS NULL
+                             OR json_extract(value, '$.closed_captions') IS NULL
                              OR (json_extract(value, '$.pix_fmt') LIKE '%10%'
                                  AND json_extract(value, '$.dynamic_hdr') IS NULL)))
                     OR (json_extract(value, '$.codec') = 'ac3'
@@ -1100,6 +1101,19 @@ mod tests {
             let report = f.scan().await.unwrap();
             assert_eq!((report.added, report.removed), (2, 2));
             assert!(f.places().is_empty());
+        }
+
+        /// #81: rows from before captions were looked for are probed again, once.
+        #[tokio::test]
+        async fn rows_without_a_word_on_captions_are_probed_again() {
+            let f = fixture().await;
+            let report = f.scan().await.unwrap();
+            assert_eq!((report.updated, report.unchanged), (0, 2));
+            f.sql("UPDATE media_file SET streams = json_remove(streams, '$[0].closed_captions')");
+            let report = f.scan().await.unwrap();
+            assert_eq!((report.updated, report.unchanged), (2, 0));
+            let report = f.scan().await.unwrap();
+            assert_eq!((report.updated, report.unchanged), (0, 2));
         }
 
         /// One folder without rights (`lost+found`) must not hide what is new elsewhere.

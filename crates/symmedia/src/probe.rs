@@ -58,6 +58,11 @@ pub struct Stream {
     /// before lack it and are probed again by the next scan (`library::file_index`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamic_hdr: Option<DynamicHdr>,
+    /// Whether the picture of a video stream may carry closed captions (EIA-608/708): `false`
+    /// only when there are none to find, `true` also when ffprobe could not say. Rows from before
+    /// lack it and are probed again by the next scan (`library::file_index`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_captions: Option<bool>,
     /// HEVC of the High tier, as on UHD discs: players compare it with what a playlist announces.
     #[serde(default, skip_serializing_if = "is_false")]
     pub high_tier: bool,
@@ -232,6 +237,9 @@ struct RawTags {
     stereo_mode: Option<String>,
 }
 
+/// Codecs whose pictures carry captions that ffmpeg reads out, and so can a player.
+const CAPTIONED: [&str; 4] = ["h264", "hevc", "mpeg2video", "av1"];
+
 /// `24000/1001` as frames per second; `None` for `0/0` and other nonsense.
 fn rate(value: Option<&str>) -> Option<f64> {
     let (n, d) = value?.split_once('/')?;
@@ -274,6 +282,10 @@ pub fn parse(output: &[u8]) -> Result<Probe, ProbeError> {
             (s, kind, frame_rate, stereo, dynamic_hdr)
         })
         .map(|(s, kind, frame_rate, stereo, dynamic_hdr)| Stream {
+            // Only decoded pictures show captions, see `run_with_timeout`; other codecs have none.
+            closed_captions: (kind == StreamKind::Video
+                && !CAPTIONED.contains(&s.codec_name.as_deref().unwrap_or_default()))
+            .then_some(false),
             index: s.index,
             kind,
             codec: s.codec_name.unwrap_or_else(|| "unknown".into()),
@@ -385,7 +397,53 @@ pub fn run_with_timeout(
             });
         }
     }
+    let videos = probe.streams.iter_mut();
+    for video in videos.filter(|s| s.kind == StreamKind::Video && s.closed_captions.is_none()) {
+        video.closed_captions = Some(captions(ffprobe, video.index, file, timeout));
+    }
     Ok(probe)
+}
+
+/// Looks for captions in the first pictures of a video stream, about two seconds: broadcasts and
+/// discs carry them in every picture or group of pictures, also while nothing is said.
+// ponytail: captions whose data only starts later are missed; read further when that shows up.
+fn captions(ffprobe: &Path, stream: u32, file: &Path, timeout: std::time::Duration) -> bool {
+    let stream = stream.to_string();
+    let args = [
+        "-threads",
+        "0",
+        "-select_streams",
+        &stream,
+        // Without it ffprobe 8 and later do not report `closed_captions`; older ones fail.
+        "-analyze_frames",
+        "-count_frames",
+        "-read_intervals",
+        "%+#60",
+        "-show_entries",
+        "stream=closed_captions,nb_read_frames",
+    ];
+    answer(ffprobe, &args, file, timeout).map_or(true, |out| may_carry_captions(&out))
+}
+
+/// Reads the answer of [`captions`]: only pictures that were looked at rule captions out.
+fn may_carry_captions(output: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Raw {
+        #[serde(default)]
+        streams: Vec<Seen>,
+    }
+    #[derive(Deserialize)]
+    struct Seen {
+        closed_captions: Option<u8>,
+        nb_read_frames: Option<String>,
+    }
+    let Ok(raw) = serde_json::from_slice::<Raw>(output) else {
+        return true;
+    };
+    !raw.streams.first().is_some_and(|s| {
+        let read = s.nb_read_frames.as_deref().and_then(|n| n.parse().ok());
+        s.closed_captions == Some(0) && read.is_some_and(|n: u64| n > 0)
+    })
 }
 
 /// What the beginning of a HEVC stream says beyond the container.
@@ -681,6 +739,57 @@ mod tests {
         assert!(kept.dolby_vision().is_some() && !kept.hdr10_plus());
         let lost = probed("HDR Dynamic Metadata SMPTE2094-40 (HDR10+)");
         assert!(lost.dolby_vision().is_none() && lost.hdr10_plus());
+    }
+
+    /// #81: captions inside the picture are looked for in the pictures themselves; only a clear
+    /// "none" counts, and pictures that cannot carry any are not decoded.
+    #[cfg(unix)]
+    #[test]
+    fn captions_are_ruled_out_only_by_pictures_that_were_looked_at() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("ffprobe");
+        let asked = dir.path().join("asked");
+        let probed = |codec: &str, look: &str| {
+            let streams = format!(
+                r#"{{"streams":[{{"index":3,"codec_type":"video","codec_name":"{codec}"}},{{"index":4,"codec_type":"audio","codec_name":"aac"}}]}}"#
+            );
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\ncase \"$*\" in *analyze_frames*) echo \"$*\" >> '{}'; {look};; \
+                     *read_intervals*) echo '{{}}';; *) echo '{streams}';; esac\n",
+                    asked.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let probe = run(&script, Path::new("x.mkv")).unwrap();
+            assert_eq!(probe.streams[1].closed_captions, None, "sound has none");
+            probe.streams[0].closed_captions
+        };
+        let says = |captions: u8, frames: &str| {
+            format!(
+                r#"echo '{{"streams":[{{"closed_captions":{captions},"nb_read_frames":"{frames}"}}]}}'"#
+            )
+        };
+        assert_eq!(probed("h264", &says(0, "60")), Some(false));
+        assert!(
+            std::fs::read_to_string(&asked)
+                .unwrap()
+                .contains("-select_streams 3 ")
+        );
+        for codec in ["hevc", "mpeg2video", "av1"] {
+            assert_eq!(probed(codec, &says(1, "60")), Some(true), "{codec}");
+        }
+        // Nothing was decoded, an answer without the field, an ffprobe that does not know the
+        // option: nothing is ruled out.
+        assert_eq!(probed("h264", &says(0, "0")), Some(true));
+        assert_eq!(probed("h264", r#"echo '{"streams":[{}]}'"#), Some(true));
+        assert_eq!(probed("h264", "exit 1"), Some(true));
+        std::fs::remove_file(&asked).unwrap();
+        assert_eq!(probed("mjpeg", &says(1, "60")), Some(false), "a cover");
+        assert!(!asked.exists(), "and it was not decoded");
     }
 
     #[test]
