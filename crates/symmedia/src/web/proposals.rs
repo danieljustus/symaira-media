@@ -406,8 +406,10 @@ mod tests {
                        SELECT MIN(id), 1, 100, 100, 1, 1 FROM profile;
                      INSERT INTO wanted (id, kind, wikidata_id, name, year, created_at, updated_at)
                        VALUES (7, 'movie', 'Q7', 'Gamma Wish', 2003, 0, 0);
-                     INSERT INTO job (id, kind, key, state, run_after, last_error, created_at, updated_at)
-                       VALUES (5, 'scan', 'scan:1', 'dead', 0, 'disk unreadable', 0, 0);
+                     INSERT INTO job (id, kind, key, payload, state, run_after, last_error, created_at, updated_at)
+                       VALUES (5, 'scan', 'scan:1', '{{\"library_id\":1}}', 'dead', 0, 'disk unreadable', 0, 0),
+                              (6, 'scan', 'scan:2', '{{\"library_id\":2}}', 'dead', 0, 'second disk gone', 0, unixepoch()),
+                              (8, 'artwork_sweep', 'artwork:all', '{{\"library_id\":null}}', 'dead', 0, 'no space', 0, 0);
                      INSERT INTO release_decision
                        (id, wanted_id, run_id, indexer, name, size_mb, outcome, rules, score, created_at)
                        VALUES (9, 7, 'r', 'ix', 'Gamma.Wish.2003.2160p', 2048, 'rejected',
@@ -792,6 +794,70 @@ mod tests {
             )
             .await;
         assert!(!after.contains("The proposal was rejected."), "{after}");
+    }
+
+    /// A repeated task belongs to the library it works on: nobody outside sees, proposes or
+    /// approves it, also not through the API.
+    #[tokio::test]
+    async fn library_limits_apply_to_tasks_as_well() {
+        let f = fixture().await;
+        let retry = |job: i64| json!({"kind": "retry", "job_id": job});
+        let mut ids = Vec::new();
+        for job in [5, 6, 8] {
+            ids.push(f.propose(retry(job), "Drive is back").await);
+        }
+        let rights = [Permission::LibraryEdit, Permission::AcquisitionManage];
+        let limited = f.account("Limited", &rights, true);
+        let html = f.proposals(&limited).await;
+        assert!(card(&html, ids[0]).contains("disk unreadable"), "{html}");
+        for hidden in ["scan:2", "second disk gone", "artwork:all"] {
+            assert!(!html.contains(hidden), "{hidden}: {html}");
+        }
+        let (_, home) = f.page_in("en", "/", &limited).await;
+        assert!(home.contains("1 proposal waits for you."), "{home}");
+        for id in &ids[1..] {
+            let uri = format!("/api/v1/commands/{id}/approve");
+            let (status, _) =
+                send(&f.app, request("POST", &uri, Some(&limited), Value::Null)).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+        }
+        let mut body = retry(6);
+        body["reason"] = json!("again");
+        let (status, _) = send(
+            &f.app,
+            request("POST", "/api/v1/commands", Some(&limited), body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let errors = async |who: &str| {
+            let uri = "/api/v1/errors";
+            let (_, body) = send(&f.app, request("GET", uri, Some(who), Value::Null)).await;
+            body.to_string()
+        };
+        assert!(errors(&f.owner).await.contains("second disk gone"));
+        assert!(!errors(&limited).await.contains("second disk gone"));
+    }
+
+    /// Many newer proposals somebody may not decide do not push out the one they may.
+    #[tokio::test]
+    async fn proposals_of_others_do_not_hide_an_older_one() {
+        let f = fixture().await;
+        let retry = json!({"kind": "retry", "job_id": 5});
+        let mine = f.propose(retry, "Drive is back").await;
+        f.state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 501)
+                     INSERT INTO command (kind, payload, reason, state, created_at)
+                     SELECT 'retry', '{\"job_id\":6}', 'x', 'proposed', 0 FROM n;",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let rights = [Permission::LibraryEdit, Permission::AcquisitionManage];
+        let limited = f.account("Limited", &rights, true);
+        let html = f.proposals(&limited).await;
+        assert!(card(&html, mine).contains("disk unreadable"), "{html}");
     }
 
     #[tokio::test]

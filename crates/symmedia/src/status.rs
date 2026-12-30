@@ -7,17 +7,19 @@ use std::convert::Infallible;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use axum::Json;
 use axum::extract::State;
 use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::{Extension, Json};
 use rusqlite::params;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
 
+use crate::accounts::Caller;
 use crate::api::{self, ApiError};
 use crate::auth;
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
+use symmedia_domain::permissions::Libraries;
 
 /// Events kept for slow listeners; older ones are dropped for that listener only.
 pub const EVENT_BUFFER: usize = 256;
@@ -121,8 +123,9 @@ impl Store {
         }))
     }
 
-    /// Everything that failed or waits for a person, newest first, at most 200.
-    pub fn errors(&self) -> Result<Vec<Value>, StoreError> {
+    /// Everything that failed or waits for a person, newest first, at most 200; tasks only of
+    /// these libraries.
+    pub fn errors(&self, libraries: &Libraries) -> Result<Vec<Value>, StoreError> {
         let mut out = Vec::new();
         let mut push =
             |source: &str, name: String, error: String, at: Option<i64>, id: Option<i64>| {
@@ -133,8 +136,9 @@ impl Store {
         let week = auth::now() - 7 * 86_400;
         let mut st = self.conn().prepare(
             "SELECT id, kind, key, COALESCE(last_error, ''), updated_at FROM job
-             WHERE state = 'dead' AND updated_at > ?1 ORDER BY updated_at DESC LIMIT 50",
+             WHERE state = 'dead' AND updated_at > ?1 ORDER BY updated_at DESC",
         )?;
+        let mut shown = 0;
         for row in st.query_map([week], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
@@ -145,6 +149,13 @@ impl Store {
             ))
         })? {
             let (id, kind, key, error, at) = row?;
+            if !crate::commands::job_in_scope(self, libraries, Some(id))? {
+                continue;
+            }
+            shown += 1;
+            if shown > 50 {
+                break;
+            }
             push("job", format!("{kind} ({key})"), error, Some(at), Some(id));
         }
         for ix in self.indexers()? {
@@ -281,9 +292,12 @@ pub(crate) async fn status(State(state): State<AppState>) -> Result<Json<Value>,
     Ok(api::ok(json!({ "status": v })))
 }
 
-pub(crate) async fn errors(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+pub(crate) async fn errors(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+) -> Result<Json<Value>, ApiError> {
     let list = state
-        .with_store(|s| s.errors())?
+        .with_store(|s| s.errors(&caller.effective.libraries))?
         .map_err(ApiError::internal)?;
     Ok(api::ok(json!({ "errors": list })))
 }

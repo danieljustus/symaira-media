@@ -22,7 +22,7 @@ use crate::auth;
 use crate::catalog_api;
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
-use symmedia_domain::permissions::Permission;
+use symmedia_domain::permissions::{Libraries, Permission};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct MatchPayload {
@@ -172,6 +172,8 @@ fn visible(s: &Store, caller: &Caller, command: &Command) -> Result<bool, StoreE
         && !crate::retention::proposal_in_scope(s, libraries, &command.payload)?
         || command.kind == "remove"
             && !crate::remove::proposal_in_scope(libraries, &command.payload)
+        || command.kind == "retry"
+            && !job_in_scope(s, libraries, command.payload["job_id"].as_i64())?
     {
         return Ok(false);
     }
@@ -182,6 +184,29 @@ fn visible(s: &Store, caller: &Caller, command: &Command) -> Result<bool, StoreE
     let file_id = command.payload["file_id"].as_i64().unwrap_or(-1);
     Ok(s.file_library(file_id)?
         .is_some_and(|library| caller.effective.libraries.allows(library)))
+}
+
+/// Whether a job may be seen and repeated: one that works on a library only by who may act there,
+/// one for all libraries only without a limit. Jobs of the acquisition belong to no library.
+pub(crate) fn job_in_scope(
+    s: &Store,
+    libraries: &Libraries,
+    job: Option<i64>,
+) -> Result<bool, StoreError> {
+    let library: Option<Option<i64>> = s
+        .conn()
+        .query_row(
+            "SELECT payload ->> '$.library_id' FROM job
+             WHERE id = ?1 AND json_type(payload, '$.library_id') IS NOT NULL",
+            [job],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match library {
+        None => true,
+        Some(None) => *libraries == Libraries::All,
+        Some(Some(id)) => libraries.allows(id),
+    })
 }
 
 /// The kinds without a page of their own, decided on the proposals page (#80): matches are on
@@ -216,14 +241,13 @@ pub(crate) fn open_decisions(s: &Store, caller: &Caller) -> Result<Vec<Command>,
     let kinds = PAGE_KINDS.map(|k| format!("'{k}'")).join(", ");
     let mut stmt = s.conn().prepare(&format!(
         "SELECT {COLUMNS} {FROM} WHERE c.state = 'proposed' AND c.kind IN ({kinds})
-         ORDER BY c.id DESC LIMIT 500"
+         ORDER BY c.id DESC"
     ))?;
-    let commands: Vec<Command> = stmt
-        .query_map([], command_from_row)?
-        .collect::<Result<_, _>>()?;
     let mut out = Vec::new();
-    for command in commands {
-        if may_decide(s, caller, &command)? {
+    for command in stmt.query_map([], command_from_row)? {
+        let command = command?;
+        // The limit counts what this person may decide: others' proposals do not hide theirs.
+        if out.len() < 500 && may_decide(s, caller, &command)? {
             out.push(command);
         }
     }
@@ -301,6 +325,12 @@ pub(crate) async fn propose(
         "wanted" => crate::wanted::propose_wish(&state, &caller, body.payload, reason).await?,
         "retry" => state.with_store(|s| -> Result<i64, ApiError> {
             let payload = retry_payload(s, &body.payload)?;
+            let libraries = &caller.effective.libraries;
+            if !job_in_scope(s, libraries, payload["job_id"].as_i64())
+                .map_err(ApiError::internal)?
+            {
+                return Err(ApiError::not_found());
+            }
             s.propose(
                 "retry",
                 &payload,
