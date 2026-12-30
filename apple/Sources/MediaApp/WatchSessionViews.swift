@@ -72,7 +72,7 @@ final class WatchSessionSync {
     @ObservationIgnored private var hosting = false
     @ObservationIgnored private var agreed: Agreed?
     /// Own changes go to the server one after the other, in the order they happened.
-    @ObservationIgnored private var outbox: Task<Void, Never>?
+    @ObservationIgnored private var outbox: Task<Bool, Never>?
     @ObservationIgnored private var sending = 0
     @ObservationIgnored private var sent = 0
     @ObservationIgnored private var sentAt: ContinuousClock.Instant = .now
@@ -182,13 +182,15 @@ final class WatchSessionSync {
 
     /// Tells the server what this player does (last-write-wins). Without `force` only a change
     /// between playing and paused is sent; after `stop()` it is the place that was reached.
-    func push(playback: PlaybackSession, model: AppModel, force: Bool = false) async {
-        guard synced, let id = session?.id, session?.state != "ended" else { return }
+    /// Returns whether the server has it.
+    @discardableResult
+    func push(playback: PlaybackSession, model: AppModel, force: Bool = false) async -> Bool {
+        guard synced, let id = session?.id, session?.state != "ended" else { return false }
         let position: Double
         let playing: Bool
         if let reached = playback.stoppedAt {
             // The player is closing: the others go on as they were.
-            guard force else { return }
+            guard force else { return false }
             position = reached
             playing = session?.playing ?? false
         } else {
@@ -196,28 +198,33 @@ final class WatchSessionSync {
             case .ready, .playing, .paused, .ended:
                 break
             default:
-                return
+                return false
             }
             position = seekingTo ?? (playback.state == .ended ? (playback.duration ?? playback.currentPosition) : playback.currentPosition)
             playing = playback.wantsToPlay
             // The end of the file is news also when it was paused already.
             let endedElsewhere = playback.state == .ended && abs((agreed?.position ?? position) - position) > Self.driftThreshold
-            if !force, agreed?.playing == playing, !endedElsewhere { return }
+            if !force, agreed?.playing == playing, !endedElsewhere { return false }
         }
-        await send(position: position, duration: playback.duration, playing: playing, id: id, model: model)
+        return await send(position: position, duration: playback.duration, playing: playing, id: id, model: model)
     }
 
     /// A jump in the timeline. A jump to where the session already is came from the server.
     @discardableResult
     func pushJump(playback: PlaybackSession, model: AppModel) async -> Bool {
-        sentSeekRevision = playback.seekRevision
+        let before = sentSeekRevision
+        let revision = playback.seekRevision
+        sentSeekRevision = revision
         if let agreed, agreed.playing == playback.wantsToPlay,
            abs(agreed.place - playback.currentPosition) <= Self.driftThreshold { return false }
-        await push(playback: playback, model: model, force: true)
+        if await !push(playback: playback, model: model, force: true), sentSeekRevision == revision {
+            // Not there: the next poll sends the jump again instead of undoing it.
+            sentSeekRevision = before
+        }
         return true
     }
 
-    private func send(position: Double, duration: Double?, playing: Bool, id: Int, model: AppModel) async {
+    private func send(position: Double, duration: Double?, playing: Bool, id: Int, model: AppModel) async -> Bool {
         let before = agreed
         agreed = Agreed(playing: playing, position: position)
         sending += 1
@@ -225,8 +232,8 @@ final class WatchSessionSync {
         let mine = sent
         sentAt = .now
         let previous = outbox
-        let task = Task {
-            await previous?.value
+        let task = Task { () -> Bool in
+            _ = await previous?.value
             // Without a time of its own: a device whose clock is behind would be ignored.
             let updated = try? await model.call {
                 try await $0.updateWatchSession(id: id, position: position, duration: duration, playing: playing, updatedAt: nil)
@@ -237,10 +244,12 @@ final class WatchSessionSync {
                 // Not there: the next poll sends it again.
                 self.agreed = before
             }
+            return updated != nil
         }
         outbox = task
-        await task.value
+        let arrived = await task.value
         sending -= 1
+        return arrived
     }
 
     /// Leaves (or ends, if host) the watch session and cancels polling. A player that goes on
@@ -257,7 +266,7 @@ final class WatchSessionSync {
         session = nil
         joinCode = nil
         guestInvite = nil
-        await outbox?.value
+        _ = await outbox?.value
         _ = try? await model.call { try await $0.leaveWatchSession(id: id) }
     }
 
@@ -268,10 +277,11 @@ final class WatchSessionSync {
                 try? await Task.sleep(for: Self.pollInterval)
                 guard !Task.isCancelled, let self, let playback else { return }
                 let before = self.sent
+                let quiet = self.sending == 0
                 guard let answer = try? await model.call({ try await $0.watchSession(id: sessionId, newCode: false) }) else { continue }
                 guard !Task.isCancelled else { return }
                 // An answer that was on its way while this device sent a change is older than it.
-                guard before == self.sent, self.sending == 0 else { continue }
+                guard quiet, before == self.sent, self.sending == 0 else { continue }
                 self.session = answer.session
                 if answer.session.state == "ended" {
                     self.endedByHost = true

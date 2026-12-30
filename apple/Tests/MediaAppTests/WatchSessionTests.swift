@@ -234,6 +234,43 @@ struct WatchSessionPlaybackTests {
         await room.close()
     }
 
+    @Test func aPollThatBeganWhileAPauseWasBeingSentDoesNotUndoIt() async throws {
+        let room = try await Room(serverPlaying: true)
+        try await room.until { room.playback.state == .playing }
+        room.stub.holdUpdates()
+        room.playback.pause()
+        try await room.until { room.playback.state == .paused }
+        async let seen: Void = room.viewSawTheState()
+        // The poll reads "playing" before the pause gets there, and answers after it.
+        room.stub.holdAnswers()
+        try await room.until { room.stub.waiting }
+        room.stub.releaseUpdates()
+        await seen
+        #expect(room.stub.updates.last?.playing == false)
+        room.stub.releaseAnswers()
+        try await Task.sleep(for: .milliseconds(300))
+
+        #expect(!room.wantsToPlay)
+        await room.close()
+    }
+
+    @Test func aJumpThatDidNotReachTheServerIsSentAgain() async throws {
+        let room = try await Room(serverPlaying: false)
+        try await room.polls(1)
+        room.stub.refuseUpdates(true)
+        await room.playback.skip(to: 40)
+        await room.sync.pushJump(playback: room.playback, model: room.model)
+        try await room.polls(2)
+        #expect(abs(room.playback.currentPosition - 40) < 1, "back at \(room.playback.currentPosition)")
+
+        room.stub.refuseUpdates(false)
+        try await room.until { !room.stub.updates.isEmpty }
+        try await room.polls(2)
+        #expect(room.stub.updates.map(\.position) == [40])
+        #expect(abs(room.playback.currentPosition - 40) < 1)
+        await room.close()
+    }
+
     @Test func whatComesFromTheServerIsNotSentBack() async throws {
         let room = try await Room(serverPlaying: true)
         try await room.until { room.playback.state == .playing }
@@ -429,6 +466,8 @@ private final class StubWatchService: MediaService, @unchecked Sendable {
         var reads = 0
         var hold = false
         var waiting = false
+        var holdUpdates = false
+        var refuse = false
         var updates: [Update] = []
         var saved: [Double] = []
     }
@@ -456,6 +495,9 @@ private final class StubWatchService: MediaService, @unchecked Sendable {
     var saved: [Double] { kept.withLock { $0.saved } }
     func holdAnswers() { kept.withLock { $0.hold = true } }
     func releaseAnswers() { kept.withLock { $0.hold = false } }
+    func holdUpdates() { kept.withLock { $0.holdUpdates = true } }
+    func releaseUpdates() { kept.withLock { $0.holdUpdates = false } }
+    func refuseUpdates(_ refuse: Bool) { kept.withLock { $0.refuse = refuse } }
     func end() { kept.withLock { $0.state = "ended"; $0.playing = false } }
 
     /// Another device pauses, plays or jumps.
@@ -538,6 +580,8 @@ private final class StubWatchService: MediaService, @unchecked Sendable {
         return WatchSessionResponse(session: read, joinCode: newCode ? "NEW123" : nil)
     }
     func updateWatchSession(id: Int, position: Double, duration: Double?, playing: Bool, updatedAt: Int?) async throws -> WatchSession {
+        while kept.withLock({ $0.holdUpdates }) { try await Task.sleep(for: .milliseconds(10)) }
+        if kept.withLock({ $0.refuse }) { throw APIError.transport("stub") }
         kept.withLock {
             $0.updates.append(Update(position: position, playing: playing))
             $0.position = position
