@@ -6,6 +6,7 @@
 Passes everything on. `GET /__proxy` answers with counters and switches behaviour:
 
     artwork=hold|ok|fail   covers wait until released, pass, or answer 500
+    only=<part of a path>  with artwork=: just these covers, the others pass
     release=ok|fail        let the held covers go, with the image or with 500; later ones too
     marks=fail|ok          changes to the watchlist and "seen elsewhere" answer 500
 
@@ -28,6 +29,7 @@ class State:
     def __init__(self):
         self.changed = threading.Condition()
         self.artwork = "ok"
+        self.only = ""
         self.marks = "ok"
         self.requested = 0
         self.answered = 0
@@ -59,6 +61,7 @@ class Handler(BaseHTTPRequestHandler):
         with STATE.changed:
             if "artwork" in query:
                 STATE.artwork = query["artwork"][0]
+                STATE.only = query.get("only", [""])[0]
                 STATE.requested = STATE.answered = 0
             if "release" in query:
                 STATE.artwork = query["release"][0]
@@ -74,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.control(parse_qs(url.query))
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
         cover = self.command == "GET" and ARTWORK.match(url.path) is not None
-        if cover:
+        if cover and STATE.only in url.path:
             with STATE.changed:
                 STATE.requested += 1
                 STATE.changed.wait_for(lambda: STATE.artwork != "hold", timeout=55)

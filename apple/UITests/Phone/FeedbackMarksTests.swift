@@ -163,13 +163,23 @@ final class FeedbackMarksTests: XCTestCase {
     private func coversMoveNothing(release: String) async throws {
         let server = try await TestServer.signedIn()
         try await server.watchlist(only: ["Big Buck Bunny", "Sprite Fright"])
+        // Sign in first: the app gives a cover up after 30 seconds, so nothing that waits may
+        // come between asking and letting go.
+        try launch()
+        app.terminate()
         // A failed assertion stops the test: the proxy must not go on holding covers.
         addTeardownBlock { _ = try? await server.proxy("artwork=ok") }
-        try await server.proxy("artwork=hold")
-        try launch()
-        // The app gives a cover up after 30 seconds: no long waits before they are let go.
-        XCTAssertTrue(app.buttons["Merkliste öffnen"].firstMatch.waitForExistence(timeout: 8))
+        // The iPad searches while its hit waits for the cover. With every cover held, the six
+        // connections to the server would be taken and the search itself would wait.
         let keyboard = UIDevice.current.userInterfaceIdiom == .pad
+        var only = ""
+        if keyboard {
+            let id = try await server.title("Sintel")
+            only = "&only=/titles/\(id)/"
+        }
+        try await server.proxy("artwork=hold\(only)")
+        app.launch()
+        XCTAssertTrue(app.buttons["Merkliste öffnen"].firstMatch.waitForExistence(timeout: 15))
         if keyboard {
             app.buttons["Suche"].firstMatch.tap()
             let field = app.textFields.firstMatch
@@ -200,7 +210,7 @@ final class FeedbackMarksTests: XCTestCase {
         attach("covers-\(release)-after")
         let now = XCUIScreen.main.screenshot().colourShare
         if release == "ok" {
-            XCTAssertGreaterThan(now, colour + 0.02, "the covers are there")
+            XCTAssertGreaterThan(now, colour + 0.01, "the covers are there")
         } else {
             XCTAssertEqual(now, colour, accuracy: 0.005, "the placeholders stay")
         }

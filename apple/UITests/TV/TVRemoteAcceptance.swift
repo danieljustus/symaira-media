@@ -792,11 +792,16 @@ final class TVRemoteAcceptance: XCTestCase {
                        ProcessInfo.processInfo.environment["EXPECT_REDUCE_MOTION"] == "1")
         let server = try await TestServer.signedIn()
         try await server.watchlist(only: ["Big Buck Bunny", "Sprite Fright"])
+        // Sign in first: the app gives a cover up after 30 seconds, so nothing that waits may
+        // come between asking and letting go.
+        try relaunch()
         app.terminate()
         // A failed assertion stops the test: the proxy must not go on holding covers.
         addTeardownBlock { _ = try? await server.proxy("artwork=ok") }
         try await server.proxy("artwork=hold")
-        try relaunch()
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 15), app.debugDescription)
+        sleep(2)
         // Down to a lower shelf of Home, so the page is scrolled, then one tile to the right.
         for _ in 0..<3 {
             remote.press(.down)
