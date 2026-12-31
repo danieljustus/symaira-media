@@ -160,6 +160,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   converted. They play now, without the captions.
 - Built-in torrent engine: a torrent removed and added again at once could start with the old upload
   count, count as already seeded, or be cleaned up with its folder.
+- A download that its client put straight into a library is no longer removed together with its entry
+  in the client.
 - An account limited to some libraries no longer sees or repeats failed tasks of the others, imports
   and searches included, in the list of errors and through proposals to try again. Tasks that belong
   to no single library are for accounts without that limit.
