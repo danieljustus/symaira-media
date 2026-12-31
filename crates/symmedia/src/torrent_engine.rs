@@ -524,10 +524,18 @@ fn job_dir(base: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Removes only a folder directly inside the download folder, never above it.
-fn remove_own_dir(base: &Path, dir: &str) -> Result<(), String> {
+/// Removes only a folder directly inside the download folder, never above it. It stays when a
+/// library may have the same one: what was imported lies in it then.
+fn remove_own_dir(state: &AppState, base: &Path, dir: &str) -> Result<(), String> {
     let dir = Path::new(dir);
     if dir.parent() == Some(base) && dir.is_dir() {
+        if !crate::import::separate_download(state, dir) {
+            let _ = symaira_core_log::default_logger().warn(format!(
+                "torrent: {} stays, it is not known to be apart from the libraries",
+                dir.display()
+            ));
+            return Ok(());
+        }
         std::fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     Ok(())
@@ -697,7 +705,7 @@ pub fn remove(state: &AppState, c: &Client, hash: &str, delete_files: bool) -> R
     }
     if let (true, Some(job)) = (delete_files, job) {
         let base = PathBuf::from(c.options.download_dir.as_deref().unwrap_or("/nonexistent"));
-        remove_own_dir(&base, &job.dir)?;
+        remove_own_dir(state, &base, &job.dir)?;
     }
     Ok(())
 }
@@ -889,17 +897,7 @@ async fn leave(state: &AppState, session: &Arc<Session>, base: &Path, job: &Seed
     if !there() {
         return;
     }
-    // What was imported may lie in this very folder when a library has the same one.
-    let gone = if crate::import::separate_download(state, Path::new(&job.dir)) {
-        remove_own_dir(base, &job.dir)
-    } else {
-        let _ = symaira_core_log::default_logger().warn(format!(
-            "torrent cleanup: {} stays, it is not known to be apart from the libraries",
-            job.dir
-        ));
-        Ok(())
-    };
-    match gone {
+    match remove_own_dir(state, base, &job.dir) {
         Ok(()) => {
             let _ = state.with_store(|s| s.forget_torrent_job(job.id));
         }
@@ -1888,6 +1886,12 @@ mod tests {
             .unwrap()
             .unwrap();
         clean_up(seeded());
+        assert!(job(&state, &hash).is_none() && dir.exists());
+
+        // The same when somebody stops a download that took the seeded torrent over.
+        add_again(&state, &hash, &dir);
+        let c = client(downloads.path(), 1.0);
+        remove(&state, &c, &hash, true).unwrap();
         assert!(job(&state, &hash).is_none() && dir.exists());
         rt.shutdown_background();
     }
