@@ -56,6 +56,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - Proposals to clean up, remove, try again or grab a release anyway, made by agents or other
   accounts, can be approved or rejected in the web (D140). The start page says when some wait. Until
   now only the API could decide them.
+- Each indexer can be kept for the owner's wishes (D141): with "Only for the owner's wishes" on, the
+  search, RSS and the download of a release leave it out for wishes of other accounts, also when the
+  owner approves them. Some indexers forbid fetching for other people. Off by default. Migration
+  `0067_indexer_owner_only`.
 
 ### Changed
 

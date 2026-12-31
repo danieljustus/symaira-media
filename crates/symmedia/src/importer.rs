@@ -790,6 +790,7 @@ pub(crate) async fn apply(
                         grab_limit: None,
                         default_language: None,
                         streaming: None,
+                        owner_only: None,
                     };
                     match s.save_indexer(None, &input)? {
                         Ok(_) => out["indexers"].as_array_mut().unwrap().push(json!({ "name": ix.name, "enabled": input.enabled })),

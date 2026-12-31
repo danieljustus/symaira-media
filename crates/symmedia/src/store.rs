@@ -268,6 +268,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0066_indexer_streaming.sql",
         include_str!("../migrations/0066_indexer_streaming.sql"),
     ),
+    (
+        "0067_indexer_owner_only.sql",
+        include_str!("../migrations/0067_indexer_owner_only.sql"),
+    ),
 ];
 
 pub const DATABASE_FILE: &str = "symmedia.db";

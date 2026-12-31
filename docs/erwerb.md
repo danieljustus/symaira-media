@@ -29,6 +29,8 @@ Symaira Media sucht Gewünschtes bei deinen eigenen Indexern, lädt mit der eing
 
 Unter Erwerb trägst du Newznab- oder Torznab-Indexer mit Adresse und API-Schlüssel ein. Der Schlüssel liegt verschlüsselt im Geheimnisspeicher und erscheint nirgends wieder. Je Indexer gibt es ein Tageslimit und ein Grab-Limit (gezählt je UTC-Tag). Antwortet ein Indexer mit HTTP 429 oder meldet sein Limit, pausiert der Server ihn mit Grund und Ende; „Pause beenden“ hebt sie von Hand auf. Verbietet ein Indexer in seinen Regeln das Streamen aus dem Usenet, schalte bei ihm „Spielt schon beim Laden“ aus: Was von dort kommt, spielt dann erst nach dem Laden, und „Jetzt schauen“ lässt es aus (D136).
 
+Manche Indexer erlauben das Laden nur für das Mitglied selbst und verbieten Wunschsysteme für andere Personen. Dafür gibt es je Indexer **Nur für Wünsche des Besitzers**: Eingeschaltet fragt ihn der Server für Wünsche anderer Konten weder bei der Suche noch über RSS und holt dort auch nichts, selbst wenn du den Wunsch freigibst. Diese Wünsche laufen über die übrigen Indexer; gibt es keinen, bleiben sie offen. Lies die Regeln deiner Indexer, bevor du andere einlädst (D141).
+
 ## Direktquellen für Bücher (D93)
 
 E-Book-Wünsche kann zusätzlich eine **Direktquelle** erfüllen: ein Host, der die EAPI spricht, mit deinem eigenen Konto. Symaira Media bringt keine Adresse, keinen Spiegel und kein Konto mit, nennt keinen Dienst und schaltet nichts von allein ein. Den Abschnitt findest du unter Erwerb im erweiterten Blick (D76).
