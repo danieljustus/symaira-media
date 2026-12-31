@@ -69,16 +69,19 @@ pub enum MetaError {
     TooLarge,
 }
 
-/// Error codes of the Wikidata API that are gone a little later.
-fn is_passing_trouble(code: &str) -> bool {
-    matches!(
+/// The error code of a Wikidata answer when it is one that is gone a little later. Such answers
+/// come with HTTP 200 (#90).
+fn passing_trouble(body: &Value) -> Option<&str> {
+    let code = body["error"]["code"].as_str()?;
+    (matches!(
         code,
         "maxlag"
             | "ratelimited"
             | "readonly"
             | "cirrussearch-too-busy-error"
             | "cirrussearch-backend-error"
-    ) || code.starts_with("internal_api_error")
+    ) || code.starts_with("internal_api_error"))
+    .then_some(code)
 }
 
 /// One JSON GET against a metadata source. `Ok(None)` means 404.
@@ -176,9 +179,21 @@ impl Http for UreqHttp {
                         ureq::Error::BodyExceedsLimit(_) => MetaError::TooLarge,
                         e => MetaError::Unavailable(e.to_string()),
                     })?;
-                    return serde_json::from_str(&body)
-                        .map(Some)
-                        .map_err(|e| MetaError::Invalid(e.to_string()));
+                    let body: Value = serde_json::from_str(&body)
+                        .map_err(|e| MetaError::Invalid(e.to_string()))?;
+                    let Some(code) = passing_trouble(&body).filter(|_| attempt < last) else {
+                        return Ok(Some(body));
+                    };
+                    let hint = response
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok());
+                    let wait = backoff(attempt, hint);
+                    let _ = symaira_core_log::default_logger().warn(format!(
+                        "{code} from {url}, retrying in {} s",
+                        wait.as_secs()
+                    ));
+                    std::thread::sleep(wait);
                 }
                 404 => return Ok(None),
                 429 | 500..=504 if attempt < last => {
@@ -519,13 +534,10 @@ impl<'a> Catalog<'a> {
             .http
             .get_json(WIKIDATA_API, &all)?
             .unwrap_or(Value::Null);
-        // Trouble comes with HTTP 200 as well (#90). An unknown id or a search text that is too
-        // long stays an answer without hits.
-        match body["error"]["code"].as_str() {
-            Some(code) if is_passing_trouble(code) => {
-                Err(MetaError::Unavailable(format!("Wikidata: {code}")))
-            }
-            _ => Ok(body),
+        // An unknown id or a search text that is too long stays an answer without hits.
+        match passing_trouble(&body) {
+            Some(code) => Err(MetaError::Unavailable(format!("Wikidata: {code}"))),
+            None => Ok(body),
         }
     }
 
@@ -2200,6 +2212,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// #90: one busy answer must not stop a whole match run; it is asked again like a 429.
+    #[test]
+    fn a_busy_answer_with_200_is_asked_again() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/w/api.php", listener.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            for body in [
+                r#"{"error":{"code":"cirrussearch-too-busy-error"}}"#,
+                r#"{"query":{"search":[{"title":"Q1"}]}}"#,
+                r#"{"error":{"code":"no-such-entity"}}"#,
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0; 4096]).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+                     connection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let http = super::UreqHttp::default();
+        let found = http.get_json(&url, &[]).unwrap().unwrap();
+        assert_eq!(found["query"]["search"][0]["title"], "Q1");
+        // What stays wrong is not asked again.
+        let missing = http.get_json(&url, &[]).unwrap().unwrap();
+        assert_eq!(missing["error"]["code"], "no-such-entity");
+        served.join().unwrap();
     }
 
     /// Wikidata that answers everything with HTTP 200 and this error.
