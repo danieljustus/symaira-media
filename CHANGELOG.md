@@ -7,6 +7,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-31
+
 ### Added
 
 - Sound as it is in the file (D131). What an Apple device cannot play itself (DTS, TrueHD, PCM)
@@ -178,6 +180,23 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - Watch Together: a device whose clock is a few seconds ahead no longer blocks what others do next.
 - Web: an active download stays in the queue, with its buttons, however many newer ones there are. When
   the browser rejects a field in a closed section, the section opens and the field gets the focus.
+
+### Security
+
+- An article on a news server could claim a file of any size, and an article or an archive could go
+  on without end: the same article was fetched forever, or memory and drive filled up. Articles and
+  names are limited now, and archives are unpacked one after the other and only above the disk
+  reserve. One that waits for space says so in the list of downloads.
+- An account limited to some libraries learned the names of titles, wishes, downloads and failures
+  of the others, by number, from the watchlist, the list of errors, the events and "Watch Now". It
+  sees and steers downloads, releases and "grab anyway" only for its own libraries now (D143). The
+  list of wishes stays one for the whole household.
+- The limit for streams at once holds also after a long pause, after a watch session has ended, for
+  films sent in one piece and for two starts at the same moment. A right to convert that was taken
+  away and a lower limit for playing from outside apply to what is playing already.
+- The live events end when the account behind them is locked or loses the right to them.
+- A password in the name of a release no longer shows up in proposals. The address the server uses to
+  read a running download stays out of error messages and opens only that one download.
 
 ## [0.13.0] - 2026-12-27
 

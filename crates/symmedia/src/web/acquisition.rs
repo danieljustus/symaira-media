@@ -1681,7 +1681,7 @@ fn queue_section(ctx: &Ctx, downloads: &[Download], raising: &HashSet<i64>) -> H
                                             }
                                         }
                                     }
-                                    @if let Some(e) = &d.error { p.caption.tone-critical { (e) } }
+                                    @if let Some(e) = &d.error { p.caption.tone-critical[d.state != "downloading"] { (e) } }
                                 }
                                 td {
                                     @if matches!(d.state.as_str(), "queued" | "downloading") {

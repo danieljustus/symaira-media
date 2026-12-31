@@ -1014,7 +1014,6 @@ pub(crate) async fn start_playback(
 ) -> Result<Response, ApiError> {
     let remote = is_remote(connect.map(|Extension(ConnectInfo(a))| a.ip()), &headers);
     let session_hash = auth::token_hash(&login);
-    let now = auth::now();
     let effective = &caller.effective;
     let (file, profile_languages, server_language) =
         state.with_store(|s| -> Result<_, ApiError> {
@@ -1082,6 +1081,7 @@ pub(crate) async fn start_playback(
     let token = auth::new_token().map_err(ApiError::internal)?;
     let (play, row, resume, markers, next) = state.with_store(|s| -> Result<_, ApiError> {
         // The decision above took a while and holds for the rights it was made with.
+        let now = auth::now();
         let current = s
             .caller_for_hash(&session_hash, now)
             .map_err(ApiError::internal)?
