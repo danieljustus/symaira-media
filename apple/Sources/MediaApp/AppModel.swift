@@ -630,8 +630,9 @@ public final class AppModel {
 
     public var canRequest: Bool { me?.permissions.canRequest ?? false }
 
-    /// "Watch Now" (D108) stays out of the App Store build (D34, Guideline 5.2.3): TestFlight,
-    /// Xcode and self-built apps offer it. Hidden until the check has run.
+    /// "Watch Now" (D108) stays out of the App Store build (D34, Guideline 5.2.3) and of builds for
+    /// external testers, which Apple reviews (D142): internal TestFlight, Xcode and self-built apps
+    /// offer it. Hidden until the check has run.
     public private(set) var appStoreBuild = true
     public var canWatchNow: Bool { !isDemo && !appStoreBuild && me?.watchNow == true }
     /// The same for a single episode.
@@ -661,8 +662,15 @@ public final class AppModel {
         }
     }
 
-    /// Installed from the App Store itself, not TestFlight, Xcode or a self-built copy.
+    /// Built with STORE_RULES=YES (`testflight.sh extern`): behaves like the App Store build anywhere.
+    static func hasStoreRules(_ info: [String: Any]?) -> Bool {
+        info?["SymmediaStoreRules"] as? String == "YES"
+    }
+
+    /// Installed from the App Store itself, not TestFlight, Xcode or a self-built copy, or built with
+    /// its rules.
     static func isAppStoreBuild() async -> Bool {
+        if hasStoreRules(Bundle.main.infoDictionary) { return true }
         #if DEBUG
         return false
         #else

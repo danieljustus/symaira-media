@@ -43,9 +43,12 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.entertainment
+        # YES in builds for external testers (testflight.sh extern): no "Watch Now" (D142).
+        STORE_RULES: "NO"
     info:
       path: App/SymairaMedia/Info.plist
       properties:
+        SymmediaStoreRules: "$(STORE_RULES)"
         CFBundleDisplayName: Symaira Media
         CFBundleIconName: AppIcon
         CFBundleDevelopmentRegion: en

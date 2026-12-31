@@ -5,12 +5,14 @@
 # and uses the cloud-managed distribution certificate.
 #
 #   NOTARY_API_KEY=<.p8, raw or base64> NOTARY_API_KEY_ID=<key id> NOTARY_API_ISSUER_ID=<issuer id> \
-#       sh scripts/testflight.sh macos|ios|tvos|selbstbau [--upload]
+#       sh scripts/testflight.sh macos|ios|extern|tvos|selbstbau [--upload]
 #
 # (Daniel injects the three values with `symvault run --env NAME=<entry> ... --`.)
 #
 # macos and ios are the App Store variant (scheme SymairaMedia), tvos the Apple TV target with the
-# same bundle ID (the app record needs the tvOS platform). selbstbau is the self-build with
+# same bundle ID (the app record needs the tvOS platform). extern is ios for testers outside the
+# team (D142): without "Watch Now", handed to the external group "Familie" and submitted for beta
+# review. selbstbau is the self-build with
 # provider history (ADR 0007, D79): exported as "TestFlight Internal Only", which App Store Connect
 # can never submit for review. Without --upload the signed package lands in the output folder; with
 # --upload Xcode sends it to App Store Connect (the app record must exist). BUILD_NUMBER overrides
@@ -18,10 +20,12 @@
 # variables it injects, so set it inside: symvault run … -- env BUILD_NUMBER=5 sh scripts/testflight.sh …
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
-variant=${1:?usage: testflight.sh macos|ios|tvos|selbstbau [--upload]}
+variant=${1:?usage: testflight.sh macos|ios|extern|tvos|selbstbau [--upload]}
+store_rules=NO
 case $variant in
     macos) scheme=SymairaMedia; platform=macOS; internal_only=false ;;
     ios) scheme=SymairaMedia; platform=iOS; internal_only=false ;;
+    extern) scheme=SymairaMedia; platform=iOS; internal_only=false; store_rules=YES; TESTFLIGHT_GROUP=Familie; export TESTFLIGHT_GROUP ;;
     tvos) scheme=SymairaMediaTV; platform=tvOS; internal_only=false ;;
     selbstbau) scheme=SymairaMediaSelbstbau; platform=iOS; internal_only=true ;;
     *) echo "unknown variant: $variant" >&2; exit 2 ;;
@@ -51,8 +55,8 @@ auth="-allowProvisioningUpdates -authenticationKeyPath $key -authenticationKeyID
 
 cd "$repo/apple"
 xcodegen generate --quiet
-build_setting=""
-[ -n "${BUILD_NUMBER:-}" ] && build_setting="CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
+build_setting="STORE_RULES=$store_rules"
+[ -n "${BUILD_NUMBER:-}" ] && build_setting="$build_setting CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
 # tvOS is archived signed like the others (the Apple TV is registered since G-S1): an unsigned
 # archive loses the App Group entitlement the app and its Top Shelf extension share.
 rm -rf "$out/SymairaMedia.xcarchive"
@@ -60,6 +64,11 @@ rm -rf "$out/SymairaMedia.xcarchive"
 "$dev" xcodebuild -project SymairaMedia.xcodeproj -scheme "$scheme" -configuration Release \
     -destination "generic/platform=$platform" -archivePath "$out/SymairaMedia.xcarchive" \
     -derivedDataPath "$out/DerivedData" $auth $build_setting archive
+# An external build must carry the App Store's rules, or Apple reviews an app with "Watch Now".
+if [ "$variant" = extern ]; then
+    rules=$(/usr/libexec/PlistBuddy -c "Print :SymmediaStoreRules" "$out/SymairaMedia.xcarchive/Products/Applications/Symaira Media.app/Info.plist")
+    [ "$rules" = YES ] || { echo "extern: SymmediaStoreRules is '$rules'" >&2; exit 1; }
+fi
 # Never upload a tvOS build that links a framework the Apple TV lacks (issue #80).
 if [ "$variant" = tvos ]; then
     sh "$repo/tests/apple/check_tv_links.sh" "$out/SymairaMedia.xcarchive/Products/Applications/Symaira Media TV.app"

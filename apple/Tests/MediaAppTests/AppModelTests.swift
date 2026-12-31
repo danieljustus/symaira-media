@@ -753,6 +753,13 @@ struct AppModelTests {
         #expect(model.discoverSeed == wish)
     }
 
+    /// Builds for external testers follow the App Store's rules, all others ask the system (D142).
+    @Test func storeRulesComeFromTheBundle() {
+        #expect(AppModel.hasStoreRules(["SymmediaStoreRules": "YES"]))
+        #expect(!AppModel.hasStoreRules(["SymmediaStoreRules": "NO"]))
+        #expect(!AppModel.hasStoreRules([:]) && !AppModel.hasStoreRules(nil))
+    }
+
     @Test func epubChapterIsTheLastEntryAboveTheReadingLine() {
         let toc = [
             EpubTocItem(title: "Titel", spine: 1, fragment: "a"),

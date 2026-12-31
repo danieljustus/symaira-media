@@ -1,8 +1,9 @@
-"""Hands an uploaded build to the internal TestFlight group (called by testflight.sh --upload).
+"""Hands an uploaded build to a TestFlight group (called by testflight.sh --upload).
 
 The group "Intern" was created without access to all builds, and App Store Connect does not let
 that change later (409 on PATCH), so every build has to be added. This waits until Apple has
-processed the build, sets What to Test, adds it to the group and reads both back.
+processed the build, sets What to Test, adds it to the group and reads both back. A build for an
+external group is also submitted for beta review; Apple decides later.
 
     python testflight-assign.py BUNDLE_ID PLATFORM VERSION
 
@@ -60,7 +61,7 @@ def main():
     q = urllib.parse.quote
     app = get(f"/v1/apps?filter[bundleId]={q(bundle_id)}")["data"][0]["id"]
     groups = get(f"/v1/apps/{app}/betaGroups")["data"]
-    group = next((g["id"] for g in groups if g["attributes"]["name"] == group_name), None)
+    group, internal = next(((g["id"], g["attributes"]["isInternalGroup"]) for g in groups if g["attributes"]["name"] == group_name), (None, None))
     if group is None:
         sys.exit(f"no TestFlight group {group_name!r}")
 
@@ -109,6 +110,14 @@ def main():
     print(f"testflight: {platform} build {version} in {group_name}: {in_group}, what to test stored: {notes_ok}")
     if not (in_group and notes_ok):
         sys.exit(1)
+    if not internal:
+        detail = f"/v1/builds/{build}/buildBetaDetail"
+        if get(detail)["data"]["attributes"]["externalBuildState"] == "READY_FOR_BETA_SUBMISSION":
+            status, data = call("POST", "/v1/betaAppReviewSubmissions", {"data": {
+                "type": "betaAppReviewSubmissions", "relationships": {"build": {"data": {"type": "builds", "id": build}}}}})
+            if status != 201:
+                sys.exit(f"beta review: {status} {data.get('errors')}")
+        print(f"testflight: {platform} build {version} external: {get(detail)['data']['attributes']['externalBuildState']}")
 
 
 if __name__ == "__main__":

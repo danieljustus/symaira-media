@@ -100,3 +100,36 @@ analytics.
 
 - iOS 0.1.0 (3) und macOS 0.1.0 (3) der App-Store-Variante, Selbstbau iOS 0.1.0 (4) als „TestFlight Internal Only“; alle in der Gruppe „Intern“.
 - Keine Einreichung zur App-Prüfung (D81).
+
+## Externe Tester auf iPhone und iPad (ab 2026-12-31, D142)
+
+- Gruppe „Familie“, extern, ohne öffentlichen Link. Build: `scripts/testflight.sh extern --upload` (ohne „Jetzt schauen“), reicht ihn auch zur Beta-Prüfung ein. Vorher die Notizen unten in App Store Connect eintragen, wenn sich die Demo geändert hat.
+- Notizen für Apple:
+
+```text
+Symaira Media plays movies, series, books and audiobooks from a media server that each household
+runs itself (open source, Docker on Linux or a Mac app). The app contains no content and no store.
+It can keep files from the household's own server on the device for offline use, and a member with
+that right can remove a title from the household's server. How media gets onto the server is managed
+only in the server's web interface, not in this app.
+
+To review without a server, use the built-in demo mode, which needs no network:
+1. Launch the app. The "Connect to Your Server" screen appears.
+2. Under "No Server Yet?" tap "Start Demo".
+3. Movies: four open films by the Blender Foundation (Creative Commons Attribution). Open one and
+   tap "Play"; it plays a 20-second clip bundled with the app.
+4. Home shows "Continue" with the resume position. Books holds a public-domain book (Kafka, "Die
+   Verwandlung") to read and an excerpt of its LibriVox recording, both bundled with the app.
+5. Settings (gear): switch to the profile "Kids" (age limit 6, no requests) and back.
+6. Movies, search (magnifying glass), "Also New", type "cosmos": "Request" records a wish. In the demo it stays on this device; with a
+   real server the owner of the server decides about it.
+7. Settings > "Delete Account…" deletes the account; in the demo this ends the demo.
+   With a real server it deletes the account, its profiles, history and devices
+   (Guideline 5.1.1(v)). The server owner's own account cannot be deleted in the app.
+
+Settings show "Demo Mode" at the top, with "End Demo". Clip credits are on each title page and in
+Settings under "Clips in the Demo".
+
+Local network: the app asks for local network access only on the connect screen, to find the
+household's server via Bonjour (_symmedia._tcp). It collects no data and has no analytics.
+```
