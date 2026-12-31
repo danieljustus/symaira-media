@@ -1521,7 +1521,7 @@ pub fn rss_sync(state: &AppState) -> Result<Value, String> {
             }));
             continue;
         }
-        let books = wishes.iter().any(|w| w.book.is_some());
+        let books = wishes.iter().filter(mine).any(|w| w.book.is_some());
         let cats: Vec<String> = ix
             .movie_categories
             .iter()
@@ -2815,7 +2815,31 @@ mod tests {
         wished_by("1");
         let found = search_wanted(&state, 1).unwrap();
         assert_eq!(found.indexers[0].outcome, "ok");
+        // Another account's book beside it does not make RSS ask for books.
+        state
+            .with_store(|s| {
+                s.conn().execute(
+                    "INSERT INTO wanted (kind, format, name, account_id, state, created_at, updated_at)
+                     VALUES ('book', 'ebook', 'Book', 2, 'monitored', 0, 0)",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
         assert_eq!(rss_sync(&state).unwrap()["indexers"][0]["outcome"], "ok");
+        let cats = |r: &Request| r.param("cat").unwrap_or_default().to_owned();
+        let asked_for = cats(fake.seen.lock().unwrap().last().unwrap());
+        assert!(
+            !asked_for.is_empty() && !asked_for.contains("7020"),
+            "{asked_for}"
+        );
+        state
+            .with_store(|s| {
+                s.conn()
+                    .execute("DELETE FROM wanted WHERE kind = 'book'", [])
+            })
+            .unwrap()
+            .unwrap();
         let decision: i64 = state
             .with_store(|s| {
                 s.conn().query_row(
