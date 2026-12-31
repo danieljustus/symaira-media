@@ -488,7 +488,7 @@ pub fn run(state: &AppState, download_id: i64) -> Result<Value, String> {
     // Nothing that is done to the download later reaches the film, also when the client is away.
     // Its last name always stays: a client may load straight to where the film belongs.
     for path in linked {
-        if path.symlink_metadata().is_ok_and(|m| m.nlink() > 1) {
+        if separate_download(state, path) && path.symlink_metadata().is_ok_and(|m| m.nlink() > 1) {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -844,8 +844,37 @@ fn refuse(
     Ok(json!({ "rejected": findings, "reason": reason }))
 }
 
+/// A client can remove the entire job folder. Leave it alone if it overlaps any library
+/// or a missing mount prevents us from establishing that the paths are separate.
+fn separate_download(state: &AppState, path: &Path) -> bool {
+    // A file that was imported is gone from here; its folder still says where it was.
+    let moved = || Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?));
+    let Some(source) = path.canonicalize().ok().or_else(moved) else {
+        return false;
+    };
+    let Ok(Ok(libraries)) = state.with_store(|s| s.list_libraries(&Libraries::All)) else {
+        return false;
+    };
+    libraries.iter().all(|library| {
+        Path::new(&library.path)
+            .canonicalize()
+            .is_ok_and(|root| !source.starts_with(&root) && !root.starts_with(&source))
+    })
+}
+
 /// Removes the item from its client with its files. A client that is gone only logs.
 fn tidy_client(state: &AppState, d: &Download) {
+    if !d
+        .local_path
+        .as_deref()
+        .is_some_and(|p| separate_download(state, Path::new(p)))
+    {
+        let _ = symaira_core_log::default_logger().warn(format!(
+            "download {}: left in its client, its files are not known to be apart from the libraries",
+            d.id
+        ));
+        return;
+    }
     let Some(client_id) = d.client_id else { return };
     let Ok(_guard) = state.handover.lock() else {
         return;
@@ -2348,6 +2377,23 @@ mod tests {
             let film = env.root.join(rel);
             std::fs::create_dir_all(film.parent().unwrap()).unwrap();
             std::fs::rename(&source, &film).unwrap();
+            std::fs::hard_link(&film, env.downloads.join("extra.mkv")).unwrap();
+            let alias = env.downloads.join("alias");
+            std::os::unix::fs::symlink(film.parent().unwrap(), &alias).unwrap();
+            assert!(!separate_download(&env.state, &alias));
+            assert!(!separate_download(&env.state, &env.root));
+            assert!(!separate_download(&env.state, env.root.parent().unwrap()));
+            assert!(separate_download(&env.state, &env.downloads));
+            // Already moved into the library, or never there: only the folder decides.
+            assert!(separate_download(
+                &env.state,
+                &env.downloads.join("moved.mkv")
+            ));
+            assert!(!separate_download(&env.state, &env.root.join("gone.mkv")));
+            assert!(!separate_download(
+                &env.state,
+                &env.downloads.join("away/film.mkv")
+            ));
             let there = format!("UPDATE download SET local_path = '{}';", film.display());
             env.state
                 .with_store(|s| s.conn().execute_batch(&(there + setup)))
