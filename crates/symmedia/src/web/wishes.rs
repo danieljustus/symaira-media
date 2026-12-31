@@ -686,12 +686,17 @@ pub(crate) async fn requests(ctx: Ctx) -> Result<Response, PageError> {
     let manager = ctx.has(Permission::AcquisitionManage);
     let all = approver || manager;
     let mine = (!all).then_some(caller.account.id);
+    const LOADING: [&str; 3] = ["queued", "downloading", "completed"];
     let (requests, wanted, downloads): (Vec<WishRequest>, Vec<Wanted>, Vec<Download>) =
         ctx.store(|s| {
             Ok((
                 s.wish_requests(mine, None)?,
                 s.wanted_list(mine)?,
-                s.downloads(&["queued", "downloading", "completed"])?,
+                // Who manages downloads steers them here, so only the ones they may (D143).
+                match manager {
+                    true => s.downloads_for(&caller.effective.libraries, &LOADING)?,
+                    false => s.downloads(&LOADING)?,
+                },
             ))
         })?;
     let open: Vec<&WishRequest> = requests.iter().filter(|r| r.state == "proposed").collect();
@@ -820,6 +825,11 @@ pub(crate) async fn watch_now(
     Query(query): Query<WatchNowQuery>,
 ) -> Result<Response, PageError> {
     let id = super::parse_id(&ctx, &key)?;
+    if !crate::watch_now::may_follow(&ctx.state, ctx.caller()?, id)
+        .map_err(|e| ctx.err(e.status(), e.code()))?
+    {
+        return Err(ctx.not_found());
+    }
     let de = ctx.lang == super::Lang::De;
     let wish: Option<(String, bool)> = ctx.store(|s| {
         Ok(s.conn()

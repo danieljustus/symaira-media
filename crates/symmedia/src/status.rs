@@ -4,22 +4,26 @@
 //! a secret: adapters serialize without keys (`has_api_key`, `has_secret` only).
 
 use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use axum::extract::State;
+use axum::extract::connect_info::ConnectInfo;
+use axum::http::HeaderMap;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::{Extension, Json};
 use rusqlite::params;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
 
+use crate::access::SessionToken;
 use crate::accounts::Caller;
 use crate::api::{self, ApiError};
 use crate::auth;
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
-use symmedia_domain::permissions::Libraries;
+use symmedia_domain::permissions::{Libraries, Permission};
 
 /// Events kept for slow listeners; older ones are dropped for that listener only.
 pub const EVENT_BUFFER: usize = 256;
@@ -321,9 +325,41 @@ impl futures_core::Stream for EventStream {
     }
 }
 
+/// Whether the listener behind `token` may still get this event. Rights are asked for every one:
+/// the stream stays open for hours, and an account can be locked meanwhile. `None` ends it.
+fn may_hear(state: &AppState, token: &str, remote: bool, event: &Value) -> Option<bool> {
+    let caller = crate::access::caller_of(state, token).ok()??;
+    if !caller.effective.has(Permission::AcquisitionManage)
+        || remote && !caller.effective.has(Permission::Remote)
+    {
+        return None;
+    }
+    let libraries = &caller.effective.libraries;
+    // Proposals carry only numbers; downloads and imports name what they load (D143).
+    if *libraries == Libraries::All || event["type"] == "proposal" {
+        return Some(true);
+    }
+    let data = &event["data"];
+    state
+        .with_store(|s| {
+            let wish = match (data["wanted_id"].as_i64(), data["download_id"].as_i64()) {
+                (None, Some(download)) => s.download(download)?.and_then(|d| d.wanted_id),
+                (wish, _) => wish,
+            };
+            crate::commands::wish_in_scope(s, libraries, wish)
+        })
+        .ok()?
+        .ok()
+}
+
 pub(crate) async fn events(
     State(state): State<AppState>,
+    Extension(SessionToken(token)): Extension<SessionToken>,
+    connect: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
 ) -> Sse<impl futures_core::Stream<Item = Result<Event, Infallible>>> {
+    let peer = connect.map(|Extension(ConnectInfo(a))| a.ip());
+    let remote = crate::playback::is_remote(peer, &headers);
     let mut rx = state.events().subscribe();
     let (tx, out) = mpsc::channel(32);
     tokio::spawn(async move {
@@ -335,6 +371,11 @@ pub(crate) async fn events(
         loop {
             match rx.recv().await {
                 Ok(v) => {
+                    match may_hear(&state, &token, remote, &v) {
+                        Some(true) => {}
+                        Some(false) => continue,
+                        None => return,
+                    }
                     let kind = v["type"].as_str().unwrap_or("event").to_owned();
                     let Ok(event) = Event::default().event(kind).json_data(&v) else {
                         continue;

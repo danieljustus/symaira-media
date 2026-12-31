@@ -56,13 +56,21 @@ const FROM: &str = "FROM command c LEFT JOIN account a ON a.id = c.account_id
 
 fn command_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Command> {
     let payload: String = r.get(4)?;
+    let mut payload: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
     let result: Option<String> = r.get(10)?;
+    let kind: String = r.get(1)?;
+    // Older ones were stored with the password that some release names carry.
+    if kind == "grab"
+        && let Some(name) = payload["name"].as_str()
+    {
+        payload["name"] = crate::nzb::split_password(name).0.into();
+    }
     Ok(Command {
         id: r.get(0)?,
-        kind: r.get(1)?,
+        kind,
         state: r.get(2)?,
         reason: r.get(3)?,
-        payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
+        payload,
         proposed_by: r.get(5)?,
         via_agent: r.get(6)?,
         created_at: r.get(7)?,
@@ -173,6 +181,8 @@ fn visible(s: &Store, caller: &Caller, command: &Command) -> Result<bool, StoreE
         || command.kind == "remove"
             && !crate::remove::proposal_in_scope(libraries, &command.payload)
         || command.kind == "retry" && !retry_in_scope(s, libraries, &command.payload)?
+        || command.kind == "grab"
+            && !decision_in_scope(s, libraries, command.payload["decision_id"].as_i64())?
     {
         return Ok(false);
     }
@@ -190,8 +200,45 @@ fn retry_in_scope(s: &Store, libraries: &Libraries, payload: &Value) -> Result<b
     let Some(wish) = payload["wanted_id"].as_i64() else {
         return job_in_scope(s, libraries, payload["job_id"].as_i64());
     };
-    Ok(*libraries == Libraries::All
-        || crate::import::library_of_wish(s, wish)?.is_some_and(|id| libraries.allows(id)))
+    wish_in_scope(s, libraries, Some(wish))
+}
+
+/// Whether an account with these libraries may see and steer what is loaded for a wish: with a
+/// library limit only what goes to a library they may use (D143).
+pub(crate) fn wish_in_scope(
+    s: &Store,
+    libraries: &Libraries,
+    wish: Option<i64>,
+) -> Result<bool, StoreError> {
+    if *libraries == Libraries::All {
+        return Ok(true);
+    }
+    Ok(match wish {
+        Some(wish) => {
+            crate::import::library_of_wish(s, wish)?.is_some_and(|id| libraries.allows(id))
+        }
+        None => false,
+    })
+}
+
+/// [`wish_in_scope`] for a release found for a wish.
+pub(crate) fn decision_in_scope(
+    s: &Store,
+    libraries: &Libraries,
+    decision: Option<i64>,
+) -> Result<bool, StoreError> {
+    if *libraries == Libraries::All {
+        return Ok(true);
+    }
+    let wish: Option<Option<i64>> = s
+        .conn()
+        .query_row(
+            "SELECT wanted_id FROM release_decision WHERE id = ?1",
+            [decision],
+            |r| r.get(0),
+        )
+        .optional()?;
+    wish_in_scope(s, libraries, wish.flatten())
 }
 
 /// Whether a job may be seen and repeated: by an account without a library limit always, by one

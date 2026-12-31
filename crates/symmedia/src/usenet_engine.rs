@@ -30,7 +30,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::auth;
 use crate::downloads::{Client, ItemState, ItemStatus};
-use crate::nntp::{Conn, NntpError};
+use crate::nntp::{Conn, MAX_BODY, NntpError};
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
 use crate::usenet::{UsenetServer, open_session};
@@ -118,8 +118,22 @@ struct JobFile {
     handle: Option<Arc<File>>,
     /// Its articles in `Job::segs`.
     segs: std::ops::Range<usize>,
+    /// Their size as the NZB gives it.
+    bytes: u64,
     /// Decoded size, from the first fetched article (yEnc `size=`) or the file on disk.
     size: Option<u64>,
+}
+
+impl JobFile {
+    /// The largest size its articles may claim. They hold less than their own bytes, with room for
+    /// NZBs that count too few; none is longer than [`MAX_BODY`].
+    fn most(&self) -> u64 {
+        let count = self.segs.len() as u64;
+        self.bytes
+            .saturating_mul(2)
+            .saturating_add(count << 20)
+            .min(count.saturating_mul(MAX_BODY as u64))
+    }
 }
 
 struct Job {
@@ -933,6 +947,9 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
             nzb_name: f.name(),
             handle: None,
             segs: start..segs.len(),
+            bytes: segs[start..]
+                .iter()
+                .fold(0, |sum: u64, s| sum.saturating_add(s.bytes)),
             size,
         });
     }
@@ -1123,6 +1140,16 @@ fn worker(state: &AppState, engine: &Arc<Engine>, server: &UsenetServer) {
 /// downloading write.
 const ROOM_TTL: Duration = Duration::from_secs(10);
 
+/// Bytes that may be written to the drive of `dir` above the reserve (D104).
+fn room_above_reserve(state: &AppState, dir: &Path) -> Option<u64> {
+    let reserve = state
+        .with_store(|s| s.disk_reserve_bytes())
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(crate::storage::DEFAULT_RESERVE_GB * crate::storage::GB);
+    crate::storage::free_bytes(dir).map(|free| free.saturating_sub(reserve))
+}
+
 /// Reads the free space of the download folder once per [`ROOM_TTL`], outside the lock.
 fn refresh_room(state: &AppState, engine: &Engine) {
     let dir = {
@@ -1132,14 +1159,7 @@ fn refresh_room(state: &AppState, engine: &Engine) {
         }
         inner.jobs.values().next().map(|j| j.dir.clone())
     };
-    let reserve = state
-        .with_store(|s| s.disk_reserve_bytes())
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or(crate::storage::DEFAULT_RESERVE_GB * crate::storage::GB);
-    let room = dir
-        .and_then(|d| crate::storage::free_bytes(&d))
-        .map(|free| free.saturating_sub(reserve));
+    let room = dir.and_then(|d| room_above_reserve(state, &d));
     engine.lock().room = Some((Instant::now(), room));
 }
 
@@ -1193,7 +1213,21 @@ fn fetch(
             part.file_size,
         ),
         Ok(false) => Fetched::Late(part.data.len() as u64),
+        Err(e) if is_its_own_fault(&e, dir) => Fetched::NotHere,
         Err(e) => Fetched::Refused(format!("writing {}: {e}", dir.display())),
+    }
+}
+
+/// Whether an article could not be written for what it claims, not for the drive: fetched again it
+/// would fail again, forever. "Full" on a drive with room means a place far behind the end.
+fn is_its_own_fault(e: &std::io::Error, dir: &Path) -> bool {
+    use std::io::ErrorKind as K;
+    match e.kind() {
+        K::InvalidData | K::InvalidInput | K::FileTooLarge => true,
+        K::StorageFull => {
+            crate::storage::free_bytes(dir).is_some_and(|free| free > 4 * MAX_BODY as u64)
+        }
+        _ => false,
     }
 }
 
@@ -1211,6 +1245,9 @@ fn write_part(
         let Some(job) = inner.jobs.get_mut(&task.job) else {
             return Ok(true); // removed meanwhile; the result is dropped
         };
+        if part.file_size > job.files[file].most() {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
         if std::mem::replace(&mut job.segs[task.seg].answered, true) {
             return Ok(false);
         }
@@ -1955,17 +1992,25 @@ fn extract(
     volumes: &[PathBuf],
     passwords: &[String],
 ) -> Result<(), String> {
+    // Films are not made smaller by an archive: as much as it holds itself is always fine, more
+    // only above the reserve.
+    let held = volumes
+        .iter()
+        .map(|v| v.metadata().map_or(0, |m| m.len()))
+        .sum();
+    let room = room_above_reserve(state, dir).unwrap_or(0).max(held);
     let mut result = crate::unrar::extract(
         state.unrar(),
         dir,
         volumes,
         passwords.first().map(String::as_str),
+        room,
     );
     for password in passwords.iter().skip(1) {
         if result.as_ref().err().map(String::as_str) != Some(rar_layout::WRONG_PASSWORD) {
             break;
         }
-        result = crate::unrar::extract(state.unrar(), dir, volumes, Some(password));
+        result = crate::unrar::extract(state.unrar(), dir, volumes, Some(password), room);
     }
     result
 }
@@ -3113,6 +3158,29 @@ mod tests {
             std::fs::read(path).unwrap() == original,
             "named after the file, bit-equal"
         );
+        shutdown(&state);
+    }
+
+    /// An article that claims a file of 16 exabytes counts as missing. It used to rest the server
+    /// and was fetched again forever, which held up every other download.
+    #[test]
+    fn an_article_claiming_an_impossible_size_is_missing() {
+        let original = data(10_000);
+        let (mut articles, nzb) = post("l", "Film.mkv", &original, 5_000);
+        articles[1].1 = testing::yenc_article("Film.mkv", usize::MAX, 5_001, 2, &original[5_000..]);
+        let port = crate::nntp::testing::serve_with("u", "p", articles, Duration::ZERO).0;
+        let (_dir, state) = state();
+        add_server(&state, "Haupt", port, 0, 1);
+        let downloads = tempfile::tempdir().unwrap();
+        let id = add(&state, &client(downloads.path()), "Film", &nzb).unwrap();
+        let st = wait_final(&state, &id);
+        assert_eq!(st.state, ItemState::Failed);
+        assert_eq!(
+            st.error.as_deref(),
+            Some("1 of 2 articles are on none of the news servers, no PAR2 to repair them")
+        );
+        let server = state.with_store(|s| s.usenet_servers()).unwrap().unwrap();
+        assert_eq!(server[0].last_error, None);
         shutdown(&state);
     }
 

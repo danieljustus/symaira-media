@@ -10,7 +10,7 @@ use axum::{Extension, Json};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use symmedia_domain::permissions::PermissionSet;
+use symmedia_domain::permissions::{Libraries, PermissionSet};
 
 use crate::accounts::Caller;
 use crate::api::{self, ApiError, JsonBody};
@@ -177,10 +177,20 @@ impl Store {
         )?)
     }
 
-    /// Whether the profile may see the title at all (exists and within the age limit).
+    /// Whether the profile may see the title at all: it exists, is within the age limit and is
+    /// not one whose files all lie in libraries the account may not use.
     pub fn title_visible(&self, title_id: i64, rights: &PermissionSet) -> Result<bool, StoreError> {
+        self.title_matches(title_id, rights, &not_elsewhere_sql(rights))
+    }
+
+    fn title_matches(
+        &self,
+        title_id: i64,
+        rights: &PermissionSet,
+        more: &str,
+    ) -> Result<bool, StoreError> {
         let sql = format!(
-            "SELECT 1 FROM title t WHERE t.id = ?1{}",
+            "SELECT 1 FROM title t WHERE t.id = ?1{}{more}",
             age_scope(rights.max_age, "t.id")
         );
         Ok(self
@@ -337,9 +347,10 @@ impl Store {
              FROM watchlist w
              JOIN title t ON t.id = w.title_id
              LEFT JOIN title_stars s ON s.profile_id = w.profile_id AND s.title_id = t.id
-             WHERE w.profile_id = ?1{age}
+             WHERE w.profile_id = ?1{age}{elsewhere}
              ORDER BY w.added_at DESC, t.id DESC",
             in_library = in_library_sql(rights),
+            elsewhere = not_elsewhere_sql(rights),
             age = age_scope(rights.max_age, "t.id")
         );
         let mut stmt = self.conn().prepare(&sql)?;
@@ -448,6 +459,18 @@ fn in_library_sql(rights: &PermissionSet) -> String {
     format!(
         "EXISTS (SELECT 1 FROM media_file f WHERE f.title_id = t.id{})",
         library_scope(&rights.libraries, "f.library_id")
+    )
+}
+
+/// Leaves out titles that have files, but none in the caller's libraries: their names are not
+/// for them. A title without files is only known from outside ("seen elsewhere").
+fn not_elsewhere_sql(rights: &PermissionSet) -> String {
+    if rights.libraries == Libraries::All {
+        return String::new();
+    }
+    format!(
+        " AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.title_id = t.id) OR {})",
+        in_library_sql(rights)
     )
 }
 
@@ -628,8 +651,15 @@ pub(crate) async fn post_manual(
             })
             .await
             .map_err(ApiError::internal)??;
-            // A child profile cannot add what it may not see (R14).
-            visible_title(&state, &caller, &id.to_string())?
+            // A child profile cannot add what it may not see (R14). Whether another library has
+            // the title is not told: the caller named it by its source.
+            let allowed = state
+                .with_store(|s| s.title_matches(id, &caller.effective, ""))?
+                .map_err(ApiError::internal)?;
+            if !allowed {
+                return Err(ApiError::not_found());
+            }
+            id
         }
     };
     state

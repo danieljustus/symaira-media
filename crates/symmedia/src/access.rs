@@ -6,6 +6,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use symmedia_domain::permissions::Permission;
 
+use crate::accounts::Caller;
 use crate::agents;
 use crate::api::ApiError;
 use crate::auth;
@@ -502,6 +503,19 @@ pub(crate) fn encode_component(value: &str) -> String {
     out
 }
 
+/// Whom a session token or agent key belongs to right now.
+pub(crate) fn caller_of(state: &AppState, token: &str) -> Result<Option<Caller>, ApiError> {
+    state
+        .with_store(|s| {
+            if token.starts_with(agents::TOKEN_PREFIX) {
+                s.caller_for_agent_key(token, auth::now())
+            } else {
+                s.caller_for_token(token, auth::now())
+            }
+        })?
+        .map_err(ApiError::internal)
+}
+
 fn check(
     state: &AppState,
     matched: Option<MatchedPath>,
@@ -512,12 +526,7 @@ fn check(
     let access = lookup(request.method().as_str(), route).ok_or_else(ApiError::forbidden)?;
     let token = session_token(request.headers());
     let caller = match &token {
-        Some(token) if token.starts_with(agents::TOKEN_PREFIX) => state
-            .with_store(|s| s.caller_for_agent_key(token, auth::now()))?
-            .map_err(ApiError::internal)?,
-        Some(token) => state
-            .with_store(|s| s.caller_for_token(token, auth::now()))?
-            .map_err(ApiError::internal)?,
+        Some(token) => caller_of(state, token)?,
         None => None,
     };
     // Agent keys read and propose; everything else needs a person (R20, ADR 0003).

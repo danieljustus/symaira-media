@@ -22,7 +22,7 @@ use crate::indexers::{self, CallError, Grabbed};
 use crate::net::{self, Body, Net, Reply, Request};
 use crate::server::AppState;
 use crate::store::{Store, StoreError};
-use symmedia_domain::permissions::Permission;
+use symmedia_domain::permissions::{Libraries, Permission};
 
 /// Seconds between status polls while downloads are active.
 pub const POLL_INTERVAL: i64 = 15;
@@ -1214,6 +1214,21 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// [`Store::downloads`] an account with these libraries may see (D143).
+    pub fn downloads_for(
+        &self,
+        libraries: &Libraries,
+        states: &[&str],
+    ) -> Result<Vec<Download>, StoreError> {
+        let mut seen = Vec::new();
+        for d in self.downloads(states)? {
+            if crate::commands::wish_in_scope(self, libraries, d.wanted_id)? {
+                seen.push(d);
+            }
+        }
+        Ok(seen)
+    }
+
     pub fn download(&self, id: i64) -> Result<Option<Download>, StoreError> {
         Ok(self
             .conn()
@@ -1926,9 +1941,12 @@ pub(crate) async fn update_settings(
     })))
 }
 
-pub(crate) async fn queue(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+pub(crate) async fn queue(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+) -> Result<Json<Value>, ApiError> {
     let downloads = state
-        .with_store(|s| s.downloads(&[]))?
+        .with_store(|s| s.downloads_for(&caller.effective.libraries, &[]))?
         .map_err(ApiError::internal)?;
     Ok(api::ok(json!({ "queue": downloads })))
 }
@@ -1956,10 +1974,16 @@ pub(crate) struct SetPaused {
 
 pub(crate) async fn set_paused(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     Path(key): Path<String>,
     JsonBody(body): JsonBody<SetPaused>,
 ) -> Result<StatusCode, ApiError> {
     let id = api::parse_id(&key)?;
+    may_steer(&state, &caller, id)?;
+    pause(state, id, body).await
+}
+
+async fn pause(state: AppState, id: i64, body: SetPaused) -> Result<StatusCode, ApiError> {
     tokio::task::spawn_blocking(move || -> Result<StatusCode, ApiError> {
         let _guard = state.handover.lock().map_err(ApiError::internal)?;
         let d = state
@@ -2025,10 +2049,12 @@ pub(crate) struct CancelQuery {
 /// with `?requeue=true` its files go and the wish waits for the next search instead.
 pub(crate) async fn cancel(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     Path(key): Path<String>,
     axum::extract::Query(query): axum::extract::Query<CancelQuery>,
 ) -> Result<StatusCode, ApiError> {
     let id = api::parse_id(&key)?;
+    may_steer(&state, &caller, id)?;
     let requeue = query.requeue;
     let wish = if requeue { "monitored" } else { "cancelled" };
     tokio::task::spawn_blocking(move || stop(&state, id, requeue, wish))
@@ -2135,9 +2161,26 @@ pub(crate) fn grab_payload(s: &Store, decision_id: i64) -> Result<GrabPayload, A
         .collect();
     Ok(GrabPayload {
         decision_id,
-        name,
+        name: crate::nzb::split_password(&name).0,
         rules,
     })
+}
+
+/// A download or decision outside the caller's libraries looks like an unknown one (D143).
+fn found(in_scope: Result<bool, StoreError>) -> Result<(), ApiError> {
+    if in_scope.map_err(ApiError::internal)? {
+        Ok(())
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
+fn may_steer(state: &AppState, caller: &Caller, download: i64) -> Result<(), ApiError> {
+    let libraries = &caller.effective.libraries;
+    found(state.with_store(|s| match s.download(download)? {
+        Some(d) => crate::commands::wish_in_scope(s, libraries, d.wanted_id),
+        None => Ok(true),
+    })?)
 }
 
 /// A `grab` proposal through `POST /api/v1/commands` (agents and people); it waits for a person
@@ -2152,6 +2195,12 @@ pub(crate) fn propose_grab(
         .as_i64()
         .ok_or_else(|| ApiError::invalid("decision_id missing"))?;
     state.with_store(|s| -> Result<i64, ApiError> {
+        let libraries = &caller.effective.libraries;
+        found(crate::commands::decision_in_scope(
+            s,
+            libraries,
+            Some(decision_id),
+        ))?;
         let payload = grab_payload(s, decision_id)?;
         s.propose(
             "grab",
@@ -2244,6 +2293,12 @@ pub(crate) async fn override_decision(
     let decision_id = api::parse_id(&key)?;
     let by = caller.account.id;
     let (id, payload) = state.with_store(|s| -> Result<(i64, Value), ApiError> {
+        let libraries = &caller.effective.libraries;
+        found(crate::commands::decision_in_scope(
+            s,
+            libraries,
+            Some(decision_id),
+        ))?;
         let payload =
             serde_json::to_value(grab_payload(s, decision_id)?).map_err(ApiError::internal)?;
         let id = s
@@ -2282,9 +2337,13 @@ pub(crate) async fn override_decision(
 /// `POST /api/v1/decisions/{id}/grab`: hands a decided release over by hand.
 pub(crate) async fn grab_decision(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     Path(key): Path<String>,
 ) -> Result<Response, ApiError> {
     let id = api::parse_id(&key)?;
+    found(state.with_store(|s| {
+        crate::commands::decision_in_scope(s, &caller.effective.libraries, Some(id))
+    })?)?;
     let worker = state.clone();
     let download = tokio::task::spawn_blocking(move || send_decision(&worker, id))
         .await
@@ -2320,22 +2379,13 @@ mod tests {
                       (2, 2, 'SHARED', 'second', 'torrent', 'queued', 0, 0, 1);"
         ).unwrap()).unwrap();
         assert_eq!(
-            set_paused(
-                State(state.clone()),
-                Path("1".into()),
-                JsonBody(SetPaused { paused: true })
-            )
-            .await
-            .unwrap_err()
-            .code(),
+            pause(state.clone(), 1, SetPaused { paused: true })
+                .await
+                .unwrap_err()
+                .code(),
             "transfer_shared"
         );
-        assert_eq!(
-            cancel(State(state.clone()), Path("1".into()), Default::default())
-                .await
-                .unwrap(),
-            StatusCode::NO_CONTENT
-        );
+        stop(&state, 1, false, "cancelled").unwrap();
         state
             .with_store(|s| {
                 assert_eq!(s.download(1).unwrap().unwrap().state, "cancelled");
@@ -2344,13 +2394,7 @@ mod tests {
             })
             .unwrap();
         // D104: back on the list; the wish waits for the next search instead of ending.
-        let requeue = axum::extract::Query(CancelQuery { requeue: true });
-        assert_eq!(
-            cancel(State(state.clone()), Path("2".into()), requeue)
-                .await
-                .unwrap(),
-            StatusCode::NO_CONTENT
-        );
+        stop(&state, 2, true, "monitored").unwrap();
         assert_eq!(
             state
                 .with_store(|s| s.download(2).unwrap().unwrap().state)

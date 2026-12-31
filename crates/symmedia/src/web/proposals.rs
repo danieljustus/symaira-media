@@ -907,6 +907,198 @@ mod tests {
         assert!(seen.contains("one/Gamma"), "{seen}");
     }
 
+    /// D143: an account limited to some libraries sees and steers only what is loaded for them,
+    /// in the queue, in the list of releases, with "grab anyway" and as events. Passwords from
+    /// release names stay out of proposals.
+    #[tokio::test]
+    async fn library_limits_apply_to_downloads_as_well() {
+        let f = fixture().await;
+        f.state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    r#"INSERT INTO wanted (id, kind, wikidata_id, name, year, scope, created_at, updated_at)
+                         VALUES (8, 'movie', 'Q8', 'Delta Wish', 2004,
+                                 '{"season":1,"episode":null,"episodes":[],"library_id":2}', 0, 0);
+                       INSERT INTO release_decision
+                         (id, wanted_id, run_id, indexer, name, size_mb, outcome, rules, score, created_at)
+                         VALUES (10, 8, 'r', 'ix', 'Delta.Wish.2004{{hush}}', 2048, 'rejected',
+                                 '[{"rule":"resolution_too_high","values":{}}]', 0, 0);
+                       INSERT INTO download (id, wanted_id, client_ref, name, protocol, created_at, updated_at)
+                         VALUES (1, 7, 'a', 'Gamma', 'usenet', 0, 0), (2, 8, 'b', 'Delta', 'usenet', 0, 0),
+                                (3, NULL, 'c', 'Stray', 'usenet', 0, 0);"#,
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let rights = [Permission::AcquisitionManage, Permission::LibraryEdit];
+        let limited = f.account("Limited", &rights, true);
+        let call = async |method: &str, uri: &str, who: &str, body: Value| {
+            send(&f.app, request(method, uri, Some(who), body)).await
+        };
+        for (who, expected) in [(&f.owner, 3), (&limited, 1)] {
+            let (_, body) = call("GET", "/api/v1/queue", who, Value::Null).await;
+            assert_eq!(body["queue"].as_array().unwrap().len(), expected, "{body}");
+        }
+        let (_, html) = f.page_in("en", "/manage/acquisition", &limited).await;
+        assert!(!html.contains("Delta") && !html.contains("Stray"), "{html}");
+        f.state
+            .with_store(|s| {
+                s.conn()
+                    .execute("UPDATE wanted SET state = 'downloading'", [])
+            })
+            .unwrap()
+            .unwrap();
+        // The wishes of the household stay one list; the buttons only steer their own downloads.
+        let (_, html) = f.page_in("en", "/requests", &limited).await;
+        assert!(
+            html.contains("/api/v1/queue/1") && !html.contains("/api/v1/queue/2"),
+            "{html}"
+        );
+        let (_, all) = call("GET", "/api/v1/decisions?wanted=8", &f.owner, Value::Null).await;
+        assert!(all.to_string().contains("Delta.Wish"), "{all}");
+        let (_, none) = call("GET", "/api/v1/decisions?wanted=8", &limited, Value::Null).await;
+        assert!(!none.to_string().contains("Delta"), "{none}");
+        let grab = json!({"kind": "grab", "decision_id": 10, "reason": "only copy"});
+        for (method, uri, body) in [
+            ("PATCH", "/api/v1/queue/2", json!({"paused": true})),
+            ("DELETE", "/api/v1/queue/2", Value::Null),
+            ("DELETE", "/api/v1/queue/3", Value::Null),
+            ("POST", "/api/v1/decisions/10/grab", Value::Null),
+            ("POST", "/api/v1/decisions/10/override", Value::Null),
+            ("POST", "/api/v1/commands", grab.clone()),
+        ] {
+            let (status, body) = call(method, uri, &limited, body).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {body}");
+        }
+
+        let (status, body) = call("POST", "/api/v1/commands", &f.agent, grab).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert!(!body.to_string().contains("hush"), "{body}");
+        let id = body["command"]["id"].as_i64().unwrap();
+        // One stored before the password was left out.
+        f.state
+            .with_store(|s| {
+                s.conn().execute(
+                    "UPDATE command SET payload = json_set(payload, '$.name', 'Delta.Wish.2004{{hush}}')
+                     WHERE id = ?1",
+                    [id],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let uri = format!("/api/v1/commands/{id}");
+        let (_, list) = call("GET", "/api/v1/commands", &f.owner, Value::Null).await;
+        assert!(list.to_string().contains("Delta.Wish.2004"), "{list}");
+        assert!(!list.to_string().contains("hush"), "{list}");
+        let (status, _) = call("POST", &format!("{uri}/approve"), &limited, Value::Null).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // Events: only of their libraries, and none after the account is locked.
+        let response = send_raw(
+            &f.app,
+            request("GET", "/api/v1/events", Some(&limited), Value::Null),
+        )
+        .await;
+        let mut events = response.into_body();
+        let mut next = async || {
+            let frame = http_body_util::BodyExt::frame(&mut events);
+            let frame = tokio::time::timeout(std::time::Duration::from_secs(5), frame).await;
+            frame
+                .expect("an event or the end")
+                .map(|f| String::from_utf8(f.unwrap().into_data().unwrap().to_vec()).unwrap())
+        };
+        assert!(next().await.unwrap().contains("hello"));
+        crate::status::emit(
+            &f.state,
+            "download",
+            json!({"wanted_id": 8, "name": "Delta"}),
+        );
+        crate::status::emit(
+            &f.state,
+            "import",
+            json!({"download_id": 2, "name": "Delta"}),
+        );
+        crate::status::emit(
+            &f.state,
+            "import",
+            json!({"download_id": 1, "name": "Gamma"}),
+        );
+        let event = next().await.unwrap();
+        assert!(event.contains("Gamma"), "{event}");
+        let locked = f
+            .state
+            .with_store(|s| {
+                let sql = "SELECT id FROM account WHERE name = 'Limited'";
+                s.conn().query_row(sql, [], |r| r.get::<_, i64>(0))
+            })
+            .unwrap()
+            .unwrap();
+        let uri = format!("/api/v1/accounts/{locked}/disable");
+        let (status, _) = call("POST", &uri, &f.owner, Value::Null).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        crate::status::emit(
+            &f.state,
+            "import",
+            json!({"download_id": 1, "name": "Gamma"}),
+        );
+        assert_eq!(next().await, None, "the stream ended");
+    }
+
+    /// Titles that lie only in other libraries look unknown, also by number and on the watchlist.
+    #[tokio::test]
+    async fn titles_of_other_libraries_are_not_named() {
+        let f = fixture().await;
+        let limited = f.account("Limited", &[], true);
+        f.state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO title (id, kind, name, year, created_at, updated_at)
+                       VALUES (3, 'movie', 'Elsewhere', 2003, 0, 0);
+                     INSERT OR IGNORE INTO profile (account_id, name)
+                       SELECT id, name FROM account WHERE name = 'Limited';
+                     INSERT INTO watchlist (profile_id, title_id, added_at)
+                       SELECT p.id, t.id, 1 FROM profile p JOIN account a ON a.id = p.account_id, title t
+                       WHERE a.name = 'Limited';",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let call = async |method: &str, uri: &str, body: Value| {
+            send(&f.app, request(method, uri, Some(&limited), body)).await
+        };
+        let (status, list) = call("GET", "/api/v1/watchlist", Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let list = list.to_string();
+        assert!(
+            list.contains("Alpha") && list.contains("Elsewhere"),
+            "{list}"
+        );
+        assert!(!list.contains("Beta"), "{list}");
+        for (title, known) in [(1, true), (2, false), (3, true)] {
+            for (method, uri, body) in [
+                ("PUT", format!("/api/v1/watchlist/{title}"), Value::Null),
+                (
+                    "POST",
+                    "/api/v1/history/manual".into(),
+                    json!({"title_id": title}),
+                ),
+                (
+                    "PUT",
+                    format!("/api/v1/titles/{title}/stars"),
+                    json!({"stars": 4}),
+                ),
+            ] {
+                let (status, body) = call(method, &uri, body).await;
+                assert_eq!(
+                    status.is_success(),
+                    known,
+                    "{method} {uri}: {status} {body}"
+                );
+                assert!(known || status == StatusCode::NOT_FOUND, "{uri}: {status}");
+            }
+        }
+    }
+
     /// Many newer proposals somebody may not decide do not push out the one they may.
     #[tokio::test]
     async fn proposals_of_others_do_not_hide_an_older_one() {

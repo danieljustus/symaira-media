@@ -2445,8 +2445,14 @@ pub(crate) mod tests {
         assert_eq!(status, StatusCode::CREATED, "{body}");
         let watch =
             |token: &str, body: Value| call(token, "POST", "/api/v1/watch-now".into(), body);
+        // Only who pressed it too may follow somebody else's wish.
+        let follow = || call(&guest, "GET", "/api/v1/watch-now/1".into(), json!(null));
+        let page = || call(&guest, "GET", "/watch-now/1".into(), json!(null));
+        assert_eq!(follow().await.0, StatusCode::NOT_FOUND);
+        assert_eq!(page().await.0, StatusCode::NOT_FOUND);
         let (status, body) = watch(&guest, json!({"wikidata_id": "Q7"})).await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(follow().await.0, StatusCode::OK);
         assert_eq!(
             (&body["wanted_id"], &body["kept"]),
             (&json!(1), &json!(true))

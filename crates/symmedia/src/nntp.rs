@@ -9,6 +9,8 @@ use std::time::Duration;
 
 /// Longest line we accept from a server; yEnc lines are 128 to 256 bytes.
 const MAX_LINE: usize = 16 * 1024;
+/// Most bytes of one article; usual ones have well under 1 MiB.
+pub(crate) const MAX_BODY: usize = 16 << 20;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum NntpError {
@@ -244,6 +246,9 @@ impl Conn {
             let line = buf.strip_prefix(b".").unwrap_or(&buf);
             out.extend_from_slice(line);
             out.push(b'\n');
+            if out.len() > MAX_BODY {
+                return Err(NntpError::Protocol("article too long".into()));
+            }
         }
     }
 
@@ -471,6 +476,21 @@ mod tests {
             Conn::open("127.0.0.1", 1, false, t),
             Err(NntpError::Connect(_))
         ));
+    }
+
+    /// A server that never ends an article must not fill the memory.
+    #[test]
+    fn an_article_without_end_is_given_up() {
+        let line = [vec![b'x'; 1023], vec![b'\n']].concat();
+        let long = line.repeat(MAX_BODY / 1024 + 1);
+        let fits = line.repeat(MAX_BODY / 1024 - 1);
+        let port = testing::serve("", "", vec![("long@b", long), ("fits@b", fits)]);
+        let mut c = Conn::open("127.0.0.1", port, false, Duration::from_secs(20)).unwrap();
+        assert!(c.body("fits@b").unwrap().len() >= MAX_BODY - 1024);
+        assert_eq!(
+            c.body("long@b"),
+            Err(NntpError::Protocol("article too long".into()))
+        );
     }
 
     /// TLS: our own certificate is accepted when trusted and refused with the public roots

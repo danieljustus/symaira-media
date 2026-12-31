@@ -71,6 +71,9 @@ pub struct AppState {
     indexer_refusals: Arc<Mutex<std::collections::HashMap<i64, u32>>>,
     /// NZB files fetched last, so that none is asked for twice.
     pub(crate) taken: Arc<Mutex<crate::indexers::Taken>>,
+    /// Who pressed "Watch Now" on which wish, as (wish, account): they may follow it.
+    // ponytail: in memory, so after a restart they press once more. Upgrade: a table.
+    pub(crate) followers: Arc<Mutex<std::collections::HashSet<(i64, i64)>>>,
     /// Titles somebody has just looked at.
     looked: Arc<Mutex<crate::wanted::Looked>>,
 }
@@ -104,6 +107,7 @@ impl AppState {
             eapi: Arc::default(),
             indexer_refusals: Arc::default(),
             taken: Arc::default(),
+            followers: Arc::default(),
             looked: Arc::default(),
         }
     }

@@ -957,10 +957,17 @@ pub(crate) struct DecisionQuery {
 
 pub(crate) async fn list_decisions(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     Query(q): Query<DecisionQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let decisions = state
-        .with_store(|s| s.decisions(q.wanted))?
+        .with_store(|s| {
+            let libraries = &caller.effective.libraries;
+            if !crate::commands::wish_in_scope(s, libraries, Some(q.wanted))? {
+                return Ok(Vec::new());
+            }
+            s.decisions(q.wanted)
+        })?
         .map_err(ApiError::internal)?;
     Ok(api::ok(json!({ "decisions": decisions })))
 }

@@ -411,6 +411,11 @@ pub(crate) async fn create(
         );
         crate::indexers::enqueue_search(&state, id);
     }
+    state
+        .followers
+        .lock()
+        .map_err(ApiError::internal)?
+        .insert((id, account));
     let status = status_of(&state, id)?.ok_or_else(ApiError::not_found)?;
     Ok((StatusCode::CREATED, api::ok(status)).into_response())
 }
@@ -607,12 +612,31 @@ fn may_change(caller: &Caller, owner: Option<i64>) -> bool {
         && (owner == Some(caller.account.id) || caller.effective.has(Permission::Approve))
 }
 
+/// Whether somebody may follow a wish: their own, one they decide or manage, and one they pressed
+/// "Watch Now" on themselves. To others it looks like an unknown one.
+pub(crate) fn may_follow(state: &AppState, caller: &Caller, id: i64) -> Result<bool, ApiError> {
+    let Some(owner) = wish_owner(state, id)? else {
+        return Ok(false);
+    };
+    let pressed = || -> Result<bool, ApiError> {
+        let followers = state.followers.lock().map_err(ApiError::internal)?;
+        Ok(followers.contains(&(id, caller.account.id)))
+    };
+    Ok(may_change(caller, owner)
+        || caller.agent_key.is_none() && caller.effective.has(Permission::AcquisitionManage)
+        || pressed()?)
+}
+
 /// `GET /api/v1/watch-now/{id}`.
 pub(crate) async fn show(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     Path(key): Path<String>,
 ) -> Result<Response, ApiError> {
     let id = api::parse_id(&key)?;
+    if !may_follow(&state, &caller, id)? {
+        return Err(ApiError::not_found());
+    }
     let status = status_of(&state, id)?.ok_or_else(ApiError::not_found)?;
     Ok(api::ok(status).into_response())
 }

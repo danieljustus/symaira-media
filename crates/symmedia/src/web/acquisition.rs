@@ -10,6 +10,7 @@ use maud::{Html, html};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use symmedia_domain::decision::{Candidate, Finding, QualityProfile, Target, Verdict};
+use symmedia_domain::permissions::Libraries;
 use symmedia_domain::release::{Source, VideoCodec};
 
 use super::pages::{api_form, field};
@@ -1625,12 +1626,12 @@ const QUEUE_ROWS: usize = 30;
 
 /// The queue (#74): every active download first, so what the heading counts can be paused and
 /// cancelled, then the newest of the others.
-fn queue(s: &Store) -> Result<Vec<Download>, StoreError> {
+fn queue(s: &Store, libraries: &Libraries) -> Result<Vec<Download>, StoreError> {
     const ACTIVE: [&str; 2] = ["queued", "downloading"];
-    let mut rows = s.downloads(&ACTIVE)?;
+    let mut rows = s.downloads_for(libraries, &ACTIVE)?;
     let room = QUEUE_ROWS.saturating_sub(rows.len());
     let others = s
-        .downloads(&[])?
+        .downloads_for(libraries, &[])?
         .into_iter()
         .filter(|d| !ACTIVE.contains(&d.state.as_str()));
     rows.extend(others.take(room));
@@ -1810,9 +1811,10 @@ pub(crate) async fn page(ctx: Ctx, Query(q): Query<CheckQuery>) -> Result<Respon
             s.indexers()?,
         ))
     })?;
+    let libraries = &ctx.caller()?.effective.libraries;
     let (downloads, clients, torrent_on, shadow, servers) = ctx.store(|s| {
         Ok((
-            queue(s)?,
+            queue(s, libraries)?,
             s.download_clients()?,
             s.torrent_enabled()?,
             s.shadow_mode()?,
@@ -1827,6 +1829,9 @@ pub(crate) async fn page(ctx: Ctx, Query(q): Query<CheckQuery>) -> Result<Respon
     };
     let decisions = match q.wanted {
         Some(id) => ctx.store(|s| {
+            if !crate::commands::wish_in_scope(s, libraries, Some(id))? {
+                return Ok(None);
+            }
             let name: Option<String> = s
                 .conn()
                 .query_row("SELECT name FROM wanted WHERE id = ?1", [id], |r| r.get(0))

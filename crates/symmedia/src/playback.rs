@@ -167,6 +167,8 @@ pub struct PlayRow {
     pub sound: Option<Sound>,
     pub remote: bool,
     pub init: Option<Vec<u8>>,
+    pub watch_session_id: Option<i64>,
+    pub last_seen_at: i64,
 }
 
 impl PlayRow {
@@ -381,7 +383,7 @@ impl Store {
 
     /// Running playbacks of an account on other devices than `session_hash`.
     /// All devices inside one active watch session count together as one stream (issue #78).
-    fn active_streams(
+    pub(crate) fn active_streams(
         &self,
         account_id: i64,
         session_hash: &str,
@@ -390,18 +392,21 @@ impl Store {
     ) -> Result<i64, StoreError> {
         Ok(self.conn().query_row(
             "SELECT COUNT(DISTINCT CASE
-                 WHEN watch_session_id IS NOT NULL THEN 'ws:' || watch_session_id
-                 ELSE 'ps:' || id
+                 WHEN w.id IS NOT NULL THEN 'ws:' || w.id
+                 ELSE 'ps:' || p.id
              END)
-             FROM play_session
-             WHERE account_id = ?1 AND session_hash != ?2
-               AND ended_at IS NULL AND last_seen_at > ?3
-               AND (?4 IS NULL OR watch_session_id IS NULL OR watch_session_id != ?4)",
+             FROM play_session p
+             LEFT JOIN watch_session w ON w.id = p.watch_session_id
+               AND w.state != 'ended' AND w.expires_at >= ?5
+             WHERE p.account_id = ?1 AND p.session_hash != ?2
+               AND p.ended_at IS NULL AND p.last_seen_at > ?3
+               AND (?4 IS NULL OR w.id IS NULL OR w.id != ?4)",
             params![
                 account_id,
                 session_hash,
                 now - ACTIVE_SECS,
-                watch_session_id
+                watch_session_id,
+                now
             ],
             |row| row.get(0),
         )?)
@@ -421,7 +426,7 @@ impl Store {
             .conn()
             .query_row(
                 "SELECT id, session_hash, file_id, mode, video_stream, audio_stream, video_kbps, init_segment,
-                    sound, remote
+                    sound, remote, watch_session_id, last_seen_at
                  FROM play_session WHERE token_hash = ?1 AND ended_at IS NULL",
                 [auth::token_hash(token)],
                 |row| {
@@ -439,6 +444,8 @@ impl Store {
                             .get::<_, Option<String>>(8)?
                             .and_then(|s| Sound::parse(&s)),
                         remote: row.get(9)?,
+                        watch_session_id: row.get(10)?,
+                        last_seen_at: row.get(11)?,
                     })
                 },
             )
@@ -949,6 +956,30 @@ pub(crate) struct StartPlayback {
     watch_session_id: Option<i64>,
 }
 
+/// Refuses a stream when the account plays as many as it may on other devices (R51).
+fn limit_streams(
+    s: &Store,
+    caller: &Caller,
+    session_hash: &str,
+    watch_session_id: Option<i64>,
+    now: i64,
+) -> Result<(), ApiError> {
+    let Some(max) = caller.effective.streams_max else {
+        return Ok(());
+    };
+    let others = s
+        .active_streams(caller.account.id, session_hash, watch_session_id, now)
+        .map_err(ApiError::internal)?;
+    if others < i64::from(max) {
+        return Ok(());
+    }
+    Err(ApiError::conflict(
+        "stream_limit_reached",
+        "the account already plays its maximum number of streams",
+    )
+    .with_details(json!({ "limit": max, "running": others })))
+}
+
 pub(crate) async fn start_playback(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
@@ -961,7 +992,7 @@ pub(crate) async fn start_playback(
     let session_hash = auth::token_hash(&login);
     let now = auth::now();
     let effective = &caller.effective;
-    let (file, profile_languages, server_language, others) =
+    let (file, profile_languages, server_language) =
         state.with_store(|s| -> Result<_, ApiError> {
             let file = match body.profile_ids.as_deref() {
                 Some(ids) if !ids.is_empty() => {
@@ -983,20 +1014,8 @@ pub(crate) async fn start_playback(
                 None => Vec::new(),
             };
             let language = s.language().map_err(ApiError::internal)?;
-            let others = s
-                .active_streams(caller.account.id, &session_hash, body.watch_session_id, now)
-                .map_err(ApiError::internal)?;
-            Ok((file, profile_languages, language, others))
+            Ok((file, profile_languages, language))
         })??;
-    if let Some(max) = effective.streams_max
-        && others >= i64::from(max)
-    {
-        return Err(ApiError::conflict(
-            "stream_limit_reached",
-            "the account already plays its maximum number of streams",
-        )
-        .with_details(json!({ "limit": max, "running": others })));
-    }
     let mut preferred: Vec<String> = Vec::new();
     for code in body
         .audio_language
@@ -1038,6 +1057,8 @@ pub(crate) async fn start_playback(
     };
     let token = auth::new_token().map_err(ApiError::internal)?;
     let (play, row, resume, markers, next) = state.with_store(|s| -> Result<_, ApiError> {
+        // With the new playback under one lock: two starts at once cannot both be the last one.
+        limit_streams(s, &caller, &session_hash, body.watch_session_id, now)?;
         if let Some(limit) = limit {
             let running = s
                 .active_mode(chosen.mode, &session_hash, now)
@@ -1336,8 +1357,14 @@ pub(crate) async fn stream(
             .caller_for_hash(&play.session_hash, now)
             .map_err(ApiError::internal)?
             .ok_or_else(ApiError::unauthenticated)?;
-        if !caller.effective.has(Permission::Play) {
+        if !caller.effective.has(Permission::Play)
+            || play.mode == Mode::VideoTranscode && !caller.effective.has(Permission::PlayTranscode)
+        {
             return Err(ApiError::forbidden());
+        }
+        // After a long pause it no longer counted, and another device may play instead.
+        if play.last_seen_at <= now - ACTIVE_SECS {
+            limit_streams(s, &caller, &play.session_hash, play.watch_session_id, now)?;
         }
         let file = s
             .playable_file(play.file_id, &caller.effective)
@@ -2232,7 +2259,25 @@ pub(crate) fn error_text(mut source: impl Read) -> String {
         .take(MAX_FFMPEG_ERRORS)
         .read_to_end(&mut out);
     let _ = std::io::copy(&mut source, &mut std::io::sink());
-    String::from_utf8_lossy(&out).trim().to_owned()
+    without_address(String::from_utf8_lossy(&out).trim())
+}
+
+/// A film that still downloads is read from an address on this computer that holds a secret
+/// (`usenet_stream`), and the tools name it in their errors.
+fn without_address(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("http://127.0.0.1:") {
+        out.push_str(&rest[..at]);
+        out.push_str("[download]");
+        let address = &rest[at..];
+        let end = address
+            .find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"'))
+            .unwrap_or(address.len());
+        rest = &address[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Runs ffmpeg and returns at most `max_bytes` of its output; kills it when `cancel` turns true
@@ -3430,6 +3475,107 @@ mod flow {
         assert!(items["items"].as_array().unwrap().is_empty());
     }
 
+    /// R51: devices of a watch session that is over count one by one again, a stream that comes
+    /// back after a long pause asks for its place, and a right taken away ends a transcode.
+    #[tokio::test]
+    async fn the_stream_limit_holds_after_a_session_and_a_pause() {
+        let (dir, state) = state();
+        let app = router(state.clone());
+        owner_token(&app).await;
+        let mut set = Template::WatchOnly.permission_set();
+        set.streams_max = Some(1);
+        assert!(!set.has(super::Permission::PlayTranscode));
+        let guest = state
+            .with_store(|s| s.create_account("Gast", AccountKind::Guest, "x", &set))
+            .unwrap()
+            .unwrap();
+        let devices = [login(&state, guest), login(&state, guest)];
+        let hashes = devices.each_ref().map(|t| auth::token_hash(t));
+        let now = auth::now();
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(&format!(
+                    "INSERT INTO library (id, name, kind, path, created_at) VALUES (2, 'Filme', 'movie', '{dir}', 1);
+                     INSERT INTO title (id, kind, name, created_at, updated_at) VALUES (2, 'movie', 'Film', 1, 1);
+                     INSERT INTO media_file (id, library_id, rel_path, size, mtime, container, duration,
+                        streams, scanned_at, title_id, match_state) VALUES
+                        (21, 2, 'film.mkv', 1, 1, 'matroska,webm', 600, '[]', 1, 2, 'matched');
+                     INSERT INTO watch_session (id, account_id, file_id, title_id, host_profile_id,
+                        join_code_hash, join_code_expires_at, updated_at, expires_at)
+                        SELECT 7, {guest}, 21, 2, MIN(id), 'x', 0, 0, {later} FROM profile;
+                     INSERT INTO play_session (token_hash, session_hash, account_id, file_id, mode, reason,
+                        video_stream, started_at, last_seen_at, watch_session_id) VALUES
+                        ('{t0}', '{h0}', {guest}, 21, 'video_transcode', '', 0, 1, {now}, 7),
+                        ('{t1}', '{h1}', {guest}, 21, 'remux', '', 0, 1, {now}, 7);",
+                    dir = dir.path().display(),
+                    later = now + 600,
+                    t0 = auth::token_hash("first"),
+                    t1 = auth::token_hash("second"),
+                    h0 = hashes[0],
+                    h1 = hashes[1],
+                ))
+            })
+            .unwrap()
+            .unwrap();
+        let count = |session: Option<i64>| {
+            state
+                .with_store(|s| s.active_streams(guest, "third", session, now).unwrap())
+                .unwrap()
+        };
+        let set = |sql: &str| {
+            state
+                .with_store(|s| s.conn().execute(sql, []).unwrap())
+                .unwrap();
+        };
+        assert_eq!((count(None), count(Some(7))), (1, 0));
+        set("UPDATE watch_session SET expires_at = 1");
+        assert_eq!((count(None), count(Some(7))), (2, 2));
+        set("UPDATE watch_session SET expires_at = 1 << 40, state = 'ended'");
+        assert_eq!((count(None), count(Some(7))), (2, 2));
+
+        let get = async |token: &str| {
+            let uri = format!("/api/v1/stream/{token}/master.m3u8");
+            {
+                let (status, body, _) = get_bytes(&app, &uri).await;
+                let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+                (
+                    status,
+                    body["error"]["code"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                )
+            }
+        };
+        assert_eq!(
+            get("first").await.0,
+            StatusCode::FORBIDDEN,
+            "no right to transcode"
+        );
+        // The film has no streams here, which is another error than the limit.
+        assert_eq!(get("second").await.1, "unsupported_media", "it is running");
+        set("UPDATE play_session SET last_seen_at = last_seen_at - 600 WHERE mode = 'remux'");
+        assert_eq!(
+            get("second").await.1,
+            "stream_limit_reached",
+            "another one plays"
+        );
+        set("UPDATE play_session SET ended_at = 1 WHERE mode = 'video_transcode'");
+        assert_ne!(get("second").await.1, "stream_limit_reached");
+    }
+
+    #[test]
+    fn errors_do_not_name_the_address_of_a_download() {
+        let text = "[in#0 @ 0x1] Error opening input http://127.0.0.1:41234/se/cret/film.mkv: End\n\
+                    Error opening 'http://127.0.0.1:41234/se/cret/film.mkv'.";
+        let clean = super::error_text(text.as_bytes());
+        assert_eq!(
+            clean,
+            "[in#0 @ 0x1] Error opening input [download] End\nError opening '[download]'."
+        );
+        assert_eq!(super::error_text(&b"no address"[..]), "no address");
+    }
+
     /// What a device kept while it was offline arrives late: a newer place stays, and a film seen
     /// to the end in between counts from the moment it was seen.
     #[tokio::test]
@@ -3972,6 +4118,8 @@ mod tests {
             sound,
             remote: false,
             init: None,
+            watch_session_id: None,
+            last_seen_at: 0,
         }
     }
 
