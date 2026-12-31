@@ -181,14 +181,15 @@ impl Http for UreqHttp {
                     })?;
                     let body: Value = serde_json::from_str(&body)
                         .map_err(|e| MetaError::Invalid(e.to_string()))?;
-                    let Some(code) = passing_trouble(&body).filter(|_| attempt < last) else {
-                        return Ok(Some(body));
-                    };
                     let hint = response
                         .headers()
                         .get("retry-after")
                         .and_then(|v| v.to_str().ok());
-                    let wait = backoff(attempt, hint);
+                    let (Some(code), Some(wait)) =
+                        (passing_trouble(&body), busy_wait(attempt, hint))
+                    else {
+                        return Ok(Some(body));
+                    };
                     let _ = symaira_core_log::default_logger().warn(format!(
                         "{code} from {url}, retrying in {} s",
                         wait.as_secs()
@@ -227,6 +228,12 @@ fn backoff(attempt: u32, retry_after: Option<&str>) -> Duration {
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(0);
     Duration::from_secs(own.max(asked).min(120))
+}
+
+/// Wait before asking a busy source again that answered with HTTP 200. Two short tries only: a
+/// person may be waiting for the search, and a match run is repeated as a whole.
+fn busy_wait(attempt: u32, retry_after: Option<&str>) -> Option<Duration> {
+    (attempt < 2).then(|| backoff(attempt, retry_after).min(Duration::from_secs(10)))
 }
 
 /// Source that is never reachable: the default in tests, so no test touches the network.
@@ -2244,6 +2251,9 @@ mod tests {
         let missing = http.get_json(&url, &[]).unwrap().unwrap();
         assert_eq!(missing["error"]["code"], "no-such-entity");
         served.join().unwrap();
+        // Somebody may be waiting for the search: the pauses add up to 20 seconds at most.
+        let waits = [0, 1, 2].map(|n| super::busy_wait(n, Some("120")).map(|w| w.as_secs()));
+        assert_eq!(waits, [Some(10), Some(10), None]);
     }
 
     /// Wikidata that answers everything with HTTP 200 and this error.
