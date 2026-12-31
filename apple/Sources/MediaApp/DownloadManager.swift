@@ -237,9 +237,10 @@ public final class DownloadManager {
     }
 
     private func start(_ task: URLSessionTask, tag: DownloadTag) {
+        // Before a cancel, so that the relay forgets the task and removes what it began.
+        task.taskDescription = tag.description
         // Cancelled while the server was asked: nobody would see the bytes arrive.
         guard catalog.item(tag.item)?.state == .downloading else { return task.cancel() }
-        task.taskDescription = tag.description
         tasks[tag.item, default: []].append(task)
         task.resume()
         watch()
