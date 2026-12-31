@@ -16,7 +16,14 @@ fn broken_archive_fails_in_the_helper() {
     std::fs::write(&volume, b"Rar!\x1a\x07\x01\x00 not really an archive").unwrap();
     let out = dir.path().join("out");
     std::fs::create_dir(&out).unwrap();
-    let err = unrar::extract(helper(), &out, &[volume], None, u64::MAX).unwrap_err();
+    let err = unrar::extract(
+        helper(),
+        &out,
+        &[volume],
+        None,
+        std::sync::Arc::new(|| u64::MAX),
+    )
+    .unwrap_err();
     assert!(err.starts_with("RAR: "), "{err}");
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
 }
@@ -97,7 +104,14 @@ fn a_stored_archive_comes_out_byte_for_byte() {
     .unwrap();
     let out = dir.path().join("out");
     std::fs::create_dir(&out).unwrap();
-    unrar::extract(helper(), &out, &[volume], None, u64::MAX).unwrap();
+    unrar::extract(
+        helper(),
+        &out,
+        &[volume],
+        None,
+        std::sync::Arc::new(|| u64::MAX),
+    )
+    .unwrap();
     assert_eq!(std::fs::read(out.join("Film/film.mkv")).unwrap(), film);
     assert_eq!(std::fs::read(out.join("film.nfo")).unwrap(), b"nfo");
 }
@@ -113,7 +127,7 @@ fn a_missing_helper_is_an_error() {
         dir.path(),
         &[volume],
         None,
-        u64::MAX,
+        std::sync::Arc::new(|| u64::MAX),
     )
     .unwrap_err();
     assert!(err.contains("extraction helper"), "{err}");
@@ -135,7 +149,14 @@ fn multi_volume_release_of_spike_s3() {
         })
         .collect();
     let out = tempfile::tempdir().unwrap();
-    unrar::extract(helper(), out.path(), &volumes, None, u64::MAX).unwrap();
+    unrar::extract(
+        helper(),
+        out.path(),
+        &volumes,
+        None,
+        std::sync::Arc::new(|| u64::MAX),
+    )
+    .unwrap();
     let source = Path::new(&s3)
         .join("src")
         .join(name)
@@ -165,7 +186,15 @@ fn encrypted_sets_take_their_password() {
             .take_while(|p| p.is_file())
             .collect();
         let out = tempfile::tempdir().unwrap();
-        let extract = |password| unrar::extract(helper(), out.path(), &volumes, password, u64::MAX);
+        let extract = |password| {
+            unrar::extract(
+                helper(),
+                out.path(),
+                &volumes,
+                password,
+                std::sync::Arc::new(|| u64::MAX),
+            )
+        };
         assert_eq!(
             extract(None).unwrap_err(),
             "encrypted archive without a password",

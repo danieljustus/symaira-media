@@ -51,6 +51,12 @@ const MAX_MESSAGE: usize = 4096;
 /// Longest password taken over.
 const MAX_PASSWORD: usize = 256;
 
+/// The bytes that may be written to the drive at this moment.
+pub type Room = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+/// After so many bytes the room is asked for again: others write to the drive, too.
+const GRANT: u64 = 256 << 20;
+
 const TOO_BIG: &str = "RAR: the archive unpacks to more than fits above the disk reserve";
 
 /// A member starts; body: its name.
@@ -77,14 +83,14 @@ pub fn default_helper() -> PathBuf {
 /// Extracts the RAR or 7z `volumes` (first volume first) into `dir` through the `helper`, with
 /// the `password` when the archive is encrypted. A wrong one fails with
 /// [`WRONG_PASSWORD`](crate::rar_layout::WRONG_PASSWORD), a missing one with
-/// [`NO_PASSWORD`](crate::rar_layout::NO_PASSWORD). At most `room` bytes are written: a small
+/// [`NO_PASSWORD`](crate::rar_layout::NO_PASSWORD). It ends when `room` has none left: a small
 /// archive can unpack to more than any drive holds.
 pub fn extract(
     helper: &Path,
     dir: &Path,
     volumes: &[PathBuf],
     password: Option<&str>,
-    room: u64,
+    room: Room,
 ) -> Result<(), String> {
     run(helper, dir, volumes, password, room, IDLE)
 }
@@ -94,7 +100,7 @@ fn run(
     dir: &Path,
     volumes: &[PathBuf],
     password: Option<&str>,
-    room: u64,
+    room: Room,
     idle: Duration,
 ) -> Result<(), String> {
     let files = volumes
@@ -127,7 +133,7 @@ fn run(
         let alive = Arc::clone(&alive);
         let dir = dir.to_path_buf();
         std::thread::spawn(move || {
-            let received = receive(&dir, BufReader::new(Watched(stdout, alive)), room);
+            let received = receive(&dir, BufReader::new(Watched(stdout, alive)), &*room);
             let _ = done.send(());
             received
         })
@@ -250,7 +256,8 @@ fn receive_volumes(socket: impl AsFd) -> Result<Vec<File>, String> {
 }
 
 /// Writes the members of a frame stream into `dir`; a member that does not finish is removed.
-fn receive(dir: &Path, mut input: impl Read, mut room: u64) -> Result<(), String> {
+fn receive(dir: &Path, mut input: impl Read, room: impl Fn() -> u64) -> Result<(), String> {
+    let mut granted = 0;
     let mut current: Option<(PathBuf, File)> = None;
     let result = (|| loop {
         let (tag, body) =
@@ -268,7 +275,11 @@ fn receive(dir: &Path, mut input: impl Read, mut room: u64) -> Result<(), String
                 current = Some((target, file));
             }
             (DATA, Some((target, file))) => {
-                room = room.checked_sub(body.len() as u64).ok_or(TOO_BIG)?;
+                let bytes = body.len() as u64;
+                if granted < bytes {
+                    granted = room().min(GRANT);
+                }
+                granted = granted.checked_sub(bytes).ok_or(TOO_BIG)?;
                 file.write_all(&body)
                     .map_err(|e| format!("{}: {e}", target.display()))?;
             }
@@ -502,7 +513,7 @@ mod tests {
             (END, b""),
             (DONE, b""),
         ]));
-        receive(dir.path(), data.as_slice(), u64::MAX).unwrap();
+        receive(dir.path(), data.as_slice(), || u64::MAX).unwrap();
         assert_eq!(
             std::fs::metadata(dir.path().join("Film/film.mkv"))
                 .unwrap()
@@ -519,7 +530,7 @@ mod tests {
             let err = receive(
                 dir.path(),
                 stream(&[(FILE, name), (DONE, b"")]).as_slice(),
-                u64::MAX,
+                || u64::MAX,
             );
             assert!(err.unwrap_err().starts_with("RAR: unsafe member name"));
         }
@@ -528,6 +539,11 @@ mod tests {
     #[test]
     fn an_archive_larger_than_the_room_ends_the_extraction() {
         let dir = tempfile::tempdir().unwrap();
+        let film = dir.path().join("a.mkv");
+        let room = |drive: u64| {
+            let film = film.clone();
+            move || drive - film.metadata().map_or(0, |m| m.len())
+        };
         let bomb = stream(&[
             (FILE, b"a.mkv"),
             (DATA, b"12345"),
@@ -536,11 +552,11 @@ mod tests {
             (DONE, b""),
         ]);
         assert_eq!(
-            receive(dir.path(), bomb.as_slice(), 9).unwrap_err(),
+            receive(dir.path(), bomb.as_slice(), room(9)).unwrap_err(),
             TOO_BIG
         );
         assert!(!dir.path().join("a.mkv").exists());
-        receive(dir.path(), bomb.as_slice(), 10).unwrap();
+        receive(dir.path(), bomb.as_slice(), room(10)).unwrap();
         assert_eq!(
             std::fs::read(dir.path().join("a.mkv")).unwrap(),
             b"1234567890"
@@ -552,12 +568,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let failed = stream(&[(FILE, b"a.mkv"), (DATA, b"x"), (FAIL, b"encrypted archive")]);
         assert_eq!(
-            receive(dir.path(), failed.as_slice(), u64::MAX).unwrap_err(),
+            receive(dir.path(), failed.as_slice(), || u64::MAX).unwrap_err(),
             "encrypted archive"
         );
         let stopped = stream(&[(FILE, b"b.mkv"), (DATA, b"x")]);
         assert_eq!(
-            receive(dir.path(), stopped.as_slice(), u64::MAX).unwrap_err(),
+            receive(dir.path(), stopped.as_slice(), || u64::MAX).unwrap_err(),
             "RAR: the extraction helper stopped"
         );
         assert!(!dir.path().join("a.mkv").exists() && !dir.path().join("b.mkv").exists());
@@ -605,7 +621,7 @@ mod tests {
             dir.path(),
             &volumes,
             None,
-            u64::MAX,
+            Arc::new(|| u64::MAX),
             Duration::from_millis(200),
         )
         .unwrap_err();
@@ -618,10 +634,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut long = vec![DATA];
         long.extend((MAX_CHUNK as u32 + 1).to_be_bytes());
-        assert!(receive(dir.path(), long.as_slice(), u64::MAX).is_err());
+        assert!(receive(dir.path(), long.as_slice(), || u64::MAX).is_err());
         let orphan = stream(&[(DATA, b"x"), (DONE, b"")]);
         assert!(
-            receive(dir.path(), orphan.as_slice(), u64::MAX)
+            receive(dir.path(), orphan.as_slice(), || u64::MAX)
                 .unwrap_err()
                 .contains("unexpected frame")
         );

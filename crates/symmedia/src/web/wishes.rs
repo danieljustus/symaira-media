@@ -848,7 +848,7 @@ pub(crate) async fn watch_now(
             .optional()?)
     })?;
     let (name, series) = wish.ok_or_else(|| ctx.not_found())?;
-    let status = crate::watch_now::status_of(&ctx.state, id)
+    let status = crate::watch_now::status_of(&ctx.state, &ctx.caller()?.effective.libraries, id)
         .map_err(|e| ctx.err(e.status(), e.code()))?
         .ok_or_else(|| ctx.not_found())?;
     let state = status["state"].as_str().unwrap_or_default();

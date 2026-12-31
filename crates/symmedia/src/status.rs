@@ -209,9 +209,10 @@ impl Store {
             }
         }
         let mut st = self.conn().prepare(
-            "SELECT id, name, state, COALESCE(error, ''), updated_at FROM download
-             WHERE state IN ('failed', 'rejected') AND updated_at > ?1 ORDER BY updated_at DESC LIMIT 50",
+            "SELECT id, name, state, COALESCE(error, ''), updated_at, wanted_id FROM download
+             WHERE state IN ('failed', 'rejected') AND updated_at > ?1 ORDER BY updated_at DESC",
         )?;
+        let mut failed = 0;
         for row in st.query_map(params![week], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
@@ -219,9 +220,17 @@ impl Store {
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
                 r.get::<_, i64>(4)?,
+                r.get::<_, Option<i64>>(5)?,
             ))
         })? {
-            let (id, name, state, error, at) = row?;
+            let (id, name, state, error, at, wish) = row?;
+            if !crate::commands::wish_in_scope(self, libraries, wish)? {
+                continue;
+            }
+            failed += 1;
+            if failed > 50 {
+                break;
+            }
             push(
                 "download",
                 name,
@@ -230,7 +239,7 @@ impl Store {
                 Some(id),
             );
         }
-        for j in self.journal(Some("open"))? {
+        for j in self.journal_in(libraries, Some("open"))? {
             push(
                 "journal",
                 format!("{} {}", j.operation, j.source),
@@ -369,7 +378,11 @@ pub(crate) async fn events(
                 .data(r#"{"schema_version":1}"#)))
             .await;
         loop {
-            match rx.recv().await {
+            let event = tokio::select! {
+                () = tx.closed() => return,
+                event = rx.recv() => event,
+            };
+            match event {
                 Ok(v) => {
                     match may_hear(&state, &token, remote, &v) {
                         Some(true) => {}

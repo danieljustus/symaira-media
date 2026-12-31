@@ -674,7 +674,21 @@ pub(crate) async fn delete_manual(
     Path(key): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let profile = caller.need_profile()?;
-    let title = visible_title(&state, &caller, &key)?;
+    let title = api::parse_id(&key)?;
+    // What somebody entered they may take back, wherever the title lies by now.
+    let own = state
+        .with_store(|s| {
+            s.conn().query_row(
+                "SELECT EXISTS (SELECT 1 FROM view_event
+                 WHERE profile_id = ?1 AND title_id = ?2 AND source = 'manual')",
+                params![profile, title],
+                |r| r.get::<_, bool>(0),
+            )
+        })?
+        .map_err(ApiError::internal)?;
+    if !own {
+        visible_title(&state, &caller, &key)?;
+    }
     state
         .with_store(|s| s.clear_manual_views(profile, title))?
         .map_err(ApiError::internal)?;

@@ -416,7 +416,8 @@ pub(crate) async fn create(
         .lock()
         .map_err(ApiError::internal)?
         .insert((id, account));
-    let status = status_of(&state, id)?.ok_or_else(ApiError::not_found)?;
+    let status =
+        status_of(&state, &caller.effective.libraries, id)?.ok_or_else(ApiError::not_found)?;
     Ok((StatusCode::CREATED, api::ok(status)).into_response())
 }
 
@@ -477,7 +478,11 @@ fn watch_wished(s: &Store, title: &WishTitle, account: i64) -> Result<(i64, bool
 /// `searching` → `not_found` or `loading` → `ready` (with `file_id`) or `failed` (`reason`);
 /// `gone` once it was removed or ended without the film. `kept` says whether it stays,
 /// `attempt` which version this is (from 1).
-pub fn status_of(state: &AppState, wanted_id: i64) -> Result<Option<Value>, ApiError> {
+pub fn status_of(
+    state: &AppState,
+    libraries: &Libraries,
+    wanted_id: i64,
+) -> Result<Option<Value>, ApiError> {
     // The search records its time before it hands the release over: "not found" only once
     // its job is through.
     type Row = (String, bool, Option<i64>, bool, bool);
@@ -537,7 +542,7 @@ pub fn status_of(state: &AppState, wanted_id: i64) -> Result<Option<Value>, ApiE
         ("cancelled", _) => "gone",
         // Imported: it is in the library now; an episode names its file.
         ("available", _) => {
-            if let Some(file) = episode_file(state, wanted_id)? {
+            if let Some(file) = episode_file(state, libraries, wanted_id)? {
                 out["file_id"] = json!(file);
             }
             "ready"
@@ -571,19 +576,26 @@ pub fn status_of(state: &AppState, wanted_id: i64) -> Result<Option<Value>, ApiE
     Ok(Some(out))
 }
 
-/// The library file of a single-episode wish.
-fn episode_file(state: &AppState, wanted_id: i64) -> Result<Option<i64>, ApiError> {
+/// The file of a single-episode wish in one of these libraries.
+fn episode_file(
+    state: &AppState,
+    libraries: &Libraries,
+    wanted_id: i64,
+) -> Result<Option<i64>, ApiError> {
     state
         .with_store(|s| {
             s.conn()
                 .query_row(
-                    "SELECT f.id FROM wanted w
+                    &format!(
+                        "SELECT f.id FROM wanted w
                      JOIN title t ON t.tvmaze_id = w.tvmaze_id
                      JOIN episode e ON e.title_id = t.id
                          AND e.season = json_extract(w.scope, '$.season')
                          AND e.number = json_extract(w.scope, '$.episode')
                      JOIN media_file f ON f.episode_id = e.id AND f.stream_download_id IS NULL
-                     WHERE w.id = ?1 ORDER BY f.id LIMIT 1",
+                     WHERE w.id = ?1{} ORDER BY f.id LIMIT 1",
+                        crate::library::library_scope(libraries, "f.library_id")
+                    ),
                     [wanted_id],
                     |r| r.get(0),
                 )
@@ -612,8 +624,8 @@ fn may_change(caller: &Caller, owner: Option<i64>) -> bool {
         && (owner == Some(caller.account.id) || caller.effective.has(Permission::Approve))
 }
 
-/// Whether somebody may follow a wish: their own, one they decide or manage, and one they pressed
-/// "Watch Now" on themselves. To others it looks like an unknown one.
+/// Whether somebody may follow a wish: their own, one they decide or manage in their libraries,
+/// and one they pressed "Watch Now" on themselves. To others it looks like an unknown one.
 pub(crate) fn may_follow(state: &AppState, caller: &Caller, id: i64) -> Result<bool, ApiError> {
     let Some(owner) = wish_owner(state, id)? else {
         return Ok(false);
@@ -622,9 +634,19 @@ pub(crate) fn may_follow(state: &AppState, caller: &Caller, id: i64) -> Result<b
         let followers = state.followers.lock().map_err(ApiError::internal)?;
         Ok(followers.contains(&(id, caller.account.id)))
     };
-    Ok(may_change(caller, owner)
-        || caller.agent_key.is_none() && caller.effective.has(Permission::AcquisitionManage)
-        || pressed()?)
+    if caller.agent_key.is_some() {
+        return Ok(false);
+    }
+    if owner == Some(caller.account.id) || pressed()? {
+        return Ok(true);
+    }
+    let rights = &caller.effective;
+    Ok(
+        (rights.has(Permission::Approve) || rights.has(Permission::AcquisitionManage))
+            && state
+                .with_store(|s| crate::commands::wish_in_scope(s, &rights.libraries, Some(id)))?
+                .map_err(ApiError::internal)?,
+    )
 }
 
 /// `GET /api/v1/watch-now/{id}`.
@@ -637,7 +659,8 @@ pub(crate) async fn show(
     if !may_follow(&state, &caller, id)? {
         return Err(ApiError::not_found());
     }
-    let status = status_of(&state, id)?.ok_or_else(ApiError::not_found)?;
+    let status =
+        status_of(&state, &caller.effective.libraries, id)?.ok_or_else(ApiError::not_found)?;
     Ok(api::ok(status).into_response())
 }
 
@@ -656,7 +679,8 @@ pub(crate) async fn keep(
     if !unmark(&state, id)? {
         crate::indexers::search_again(&state, id);
     }
-    let status = status_of(&state, id)?.ok_or_else(ApiError::not_found)?;
+    let status =
+        status_of(&state, &caller.effective.libraries, id)?.ok_or_else(ApiError::not_found)?;
     Ok(api::ok(status).into_response())
 }
 

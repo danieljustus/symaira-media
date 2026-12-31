@@ -382,12 +382,14 @@ impl Store {
     }
 
     /// Running playbacks of an account on other devices than `session_hash`.
-    /// All devices inside one active watch session count together as one stream (issue #78).
+    /// All devices inside one active watch session count together as one stream (issue #78). Once
+    /// it is over each needs a place of its own; those that began after `play` give way to it.
     pub(crate) fn active_streams(
         &self,
         account_id: i64,
         session_hash: &str,
         watch_session_id: Option<i64>,
+        play: i64,
         now: i64,
     ) -> Result<i64, StoreError> {
         Ok(self.conn().query_row(
@@ -400,13 +402,15 @@ impl Store {
                AND w.state != 'ended' AND w.expires_at >= ?5
              WHERE p.account_id = ?1 AND p.session_hash != ?2
                AND p.ended_at IS NULL AND p.last_seen_at > ?3
-               AND (?4 IS NULL OR w.id IS NULL OR w.id != ?4)",
+               AND (?4 IS NULL OR w.id IS NULL OR w.id != ?4)
+               AND NOT (?4 IS NOT NULL AND p.watch_session_id IS ?4 AND w.id IS NULL AND p.id > ?6)",
             params![
                 account_id,
                 session_hash,
                 now - ACTIVE_SECS,
                 watch_session_id,
-                now
+                now,
+                play
             ],
             |row| row.get(0),
         )?)
@@ -452,12 +456,31 @@ impl Store {
             .optional()?)
     }
 
-    fn touch_play(&self, id: i64) -> Result<(), StoreError> {
-        self.conn().execute(
-            "UPDATE play_session SET last_seen_at = ?2 WHERE id = ?1",
+    /// `false` when the playback has ended.
+    fn touch_play(&self, id: i64) -> Result<bool, StoreError> {
+        let changed = self.conn().execute(
+            "UPDATE play_session SET last_seen_at = ?2 WHERE id = ?1 AND ended_at IS NULL",
             params![id, auth::now()],
         )?;
+        Ok(changed > 0)
+    }
+
+    /// The playback goes on by itself, no longer as part of a watch session.
+    fn leave_session(&self, id: i64) -> Result<(), StoreError> {
+        self.conn().execute(
+            "UPDATE play_session SET watch_session_id = NULL WHERE id = ?1",
+            [id],
+        )?;
         Ok(())
+    }
+
+    fn session_is_over(&self, id: Option<i64>, now: i64) -> Result<bool, StoreError> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM watch_session
+             WHERE id = ?1 AND (state = 'ended' OR expires_at < ?2))",
+            params![id, now],
+            |row| row.get(0),
+        )?)
     }
 
     fn set_init(&self, id: i64, init: &[u8]) -> Result<(), StoreError> {
@@ -962,13 +985,14 @@ fn limit_streams(
     caller: &Caller,
     session_hash: &str,
     watch_session_id: Option<i64>,
+    play: i64,
     now: i64,
 ) -> Result<(), ApiError> {
     let Some(max) = caller.effective.streams_max else {
         return Ok(());
     };
     let others = s
-        .active_streams(caller.account.id, session_hash, watch_session_id, now)
+        .active_streams(caller.account.id, session_hash, watch_session_id, play, now)
         .map_err(ApiError::internal)?;
     if others < i64::from(max) {
         return Ok(());
@@ -1058,7 +1082,14 @@ pub(crate) async fn start_playback(
     let token = auth::new_token().map_err(ApiError::internal)?;
     let (play, row, resume, markers, next) = state.with_store(|s| -> Result<_, ApiError> {
         // With the new playback under one lock: two starts at once cannot both be the last one.
-        limit_streams(s, &caller, &session_hash, body.watch_session_id, now)?;
+        limit_streams(
+            s,
+            &caller,
+            &session_hash,
+            body.watch_session_id,
+            i64::MAX,
+            now,
+        )?;
         if let Some(limit) = limit {
             let running = s
                 .active_mode(chosen.mode, &session_hash, now)
@@ -1363,8 +1394,16 @@ pub(crate) async fn stream(
             return Err(ApiError::forbidden());
         }
         // After a long pause it no longer counted, and another device may play instead.
-        if play.last_seen_at <= now - ACTIVE_SECS {
-            limit_streams(s, &caller, &play.session_hash, play.watch_session_id, now)?;
+        // The same once a watch session is over that shared one place among several.
+        let session = play.watch_session_id;
+        let over = s
+            .session_is_over(session, now)
+            .map_err(ApiError::internal)?;
+        if over || play.last_seen_at <= now - ACTIVE_SECS {
+            limit_streams(s, &caller, &play.session_hash, session, play.id, now)?;
+        }
+        if over {
+            s.leave_session(play.id).map_err(ApiError::internal)?;
         }
         let file = s
             .playable_file(play.file_id, &caller.effective)
@@ -1385,7 +1424,7 @@ pub(crate) async fn stream(
         return thumbnails::serve(&state, &file, play.video_stream, pictures, part).await;
     }
     match name.as_str() {
-        "file" if play.mode == Mode::Direct => direct(&state, &file, &headers).await,
+        "file" if play.mode == Mode::Direct => direct(&state, &file, play.id, &headers).await,
         master
             if play.mode != Mode::Direct
                 && let Some(wanted) = MASTERS.into_iter().find(|w| master_name(*w) == master) =>
@@ -2821,6 +2860,7 @@ fn input(state: &AppState, file: &PlayableFile) -> Result<PathBuf, ApiError> {
 async fn direct(
     state: &AppState,
     file: &PlayableFile,
+    play: i64,
     headers: &HeaderMap,
 ) -> Result<Response, ApiError> {
     let mime = if file.container.contains("mp4") || file.container.contains("mov") {
@@ -2829,7 +2869,8 @@ async fn direct(
         "application/octet-stream"
     };
     let Some(download) = file.stream else {
-        return serve_file(file.path.clone(), file.size, mime, headers).await;
+        let seen = Some((state.clone(), play));
+        return serve_file_seen(file.path.clone(), file.size, mime, headers, seen).await;
     };
     let st = state.clone();
     let source = tokio::task::spawn_blocking(move || st.streams().source(&st, download))
@@ -2837,8 +2878,9 @@ async fn direct(
         .map_err(ApiError::internal)?
         .map_err(|e| ApiError::new(StatusCode::CONFLICT, "file_unreadable", e))?;
     let size = source.size;
+    let source = crate::usenet_stream::Cursor::new(state, source);
     serve_reader(
-        crate::usenet_stream::Cursor::new(state, source),
+        Seen::new(source, Some((state.clone(), play))),
         size,
         mime,
         headers,
@@ -2851,6 +2893,57 @@ pub(crate) async fn serve_file(
     size: u64,
     mime: &'static str,
     headers: &HeaderMap,
+) -> Result<Response, ApiError> {
+    serve_file_seen(path, size, mime, headers, None).await
+}
+
+/// How often a running transfer says that its playback goes on.
+const SEEN_EVERY: Duration = Duration::from_secs(30);
+
+/// A film may go out in one long answer: reading on keeps its playback counted among the streams
+/// of the account, and a playback that has ended ends the transfer.
+struct Seen<R> {
+    inner: R,
+    play: Option<(AppState, i64)>,
+    at: Instant,
+}
+
+impl<R> Seen<R> {
+    fn new(inner: R, play: Option<(AppState, i64)>) -> Self {
+        Self {
+            inner,
+            play,
+            at: Instant::now(),
+        }
+    }
+}
+
+impl<R: Read> Read for Seen<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some((state, play)) = &self.play
+            && self.at.elapsed() >= SEEN_EVERY
+        {
+            self.at = Instant::now();
+            if let Ok(Ok(false)) = state.with_store(|s| s.touch_play(*play)) {
+                return Err(std::io::Error::other("the playback has ended"));
+            }
+        }
+        self.inner.read(buf)
+    }
+}
+
+impl<R: Seek> Seek for Seen<R> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(to)
+    }
+}
+
+async fn serve_file_seen(
+    path: std::path::PathBuf,
+    size: u64,
+    mime: &'static str,
+    headers: &HeaderMap,
+    play: Option<(AppState, i64)>,
 ) -> Result<Response, ApiError> {
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     if served_range(range, size).is_none() {
@@ -2868,7 +2961,7 @@ pub(crate) async fn serve_file(
         .await
         .map_err(ApiError::internal)?
         .map_err(unreadable)?;
-    serve_reader(f, size, mime, headers)
+    serve_reader(Seen::new(f, play), size, mime, headers)
 }
 
 /// Byte ranges of any seekable source.
@@ -3519,7 +3612,10 @@ mod flow {
             .unwrap();
         let count = |session: Option<i64>| {
             state
-                .with_store(|s| s.active_streams(guest, "third", session, now).unwrap())
+                .with_store(|s| {
+                    s.active_streams(guest, "third", session, i64::MAX, now)
+                        .unwrap()
+                })
                 .unwrap()
         };
         let set = |sql: &str| {
@@ -3533,6 +3629,7 @@ mod flow {
         set("UPDATE watch_session SET expires_at = 1 << 40, state = 'ended'");
         assert_eq!((count(None), count(Some(7))), (2, 2));
 
+        set("UPDATE play_session SET watch_session_id = NULL");
         let get = async |token: &str| {
             let uri = format!("/api/v1/stream/{token}/master.m3u8");
             {
@@ -3562,6 +3659,48 @@ mod flow {
         );
         set("UPDATE play_session SET ended_at = 1 WHERE mode = 'video_transcode'");
         assert_ne!(get("second").await.1, "stream_limit_reached");
+
+        // The session they shared is over while both play: the first one keeps the place.
+        set(
+            "UPDATE play_session SET mode = 'remux', ended_at = NULL, watch_session_id = 7,
+                last_seen_at = unixepoch()",
+        );
+        for _ in 0..2 {
+            assert_eq!(get("second").await.1, "stream_limit_reached");
+            assert_eq!(get("first").await.1, "unsupported_media");
+        }
+
+        // A long answer keeps its playback counted, and ends with it.
+        let id = state
+            .with_store(|s| s.play_by_token("first").unwrap().unwrap().id)
+            .unwrap();
+        let mut film = super::Seen::new(std::io::repeat(1), Some((state.clone(), id)));
+        let mut read = |state: &AppState| {
+            film.at = std::time::Instant::now() - super::SEEN_EVERY;
+            let ok = std::io::Read::read(&mut film, &mut [0; 8]).is_ok();
+            let play = state
+                .with_store(|s| s.play_by_token("first").unwrap())
+                .unwrap();
+            (ok, play.map(|p| p.last_seen_at >= now))
+        };
+        set("UPDATE play_session SET last_seen_at = 5");
+        assert_eq!(read(&state), (true, Some(true)));
+
+        // A lower limit for playing from outside ends what was chosen for the old one.
+        let mut rights = Template::WatchOnly.permission_set();
+        let mut limit = |kbps: u32| {
+            rights.bitrate_remote_max_kbps = Some(kbps);
+            state
+                .with_store(|s| s.update_account(guest, &rights, None).unwrap())
+                .unwrap();
+        };
+        limit(4000);
+        assert_eq!(read(&state), (true, Some(true)), "it plays at home");
+        set("UPDATE play_session SET remote = 1");
+        limit(8000);
+        assert_eq!(read(&state), (true, Some(true)), "more is fine");
+        limit(2000);
+        assert_eq!(read(&state), (false, None));
     }
 
     #[test]

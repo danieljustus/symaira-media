@@ -361,6 +361,14 @@ impl Store {
         permissions: &PermissionSet,
         expires_at: Option<i64>,
     ) -> Result<(), StoreError> {
+        // What plays from outside was chosen for the old limit; the next start fits the new one.
+        self.conn().execute(
+            "UPDATE play_session SET ended_at = ?3
+             WHERE account_id = ?1 AND remote = 1 AND ended_at IS NULL
+               AND ?2 < COALESCE((SELECT json_extract(permissions, '$.bitrate_remote_max_kbps')
+                                  FROM account WHERE id = ?1), 1 << 40)",
+            params![id, permissions.bitrate_remote_max_kbps, crate::auth::now()],
+        )?;
         self.conn().execute(
             "UPDATE account SET permissions = ?2, expires_at = ?3 WHERE id = ?1",
             params![id, serde_json::to_string(permissions)?, expires_at],

@@ -671,8 +671,17 @@ impl Hub {
             *service = Some(serve(state)?);
         }
         let (port, secret) = service.as_ref().expect("set above");
-        Ok(format!("http://127.0.0.1:{port}/{secret}/{download_id}"))
+        Ok(format!(
+            "http://127.0.0.1:{port}/{}/{download_id}",
+            key_of(secret, download_id)
+        ))
     }
+}
+
+/// The address stands in the arguments of ffmpeg, where others on this computer may read it, so
+/// it opens only the one download, and only while that streams.
+fn key_of(secret: &str, download_id: i64) -> String {
+    auth::token_hash(&format!("{secret}/{download_id}"))
 }
 
 // Loopback service ---------------------------------------------------------------------------
@@ -744,7 +753,7 @@ fn answer(state: &AppState, secret: &str, conn: TcpStream) -> io::Result<()> {
         parts.next(),
         parts.next().and_then(|id| id.parse::<i64>().ok()),
     ) {
-        (Some(s), Some(id)) if s == secret && matches!(method, "GET" | "HEAD") => id,
+        (Some(s), Some(id)) if s == key_of(secret, id) && matches!(method, "GET" | "HEAD") => id,
         _ => {
             return out.write_all(
                 b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",

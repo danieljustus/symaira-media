@@ -932,6 +932,8 @@ mod tests {
             .unwrap();
         let rights = [Permission::AcquisitionManage, Permission::LibraryEdit];
         let limited = f.account("Limited", &rights, true);
+        let rights = [Permission::AcquisitionManage, Permission::RequestAutoMovie];
+        let watcher = f.account("Watcher", &rights, true);
         let call = async |method: &str, uri: &str, who: &str, body: Value| {
             send(&f.app, request(method, uri, Some(who), body)).await
         };
@@ -975,6 +977,16 @@ mod tests {
         assert_eq!(status, StatusCode::CREATED, "{body}");
         assert!(!body.to_string().contains("hush"), "{body}");
         let id = body["command"]["id"].as_i64().unwrap();
+        let sql = "SELECT payload FROM command WHERE id = ?1";
+        let stored: String = f
+            .state
+            .with_store(|s| s.conn().query_row(sql, [id], |r| r.get(0)))
+            .unwrap()
+            .unwrap();
+        assert!(
+            stored.contains("Delta.Wish") && !stored.contains("hush"),
+            "{stored}"
+        );
         // One stored before the password was left out.
         f.state
             .with_store(|s| {
@@ -992,6 +1004,39 @@ mod tests {
         assert!(!list.to_string().contains("hush"), "{list}");
         let (status, _) = call("POST", &format!("{uri}/approve"), &limited, Value::Null).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // What went wrong is named to them only for their own downloads.
+        f.state
+            .with_store(|s| {
+                s.conn().execute(
+                    "UPDATE download SET state = 'failed', error = 'broken', updated_at = unixepoch()",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let (_, errors) = call("GET", "/api/v1/errors", &f.owner, Value::Null).await;
+        assert!(errors.to_string().contains("Stray"), "{errors}");
+        let (_, errors) = call("GET", "/api/v1/errors", &limited, Value::Null).await;
+        let errors = errors.to_string();
+        assert!(errors.contains("Gamma"), "{errors}");
+        assert!(
+            !errors.contains("Delta") && !errors.contains("Stray"),
+            "{errors}"
+        );
+        // A manager follows the wishes of others only in these libraries.
+        for (wish, status) in [(7, StatusCode::OK), (8, StatusCode::NOT_FOUND)] {
+            f.state
+                .with_store(|s| s.conn().execute("UPDATE wanted SET watch_now = 1", []))
+                .unwrap()
+                .unwrap();
+            let uri = format!("/api/v1/watch-now/{wish}");
+            assert_eq!(
+                call("GET", &uri, &watcher, Value::Null).await.0,
+                status,
+                "{uri}"
+            );
+        }
 
         // Events: only of their libraries, and none after the account is locked.
         let response = send_raw(
@@ -1096,6 +1141,18 @@ mod tests {
                 );
                 assert!(known || status == StatusCode::NOT_FOUND, "{uri}: {status}");
             }
+        }
+        // What they entered before the library was closed to them they may still take back.
+        f.state
+            .with_store(|s| {
+                s.conn()
+                    .execute("UPDATE view_event SET title_id = 2 WHERE title_id = 1", [])
+            })
+            .unwrap()
+            .unwrap();
+        for status in [StatusCode::NO_CONTENT, StatusCode::NOT_FOUND] {
+            let uri = "/api/v1/history/manual/2";
+            assert_eq!(call("DELETE", uri, Value::Null).await.0, status);
         }
     }
 

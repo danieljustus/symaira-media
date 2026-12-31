@@ -118,22 +118,11 @@ struct JobFile {
     handle: Option<Arc<File>>,
     /// Its articles in `Job::segs`.
     segs: std::ops::Range<usize>,
-    /// Their size as the NZB gives it.
-    bytes: u64,
+    /// The largest size they may claim. They hold less than their own bytes as the NZB gives them,
+    /// with room for NZBs that count too few or nothing; none is longer than [`MAX_BODY`].
+    most: u64,
     /// Decoded size, from the first fetched article (yEnc `size=`) or the file on disk.
     size: Option<u64>,
-}
-
-impl JobFile {
-    /// The largest size its articles may claim. They hold less than their own bytes, with room for
-    /// NZBs that count too few; none is longer than [`MAX_BODY`].
-    fn most(&self) -> u64 {
-        let count = self.segs.len() as u64;
-        self.bytes
-            .saturating_mul(2)
-            .saturating_add(count << 20)
-            .min(count.saturating_mul(MAX_BODY as u64))
-    }
 }
 
 struct Job {
@@ -881,7 +870,10 @@ fn safe_name(name: &str, index: usize) -> String {
     if cleaned.is_empty() {
         format!("file{index}")
     } else {
-        cleaned.chars().take(200).collect()
+        // Drives count bytes and take 255; an extension may still be added.
+        let end = (0..=cleaned.len().min(240)).rev();
+        let end = end.into_iter().find(|i| cleaned.is_char_boundary(*i));
+        cleaned[..end.unwrap_or(0)].to_owned()
     }
 }
 
@@ -947,9 +939,16 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
             nzb_name: f.name(),
             handle: None,
             segs: start..segs.len(),
-            bytes: segs[start..]
+            most: segs[start..]
                 .iter()
-                .fold(0, |sum: u64, s| sum.saturating_add(s.bytes)),
+                .map(|s| match s.bytes {
+                    0 => MAX_BODY as u64,
+                    bytes => bytes
+                        .saturating_mul(2)
+                        .saturating_add(1 << 20)
+                        .min(MAX_BODY as u64),
+                })
+                .sum(),
             size,
         });
     }
@@ -1223,7 +1222,7 @@ fn fetch(
 fn is_its_own_fault(e: &std::io::Error, dir: &Path) -> bool {
     use std::io::ErrorKind as K;
     match e.kind() {
-        K::InvalidData | K::InvalidInput | K::FileTooLarge => true,
+        K::InvalidData | K::InvalidInput | K::InvalidFilename | K::FileTooLarge => true,
         K::StorageFull => {
             crate::storage::free_bytes(dir).is_some_and(|free| free > 4 * MAX_BODY as u64)
         }
@@ -1245,7 +1244,7 @@ fn write_part(
         let Some(job) = inner.jobs.get_mut(&task.job) else {
             return Ok(true); // removed meanwhile; the result is dropped
         };
-        if part.file_size > job.files[file].most() {
+        if part.file_size > job.files[file].most {
             return Err(std::io::ErrorKind::InvalidData.into());
         }
         if std::mem::replace(&mut job.segs[task.seg].answered, true) {
@@ -1895,6 +1894,7 @@ fn post(state: &AppState, engine: &Arc<Engine>, job_id: i64) {
         Repair::Failed(msg) => return finish(state, engine, job_id, Some(&msg)),
     }
     if let Err(msg) = unpack(&dir, |dir, volumes| {
+        wait_for_room(state, engine, job_id, dir, volumes)?;
         extract(state, dir, volumes, &passwords)
     }) {
         return finish(state, engine, job_id, Some(&msg));
@@ -1985,6 +1985,35 @@ fn archives(dir: &Path) -> Vec<Vec<PathBuf>> {
     found
 }
 
+/// Waits until what the archive holds fits above the reserve beside it, as a new job does (D104).
+/// A release is not broken because the drive is full.
+fn wait_for_room(
+    state: &AppState,
+    engine: &Engine,
+    job_id: i64,
+    dir: &Path,
+    volumes: &[PathBuf],
+) -> Result<(), String> {
+    let held = volumes
+        .iter()
+        .map(|v| v.metadata().map_or(0, |m| m.len()))
+        .sum();
+    let mut told = false;
+    while room_above_reserve(state, dir).is_none_or(|room| room < held) {
+        if !engine.lock().jobs.contains_key(&job_id) {
+            return Err("removed while it waited for free space".into());
+        }
+        if !std::mem::replace(&mut told, true) {
+            let _ = symaira_core_log::default_logger().warn(format!(
+                "usenet: job {job_id} is unpacked as soon as {} MB are free above the reserve",
+                held >> 20
+            ));
+        }
+        std::thread::sleep(ROOM_TTL);
+    }
+    Ok(())
+}
+
 /// Extracts with the passwords in turn until one is not wrong.
 fn extract(
     state: &AppState,
@@ -1992,25 +2021,22 @@ fn extract(
     volumes: &[PathBuf],
     passwords: &[String],
 ) -> Result<(), String> {
-    // Films are not made smaller by an archive: as much as it holds itself is always fine, more
-    // only above the reserve.
-    let held = volumes
-        .iter()
-        .map(|v| v.metadata().map_or(0, |m| m.len()))
-        .sum();
-    let room = room_above_reserve(state, dir).unwrap_or(0).max(held);
+    let room: crate::unrar::Room = {
+        let (state, dir) = (state.clone(), dir.to_owned());
+        Arc::new(move || room_above_reserve(&state, &dir).unwrap_or(0))
+    };
     let mut result = crate::unrar::extract(
         state.unrar(),
         dir,
         volumes,
         passwords.first().map(String::as_str),
-        room,
+        room.clone(),
     );
     for password in passwords.iter().skip(1) {
         if result.as_ref().err().map(String::as_str) != Some(rar_layout::WRONG_PASSWORD) {
             break;
         }
-        result = crate::unrar::extract(state.unrar(), dir, volumes, Some(password), room);
+        result = crate::unrar::extract(state.unrar(), dir, volumes, Some(password), room.clone());
     }
     result
 }
@@ -3161,6 +3187,31 @@ mod tests {
         shutdown(&state);
     }
 
+    /// D104: an archive is unpacked only when what it holds fits above the reserve, and one that is
+    /// removed meanwhile stops waiting.
+    #[test]
+    fn unpacking_waits_for_room_above_the_reserve() {
+        let (_dir, state) = state();
+        let dir = tempfile::tempdir().unwrap();
+        let volume = dir.path().join("a.rar");
+        std::fs::write(&volume, [0; 100]).unwrap();
+        let wait = || {
+            wait_for_room(
+                &state,
+                &engine(&state),
+                1,
+                dir.path(),
+                std::slice::from_ref(&volume),
+            )
+        };
+        assert_eq!(wait(), Ok(()));
+        state
+            .with_store(|s| s.set_setting(crate::storage::RESERVE_SETTING, "100000"))
+            .unwrap()
+            .unwrap();
+        assert!(wait().unwrap_err().contains("waited for free space"));
+    }
+
     /// An article that claims a file of 16 exabytes counts as missing. It used to rest the server
     /// and was fetched again forever, which held up every other download.
     #[test]
@@ -4261,6 +4312,8 @@ mod tests {
     fn names_stay_inside_the_folder() {
         assert_eq!(safe_name("../../etc/passwd", 3), "_.._etc_passwd");
         assert_eq!(safe_name("..", 2), "file2");
+        let long = safe_name(&"雪".repeat(200), 0);
+        assert_eq!((long.len(), long.chars().count()), (240, 80));
         assert_eq!(safe_name(" a\nb.mkv ", 0), "a_b.mkv");
     }
 }
