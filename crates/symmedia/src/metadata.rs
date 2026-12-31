@@ -69,6 +69,18 @@ pub enum MetaError {
     TooLarge,
 }
 
+/// Error codes of the Wikidata API that are gone a little later.
+fn is_passing_trouble(code: &str) -> bool {
+    matches!(
+        code,
+        "maxlag"
+            | "ratelimited"
+            | "readonly"
+            | "cirrussearch-too-busy-error"
+            | "cirrussearch-backend-error"
+    ) || code.starts_with("internal_api_error")
+}
+
 /// One JSON GET against a metadata source. `Ok(None)` means 404.
 pub trait Http: Send + Sync {
     fn get_json(&self, url: &str, params: &[(&str, String)]) -> Result<Option<Value>, MetaError>;
@@ -503,10 +515,18 @@ impl<'a> Catalog<'a> {
     fn wd(&self, params: &[(&str, String)]) -> Result<Value, MetaError> {
         let mut all = params.to_vec();
         all.push(("format", "json".to_owned()));
-        Ok(self
+        let body = self
             .http
             .get_json(WIKIDATA_API, &all)?
-            .unwrap_or(Value::Null))
+            .unwrap_or(Value::Null);
+        // Trouble comes with HTTP 200 as well (#90). An unknown id or a search text that is too
+        // long stays an answer without hits.
+        match body["error"]["code"].as_str() {
+            Some(code) if is_passing_trouble(code) => {
+                Err(MetaError::Unavailable(format!("Wikidata: {code}")))
+            }
+            _ => Ok(body),
+        }
     }
 
     fn tvmaze(&self, path: &str, params: &[(&str, String)]) -> Result<Value, MetaError> {
@@ -2179,6 +2199,45 @@ mod tests {
                     Ok(Some(json!({"entities": entities})))
                 }
             }
+        }
+    }
+
+    /// Wikidata that answers everything with HTTP 200 and this error.
+    struct Trouble(&'static str);
+
+    impl Http for Trouble {
+        fn get_json(
+            &self,
+            _url: &str,
+            _params: &[(&str, String)],
+        ) -> Result<Option<serde_json::Value>, MetaError> {
+            Ok(Some(
+                serde_json::json!({"error": {"code": self.0, "info": "x"}}),
+            ))
+        }
+    }
+
+    /// #90: a short outage is not "nothing found"; what stays wrong is.
+    #[test]
+    fn trouble_answered_with_200_is_not_an_empty_answer() {
+        for code in ["maxlag", "ratelimited", "internal_api_error_DBQueryError"] {
+            let http = Trouble(code);
+            let catalog = Catalog::new(&http, "de");
+            let person = catalog.person_titles("Q5");
+            assert!(matches!(person, Err(MetaError::Unavailable(_))), "{code}");
+            let search = catalog.wd_candidates(&["Film".into()], "");
+            assert!(matches!(search, Err(MetaError::Unavailable(_))), "{code}");
+        }
+        for code in ["no-such-entity", "cirrussearch-query-too-long"] {
+            let http = Trouble(code);
+            let catalog = Catalog::new(&http, "de");
+            assert!(catalog.person_titles("Q5").unwrap().is_none(), "{code}");
+            assert!(
+                catalog
+                    .wd_candidates(&["Film".into()], "")
+                    .unwrap()
+                    .is_empty()
+            );
         }
     }
 
