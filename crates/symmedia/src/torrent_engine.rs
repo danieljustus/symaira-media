@@ -889,7 +889,17 @@ async fn leave(state: &AppState, session: &Arc<Session>, base: &Path, job: &Seed
     if !there() {
         return;
     }
-    match remove_own_dir(base, &job.dir) {
+    // What was imported may lie in this very folder when a library has the same one.
+    let gone = if crate::import::separate_download(state, Path::new(&job.dir)) {
+        remove_own_dir(base, &job.dir)
+    } else {
+        let _ = symaira_core_log::default_logger().warn(format!(
+            "torrent cleanup: {} stays, it is not known to be apart from the libraries",
+            job.dir
+        ));
+        Ok(())
+    };
+    match gone {
         Ok(()) => {
             let _ = state.with_store(|s| s.forget_torrent_job(job.id));
         }
@@ -1863,6 +1873,22 @@ mod tests {
         clean_up(seeded());
         assert!(job(&state, &hash).is_none());
         assert!(!dir.exists());
+
+        // The folder is one a library has, too: the torrent goes, its files stay.
+        std::fs::create_dir(&dir).unwrap();
+        add_again(&state, &hash, &dir);
+        state
+            .with_store(|s| {
+                s.conn().execute(
+                    "INSERT INTO library (id, name, kind, path, created_at)
+                     VALUES (1, 'Filme', 'movie', ?1, 0)",
+                    [downloads.path().display().to_string()],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        clean_up(seeded());
+        assert!(job(&state, &hash).is_none() && dir.exists());
         rt.shutdown_background();
     }
 

@@ -846,7 +846,7 @@ fn refuse(
 
 /// A client can remove the entire job folder. Leave it alone if it overlaps any library
 /// or a missing mount prevents us from establishing that the paths are separate.
-fn separate_download(state: &AppState, path: &Path) -> bool {
+pub(crate) fn separate_download(state: &AppState, path: &Path) -> bool {
     // A file that was imported is gone from here; its folder still says where it was.
     let moved = || Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?));
     let Some(source) = path.canonicalize().ok().or_else(moved) else {
@@ -858,8 +858,16 @@ fn separate_download(state: &AppState, path: &Path) -> bool {
     libraries.iter().all(|library| {
         Path::new(&library.path)
             .canonicalize()
-            .is_ok_and(|root| !source.starts_with(&root) && !root.starts_with(&source))
+            .is_ok_and(|root| !is_inside(&source, &root) && !is_inside(&root, &source))
     })
+}
+
+/// Whether a path is this folder or lies in it, also when the folder has a second path: two
+/// mounts of one folder in a container have different names and the same number.
+fn is_inside(path: &Path, folder: &Path) -> bool {
+    let number = |p: &Path| p.metadata().ok().map(|m| (m.dev(), m.ino()));
+    path.starts_with(folder)
+        || number(folder).is_some_and(|n| path.ancestors().any(|a| number(a) == Some(n)))
 }
 
 /// Removes the item from its client with its files. A client that is gone only logs.
@@ -2404,6 +2412,17 @@ mod tests {
             assert_eq!(std::fs::read(&film).unwrap(), b"film");
             assert_eq!(q::<String>(&env, "SELECT rel_path FROM media_file"), rel);
         }
+    }
+
+    /// macOS shows the folder of the users under two names, like two mounts in a container.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_with_two_paths_is_one_folder() {
+        let (one, other) = (Path::new("/System/Volumes/Data/Users"), Path::new("/Users"));
+        let below = |p: &Path| p.join("Shared");
+        assert!(is_inside(one, other) && is_inside(other, one));
+        assert!(is_inside(&below(one), other) && !is_inside(other, &below(one)));
+        assert!(!is_inside(&below(one), Path::new("/Applications")));
     }
 
     /// A better version takes the place of the file, not of what people did with the film.

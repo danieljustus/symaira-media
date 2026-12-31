@@ -161,7 +161,9 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - Built-in torrent engine: a torrent removed and added again at once could start with the old upload
   count, count as already seeded, or be cleaned up with its folder.
 - A download that its client put straight into a library is no longer removed together with its entry
-  in the client.
+  in the client, or when the built-in torrent engine is done seeding. That also holds when library and
+  downloads are the same folder under two names, as two mounts of a container can be. A download folder
+  that lies inside a library is not tidied up any more; keep the two apart.
 - An account limited to some libraries no longer sees or repeats failed tasks of the others, imports
   and searches included, in the list of errors and through proposals to try again. Tasks that belong
   to no single library are for accounts without that limit.
