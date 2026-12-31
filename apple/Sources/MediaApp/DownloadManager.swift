@@ -577,6 +577,9 @@ final class DownloadRelay: NSObject, URLSessionDownloadDelegate, AVAssetDownload
     private let lock = NSLock()
     /// Where a finished file or stream lies until the task completes; `failures` for HTTP errors.
     private var locations: [String: URL] = [:]
+    /// The same for stream packages, by the number of their task: the system names the place while
+    /// the task is made, often before `taskDescription` says whose it is.
+    private var packages: [Int: URL] = [:]
     private var failures: [String: String] = [:]
 
     @MainActor init(owner: DownloadManager, folder: URL) {
@@ -604,13 +607,12 @@ final class DownloadRelay: NSObject, URLSessionDownloadDelegate, AVAssetDownload
     }
 
     func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, willDownloadTo location: URL) {
-        guard let tag = DownloadTag(assetDownloadTask.taskDescription) else { return }
-        remember(tag, location: location)
+        lock.withLock { packages[assetDownloadTask.taskIdentifier] = location }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let tag = DownloadTag(task.taskDescription) else { return }
-        let (location, failure) = take(tag)
+        let (location, failure) = take(tag, of: task)
         let text: String? = if error != nil { "transport" } else { failure }
         // A partial stream package stays behind unless removed; a file download leaves none.
         if text != nil, let location, task is AVAssetDownloadTask {
@@ -638,8 +640,13 @@ final class DownloadRelay: NSObject, URLSessionDownloadDelegate, AVAssetDownload
         }
     }
 
-    private func take(_ tag: DownloadTag) -> (URL?, String?) {
-        lock.withLock { (locations.removeValue(forKey: tag.description), failures.removeValue(forKey: tag.description)) }
+    func take(_ tag: DownloadTag, of task: URLSessionTask) -> (URL?, String?) {
+        lock.withLock {
+            // The two sessions count their tasks separately.
+            let location = task is AVAssetDownloadTask
+                ? packages.removeValue(forKey: task.taskIdentifier) : locations.removeValue(forKey: tag.description)
+            return (location, failures.removeValue(forKey: tag.description))
+        }
     }
 }
 #endif

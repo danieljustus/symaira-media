@@ -156,6 +156,8 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 - Search and an actor's titles offered "Seen" again for a title already marked, and pressing it added
   a second view. They start with "Seen Elsewhere" and your stars now, also for titles that are not in
   the library. The server sends `seen`, `rating` and `known_title_id` with these hits.
+- Downloading a film for offline use no longer fails now and then with "The download could not be
+  saved" although everything had arrived.
 - When Wikidata is busy it is asked again after a moment. If it stays busy, search and an actor's
   titles say so instead of "nothing found", and matching files is tried again later.
 - Text subtitles inside an MP4 file appear at once when the film goes through the server. The first
