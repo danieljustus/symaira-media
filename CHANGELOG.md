@@ -25,6 +25,10 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   every title that is not in the library has its stars, those of a provider such as Netflix as well.
 - A brightness slider at the left edge of the player on iPhone and iPad (D138). It shows and hides
   with the player's controls; afterwards the screen is as bright as before the video.
+- Each indexer can be kept for the owner's wishes (D141): with "Only for the owner's wishes" on, the
+  search, RSS and the download of a release leave it out for wishes of other accounts, also when the
+  owner approves them. Some indexers forbid fetching for other people. Off by default. Migration
+  `0067_indexer_owner_only`.
 
 ### Changed
 

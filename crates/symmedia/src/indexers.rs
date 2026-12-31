@@ -35,6 +35,8 @@ const REFUSAL_PAUSE: i64 = 15 * 60;
 /// credentials although `t=caps` answers (#48).
 const MAX_REFUSALS: u32 = 3;
 const KEY_PLACEHOLDER: &str = "{apikey}";
+/// Why an indexer was left out for a wish that is not the owner's (D141).
+const OWNER_ONLY: &str = "owner_only";
 /// Minutes between RSS runs.
 pub const RSS_INTERVAL: i64 = 15 * 60;
 /// A monitored wish without a download is searched again after this (issue #91).
@@ -86,6 +88,8 @@ pub struct Indexer {
     pub grab_limit: Option<u32>,
     /// Language of releases without a language tag (ISO 639-2/B, issue #100); `None`: guessed.
     pub default_language: Option<String>,
+    /// Asked and used for the owner's wishes only (D141): some indexers forbid fetching for others.
+    pub owner_only: bool,
     pub paused_until: Option<i64>,
     pub pause_reason: Option<String>,
     pub caps: Option<Caps>,
@@ -134,7 +138,7 @@ const COLUMNS: &str = "i.id, i.name, i.protocol, i.url, i.api_path, i.enabled, i
     i.pause_reason, i.caps, i.caps_at, i.last_error, i.last_ok_at,
     EXISTS (SELECT 1 FROM secret s WHERE s.name = 'indexer:' || i.id || ':api_key'),
     COALESCE(u.queries, 0), COALESCE(u.grabs, 0), i.book_categories, i.audiobook_categories,
-    i.default_language";
+    i.default_language, i.owner_only";
 
 fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Indexer> {
     let list = |i: usize| -> rusqlite::Result<Vec<u32>> {
@@ -166,6 +170,7 @@ fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Indexer> {
         book_categories: list(20)?,
         audiobook_categories: list(21)?,
         default_language: r.get(22)?,
+        owner_only: r.get(23)?,
     })
 }
 
@@ -195,6 +200,8 @@ pub struct IndexerInput {
     /// ISO 639-2/B code for releases without a language tag; absent or empty: none.
     #[serde(default)]
     pub default_language: Option<String>,
+    /// Absent: keep the stored choice; a new indexer serves everybody's wishes.
+    pub owner_only: Option<bool>,
 }
 
 fn default_api_path() -> String {
@@ -258,8 +265,9 @@ impl Store {
                 .execute(
                     "INSERT INTO indexer (name, protocol, url, api_path, enabled, priority,
                      movie_categories, tv_categories, daily_limit, grab_limit, created_at,
-                     book_categories, audiobook_categories, default_language)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                     book_categories, audiobook_categories, default_language, owner_only)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                             coalesce(?15, 0))",
                     params![
                         i.name,
                         i.protocol.as_str(),
@@ -274,7 +282,8 @@ impl Store {
                         auth::now(),
                         books,
                         audiobooks,
-                        i.default_language
+                        i.default_language,
+                        i.owner_only
                     ],
                 )
                 .map(|_| self.conn().last_insert_rowid()),
@@ -286,6 +295,7 @@ impl Store {
                      enabled = ?6, priority = ?7, movie_categories = ?8, tv_categories = ?9,
                      daily_limit = ?10, grab_limit = ?11, book_categories = ?12,
                      audiobook_categories = ?13, default_language = ?14,
+                     owner_only = coalesce(?15, owner_only),
                      caps = CASE WHEN url = ?4 AND protocol = ?3 AND api_path = ?5 THEN caps END,
                      caps_at = CASE WHEN url = ?4 AND protocol = ?3 AND api_path = ?5 THEN caps_at END
                      WHERE id = ?1",
@@ -303,7 +313,8 @@ impl Store {
                         i.grab_limit,
                         books,
                         audiobooks,
-                        i.default_language
+                        i.default_language,
+                        i.owner_only
                     ],
                 )
                 .map(|_| id),
@@ -657,6 +668,8 @@ pub struct Wish {
     pub(crate) replacement: Option<crate::replacement::Replacement>,
     /// ISO 639-2/B; read from TVmaze on the first search of a series.
     pub original_language: Option<String>,
+    /// Wished by the server's owner, whoever approved it; decides about `Indexer::owner_only`.
+    pub by_owner: bool,
 }
 
 impl Wish {
@@ -694,7 +707,8 @@ impl Wish {
 
 const WISH_COLUMNS: &str = "id, kind, name, year, imdb_id, tvmaze_id, format, authors,
     (SELECT json_extract(payload, '$.quality_height') FROM command WHERE id = wanted.command_id), scope, replacement,
-    original_language";
+    original_language,
+    EXISTS (SELECT 1 FROM account WHERE id = wanted.account_id AND kind = 'owner')";
 
 impl Store {
     pub fn wish_for_search(&self, wanted_id: i64) -> Result<Option<Wish>, StoreError> {
@@ -922,6 +936,7 @@ fn wish_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Wish> {
         scope: crate::wanted_scope::json_column(r, 9)?,
         replacement: crate::wanted_scope::json_column(r, 10)?,
         original_language: r.get(11)?,
+        by_owner: r.get(12)?,
     })
 }
 
@@ -1201,12 +1216,19 @@ pub fn search_wanted(state: &AppState, wanted_id: i64) -> Result<SearchReport, S
     let mut runs = Vec::new();
     let mut found = Vec::new();
     for ix in indexers.iter().filter(|i| i.enabled) {
-        if ix.protocol == Protocol::Torznab && !torrent_on {
+        let skip = if ix.protocol == Protocol::Torznab && !torrent_on {
+            Some("torrent_disabled")
+        } else if ix.owner_only && !wish.by_owner {
+            Some(OWNER_ONLY)
+        } else {
+            None
+        };
+        if let Some(reason) = skip {
             runs.push(IndexerRun {
                 indexer_id: ix.id,
                 name: ix.name.clone(),
                 outcome: "skipped",
-                reason: Some("torrent_disabled".into()),
+                reason: Some(reason.into()),
                 until: None,
                 items: 0,
             });
@@ -1366,6 +1388,11 @@ pub fn rss_sync(state: &AppState) -> Result<Value, String> {
         .iter()
         .filter(|i| i.enabled && (torrent_on || i.protocol == Protocol::Newznab))
     {
+        let mine = |w: &&Wish| w.by_owner || !ix.owner_only;
+        if !wishes.iter().any(|w| mine(&w)) {
+            runs.push(json!({ "indexer": ix.name, "outcome": "skipped", "reason": OWNER_ONLY }));
+            continue;
+        }
         // RSS keeps half of a daily query limit for searches: every 15 minutes it would spend a
         // 45-query day by noon, and a wish added later would never reach this indexer.
         if let Some(limit) = ix.daily_limit
@@ -1415,7 +1442,7 @@ pub fn rss_sync(state: &AppState) -> Result<Value, String> {
             .flatten();
         for item in &items {
             let parsed_key = release::title_key(&release::parse(&item.title).title);
-            for wish in &wishes {
+            for wish in wishes.iter().filter(mine) {
                 let by_id = match (&wish.imdb, &item.imdb, wish.tvmaze, item.tvmaze) {
                     (Some(a), Some(b), _, _) => Some(a == b),
                     (_, _, Some(a), Some(b)) => Some(a == b),
@@ -1492,6 +1519,29 @@ pub fn grab(state: &AppState, decision_id: i64) -> Result<Grabbed, CallError> {
     else {
         return Err(CallError::Failed("decision without indexer link".into()));
     };
+    // The last gate for every way to a release: also a decision from before the choice was made.
+    let allowed = state
+        .with_store(|s| {
+            s.conn()
+                .query_row(
+                    "SELECT NOT owner_only OR EXISTS (
+                     SELECT 1 FROM release_decision d JOIN wanted w ON w.id = d.wanted_id
+                     JOIN account a ON a.id = w.account_id
+                     WHERE d.id = ?2 AND a.kind = 'owner')
+                 FROM indexer WHERE id = ?1",
+                    [indexer_id, decision_id],
+                    |r| r.get::<_, bool>(0),
+                )
+                .optional()
+        })
+        .map_err(|e| store_err(e.message()))?
+        .map_err(store_err)?;
+    if allowed == Some(false) {
+        return Err(CallError::Closed(Closed {
+            reason: OWNER_ONLY.into(),
+            until: None,
+        }));
+    }
     let torrent = protocol.as_deref() == Some("torznab");
     let mark = || {
         let _ = state.with_store(|s| {
@@ -2013,6 +2063,7 @@ mod tests {
             daily_limit: daily,
             grab_limit: grabs,
             default_language: None,
+            owner_only: None,
         }
     }
 
@@ -2409,6 +2460,94 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(saved.default_language.as_deref(), Some("ger"));
+    }
+
+    /// D141: an indexer for the owner's wishes only is neither searched nor read nor grabbed from
+    /// for anybody else's wish, also when the owner approved it; the others serve everybody.
+    #[test]
+    fn an_owner_only_indexer_serves_the_owners_wishes() {
+        let fake = Arc::new(FakeIndexer::new(100, false));
+        let (_dir, state) = setup(fake.clone());
+        let mut ix = input("Mine", "http://idx.test", None, None);
+        let mut id = None;
+        // Saved without the field an indexer keeps the choice; a new one serves everybody.
+        for (choice, saved) in [(None, false), (Some(true), true), (None, true)] {
+            ix.owner_only = choice;
+            let stored = state
+                .with_store(|s| s.save_indexer(id, &ix))
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            id = Some(stored);
+            let now = state.with_store(|s| s.indexer(stored)).unwrap().unwrap();
+            assert_eq!(now.unwrap().owner_only, saved);
+        }
+        let wished_by = |account: &str| {
+            state
+                .with_store(|s| {
+                    s.conn().execute_batch(&format!(
+                        "INSERT OR IGNORE INTO account (id, name, kind, password_hash, permissions, created_at)
+                           VALUES (1, 'Owner', 'owner', '', '{{}}', 0), (2, 'Other', 'household', '', '{{}}', 0);
+                         UPDATE wanted SET account_id = {account}, state = 'monitored';"
+                    ))
+                })
+                .unwrap()
+                .unwrap();
+        };
+        let asked = || fake.seen.lock().unwrap().len();
+
+        // Another account's wish, and one whose account is gone: not a single request.
+        for account in ["2", "NULL"] {
+            wished_by(account);
+            let run = search_wanted(&state, 1).unwrap().indexers.remove(0);
+            assert_eq!(
+                (run.outcome, run.reason.as_deref()),
+                ("skipped", Some("owner_only"))
+            );
+            assert_eq!(
+                rss_sync(&state).unwrap()["indexers"][0]["reason"],
+                "owner_only"
+            );
+            assert_eq!(asked(), 0);
+        }
+
+        wished_by("1");
+        let found = search_wanted(&state, 1).unwrap();
+        assert_eq!(found.indexers[0].outcome, "ok");
+        assert_eq!(rss_sync(&state).unwrap()["indexers"][0]["outcome"], "ok");
+        let decision: i64 = state
+            .with_store(|s| {
+                s.conn().query_row(
+                    "SELECT id FROM release_decision WHERE outcome = 'chosen' LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert!(matches!(grab(&state, decision), Ok(Grabbed::Nzb { .. })));
+
+        // A release found before the wish or the choice changed does not slip through.
+        wished_by("2");
+        let before = asked();
+        match grab(&state, decision) {
+            Err(CallError::Closed(c)) => assert_eq!(c.reason, "owner_only"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(asked(), before);
+
+        // With a second indexer the other account's wish is searched there, and only there.
+        state
+            .with_store(|s| s.save_indexer(None, &input("Open", "http://open.test", None, None)))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let runs = search_wanted(&state, 1).unwrap().indexers;
+        let outcome = |name: &str| runs.iter().find(|r| r.name == name).unwrap().outcome;
+        assert_eq!((outcome("Mine"), outcome("Open")), ("skipped", "ok"));
+        rss_sync(&state).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert!(seen[before..].iter().all(|r| r.url.contains("open.test")));
     }
 
     /// Issue #100: a rejected release is grabbed only by a person, as an approved `grab`

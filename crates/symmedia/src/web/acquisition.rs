@@ -138,6 +138,8 @@ pub struct AcqTexts {
     pub default_language: &'static str,
     pub default_language_hint: &'static str,
     pub default_language_none: &'static str,
+    pub owner_only: &'static str,
+    pub owner_only_hint: &'static str,
     pub states: &'static [(&'static str, &'static str)],
     /// Rule ids from the decision with a readable label.
     pub rules: &'static [(&'static str, &'static str)],
@@ -303,6 +305,8 @@ pub const DE: AcqTexts = AcqTexts {
     default_language: "Sprache ohne Sprachkürzel",
     default_language_hint: "Für Indexer mit nur einer Sprache: Veröffentlichungen ohne Sprachangabe im Namen gelten als diese Sprache.",
     default_language_none: "keine, Originalsprache vermuten",
+    owner_only: "Nur für Wünsche des Besitzers",
+    owner_only_hint: "Einschalten, wenn der Indexer es verbietet, für andere Personen zu laden: Wünsche anderer Konten lassen ihn aus, auch wenn du sie freigibst.",
     states: &[
         ("queued", "wartet"),
         ("downloading", "lädt"),
@@ -522,6 +526,8 @@ pub const EN: AcqTexts = AcqTexts {
     default_language: "Language without a tag",
     default_language_hint: "For indexers with one language: releases without a language in the name count as this language.",
     default_language_none: "none, assume the original language",
+    owner_only: "Only for the owner's wishes",
+    owner_only_hint: "Turn it on when the indexer forbids fetching for other people: wishes of other accounts leave it out, even when you approve them.",
     states: &[
         ("queued", "waiting"),
         ("downloading", "downloading"),
@@ -1069,6 +1075,8 @@ fn indexer_fields(ctx: &Ctx, ix: Option<&Indexer>) -> Html {
                 }
             }
         }))
+        label.check { input type="checkbox" name="owner_only" checked[ix.is_some_and(|i| i.owner_only)]; span { (a.owner_only) } }
+        p.caption { (a.owner_only_hint) }
         label.check { input type="checkbox" name="enabled" checked[ix.is_none_or(|i| i.enabled)]; span { (a.enabled) } }
     }
 }
@@ -1110,7 +1118,7 @@ fn indexers_section(ctx: &Ctx, indexers: &[Indexer]) -> Html {
                             tr data-indexer=(ix.name) {
                                 td {
                                     strong { (ix.name) }
-                                    p.caption { (ix.protocol.as_str()) " · " span.code { (ix.url) } @if !ix.enabled { " · " (ctx.t.acq.enabled) ": –" } }
+                                    p.caption { (ix.protocol.as_str()) " · " span.code { (ix.url) } @if ix.owner_only { " · " (a.owner_only) } @if !ix.enabled { " · " (ctx.t.acq.enabled) ": –" } }
                                 }
                                 td { (indexer_status(ctx, ix, now)) }
                                 td.usage {
