@@ -383,7 +383,8 @@ impl Store {
 
     /// Running playbacks of an account on other devices than `session_hash`.
     /// All devices inside one active watch session count together as one stream (issue #78). Once
-    /// it is over each needs a place of its own; those that began after `play` give way to it.
+    /// it is over each needs a place of its own; those that began after `play` and have none yet
+    /// give way to it, whichever session they were in.
     pub(crate) fn active_streams(
         &self,
         account_id: i64,
@@ -403,7 +404,7 @@ impl Store {
              WHERE p.account_id = ?1 AND p.session_hash != ?2
                AND p.ended_at IS NULL AND p.last_seen_at > ?3
                AND (?4 IS NULL OR w.id IS NULL OR w.id != ?4)
-               AND NOT (?4 IS NOT NULL AND p.watch_session_id IS ?4 AND w.id IS NULL AND p.id > ?6)",
+               AND NOT (p.watch_session_id IS NOT NULL AND w.id IS NULL AND p.id > ?6)",
             params![
                 account_id,
                 session_hash,
@@ -456,13 +457,12 @@ impl Store {
             .optional()?)
     }
 
-    /// `false` when the playback has ended.
-    fn touch_play(&self, id: i64) -> Result<bool, StoreError> {
-        let changed = self.conn().execute(
-            "UPDATE play_session SET last_seen_at = ?2 WHERE id = ?1 AND ended_at IS NULL",
+    fn touch_play(&self, id: i64) -> Result<(), StoreError> {
+        self.conn().execute(
+            "UPDATE play_session SET last_seen_at = ?2 WHERE id = ?1",
             params![id, auth::now()],
         )?;
-        Ok(changed > 0)
+        Ok(())
     }
 
     /// The playback goes on by itself, no longer as part of a watch session.
@@ -1081,6 +1081,17 @@ pub(crate) async fn start_playback(
     };
     let token = auth::new_token().map_err(ApiError::internal)?;
     let (play, row, resume, markers, next) = state.with_store(|s| -> Result<_, ApiError> {
+        // The decision above took a while and holds for the rights it was made with.
+        let current = s
+            .caller_for_hash(&session_hash, now)
+            .map_err(ApiError::internal)?
+            .ok_or_else(ApiError::unauthenticated)?;
+        if current.effective != caller.effective {
+            return Err(ApiError::conflict(
+                "rights_changed",
+                "the rights of this account have just changed, start again",
+            ));
+        }
         // With the new playback under one lock: two starts at once cannot both be the last one.
         limit_streams(
             s,
@@ -1371,6 +1382,44 @@ fn master_name(wanted: Wanted) -> &'static str {
     }
 }
 
+/// Whether a running playback may go on, asked for every request and during a long answer: the
+/// account, its rights and libraries, and its place among the streams (R51, R53).
+fn admit(s: &Store, token: &str) -> Result<(PlayRow, PlayableFile, Option<i64>), ApiError> {
+    let now = auth::now();
+    let play = s
+        .play_by_token(token)
+        .map_err(ApiError::internal)?
+        .ok_or_else(ApiError::not_found)?;
+    let caller = s
+        .caller_for_hash(&play.session_hash, now)
+        .map_err(ApiError::internal)?
+        .ok_or_else(ApiError::unauthenticated)?;
+    if !caller.effective.has(Permission::Play)
+        || play.mode == Mode::VideoTranscode && !caller.effective.has(Permission::PlayTranscode)
+    {
+        return Err(ApiError::forbidden());
+    }
+    // After a long pause it no longer counted, and another device may play instead.
+    // The same once a watch session is over that shared one place among several.
+    let session = play.watch_session_id;
+    let over = s
+        .session_is_over(session, now)
+        .map_err(ApiError::internal)?;
+    if over || play.last_seen_at <= now - ACTIVE_SECS {
+        let first = if over { play.id } else { i64::MAX };
+        limit_streams(s, &caller, &play.session_hash, session, first, now)?;
+    }
+    if over {
+        s.leave_session(play.id).map_err(ApiError::internal)?;
+    }
+    let file = s
+        .playable_file(play.file_id, &caller.effective)
+        .map_err(ApiError::internal)?
+        .ok_or_else(ApiError::forbidden)?;
+    s.touch_play(play.id).map_err(ApiError::internal)?;
+    Ok((play, file, caller.profile))
+}
+
 /// Everything below `/api/v1/stream/{token}/`: checked on every request, so a locked account or a
 /// removed library stops the stream with the next segment (R53).
 pub(crate) async fn stream(
@@ -1378,40 +1427,7 @@ pub(crate) async fn stream(
     UrlPath((token, name)): UrlPath<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let now = auth::now();
-    let (play, file, profile) = state.with_store(|s| -> Result<_, ApiError> {
-        let play = s
-            .play_by_token(&token)
-            .map_err(ApiError::internal)?
-            .ok_or_else(ApiError::not_found)?;
-        let caller = s
-            .caller_for_hash(&play.session_hash, now)
-            .map_err(ApiError::internal)?
-            .ok_or_else(ApiError::unauthenticated)?;
-        if !caller.effective.has(Permission::Play)
-            || play.mode == Mode::VideoTranscode && !caller.effective.has(Permission::PlayTranscode)
-        {
-            return Err(ApiError::forbidden());
-        }
-        // After a long pause it no longer counted, and another device may play instead.
-        // The same once a watch session is over that shared one place among several.
-        let session = play.watch_session_id;
-        let over = s
-            .session_is_over(session, now)
-            .map_err(ApiError::internal)?;
-        if over || play.last_seen_at <= now - ACTIVE_SECS {
-            limit_streams(s, &caller, &play.session_hash, session, play.id, now)?;
-        }
-        if over {
-            s.leave_session(play.id).map_err(ApiError::internal)?;
-        }
-        let file = s
-            .playable_file(play.file_id, &caller.effective)
-            .map_err(ApiError::internal)?
-            .ok_or_else(ApiError::forbidden)?;
-        s.touch_play(play.id).map_err(ApiError::internal)?;
-        Ok((play, file, caller.profile))
-    })??;
+    let (play, file, profile) = state.with_store(|s| admit(s, &token))??;
     if let Some((track, part)) = subtitles::address(&name) {
         let choice = subtitle_choice(&state, play.id, play.audio_stream, profile, &file).await?;
         return subtitle_part(&state, &file, &play, &choice, track, part).await;
@@ -1424,7 +1440,7 @@ pub(crate) async fn stream(
         return thumbnails::serve(&state, &file, play.video_stream, pictures, part).await;
     }
     match name.as_str() {
-        "file" if play.mode == Mode::Direct => direct(&state, &file, play.id, &headers).await,
+        "file" if play.mode == Mode::Direct => direct(&state, &file, token, &headers).await,
         master
             if play.mode != Mode::Direct
                 && let Some(wanted) = MASTERS.into_iter().find(|w| master_name(*w) == master) =>
@@ -2860,7 +2876,7 @@ fn input(state: &AppState, file: &PlayableFile) -> Result<PathBuf, ApiError> {
 async fn direct(
     state: &AppState,
     file: &PlayableFile,
-    play: i64,
+    token: String,
     headers: &HeaderMap,
 ) -> Result<Response, ApiError> {
     let mime = if file.container.contains("mp4") || file.container.contains("mov") {
@@ -2869,7 +2885,7 @@ async fn direct(
         "application/octet-stream"
     };
     let Some(download) = file.stream else {
-        let seen = Some((state.clone(), play));
+        let seen = Some((state.clone(), token));
         return serve_file_seen(file.path.clone(), file.size, mime, headers, seen).await;
     };
     let st = state.clone();
@@ -2880,7 +2896,7 @@ async fn direct(
     let size = source.size;
     let source = crate::usenet_stream::Cursor::new(state, source);
     serve_reader(
-        Seen::new(source, Some((state.clone(), play))),
+        Seen::new(source, Some((state.clone(), token))),
         size,
         mime,
         headers,
@@ -2900,16 +2916,16 @@ pub(crate) async fn serve_file(
 /// How often a running transfer says that its playback goes on.
 const SEEN_EVERY: Duration = Duration::from_secs(30);
 
-/// A film may go out in one long answer: reading on keeps its playback counted among the streams
-/// of the account, and a playback that has ended ends the transfer.
+/// A film may go out in one long answer: while it is read the playback is checked and counted like
+/// one that asks for piece after piece, and the transfer ends when it may not go on.
 struct Seen<R> {
     inner: R,
-    play: Option<(AppState, i64)>,
+    play: Option<(AppState, String)>,
     at: Instant,
 }
 
 impl<R> Seen<R> {
-    fn new(inner: R, play: Option<(AppState, i64)>) -> Self {
+    fn new(inner: R, play: Option<(AppState, String)>) -> Self {
         Self {
             inner,
             play,
@@ -2920,12 +2936,13 @@ impl<R> Seen<R> {
 
 impl<R: Read> Read for Seen<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if let Some((state, play)) = &self.play
+        if let Some((state, token)) = &self.play
             && self.at.elapsed() >= SEEN_EVERY
         {
             self.at = Instant::now();
-            if let Ok(Ok(false)) = state.with_store(|s| s.touch_play(*play)) {
-                return Err(std::io::Error::other("the playback has ended"));
+            let admitted = state.with_store(|s| admit(s, token).map(|_| ()));
+            if !matches!(admitted, Ok(Ok(()))) {
+                return Err(std::io::Error::other("the playback may not go on"));
             }
         }
         self.inner.read(buf)
@@ -2943,7 +2960,7 @@ async fn serve_file_seen(
     size: u64,
     mime: &'static str,
     headers: &HeaderMap,
-    play: Option<(AppState, i64)>,
+    play: Option<(AppState, String)>,
 ) -> Result<Response, ApiError> {
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     if served_range(range, size).is_none() {
@@ -3670,11 +3687,62 @@ mod flow {
             assert_eq!(get("first").await.1, "unsupported_media");
         }
 
+        // Two such sessions at once: the places go to whoever began first, whoever asks first.
+        let mut two = Template::WatchOnly.permission_set();
+        two.streams_max = Some(2);
+        let allow = |rights: &symmedia_domain::permissions::PermissionSet| {
+            state
+                .with_store(|s| s.update_account(guest, rights, None).unwrap())
+                .unwrap();
+        };
+        allow(&two);
+        for n in [3, 4] {
+            let sql = format!(
+                "INSERT INTO play_session (token_hash, session_hash, account_id, file_id, mode,
+                    reason, video_stream, started_at, last_seen_at, watch_session_id)
+                 VALUES ('{}', '{}', {guest}, 21, 'remux', '', 0, 1, unixepoch(), 8)",
+                auth::token_hash(&format!("play{n}")),
+                auth::token_hash(&login(&state, guest)),
+            );
+            set(
+                "INSERT OR IGNORE INTO watch_session (id, account_id, file_id, title_id,
+                    host_profile_id, join_code_hash, join_code_expires_at, updated_at, expires_at)
+                 SELECT 8, account_id, file_id, title_id, host_profile_id, 'y', 0, 0, 1
+                 FROM watch_session WHERE id = 7",
+            );
+            set(&sql);
+        }
+        set(
+            "UPDATE play_session SET watch_session_id = 7, last_seen_at = unixepoch()
+             WHERE watch_session_id IS NULL",
+        );
+        for (token, place) in [
+            ("play4", false),
+            ("second", true),
+            ("play3", false),
+            ("first", true),
+        ] {
+            let refused = get(token).await.1 == "stream_limit_reached";
+            assert_eq!(!refused, place, "{token}");
+        }
+        set("DELETE FROM play_session WHERE watch_session_id = 8");
+        two.streams_max = Some(1);
+        allow(&two);
+
+        set("UPDATE play_session SET watch_session_id = 7");
+        assert_eq!(get("first").await.1, "unsupported_media");
+
         // A long answer keeps its playback counted, and ends with it.
-        let id = state
-            .with_store(|s| s.play_by_token("first").unwrap().unwrap().id)
-            .unwrap();
-        let mut film = super::Seen::new(std::io::repeat(1), Some((state.clone(), id)));
+        let transfer = |token: &str| {
+            super::Seen::new(std::io::repeat(1), Some((state.clone(), token.to_owned())))
+        };
+        let mut film = transfer("first");
+        let mut other = transfer("second");
+        other.at = std::time::Instant::now() - super::SEEN_EVERY;
+        assert!(
+            std::io::Read::read(&mut other, &mut [0; 8]).is_err(),
+            "no place for it"
+        );
         let mut read = |state: &AppState| {
             film.at = std::time::Instant::now() - super::SEEN_EVERY;
             let ok = std::io::Read::read(&mut film, &mut [0; 8]).is_ok();

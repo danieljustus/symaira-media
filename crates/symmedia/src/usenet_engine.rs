@@ -168,6 +168,8 @@ struct Job {
     next: usize,
     window: std::ops::Range<usize>,
     open: usize,
+    /// Its archive waits for free space.
+    waits: bool,
 }
 
 impl Job {
@@ -184,6 +186,9 @@ impl Job {
         };
         st.size = Some(self.total);
         st.path = Some(self.dir.to_string_lossy().into_owned());
+        st.error = self
+            .waits
+            .then(|| "waits for free space above the reserve to unpack".to_owned());
         st
     }
 
@@ -763,6 +768,8 @@ pub struct Engine {
     /// Signalled after every article, for readers waiting in [`wait_span`].
     progress: Condvar,
     stop: AtomicBool,
+    /// One archive is unpacked at a time: two would both count on the same free space.
+    unpacking: Mutex<()>,
     /// Servers whose stored error is cleared (#34). Empty after a start, so the first good
     /// article of each server clears what the last run left; a refusal drops the server.
     cleared: Mutex<HashSet<i64>>,
@@ -786,6 +793,7 @@ pub fn engine(state: &AppState) -> Arc<Engine> {
                 work: Condvar::new(),
                 progress: Condvar::new(),
                 stop: AtomicBool::new(false),
+                unpacking: Mutex::default(),
                 cleared: Mutex::default(),
             });
             let jobs = state
@@ -870,10 +878,14 @@ fn safe_name(name: &str, index: usize) -> String {
     if cleaned.is_empty() {
         format!("file{index}")
     } else {
+        let mut short: String = cleaned.chars().take(200).collect();
         // Drives count bytes and take 255; an extension may still be added.
-        let end = (0..=cleaned.len().min(240)).rev();
-        let end = end.into_iter().find(|i| cleaned.is_char_boundary(*i));
-        cleaned[..end.unwrap_or(0)].to_owned()
+        if short.len() > 255 {
+            while short.len() > 240 {
+                short.pop();
+            }
+        }
+        short
     }
 }
 
@@ -977,6 +989,7 @@ fn load_job(dir: &str, xml: &[u8], done: &[DonePart]) -> Result<Job, String> {
         next: 0,
         window: 0..0,
         open: 0,
+        waits: false,
         passwords: parsed.passwords,
         looked: false,
         post: false,
@@ -1894,9 +1907,13 @@ fn post(state: &AppState, engine: &Arc<Engine>, job_id: i64) {
         Repair::Failed(msg) => return finish(state, engine, job_id, Some(&msg)),
     }
     if let Err(msg) = unpack(&dir, |dir, volumes| {
-        wait_for_room(state, engine, job_id, dir, volumes)?;
+        let _turn = wait_for_room(state, engine, job_id, dir, volumes)?;
         extract(state, dir, volumes, &passwords)
     }) {
+        // Taken up again after the next start.
+        if msg == STOPPED {
+            return;
+        }
         return finish(state, engine, job_id, Some(&msg));
     }
     // PAR2 files left when there was nothing to purge (no PAR2 run).
@@ -1985,33 +2002,42 @@ fn archives(dir: &Path) -> Vec<Vec<PathBuf>> {
     found
 }
 
-/// Waits until what the archive holds fits above the reserve beside it, as a new job does (D104).
-/// A release is not broken because the drive is full.
-fn wait_for_room(
+/// Why an archive is not unpacked although nothing is wrong with it.
+const STOPPED: &str = "stopped or removed before it was unpacked";
+
+/// Waits for its turn, and until what the archive holds fits above the reserve beside it, as a new
+/// job does (D104): a release is not broken because the drive is full.
+fn wait_for_room<'a>(
     state: &AppState,
-    engine: &Engine,
+    engine: &'a Engine,
     job_id: i64,
     dir: &Path,
     volumes: &[PathBuf],
-) -> Result<(), String> {
+) -> Result<MutexGuard<'a, ()>, String> {
     let held = volumes
         .iter()
         .map(|v| v.metadata().map_or(0, |m| m.len()))
         .sum();
-    let mut told = false;
-    while room_above_reserve(state, dir).is_none_or(|room| room < held) {
-        if !engine.lock().jobs.contains_key(&job_id) {
-            return Err("removed while it waited for free space".into());
+    let mut looked: Option<Instant> = None;
+    loop {
+        let turn = engine.unpacking.lock().unwrap_or_else(|p| p.into_inner());
+        if engine.stop.load(Ordering::SeqCst) {
+            return Err(STOPPED.into());
         }
-        if !std::mem::replace(&mut told, true) {
-            let _ = symaira_core_log::default_logger().warn(format!(
-                "usenet: job {job_id} is unpacked as soon as {} MB are free above the reserve",
-                held >> 20
-            ));
+        if looked.is_none_or(|at| at.elapsed() >= ROOM_TTL) {
+            looked = Some(Instant::now());
+            let fits = room_above_reserve(state, dir).is_some_and(|room| room >= held);
+            match engine.lock().jobs.get_mut(&job_id) {
+                Some(job) => job.waits = !fits,
+                None => return Err(STOPPED.into()),
+            }
+            if fits {
+                return Ok(turn);
+            }
         }
-        std::thread::sleep(ROOM_TTL);
+        drop(turn);
+        std::thread::sleep(Duration::from_millis(500));
     }
-    Ok(())
 }
 
 /// Extracts with the passwords in turn until one is not wrong.
@@ -3195,21 +3221,38 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let volume = dir.path().join("a.rar");
         std::fs::write(&volume, [0; 100]).unwrap();
-        let wait = || {
+        let engine = engine(&state);
+        let wait = |job| {
             wait_for_room(
                 &state,
-                &engine(&state),
-                1,
+                &engine,
+                job,
                 dir.path(),
                 std::slice::from_ref(&volume),
             )
+            .map(drop)
         };
-        assert_eq!(wait(), Ok(()));
+        let (_, nzb) = post("w", "Film.mkv", &data(10), 10);
+        let job = load_job(&dir.path().to_string_lossy(), &nzb, &[]).unwrap();
+        engine.lock().jobs.insert(1, job);
+        assert_eq!(wait(1), Ok(()));
+        assert_eq!(wait(2), Err(STOPPED.into()), "no such job");
         state
             .with_store(|s| s.set_setting(crate::storage::RESERVE_SETTING, "100000"))
             .unwrap()
             .unwrap();
-        assert!(wait().unwrap_err().contains("waited for free space"));
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| wait(1));
+            let shown = || engine.lock().jobs[&1].status().error;
+            let until = Instant::now() + Duration::from_secs(20);
+            while shown().is_none() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(shown().unwrap().contains("free space"));
+            assert!(!waiting.is_finished());
+            shutdown(&state);
+            assert_eq!(waiting.join().unwrap(), Err(STOPPED.into()));
+        });
     }
 
     /// An article that claims a file of 16 exabytes counts as missing. It used to rest the server
@@ -4314,6 +4357,9 @@ mod tests {
         assert_eq!(safe_name("..", 2), "file2");
         let long = safe_name(&"雪".repeat(200), 0);
         assert_eq!((long.len(), long.chars().count()), (240, 80));
+        // Names that worked stay as they are: a restart finds the files of running jobs by them.
+        assert_eq!(safe_name(&"a".repeat(300), 0), "a".repeat(200));
+        assert_eq!(safe_name(&"é".repeat(125), 0), "é".repeat(125));
         assert_eq!(safe_name(" a\nb.mkv ", 0), "a_b.mkv");
     }
 }

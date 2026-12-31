@@ -618,10 +618,22 @@ fn wish_owner(state: &AppState, wanted_id: i64) -> Result<Option<Option<i64>>, A
         .map_err(|e| ApiError::internal(StoreError::from(e)))
 }
 
-/// The wish's own account or someone who decides wishes.
-fn may_change(caller: &Caller, owner: Option<i64>) -> bool {
-    caller.agent_key.is_none()
-        && (owner == Some(caller.account.id) || caller.effective.has(Permission::Approve))
+/// The wish's own account or someone who decides wishes, in their libraries.
+fn may_change(
+    state: &AppState,
+    caller: &Caller,
+    owner: Option<i64>,
+    id: i64,
+) -> Result<bool, ApiError> {
+    Ok(caller.agent_key.is_none()
+        && (owner == Some(caller.account.id)
+            || caller.effective.has(Permission::Approve) && in_scope(state, caller, id)?))
+}
+
+fn in_scope(state: &AppState, caller: &Caller, id: i64) -> Result<bool, ApiError> {
+    state
+        .with_store(|s| crate::commands::wish_in_scope(s, &caller.effective.libraries, Some(id)))?
+        .map_err(ApiError::internal)
 }
 
 /// Whether somebody may follow a wish: their own, one they decide or manage in their libraries,
@@ -637,16 +649,9 @@ pub(crate) fn may_follow(state: &AppState, caller: &Caller, id: i64) -> Result<b
     if caller.agent_key.is_some() {
         return Ok(false);
     }
-    if owner == Some(caller.account.id) || pressed()? {
-        return Ok(true);
-    }
-    let rights = &caller.effective;
-    Ok(
-        (rights.has(Permission::Approve) || rights.has(Permission::AcquisitionManage))
-            && state
-                .with_store(|s| crate::commands::wish_in_scope(s, &rights.libraries, Some(id)))?
-                .map_err(ApiError::internal)?,
-    )
+    Ok(may_change(state, caller, owner, id)?
+        || caller.effective.has(Permission::AcquisitionManage) && in_scope(state, caller, id)?
+        || pressed()?)
 }
 
 /// `GET /api/v1/watch-now/{id}`.
@@ -672,7 +677,7 @@ pub(crate) async fn keep(
 ) -> Result<Response, ApiError> {
     let id = api::parse_id(&key)?;
     let owner = wish_owner(&state, id)?.ok_or_else(ApiError::not_found)?;
-    if !may_change(&caller, owner) {
+    if !may_change(&state, &caller, owner, id)? {
         return Err(ApiError::forbidden());
     }
     // Nothing on its way (no version played): search for it like any wish.
@@ -693,7 +698,7 @@ pub(crate) async fn remove(
 ) -> Result<StatusCode, ApiError> {
     let id = api::parse_id(&key)?;
     let owner = wish_owner(&state, id)?.ok_or_else(ApiError::not_found)?;
-    if !may_change(&caller, owner) {
+    if !may_change(&state, &caller, owner, id)? {
         return Err(ApiError::forbidden());
     }
     if marks(&state, id) != (true, false) {

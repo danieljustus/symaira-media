@@ -934,6 +934,8 @@ mod tests {
         let limited = f.account("Limited", &rights, true);
         let rights = [Permission::AcquisitionManage, Permission::RequestAutoMovie];
         let watcher = f.account("Watcher", &rights, true);
+        let rights = [Permission::Approve, Permission::RequestAutoMovie];
+        let approver = f.account("Approver", &rights, true);
         let call = async |method: &str, uri: &str, who: &str, body: Value| {
             send(&f.app, request(method, uri, Some(who), body)).await
         };
@@ -1036,6 +1038,16 @@ mod tests {
                 status,
                 "{uri}"
             );
+        }
+
+        for (wish, allowed) in [(8, false), (7, true)] {
+            let uri = format!("/api/v1/watch-now/{wish}");
+            let (keep, _) = call("POST", &format!("{uri}/keep"), &approver, Value::Null).await;
+            assert_eq!(keep == StatusCode::OK, allowed, "{uri}: {keep}");
+            if !allowed {
+                let (status, _) = call("DELETE", &uri, &approver, Value::Null).await;
+                assert_eq!(status, StatusCode::FORBIDDEN);
+            }
         }
 
         // Events: only of their libraries, and none after the account is locked.
