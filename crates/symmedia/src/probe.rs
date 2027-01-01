@@ -365,10 +365,25 @@ pub fn run(ffprobe: &Path, file: &Path) -> Result<Probe, ProbeError> {
     run_with_timeout(ffprobe, file, PROBE_TIMEOUT)
 }
 
+/// [`run`] for a film that is still loading: looks at its beginning only, because a place further
+/// on would have to arrive first. The import probes the whole file.
+pub fn run_while_loading(ffprobe: &Path, url: &str) -> Result<Probe, ProbeError> {
+    probe(ffprobe, Path::new(url), PROBE_TIMEOUT, &[BEGINNING])
+}
+
 pub fn run_with_timeout(
     ffprobe: &Path,
     file: &Path,
     timeout: std::time::Duration,
+) -> Result<Probe, ProbeError> {
+    probe(ffprobe, file, timeout, &[THROUGHOUT, BEGINNING])
+}
+
+fn probe(
+    ffprobe: &Path,
+    file: &Path,
+    timeout: std::time::Duration,
+    looks: &[&str],
 ) -> Result<Probe, ProbeError> {
     let args = ["-show_format", "-show_streams", "-show_chapters"];
     let mut probe = parse(&answer(ffprobe, &args, file, timeout)?)?;
@@ -399,33 +414,51 @@ pub fn run_with_timeout(
     }
     let videos = probe.streams.iter_mut();
     for video in videos.filter(|s| s.kind == StreamKind::Video && s.closed_captions.is_none()) {
-        video.closed_captions = Some(captions(ffprobe, video.index, file, timeout));
+        video.closed_captions = Some(captions(ffprobe, video.index, file, timeout, looks));
     }
     Ok(probe)
 }
 
-/// Looks for captions in the first pictures of a video stream, about two seconds: broadcasts and
-/// discs carry them in every picture or group of pictures, also while nothing is said.
-// ponytail: captions whose data only starts later are missed; read further when that shows up.
-fn captions(ffprobe: &Path, stream: u32, file: &Path, timeout: std::time::Duration) -> bool {
+/// Where [`captions`] looks, about two seconds each.
+const BEGINNING: &str = "%+#60";
+const THROUGHOUT: &str = "%+#60,40%+#60,80%+#60";
+
+/// Looks for captions in the pictures of a video stream. Broadcasts and discs carry them in every
+/// picture or group of pictures, also while nothing is said, but they may begin only after an
+/// intro (#92). Places given in percent need a file that knows its length, so the first of `looks`
+/// that gets an answer counts.
+// ponytail: captions that stop before 40 % are missed; look in more places when that shows up.
+fn captions(
+    ffprobe: &Path,
+    stream: u32,
+    file: &Path,
+    timeout: std::time::Duration,
+    looks: &[&str],
+) -> bool {
     let stream = stream.to_string();
-    let args = [
-        // ffprobe 8 and later report `closed_captions` only with it.
-        "-analyze_frames",
-        "-threads",
-        "0",
-        "-select_streams",
-        &stream,
-        "-count_frames",
-        "-read_intervals",
-        "%+#60",
-        "-show_entries",
-        "stream=closed_captions,nb_read_frames",
-    ];
-    // Older ones do not know that option; counting the pictures is enough for them to tell.
-    answer(ffprobe, &args, file, timeout)
-        .or_else(|_| answer(ffprobe, &args[1..], file, timeout))
-        .map_or(true, |out| may_carry_captions(&out))
+    let look = |intervals: &&str| {
+        let args = [
+            // ffprobe 8 and later report `closed_captions` only with it.
+            "-analyze_frames",
+            "-threads",
+            "0",
+            "-select_streams",
+            &stream,
+            "-count_frames",
+            "-read_intervals",
+            intervals,
+            "-show_entries",
+            "stream=closed_captions,nb_read_frames",
+        ];
+        // Older ones do not know that option; counting the pictures is enough for them to tell.
+        answer(ffprobe, &args, file, timeout)
+            .or_else(|_| answer(ffprobe, &args[1..], file, timeout))
+            .ok()
+    };
+    looks
+        .iter()
+        .find_map(look)
+        .is_none_or(|out| may_carry_captions(&out))
 }
 
 /// Reads the answer of [`captions`]: only pictures that were looked at rule captions out.
@@ -797,6 +830,19 @@ mod tests {
         assert_eq!(probed("h264", &says(0, "0")), Some(true));
         assert_eq!(probed("h264", r#"echo '{"streams":[{}]}'"#), Some(true));
         assert_eq!(probed("h264", "exit 1"), Some(true));
+        // They may begin late (#92); a file without a length is looked at from its beginning.
+        let late = format!(
+            "case \"$*\" in *80%*) {};; *) {};; esac",
+            says(1, "180"),
+            says(0, "60")
+        );
+        assert_eq!(probed("h264", &late), Some(true));
+        let no_length = format!("case \"$*\" in *80%*) exit 1;; *) {};; esac", says(0, "60"));
+        assert_eq!(probed("h264", &no_length), Some(false));
+        // A film that still loads is never asked for a place that is not there yet.
+        std::fs::remove_file(&asked).unwrap();
+        run_while_loading(&script, "http://127.0.0.1/film").unwrap();
+        assert!(!std::fs::read_to_string(&asked).unwrap().contains("80%"));
         std::fs::remove_file(&asked).unwrap();
         assert_eq!(probed("mjpeg", &says(1, "60")), Some(false), "a cover");
         assert!(!asked.exists(), "and it was not decoded");

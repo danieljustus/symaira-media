@@ -356,6 +356,9 @@ fn serve(
         let _ = symaira_core_log::default_logger()
             .info(format!("resuming {released} interrupted job(s)"));
     }
+    if let Some(outdated) = playback::outdated_ffmpeg(&ffmpeg) {
+        let _ = symaira_core_log::default_logger().warn(outdated);
+    }
     let encoder = playback::detect_encoder(&ffmpeg);
     let tonemap = playback::detect_tonemap(&ffmpeg);
     if !tonemap {

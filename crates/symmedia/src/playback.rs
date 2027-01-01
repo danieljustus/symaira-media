@@ -97,6 +97,36 @@ pub fn detect_encoder(ffmpeg: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The oldest ffmpeg the server is tested with. With 5.1 sound packets of neighbouring segments
+/// overlap (#95).
+const OLDEST_FFMPEG: (u32, u32) = (6, 1);
+
+/// What to tell the owner when ffmpeg is older than [`OLDEST_FFMPEG`].
+pub fn outdated_ffmpeg(ffmpeg: &Path) -> Option<String> {
+    let output = Command::new(ffmpeg)
+        .arg("-version")
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let (major, minor) = ffmpeg_version(&String::from_utf8_lossy(&output.stdout))?;
+    let (oldest, point) = OLDEST_FFMPEG;
+    ((major, minor) < OLDEST_FFMPEG).then(|| {
+        format!(
+            "ffmpeg {major}.{minor} is too old, {oldest}.{point} or later is needed: \
+             converted sound may have small faults"
+        )
+    })
+}
+
+/// `ffmpeg version 6.1.1-3ubuntu5 ...`, also `n6.1`; builds from a branch name no release.
+fn ffmpeg_version(banner: &str) -> Option<(u32, u32)> {
+    let version = banner.strip_prefix("ffmpeg version ")?;
+    let mut parts = version
+        .trim_start_matches('n')
+        .split(|c: char| !c.is_ascii_digit());
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
 /// The H.264 encoder and what it needs. VideoToolbox in ffmpeg 9 stops at closed captions it is
 /// to carry over ("Unexpected end of SEI NAL Unit"), so it leaves them out; libopenh264 never
 /// takes them.
@@ -4603,6 +4633,29 @@ mod tests {
         for (mode, captions) in [(Mode::Remux, true), (Mode::VideoTranscode, false)] {
             assert_eq!(variant(&file, &play(mode, None), &[]).captions, captions);
         }
+    }
+
+    /// #95: an old ffmpeg is named at the start; a build without a release number is not judged.
+    #[cfg(unix)]
+    #[test]
+    fn an_old_ffmpeg_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ffmpeg = dir.path().join("ffmpeg");
+        for (version, outdated) in [
+            ("5.1.9-0+deb12u1", true),
+            ("6.0", true),
+            ("6.1.1-3ubuntu5", false),
+            ("n9.0.2", false),
+            ("10.0", false),
+            ("N-118000-g1234567", false),
+        ] {
+            let script = format!("#!/bin/sh\necho 'ffmpeg version {version} Copyright (c)'\n");
+            std::fs::write(&ffmpeg, script).unwrap();
+            std::fs::set_permissions(&ffmpeg, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(outdated_ffmpeg(&ffmpeg).is_some(), outdated, "{version}");
+        }
+        assert_eq!(outdated_ffmpeg(&dir.path().join("none")), None);
     }
 
     #[test]

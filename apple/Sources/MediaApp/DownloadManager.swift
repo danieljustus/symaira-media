@@ -579,13 +579,22 @@ final class DownloadRelay: NSObject, URLSessionDownloadDelegate, AVAssetDownload
     /// Where a finished file or stream lies until the task completes; `failures` for HTTP errors.
     private var locations: [String: URL] = [:]
     /// The same for stream packages, by the number of their task: the system names the place while
-    /// the task is made, often before `taskDescription` says whose it is.
-    private var packages: [Int: URL] = [:]
+    /// the task is made, often before `taskDescription` says whose it is. It names it only once, so
+    /// the places are kept on the device for a download that outlives the app (#93).
+    private var packages: [Int: String] { didSet { keepPackages() } }
+    private let packagesFile: URL
     private var failures: [String: String] = [:]
 
     @MainActor init(owner: DownloadManager, folder: URL) {
         self.owner = owner
         self.folder = folder
+        packagesFile = folder.appending(path: "packages.json")
+        packages = (try? JSONDecoder().decode([Int: String].self, from: Data(contentsOf: packagesFile))) ?? [:]
+    }
+
+    private func keepPackages() {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(packages).write(to: packagesFile, options: .atomic)
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
@@ -608,7 +617,7 @@ final class DownloadRelay: NSObject, URLSessionDownloadDelegate, AVAssetDownload
     }
 
     func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, willDownloadTo location: URL) {
-        lock.withLock { packages[assetDownloadTask.taskIdentifier] = location }
+        lock.withLock { packages[assetDownloadTask.taskIdentifier] = DownloadManager.relative(location) }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -645,7 +654,7 @@ final class DownloadRelay: NSObject, URLSessionDownloadDelegate, AVAssetDownload
         lock.withLock {
             // The two sessions count their tasks separately.
             let location = task is AVAssetDownloadTask
-                ? packages.removeValue(forKey: task.taskIdentifier) : locations.removeValue(forKey: tag.description)
+                ? packages.removeValue(forKey: task.taskIdentifier).map(DownloadManager.url) : locations.removeValue(forKey: tag.description)
             return (location, failures.removeValue(forKey: tag.description))
         }
     }

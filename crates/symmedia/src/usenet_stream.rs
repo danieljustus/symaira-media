@@ -927,7 +927,7 @@ fn prepare(state: &AppState, download_id: i64, wanted_id: i64) -> Result<Option<
     // neither waits for the articles of the other.
     let (probe, points) = std::thread::scope(|scope| {
         let points = scope.spawn(|| seek_points(state, &source));
-        let probe = crate::probe::run(state.ffprobe(), Path::new(&url));
+        let probe = crate::probe::run_while_loading(state.ffprobe(), &url);
         (probe, points.join())
     });
     let probe = probe.map_err(|e| match e {

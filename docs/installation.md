@@ -51,6 +51,8 @@ docker load -i symmedia-m1-amd64.tar
 
 Das Image enthält `symmedia`, `ffmpeg` und `ffprobe` in einer LGPL-Fassung (Lizenzen in `/usr/share/doc/`, dort auch die unRAR-Lizenz der eingebauten Usenet-Engine). Der Server läuft als Benutzer mit UID 1000. Nur zum Schauen reichen die Medien lesend; Import und Aufräumen (M2a) brauchen Schreibrecht für UID 1000.
 
+Wer `symmedia` ohne Docker und ohne die Mac-App startet, braucht `ffmpeg` und `ffprobe` ab Fassung 6.1. Mit 5.1 (Debian 12) überlappen sich Tonpakete benachbarter Abschnitte (#95); der Server warnt dann beim Start im Protokoll.
+
 ## Ordner im Container
 
 | Pfad | Inhalt | Sichern |

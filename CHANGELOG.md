@@ -13,6 +13,18 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
   the web names the rule, and web and apps say when it is out there only in other languages
   (#94). The apps need this version of the server for it.
 
+### Changed
+
+- FFmpeg 6.1 is the oldest version the server supports when it runs without the image or the app
+  for macOS. With an older one it warns at start (#95).
+
+### Fixed
+
+- A film that is downloaded as a stream package is no longer lost when the app ends while it loads
+  (#93).
+- Closed captions that begin only later in a film are found when it is scanned (#92). Files scanned
+  by 0.14.0 keep their answer until they change. A 4K film takes some seconds longer to scan.
+
 ## [0.14.0] - 2026-12-31
 
 ### Added

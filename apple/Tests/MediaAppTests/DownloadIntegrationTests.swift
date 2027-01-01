@@ -53,7 +53,9 @@ struct DownloadIntegrationTests {
     /// The system names a stream's place while its task is made, sometimes before the task says
     /// whose it is; the download then failed with "could not be saved" now and then.
     @Test func thePlaceOfAStreamMayComeBeforeItsName() throws {
-        let relay = DownloadRelay(owner: DownloadManager(), folder: FileManager.default.temporaryDirectory)
+        let folder = FileManager.default.temporaryDirectory.appending(path: "relay-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var relay = DownloadRelay(owner: DownloadManager(), folder: folder)
         let configuration = URLSessionConfiguration.background(withIdentifier: "com.symaira.media.tests.\(UUID().uuidString)")
         let session = AVAssetDownloadURLSession(configuration: configuration, assetDownloadDelegate: nil, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
@@ -63,8 +65,11 @@ struct DownloadIntegrationTests {
         relay.urlSession(session, assetDownloadTask: task, willDownloadTo: place)
         let tag = DownloadTag(item: "video:1:3", file: 3, ext: "movpkg")
         task.taskDescription = tag.description
-        #expect(relay.take(tag, of: task).0 == place)
+        // The app was quit while it loaded: the system does not name the place again (#93).
+        relay = DownloadRelay(owner: DownloadManager(), folder: folder)
+        #expect(relay.take(tag, of: task).0?.path == place.path)
         #expect(relay.take(tag, of: task).0 == nil)
+        #expect(DownloadRelay(owner: DownloadManager(), folder: folder).take(tag, of: task).0 == nil)
     }
 
     /// Big Buck Bunny is an MKV (HLS package), Sintel an MP4 (direct file).
