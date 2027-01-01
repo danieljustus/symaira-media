@@ -477,7 +477,7 @@ fn watch_wished(s: &Store, title: &WishTitle, account: i64) -> Result<(i64, bool
 /// Where a watch-now wish stands:
 /// `searching` → `not_found` or `loading` → `ready` (with `file_id`) or `failed` (`reason`);
 /// `gone` once it was removed or ended without the film. `kept` says whether it stays,
-/// `attempt` which version this is (from 1).
+/// `attempt` which version this is (from 1). `nothing_fits` with `not_found` says why, if known.
 pub fn status_of(
     state: &AppState,
     libraries: &Libraries,
@@ -569,7 +569,15 @@ pub fn status_of(
             out["reason"] = json!(error);
             "failed"
         }
-        _ if searched => "not_found",
+        _ if searched => {
+            let why = state
+                .with_store(|s| s.nothing_fits(wanted_id))?
+                .map_err(ApiError::internal)?;
+            if let Some(why) = why {
+                out["nothing_fits"] = json!(why);
+            }
+            "not_found"
+        }
         _ => "searching",
     };
     out["state"] = json!(stage);

@@ -225,7 +225,10 @@ async function followWatchNow(card) {
     // Kept from another device or tab: the page then has nothing left to decide.
     if (s?.kept && actions) return location.reload();
     if (s) {
-      line.textContent = card.dataset[s.state.replace(/_(\w)/g, (_, c) => c.toUpperCase())] || "";
+      const missing = s.nothing_fits?.missing;
+      line.textContent = missing
+        ? card.dataset.otherLanguages.replace("{languages}", missing.map(code => i18n.languages[code] ?? code).join(", "))
+        : card.dataset[s.state.replace(/_(\w)/g, (_, c) => c.toUpperCase())] || "";
       if (["failed", "not_found", "gone"].includes(s.state)) {
         if (actions) actions.hidden = s.state === "gone";
         return;

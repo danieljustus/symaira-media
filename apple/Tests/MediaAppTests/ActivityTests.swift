@@ -32,6 +32,14 @@ import Testing
         request.wantedState = "monitored"
         #expect(Format.requestStage(request).text == L("Searching"), "accepted, searching")
         #expect(Format.requestExplanation(request) != nil, "says the download follows")
+        // The title is out there, only not in the required language (#94); other rules stay with the web.
+        let looking = Format.requestExplanation(request)
+        request.nothingFits = NothingFits(rule: "size_too_large")
+        #expect(Format.requestExplanation(request) == looking)
+        request.nothingFits = NothingFits(rule: "language_missing", missing: ["ger"])
+        let german = SettingsView.languageName("ger") ?? "ger"
+        #expect(Format.requestExplanation(request) == String(format: L("Only found in other languages so far, missing: %@. The server keeps looking."), german))
+        request.nothingFits = nil
         // Made only to watch the film now (#52); kept, it reads like any other wish.
         let lasting = Format.requestExplanation(request)
         request.watchNow = true

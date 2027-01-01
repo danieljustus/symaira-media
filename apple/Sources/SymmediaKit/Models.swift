@@ -764,6 +764,18 @@ public enum WatchNowTarget: Sendable, Hashable {
     case episode(tvmazeId: Int, season: Int, number: Int)
 }
 
+/// Why the last search of a wish took nothing although it found the title (#94); `missing` names
+/// the languages no release has (`ger`). Older servers send none.
+public struct NothingFits: Codable, Sendable, Hashable {
+    public var rule: String
+    public var missing: [String]?
+
+    public init(rule: String, missing: [String]? = nil) {
+        self.rule = rule
+        self.missing = missing
+    }
+}
+
 /// Where a "Watch Now" film or episode stands (D108): `searching`, then `not_found` or
 /// `loading`, then `ready` (with `fileId`) or `failed`; `gone` once removed. `kept` when it stays.
 public struct WatchNowStatus: Codable, Sendable, Hashable {
@@ -774,9 +786,10 @@ public struct WatchNowStatus: Codable, Sendable, Hashable {
     public var fileId: Int?
     public var progress: Double?
     public var reason: String?
+    public var nothingFits: NothingFits?
 
     public init(wantedId: Int, state: String, kept: Bool, titleId: Int? = nil, fileId: Int? = nil,
-                progress: Double? = nil, reason: String? = nil) {
+                progress: Double? = nil, reason: String? = nil, nothingFits: NothingFits? = nil) {
         self.wantedId = wantedId
         self.state = state
         self.kept = kept
@@ -784,6 +797,7 @@ public struct WatchNowStatus: Codable, Sendable, Hashable {
         self.fileId = fileId
         self.progress = progress
         self.reason = reason
+        self.nothingFits = nothingFits
     }
 
     /// Nothing more will happen without the person.
@@ -813,6 +827,7 @@ public struct WishRequest: Codable, Sendable, Hashable, Identifiable {
     /// Made only to watch the film now (D108): it ends after a day unless kept; older servers
     /// send none.
     public var watchNow: Bool? = nil
+    public var nothingFits: NothingFits? = nil
 }
 
 public struct AdminVisibility: Codable, Sendable, Hashable {

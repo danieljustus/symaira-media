@@ -115,6 +115,9 @@ pub struct Wanted {
     /// Made by the server to replace a film by a better version.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub quality_rule: bool,
+    /// Why the last search took nothing although it found the title (#94).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nothing_fits: Option<crate::rules::NothingFits>,
 }
 
 /// A wish as a request: the command plus the title it names.
@@ -145,6 +148,9 @@ pub struct WishRequest {
     /// Made by the server to replace a film by a better version.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub quality_rule: bool,
+    /// Why the last search took nothing although it found the title (#94).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nothing_fits: Option<crate::rules::NothingFits>,
 }
 
 /// Why a wish cannot be made; the code goes to the client.
@@ -222,6 +228,7 @@ fn wanted_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Wanted> {
         last_search_accepted: r.get(15)?,
         watch_now: r.get(16)?,
         quality_rule: r.get(17)?,
+        nothing_fits: None,
     })
 }
 
@@ -652,7 +659,13 @@ impl Store {
              ORDER BY w.id DESC LIMIT 500"
         ))?;
         let rows = stmt.query_map([account_id], wanted_from_row)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut wishes: Vec<Wanted> = rows.collect::<Result<_, _>>()?;
+        for w in &mut wishes {
+            if w.last_search_accepted == Some(0) {
+                w.nothing_fits = self.nothing_fits(w.id)?;
+            }
+        }
+        Ok(wishes)
     }
 
     /// Wish requests, all or those of one account, optionally in one state.
@@ -679,7 +692,8 @@ impl Store {
                      THEN active.eta_seconds END,
                 coalesce(w.watch_now AND NOT w.watch_keep
                          AND w.state IN ('monitored', 'downloading'), 0),
-                coalesce(w.quality_rule, 0)
+                coalesce(w.quality_rule, 0),
+                CASE WHEN w.last_search_accepted = 0 THEN w.id END
              FROM command c LEFT JOIN account a ON a.id = c.account_id
              LEFT JOIN account d ON d.id = c.decided_by
              LEFT JOIN wanted w ON w.id = (SELECT MAX(id) FROM wanted WHERE command_id = c.id)
@@ -696,7 +710,7 @@ impl Store {
         let rows = stmt.query_map(params![account_id, state, self.shadow_mode()?], |r| {
             let payload: String = r.get(2)?;
             let result: Option<String> = r.get(9)?;
-            Ok(WishRequest {
+            let request = WishRequest {
                 id: r.get(0)?,
                 state: r.get(1)?,
                 title: {
@@ -722,9 +736,19 @@ impl Store {
                 eta_seconds: r.get(14)?,
                 watch_now: r.get(15)?,
                 quality_rule: r.get(16)?,
-            })
+                nothing_fits: None,
+            };
+            Ok((request, r.get::<_, Option<i64>>(17)?))
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut requests = Vec::new();
+        for row in rows {
+            let (mut request, searched) = row?;
+            if let Some(wish) = searched {
+                request.nothing_fits = self.nothing_fits(wish)?;
+            }
+            requests.push(request);
+        }
+        Ok(requests)
     }
 }
 

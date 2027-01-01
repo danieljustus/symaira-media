@@ -560,6 +560,26 @@ fn title_line(ctx: &Ctx, request: &WishRequest) -> (String, Option<i64>) {
     (name, request.title["year"].as_i64())
 }
 
+/// Why nothing fits (#94), for example `nichts Passendes: zu groß`.
+fn why_nothing_fits(ctx: &Ctx, why: &crate::rules::NothingFits) -> String {
+    let de = ctx.lang == super::Lang::De;
+    if !why.missing.is_empty() {
+        let languages = super::pages::language_names(ctx, &why.missing);
+        return if de {
+            format!("nur in anderen Sprachen, es fehlt: {languages}")
+        } else {
+            format!("only in other languages, missing: {languages}")
+        };
+    }
+    let label = ctx.t.acq.rules.iter().find(|(rule, _)| *rule == why.rule);
+    let label = label.map_or(why.rule.as_str(), |(_, label)| label);
+    if de {
+        format!("nichts Passendes: {label}")
+    } else {
+        format!("nothing suitable: {label}")
+    }
+}
+
 /// When the last search of a wish ran and what it found (#91), as a caption fragment. The plain
 /// view says whether anything fit; the raw counts stay in the advanced view (D76).
 fn last_search_line(ctx: &Ctx, w: &Wanted) -> Html {
@@ -576,10 +596,11 @@ fn last_search_line(ctx: &Ctx, w: &Wanted) -> Html {
                     @if accepted > 0 { ", " (accepted) (if de { " angenommen" } else { " accepted" }) }
                 } @else if candidates == 0 {
                     " · " (if de { "nichts gefunden" } else { "nothing found" })
-                } @else if accepted == 0 {
+                } @else if accepted == 0 && w.nothing_fits.is_none() {
                     " · " (if de { "nichts Passendes" } else { "nothing suitable" })
                 }
             }
+            @if let Some(why) = &w.nothing_fits { " · " (why_nothing_fits(ctx, why)) }
         }
     }
 }
@@ -872,6 +893,21 @@ pub(crate) async fn watch_now(
             "No release found that plays right away.",
         )
     };
+    // `{languages}` is filled here, or by the page while it follows the wish (#94).
+    let other_languages = if kept {
+        text(
+            "Bisher nur in anderen Sprachen gefunden, es fehlt: {languages}. Der Server sucht weiter.",
+            "Only found in other languages so far, missing: {languages}. The server keeps looking.",
+        )
+    } else {
+        text(
+            "Nur in anderen Sprachen gefunden, es fehlt: {languages}.",
+            "Only found in other languages, missing: {languages}.",
+        )
+    };
+    let missing: Vec<String> =
+        serde_json::from_value(status["nothing_fits"]["missing"].clone()).unwrap_or_default();
+    let why = other_languages.replace("{languages}", &super::pages::language_names(&ctx, &missing));
     let failed = text(
         "Diese Version lässt sich erst später abspielen.",
         "This release can only be played later.",
@@ -897,6 +933,7 @@ pub(crate) async fn watch_now(
             ("Der Film ist bereit.", "The film is ready."),
             ("Die Folge ist bereit.", "The episode is ready."),
         ),
+        "not_found" if !missing.is_empty() => &why,
         "not_found" => not_found,
         "failed" => failed,
         "gone" => gone,
@@ -908,6 +945,7 @@ pub(crate) async fn watch_now(
             data-searching=(searching)
             data-loading=(loading)
             data-not-found=(not_found)
+            data-other-languages=(other_languages)
             data-failed=(failed)
             data-gone=(gone) {
             h2.card-heading { (name) }
@@ -985,6 +1023,7 @@ pub(crate) async fn watch_now(
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
+    use serde_json::{Value, json};
 
     use crate::server::router;
     use crate::server::testing::*;
@@ -1304,6 +1343,93 @@ mod tests {
             html.contains(r#"href="/requests" aria-current="page""#),
             "{html}"
         );
+    }
+
+    /// #94: a wish says why nothing fits: the language only when every release of the title lacks
+    /// it, and nothing when there was no hit, no search yet, or only other titles.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wish_says_why_nothing_fits() {
+        let (_dir, state) = state();
+        let app = router(state.clone());
+        let owner = owner_token(&app).await;
+        state
+            .with_store(|s| {
+                s.conn().execute_batch(
+                    "INSERT INTO command (id, kind, payload, reason, state, account_id, created_at)
+                       SELECT 1, 'wanted', '{\"kind\":\"movie\",\"name\":\"Fernweh\"}', '', 'executed', id, 0
+                       FROM account;
+                     INSERT INTO wanted (id, kind, name, wikidata_id, state, command_id, created_at, updated_at)
+                       VALUES (1, 'movie', 'Fernweh', 'Q91', 'monitored', 1, 0, 0);",
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let language = r#"{"rule":"language_missing","values":{"missing":"ger","release":"eng"}}"#;
+        let large = r#"{"rule":"size_too_large","values":{}}"#;
+        let other = r#"{"rule":"title_mismatch","values":{}}"#;
+        let both = format!("{language},{large}");
+        let missing = json!({"rule": "language_missing", "missing": ["ger"]});
+        let cases: [(Option<usize>, &[&str], Value, &str); 7] = [
+            (None, &[], Value::Null, "not searched yet"),
+            (Some(0), &[], Value::Null, "nothing found"),
+            (
+                Some(0),
+                &[language, &both, other],
+                missing,
+                "only in other languages, missing: German",
+            ),
+            (
+                Some(0),
+                &[language, language, large],
+                json!({"rule": "size_too_large"}),
+                "nothing suitable: too large",
+            ),
+            (Some(0), &[other], Value::Null, "nothing suitable"),
+            (Some(1), &[language], Value::Null, "Last searched"),
+            // A later search without a hit replaces the reason.
+            (Some(0), &[], Value::Null, "nothing found"),
+        ];
+        for (n, (accepted, releases, expected, shown)) in cases.into_iter().enumerate() {
+            state
+                .with_store(|s| -> Result<(), crate::store::StoreError> {
+                    for rules in releases {
+                        s.conn().execute(
+                            "INSERT INTO release_decision
+                               (wanted_id, run_id, indexer, name, outcome, rules, score, created_at)
+                             VALUES (1, ?1, 'ix', 'r', 'rejected', ?2, 0, 0)",
+                            rusqlite::params![format!("search-{n}"), format!("[{rules}]")],
+                        )?;
+                    }
+                    if accepted.is_some() {
+                        s.record_wish_search(1, 1_700_000_000, Some(releases.len()), accepted)?;
+                    }
+                    Ok(())
+                })
+                .unwrap()
+                .unwrap();
+            let get = async |uri: &str| {
+                send(&app, request("GET", uri, Some(&owner), Value::Null))
+                    .await
+                    .1
+            };
+            let wanted = get("/api/v1/wanted").await;
+            assert_eq!(
+                wanted["wanted"][0]["nothing_fits"], expected,
+                "{n}: {wanted}"
+            );
+            let requests = get("/api/v1/requests").await;
+            assert_eq!(
+                requests["requests"][0]["nothing_fits"], expected,
+                "{n}: {requests}"
+            );
+            let status = get("/api/v1/watch-now/1").await;
+            assert_eq!(status["nothing_fits"], expected, "{n}: {status}");
+            let (_, html) = page(&app, "/requests", Some(&owner)).await;
+            assert!(html.contains(shown), "{n}: {html}");
+            let (_, html) = page(&app, "/watch-now/1", Some(&owner)).await;
+            let named = html.contains("Only found in other languages so far, missing: German.");
+            assert_eq!(named, expected["missing"].is_array(), "{n}: {html}");
+        }
     }
 
     #[test]

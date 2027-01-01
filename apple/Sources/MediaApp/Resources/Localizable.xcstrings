@@ -3921,6 +3921,26 @@
         }
       }
     },
+    "Only found in other languages so far, missing: %@. The server keeps looking.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bisher nur in anderen Sprachen gefunden, es fehlt: %@. Der Server sucht weiter."
+          }
+        }
+      }
+    },
+    "Only found in other languages, missing: %@.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur in anderen Sprachen gefunden, es fehlt: %@."
+          }
+        }
+      }
+    },
     "Only needed when the server is not listed.": {
       "localizations": {
         "de": {

@@ -410,7 +410,7 @@ struct SettingsView: View {
         return parts.joined(separator: " · ")
     }
 
-    static func languageName(_ code: String) -> String? {
+    nonisolated static func languageName(_ code: String) -> String? {
         let short = ["ger": "de", "deu": "de", "eng": "en", "fre": "fr", "fra": "fr", "spa": "es", "ita": "it", "jpn": "ja"][code] ?? code
         return Locale.current.localizedString(forLanguageCode: short) ?? code
     }

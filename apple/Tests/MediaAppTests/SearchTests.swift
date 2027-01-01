@@ -36,6 +36,13 @@ import Testing
             #expect(WatchNowSection.hint(kept) != WatchNowSection.hint(new))
         }
         #expect(!WatchNowSection.offersActions(WatchNowStatus(wantedId: 1, state: "searching", kept: false)))
+        // Only other languages were found (#94): named while nothing plays, whether it stays or not.
+        let german = SettingsView.languageName("ger") ?? "ger"
+        for (state, kept, named) in [("not_found", true, true), ("not_found", false, true), ("loading", true, false)] {
+            let status = WatchNowStatus(wantedId: 1, state: state, kept: kept,
+                                        nothingFits: NothingFits(rule: "language_missing", missing: ["ger"]))
+            #expect(WatchNowSection.line(status).contains(german) == named)
+        }
         // Episodes have words of their own, and what was not shown yet cannot be watched.
         for state in ["gone", "searching"] {
             for kept in [true, false] {

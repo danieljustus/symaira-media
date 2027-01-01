@@ -525,6 +525,71 @@ impl Store {
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+
+    /// Why nothing fits an open wish whose last search found releases and accepted none.
+    pub fn nothing_fits(&self, wanted_id: i64) -> Result<Option<NothingFits>, StoreError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT d.rules FROM release_decision d JOIN wanted w ON w.id = d.wanted_id
+             WHERE w.id = ?1 AND w.state = 'monitored'
+               AND w.last_search_candidates > 0 AND w.last_search_accepted = 0
+               AND d.run_id = (SELECT run_id FROM release_decision
+                               WHERE wanted_id = ?1 AND run_id LIKE 'search-%'
+                               ORDER BY id DESC LIMIT 1)",
+        )?;
+        let rows = stmt.query_map([wanted_id], |r| r.get::<_, String>(0))?;
+        let mut releases = Vec::new();
+        for rules in rows {
+            let rules: String = rules?;
+            releases.push(serde_json::from_str(&rules)?);
+        }
+        Ok(why_nothing_fits(&releases))
+    }
+}
+
+/// Why the last search of a wish took nothing although it found the title (#94).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct NothingFits {
+    pub rule: String,
+    /// The languages that are missing, with `language_missing`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
+}
+
+/// Rules that say a release is another title, not that it does not fit.
+const OTHER_TITLE: [&str; 3] = ["title_mismatch", "year_mismatch", "episode_mismatch"];
+
+/// The reason in `releases`, the rejections of each. The language only when every release was
+/// rejected for it, because people read it as "there is none in that language"; else the most
+/// frequent other rule.
+fn why_nothing_fits(releases: &[Vec<symmedia_domain::decision::Finding>]) -> Option<NothingFits> {
+    let of_title: Vec<_> = releases
+        .iter()
+        .filter(|r| !r.iter().any(|f| OTHER_TITLE.contains(&f.rule.as_str())))
+        .collect();
+    let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
+    let mut missing: Vec<String> = Vec::new();
+    for finding in of_title.iter().flat_map(|r| r.iter()) {
+        *counts.entry(&finding.rule).or_default() += 1;
+        if finding.rule == "language_missing" {
+            let codes = finding.values.get("missing").into_iter();
+            for code in codes.flat_map(|m| m.split(',')) {
+                if !code.is_empty() && !missing.iter().any(|m| m == code) {
+                    missing.push(code.to_owned());
+                }
+            }
+        }
+    }
+    if counts.remove("language_missing") == Some(of_title.len()) && !missing.is_empty() {
+        return Some(NothingFits {
+            rule: "language_missing".into(),
+            missing,
+        });
+    }
+    let (rule, _) = counts.into_iter().rev().max_by_key(|(_, n)| *n)?;
+    Some(NothingFits {
+        rule: rule.to_owned(),
+        missing: Vec::new(),
+    })
 }
 
 /// Evaluates candidates for a wish against the stored rules and blocklist.

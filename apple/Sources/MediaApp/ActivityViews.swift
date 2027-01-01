@@ -407,9 +407,19 @@ extension Format {
         if request.wantedState == "downloading", request.downloadState == "queued" {
             return L("Found and handed to the download; it starts once the downloads ahead of it are done.")
         }
+        if request.wantedState == "monitored", let why = otherLanguagesOnly(request.nothingFits, searching: true) { return why }
         return request.wantedState == "monitored"
             ? L("The server is looking for a fitting release; the download starts once it finds one.")
             : nil
+    }
+
+    /// The title is out there, only not in the languages its library needs (#94).
+    static func otherLanguagesOnly(_ why: NothingFits?, searching: Bool) -> String? {
+        guard let missing = why?.missing, !missing.isEmpty else { return nil }
+        let languages = missing.compactMap(SettingsView.languageName).formatted(.list(type: .and))
+        return String(format: searching
+            ? L("Only found in other languages so far, missing: %@. The server keeps looking.")
+            : L("Only found in other languages, missing: %@."), languages)
     }
 
     /// "Movies: 3 of 5 left in 30 days"

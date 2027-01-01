@@ -7,6 +7,12 @@ with a fresh history (D97), so their tags and issue numbers are not part of it.
 
 ## [Unreleased]
 
+### Added
+
+- A wish says why nothing fits when its last search found the title but took none of the releases:
+  the web names the rule, and web and apps say when it is out there only in other languages
+  (#94). The apps need this version of the server for it.
+
 ## [0.14.0] - 2026-12-31
 
 ### Added

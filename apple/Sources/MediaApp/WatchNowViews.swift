@@ -90,7 +90,8 @@ struct WatchNowSection: View {
     }
 
     static func line(_ status: WatchNowStatus, episode: Bool = false) -> String {
-        switch status.state {
+        if status.state == "not_found", let why = Format.otherLanguagesOnly(status.nothingFits, searching: status.kept) { return why }
+        return switch status.state {
         case "not_found" where status.kept: L("No release found yet that plays right away. The server keeps looking.")
         case "loading", "ready": L("Starting shortly…")
         case "not_found": L("No release found that plays right away.")
